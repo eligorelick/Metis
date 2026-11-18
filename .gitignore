@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.venv/
+*.egg-info/
+cache/
+runs/
+.playwright-mcp/
+settings.json
+.env

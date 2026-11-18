@@ -1,0 +1,788 @@
+{
+ "core": [
+  [
+   "G01.01",
+   "What are the reportable segments, and what does each one sell? If there is one segment, where does the filing say so?"
+  ],
+  [
+   "G01.02",
+   "Which measure of segment profit does the company use, and how does it define it?"
+  ],
+  [
+   "G01.03",
+   "What are all the product and service lines: each member of the printed revenue breakdown and each line Item 1 describes? What is sold in each?"
+  ],
+  [
+   "G01.04",
+   "For each line: who pays, and what is the pricing unit (per unit, subscription, fee, spread, royalty or other)?"
+  ],
+  [
+   "G01.05",
+   "For each line: what does the company say drives its revenue and its costs?"
+  ],
+  [
+   "G01.06",
+   "Which lines have revenue reported, in which note, and which do not?"
+  ],
+  [
+   "G01.07",
+   "Customers: what kinds of customer buy each line; is any customer above one tenth of revenue, and with what share; what does the filing say about concentration?"
+  ],
+  [
+   "G01.08",
+   "Suppliers: what are the main inputs, which suppliers are named, and does any input come from a single source or a contract manufacturer?"
+  ],
+  [
+   "G01.09",
+   "Geography: revenue by area as reported; long-lived assets by area where reported; where the main facilities are"
+  ],
+  [
+   "G01.10",
+   "Has segment reporting changed in the last three years: segments added, merged, renamed or recast?"
+  ],
+  [
+   "G01.11",
+   "What history and strategy does the company state: its priorities, and how it says it will use capital?"
+  ],
+  [
+   "G01.12",
+   "How does the company describe its markets, the basis of competition, the rivals it names, seasonality, and the regulation it is under?"
+  ],
+  [
+   "G01.13",
+   "Employees, facilities, capacity and order backlog, where the filing gives them"
+  ],
+  [
+   "G01.14",
+   "Which contracts, licences, patents or permits does the business depend on, and when do they expire?"
+  ],
+  [
+   "G01.15",
+   "Which website does the filing give as the company's own?"
+  ],
+  [
+   "G02.01",
+   "For each of the last three fiscal years: what does the company say was the main cause of the change in revenue (price, volume, mix, acquisitions, currency)?"
+  ],
+  [
+   "G02.02",
+   "The same for the main margin of the playbook"
+  ],
+  [
+   "G02.03",
+   "Which effects does the discussion put a number on: acquisitions, currency, price and volume, an extra week?"
+  ],
+  [
+   "G02.04",
+   "For the latest interim period: what changed against the same period a year earlier, and why?"
+  ],
+  [
+   "G02.05",
+   "Which operating and company-defined measures does the discussion present, and how does the company define and compute each?"
+  ],
+  [
+   "G02.06",
+   "Has any such measure been redefined, added or dropped in the last three years?"
+  ],
+  [
+   "G02.07",
+   "Liquidity: sources, undrawn facilities, covenants as discussed, the stated policy for using capital, buyback authority remaining, dividend policy"
+  ],
+  [
+   "G02.08",
+   "Capital spending: what was it spent on, and what spending has the company planned or committed?"
+  ],
+  [
+   "G02.09",
+   "Which sensitivities to interest rates, currencies or commodity prices does the market-risk item state?"
+  ],
+  [
+   "G02.10",
+   "Which critical accounting estimates does the company name, and why are they uncertain?"
+  ],
+  [
+   "G02.11",
+   "Which known trends, uncertainties and seasonal patterns does the company say will affect results?"
+  ],
+  [
+   "G02.12",
+   "Shares repurchased and dividends declared in the period, as the equity item reports them"
+  ],
+  [
+   "G03.01",
+   "Who is the auditor; what type of opinion on the statements and on internal control; is there a going-concern paragraph; which critical audit matters are listed?"
+  ],
+  [
+   "G03.02",
+   "Which accounting policies or estimates changed, and which new standards had a material effect?"
+  ],
+  [
+   "G03.03",
+   "Were prior-period figures restated, revised or reclassified in the last three years (notes, restated columns, amended filings, Item 4.02 current reports)?"
+  ],
+  [
+   "G03.04",
+   "Does the company or its auditor report a material weakness or ineffective controls, and what is the state of remediation?"
+  ],
+  [
+   "G03.05",
+   "Has the auditor changed in the last five years, and was any disagreement reported?"
+  ],
+  [
+   "G03.06",
+   "One-off items in each of the last five years: restructuring, impairment, litigation, gains and losses on disposals, each with its amount and the line it sits in"
+  ],
+  [
+   "G03.07",
+   "Stock-based pay: unrecognised cost, awards outstanding by type, and the securities that could dilute"
+  ],
+  [
+   "G03.08",
+   "Borrowings: each instrument with amount, rate and maturity; repayments due by year; covenants; undrawn facilities"
+  ],
+  [
+   "G03.09",
+   "Leases: operating and finance lease liabilities, where each sits, and lease cost for the year"
+  ],
+  [
+   "G03.10",
+   "Pensions and other retirement plans: obligations, plan assets and funded status"
+  ],
+  [
+   "G03.11",
+   "Income taxes: the statutory rate, the main reconciling items, one-off tax items"
+  ],
+  [
+   "G03.12",
+   "Non-controlling interests, preferred shares and convertible instruments: amounts and terms"
+  ],
+  [
+   "G03.13",
+   "Acquisitions and disposals of the last five years: the date, what was bought or sold, the amount"
+  ],
+  [
+   "G03.14",
+   "Goodwill and intangibles: balances by segment, impairment tests, any stated headroom"
+  ],
+  [
+   "G03.15",
+   "Which related-party transactions do the notes disclose?"
+  ],
+  [
+   "G03.16",
+   "Purchase commitments, guarantees and other obligations off the balance sheet, with amounts"
+  ],
+  [
+   "G03.17",
+   "Which events after the balance sheet date do the notes report?"
+  ],
+  [
+   "G03.18",
+   "Revenue recognition: principal or agent, timing, contract balances, obligations not yet performed"
+  ],
+  [
+   "G03.19",
+   "Cash: restricted cash, cash held for others or abroad, and how investments are classified"
+  ],
+  [
+   "G03.20",
+   "Since the annual report: what in the quarterly notes changes any answer above (new debt, impairments, accruals, buybacks, policy changes)?"
+  ],
+  [
+   "G04.01",
+   "For every current report in this group's assignment: its date, its items, and what happened"
+  ],
+  [
+   "G04.02",
+   "Transactions announced or completed: acquisitions, disposals, financings, buyback programmes, with terms, amounts and expected close"
+  ],
+  [
+   "G04.03",
+   "Agreements ended, impairments, exit costs, cybersecurity incidents, listing notices, non-reliance on issued statements"
+  ],
+  [
+   "G04.04",
+   "Targets, strategy changes or guidance given outside results releases (investor-day material, Item 7.01 exhibits)"
+  ],
+  [
+   "G04.05",
+   "What have official bodies and established news sources reported since the annual report that no filing reflects?"
+  ],
+  [
+   "G04.06",
+   "When are the next results due: the announced date, or the dates of the same quarter's release in earlier years?"
+  ],
+  [
+   "G04.07",
+   "Which regulatory or legal decisions are pending, and when are they expected?"
+  ],
+  [
+   "G04.08",
+   "Which other dated events in the next twelve months has the company announced: investor days, launches, contract or licence expiries, dividend dates?"
+  ],
+  [
+   "G05.01",
+   "Every item of guidance or stated target given in the last three fiscal years: date, measure, basis (reported or company-defined), target or range, due period"
+  ],
+  [
+   "G05.02",
+   "For each promise that has fallen due: the outcome on the same measure and basis, as later reported"
+  ],
+  [
+   "G05.03",
+   "Guidance raised, lowered or withdrawn between releases, with dates and the reason given"
+  ],
+  [
+   "G05.04",
+   "Current guidance: every item in force as of the latest release"
+  ],
+  [
+   "G05.05",
+   "The latest quarter as released: headline results, the company's explanation, and figures for a period that has no periodic report yet"
+  ],
+  [
+   "G05.06",
+   "Each company-defined measure in the releases: its definition, and the item-by-item reconciliation to the reported measure for the latest year and quarter"
+  ],
+  [
+   "G05.07",
+   "Has the definition of any such measure changed, or a new kind of item been excluded, over the three years?"
+  ],
+  [
+   "G05.08",
+   "Which kinds of item are excluded from adjusted earnings in two or more of the last three years?"
+  ],
+  [
+   "G05.09",
+   "Long-term targets (growth, margin, leverage, capital return) and the progress the company reports"
+  ],
+  [
+   "G06.01",
+   "The chief executive, the chief financial officer and every other named executive officer: role, date in role, date joined, previous two roles"
+  ],
+  [
+   "G06.02",
+   "For the chief executive and the chief financial officer: each senior role of the last ten years, with dates, inside and outside the company"
+  ],
+  [
+   "G06.03",
+   "For each such tenure: one outcome of the business they ran, from that employer's own filings"
+  ],
+  [
+   "G06.04",
+   "Every change of chief executive, chief financial officer, chair and named executive officer in the last five years: the date and the reason the company gave"
+  ],
+  [
+   "G06.05",
+   "Each director: independence as stated, tenure, committees, main occupation; whether chair and chief executive are one person"
+  ],
+  [
+   "G06.06",
+   "Pay of each named officer for the latest year, and the two years before where printed: total, salary, annual incentive, equity"
+  ],
+  [
+   "G06.07",
+   "Each incentive plan: its measures, weights, targets and the payout achieved, as disclosed"
+  ],
+  [
+   "G06.08",
+   "The pay-versus-performance figures"
+  ],
+  [
+   "G06.09",
+   "Ownership: directors and officers as a group, the chief executive, and each holder above the five per cent reporting threshold"
+  ],
+  [
+   "G06.10",
+   "Insider purchases and sales of the last twelve months: which are open-market trades, sales under a trading plan, awards or tax withholding?"
+  ],
+  [
+   "G06.11",
+   "Which related-party transactions does the proxy statement report?"
+  ],
+  [
+   "G06.12",
+   "The latest say-on-pay vote result"
+  ],
+  [
+   "G06.13",
+   "Control and policies: share classes and votes, a controlling holder, hedging and pledging rules, clawback, ownership guidelines, activist filings"
+  ],
+  [
+   "G06.14",
+   "The date of the latest annual meeting, and of the next where announced"
+  ],
+  [
+   "G06.15",
+   "Employment, severance and change-of-control terms for the named officers"
+  ],
+  [
+   "G07.01",
+   "For each line above one tenth of revenue: which market does it serve, and how is that market defined (what is counted)?"
+  ],
+  [
+   "G07.02",
+   "The size of each such market, with its source and year"
+  ],
+  [
+   "G07.03",
+   "The growth of each market: the rate, its period and its source; any forecast with the forecaster named"
+  ],
+  [
+   "G07.04",
+   "Where does the company sit in the value chain: who supplies it, who distributes, who buys?"
+  ],
+  [
+   "G07.05",
+   "How do participants compete (price, product, distribution, capacity), and how concentrated is the industry?"
+  ],
+  [
+   "G07.06",
+   "What keeps entrants out, and what does it cost a customer to switch?"
+  ],
+  [
+   "G07.07",
+   "At least three demand drivers, each tied to a measurable indicator: the series, its latest value and its date"
+  ],
+  [
+   "G07.08",
+   "Which regulators and principal rules constrain the business, and what does each constrain?"
+  ],
+  [
+   "G07.09",
+   "Which rule changes are pending, with their dates?"
+  ],
+  [
+   "G07.10",
+   "The cost and supply of the main inputs: the official price series and its latest value"
+  ],
+  [
+   "G07.11",
+   "Which technologies or substitutes do the company, its rivals or official bodies name as threats?"
+  ],
+  [
+   "G08.01",
+   "Candidate rivals named in the company's own filings, in rivals' filings and in industry sources, each with its source"
+  ],
+  [
+   "G08.02",
+   "For each candidate: included or excluded under the peer rules, with the rule id"
+  ],
+  [
+   "G08.03",
+   "For each competitor: on which lines does it compete with the company?"
+  ],
+  [
+   "G08.04",
+   "For each competitor: one dated statement of its strategy or its latest strategic move"
+  ],
+  [
+   "G08.05",
+   "For each competitor: does it file with the SEC; what are its fiscal year end, reporting currency and accounting basis?"
+  ],
+  [
+   "G08.06",
+   "For each competitor that does not file with the SEC: revenue, growth, the profitability measure and the sector measure, with period and source"
+  ],
+  [
+   "G08.07",
+   "How does each competitor define the sector measure and any profit measure of its own?"
+  ],
+  [
+   "G08.08",
+   "Market share: for each market of G07.01, the company's share and each competitor's, with source, year and definition"
+  ],
+  [
+   "G08.09",
+   "Share at two dates from one source on one definition, for the company and its competitors"
+  ],
+  [
+   "G08.10",
+   "What do rivals' own filings say about the company, or about competition in these lines?"
+  ],
+  [
+   "G08.11",
+   "Which moves by rivals since the company's annual report change the field: capacity, pricing, entry, mergers?"
+  ],
+  [
+   "G09.01",
+   "Which risk factors are specific to this company: they name a product, customer, contract, site, rule, counterparty or amount?"
+  ],
+  [
+   "G09.02",
+   "Which risk factors are new or changed against the prior annual report, and in the quarterly reports since?"
+  ],
+  [
+   "G09.03",
+   "For each candidate risk: by what mechanism would it lower revenue, margin, cash or value, on the evidence?"
+  ],
+  [
+   "G09.04",
+   "For each: what size does a filing give (an amount, an exposure, a share of revenue, a stated sensitivity), or which measures would let code compute one?"
+  ],
+  [
+   "G09.05",
+   "For each: which indicator shows it building, and what is its latest value?"
+  ],
+  [
+   "G09.06",
+   "Material legal proceedings and contingencies: parties, claim, stage, amounts accrued or claimed, next date"
+  ],
+  [
+   "G09.07",
+   "Orders, investigations or consent decrees by regulators or governments"
+  ],
+  [
+   "G09.08",
+   "Cybersecurity: the governance stated and any incident disclosed"
+  ],
+  [
+   "G09.09",
+   "Unresolved staff comments, mine safety disclosures, defaults on senior securities"
+  ],
+  [
+   "G09.10",
+   "The macro and regulatory exposure the company states: currency, interest rates, tariffs, tax law"
+  ],
+  [
+   "G09.11",
+   "Which risks do rivals' filings or official sources raise for this industry that the company's filings treat lightly or leave out?"
+  ],
+  [
+   "G10.01",
+   "An equity risk premium from a named, dated data set"
+  ],
+  [
+   "G10.02",
+   "A beta for the company's industry from a named, dated data set, with that data set's definition of the industry"
+  ],
+  [
+   "G10.03",
+   "The company's credit rating and outlook where it states them, and a named data set of spreads by rating"
+  ],
+  [
+   "G10.04",
+   "Official series for long-run growth and inflation: latest values and dates"
+  ],
+  [
+   "G10.05",
+   "Only when no vendor is connected: a share price reported on a saved page of an accepted source, with its date"
+  ],
+  [
+   "G10.06",
+   "Share classes: votes, conversion rights and which class is listed; stock splits in the last five years"
+  ]
+ ],
+ "software": [
+  [
+   "G01.software.1",
+   "For each printed revenue line: what kind is it (subscription or hosted service; term or perpetual licence; maintenance and support; professional services; usage or payment fees; hardware; other), and is its revenue recognised over time or at a point in time?"
+  ],
+  [
+   "G01.software.2",
+   "How is the software contracted: usual contract length, billing timing (in advance or in arrears; yearly, monthly or by usage), renewal and cancellation terms, and the pricing unit (seat, module, usage, share of payments)?"
+  ],
+  [
+   "G01.software.3",
+   "Which customer counts does the company publish (total, above a stated size, paying users), how is each defined, and what are the figures for three years?"
+  ],
+  [
+   "G01.software.4",
+   "Through which channels is the software sold and delivered (direct sales, resellers, application stores, cloud marketplaces), which providers host the service, and what fee share or spending commitment is stated for each?"
+  ],
+  [
+   "G02.software.1",
+   "Which recurring-revenue measures does the company publish (annual recurring revenue and the like), how exactly is each defined (what is counted, at what date, on which currency basis), and what are the figures for three years?"
+  ],
+  [
+   "G02.software.2",
+   "Which retention, renewal, expansion or churn measures does the company publish, how is each defined (cohort, period, by value or by count, gross or net), and what are the figures for three years?"
+  ],
+  [
+   "G02.software.3",
+   "Is the company moving customers from licences to subscriptions, or from installed to hosted delivery, and what does it say that did to revenue, deferred revenue and cash flow in each of the last three years?"
+  ],
+  [
+   "G03.software.1",
+   "Remaining performance obligations: the total, the part expected within twelve months (as an amount or a percentage), the time bands, whether the practical expedients are used, and what the company says the figure leaves out"
+  ],
+  [
+   "G03.software.2",
+   "Contract balances: deferred revenue and contract assets at the start and end of the year, and revenue recognised from the opening deferred balance"
+  ],
+  [
+   "G03.software.3",
+   "Costs to obtain contracts: what is capitalised, the balance, the amortisation period, and the amounts amortised and capitalised in the year"
+  ],
+  [
+   "G03.software.4",
+   "Software development costs: which costs are capitalised and under which rules (software for internal use, or software to be sold), the amounts capitalised and amortised, and whether ASU 2025-06 has been adopted"
+  ],
+  [
+   "G03.software.5",
+   "Stock-based pay: the expense in each income statement line, shares issued under plans and shares withheld for taxes in the year, the cash paid for those taxes, and any automatic yearly increase in the plan's share reserve"
+  ],
+  [
+   "G03.software.6",
+   "Tax losses: loss and credit carryforwards with their expiry, and the valuation allowance"
+  ],
+  [
+   "G03.software.7",
+   "For usage, payment or transaction fees: is revenue reported gross or net of amounts passed to others, and which volume measure does the company print?"
+  ],
+  [
+   "G05.software.1",
+   "On which of these does the company guide, and on what basis: revenue by type, recurring revenue, billings, remaining performance obligations, operating margin, free cash flow, share count?"
+  ],
+  [
+   "G05.software.2",
+   "Does the company report billings, bookings or a like measure? Its definition, its reconciliation to revenue, and the figures as the company printed them"
+  ],
+  [
+   "G07.software.1",
+   "Official series for software demand and cost: business investment in software, software publishers' revenue, and pay in the industry, each with its latest value and date"
+  ],
+  [
+   "G08.software.1",
+   "For each competitor: which recurring-revenue, retention and customer measures does it publish, with definition, figure and period?"
+  ],
+  [
+   "G09.software.1",
+   "Service outages, security incidents and breaches of service commitments disclosed in the last three years, with the credits, costs or customers lost"
+  ]
+ ],
+ "consumer": [
+  [
+   "G01.consumer.1",
+   "For each banner or concept: its format (size, what it sells, price position), the number of units at year end by banner and by region, how many are company-operated and how many franchised or licensed, and how many sites are owned and leased"
+  ],
+  [
+   "G01.consumer.2",
+   "Franchise and licence terms: royalty rate, fees, term and renewal, who pays to build and to advertise, rent charged to franchisees, goods sold to them, and any franchisee that operates a large share of units"
+  ],
+  [
+   "G01.consumer.3",
+   "What the company states about one new unit: cost to build or net investment, expected sales, margin, time to maturity or payback, and its plan for openings and closures"
+  ],
+  [
+   "G01.consumer.4",
+   "Channels: the share of sales made online or through digital orders, how orders are fulfilled and delivered, fees paid to delivery partners, and loyalty programme membership"
+  ],
+  [
+   "G01.consumer.5",
+   "Merchandise and sourcing: main categories, own-brand share, countries of supply, the distribution network, and for a dealer the manufacturers whose franchise agreements it holds"
+  ],
+  [
+   "G02.consumer.1",
+   "Comparable sales: the company's exact definition (when a unit enters, closures, relocations, remodels, online sales, fuel, currency, franchised units, the extra week), every basis printed for three years, and the split into traffic and ticket"
+  ],
+  [
+   "G02.consumer.2",
+   "Units opened, closed, relocated, remodelled, acquired, or sold to franchisees in each of the last three years"
+  ],
+  [
+   "G02.consumer.3",
+   "Sales productivity as the company prints it: sales per square foot, average sales per unit, system sales, volumes sold; with each definition"
+  ],
+  [
+   "G02.consumer.4",
+   "The causes the company gives for margin change: prices and markdowns, mix, shrink (with any figure), freight, fuel margin, food and packaging cost, wages, reimbursement of prescriptions"
+  ],
+  [
+   "G02.consumer.5",
+   "The fiscal calendar: the rule that sets the year end, which years have fifty-three weeks, the company's estimate of the extra week's sales, and the share of sales and profit earned in the peak quarter"
+  ],
+  [
+   "G03.consumer.1",
+   "What cost of sales includes: occupancy, distribution, buying and delivery costs; where store depreciation and pre-opening costs sit"
+  ],
+  [
+   "G03.consumer.2",
+   "Inventory: the costing method (retail method, first-in first-out, last-in first-out, average), reserves for shrink and markdowns, and how vendor allowances are treated"
+  ],
+  [
+   "G03.consumer.3",
+   "Leases: cost by component, remaining term and discount rate, payments by year, renewal options, rent that varies with sales, sale-and-leaseback deals"
+  ],
+  [
+   "G03.consumer.4",
+   "Customer credit, gift cards and loyalty: who funds the card programme, the income the company recognises and where, receivables it holds, and liabilities for unredeemed cards and points"
+  ],
+  [
+   "G03.consumer.5",
+   "Inventory financing and any finance arm: floor plan facilities and where their interest sits in the income statement, loans the company holds and the debt that funds them"
+  ],
+  [
+   "G05.consumer.1",
+   "On which of these does the company guide: comparable sales, unit openings and closures, margin, capital spending, the number of weeks in the year?"
+  ],
+  [
+   "G07.consumer.1",
+   "Official demand series for the company's categories: retail and food services sales by kind of business, the online share of retail sales, consumer spending by type, and consumer prices by item, each with its latest value and date"
+  ],
+  [
+   "G07.consumer.2",
+   "Official cost series: hourly earnings in retail trade and in food services, minimum wage rules in force and pending, prices of food, fuel and other main inputs, and tariffs on the goods sold"
+  ],
+  [
+   "G08.consumer.1",
+   "For each competitor: its definition of comparable sales, units at year end and the franchised share, its fiscal year end and number of weeks, and whether its cost of sales includes occupancy"
+  ],
+  [
+   "G09.consumer.1",
+   "Which of these has the company disclosed, with amounts: product or food safety incidents and recalls, loss of customers' payment data, wage-and-hour claims, obligations for closed units, theft and shrink, franchisees in difficulty?"
+  ]
+ ],
+ "banks": [
+  [
+   "G01.banks.1",
+   "What are the lending businesses: each class of loan in the loan note, who borrows, how it is priced (fixed or floating, and the index), where the borrowers are, and what the filing says about concentration by property type, industry, area or borrower?"
+  ],
+  [
+   "G01.banks.2",
+   "How is the balance sheet funded: each kind of deposit and who holds it (households, businesses, public bodies, brokered), the branch network and other channels by state, borrowings by source, and any stated reliance on a few depositors, one industry's deposits or uninsured deposits?"
+  ],
+  [
+   "G01.banks.3",
+   "For each noninterest income line above one tenth of net revenue: what service is sold, who pays, the pricing unit, and the volume measure the company reports for it (assets under management, custody or administration; card purchase volume; mortgage originations and loans serviced), for three years with the company's definition"
+  ],
+  [
+   "G02.banks.1",
+   "Net interest income and margin in each of the last three years: the company's own margin and whether it is tax-equivalent (with the tax rate used), yields by class of asset, rates paid by class of liability and on total deposits, the split of the change into rate and volume, and the cause the company gives"
+  ],
+  [
+   "G02.banks.2",
+   "Interest-rate position: the simulated change in net interest income (and in the economic value of equity where given) for each stated change in rates, the deposit repricing and balance assumptions behind it, loans by maturity and by fixed or floating rate, securities by maturity and yield, time deposits by maturity, and hedges"
+  ],
+  [
+   "G02.banks.3",
+   "Liquidity and capital return: cash and unpledged securities, unused borrowing capacity by source, any liquidity ratio the company reports, cash held by the parent and what the parent owes, the limits on dividends from the bank to the parent, dividends declared and buyback authority remaining"
+  ],
+  [
+   "G03.banks.1",
+   "Credit quality by class of loan: non-accrual loans, loans past due, loans modified for borrowers in difficulty, loans by internal risk grade, charge-offs and recoveries, foreclosed property, and the credit ratios of Item 1405 as the company prints them"
+  ],
+  [
+   "G03.banks.2",
+   "The allowance for credit losses: the method, the economic forecasts and weights used, the allowance by class of loan, the reserve for unfunded commitments, and what the company says moved the allowance and the provision in each of the last three years"
+  ],
+  [
+   "G03.banks.3",
+   "Securities: amounts by accounting class and by type, amortised cost against fair value for each class, transfers between classes, securities pledged, and the unrealised amounts held in accumulated other comprehensive income"
+  ],
+  [
+   "G03.banks.4",
+   "Regulatory capital: each ratio against its requirement, for the registrant and for the bank; the framework in use (standardised or advanced approaches, the community bank leverage ratio, bank-level ratios only); whether accumulated other comprehensive income is left out of capital; any transition relief; the buffer the company says it must hold and its own target"
+  ],
+  [
+   "G03.banks.5",
+   "Acquired banks and loans: discount accretion counted in interest income each year and the discount still to come, loans bought with credit deterioration, goodwill and deposit intangibles with their amortisation"
+  ],
+  [
+   "G04.banks.1",
+   "Since the annual report: dividend declarations, buyback authorisations, issues or redemptions of preferred shares and subordinated debt, stress test results and the capital buffer that follows, applications and approvals for mergers or branches"
+  ],
+  [
+   "G05.banks.1",
+   "The guidance a bank usually gives, each item as a promise with its basis: net interest income or margin, loan and deposit growth, fee income, expenses or efficiency, net charge-offs, the tax rate, the capital ratio targeted and capital return"
+  ],
+  [
+   "G07.banks.1",
+   "The deposit markets the bank operates in (states, metropolitan areas or counties): total deposits in each, the bank's share and rank and its rivals', at the two latest survey dates; industry growth in loans and deposits"
+  ],
+  [
+   "G07.banks.2",
+   "Which supervisors and which capital, liquidity and stress-test rules apply at the company's size and charter, and which do not; the capital requirement in force and announced for it (for a large holding company the published requirement and stress capital buffer, each with its effective date); and which thresholds or rule changes ahead would change either"
+  ]
+ ],
+ "drugs": [
+  [
+   "G01.drugs.1",
+   "For each marketed product (every member of product_sales and every other product Item 1 says is on sale): the active ingredient, the approved uses, who holds the approval, the date of first approval in the United States and in each other main market, how it is given, who prescribes it, and how it is sold (own sales force, a partner, distributors, specialty pharmacies)"
+  ],
+  [
+   "G01.drugs.2",
+   "Who pays for the main products: each wholesaler or distributor above one tenth of sales with its share, and the split the company gives between commercial plans, Medicare, Medicaid, hospitals and markets abroad"
+  ],
+  [
+   "G01.drugs.3",
+   "For each product sold under a patent or a regulatory exclusivity: each patent or patent group the filing names, what it covers and when it expires in each region; each regulatory exclusivity with its kind and end date; extensions granted or applied for; the date the company itself gives for loss of exclusivity; and what the regulator's lists show"
+  ],
+  [
+   "G01.drugs.4",
+   "Challenges to those rights: applications by makers of generics or biosimilars, patent certifications and suits with their stage and next date, reviews at the patent office, settlements with the entry dates agreed, copies approved or launched, authorised generics"
+  ],
+  [
+   "G01.drugs.5",
+   "The pipeline as the company lists it: each candidate and each new use of a marketed product, with its target, phase, pivotal trials (registry identifier, design, primary completion date), partner and rights, and regulatory status (submitted, accepted, decision date, special designations); for earlier stages, the count by phase"
+  ],
+  [
+   "G01.drugs.6",
+   "Collaborations, licences and royalties: for each material agreement the partner, the product or candidate, the territories, who records the sales, how the registrant's share is recorded (product sales, royalty, share of profit, reimbursement of cost, a reduction of expense), royalties and milestones owed and receivable, expiry and rights to end it"
+  ],
+  [
+   "G01.drugs.7",
+   "Manufacturing and supply: which products are made in the company's own plants and which by contract manufacturers, single sources for active ingredients or filling, where the plants are, inspection findings, warning letters, recalls and shortages"
+  ],
+  [
+   "G01.drugs.8",
+   "Where the company sells generics, biosimilars, medicines without prescription or animal medicines: the number of products, the largest products or groups, the customers (wholesalers, buying groups, retailers, veterinarians), how prices have moved, approvals pending and first-filer positions"
+  ],
+  [
+   "G02.drugs.1",
+   "For each of the last three fiscal years and each product above one tenth of revenue: what the company says moved its sales (units or patients, net price, stock held by wholesalers, currency, new competition), with any figure it gives"
+  ],
+  [
+   "G02.drugs.2",
+   "Gross-to-net: each deduction from gross sales the company quantifies (rebates, chargebacks, discounts, returns, patient assistance, government programme rebates), the roll-forward of the accruals where printed, adjustments that relate to earlier periods, gross sales where printed, and the trend the company states"
+  ],
+  [
+   "G02.drugs.3",
+   "Research and development: the split by stage, programme or disease area where given; each charge for acquired in-process research, upfront or milestone payments, with its deal; what the company says it plans to spend"
+  ],
+  [
+   "G03.drugs.1",
+   "Intangible assets: carrying amounts by product or class, remaining lives, the amortisation charge and its schedule for coming years, impairments with product and cause, in-process research held as an asset"
+  ],
+  [
+   "G03.drugs.2",
+   "Contingent consideration, milestones and royalties the company owes: amounts recognised, the maximum amounts stated, and what triggers them"
+  ],
+  [
+   "G04.drugs.1",
+   "Since the annual report: approvals and refusals, submissions accepted, trial results announced (as the company states them), patent rulings and settlements, launches of copies or rival products, safety or label changes, products selected for government price negotiation and prices published"
+  ],
+  [
+   "G04.drugs.2",
+   "Dated events ahead: regulatory decision dates and advisory meetings, expected trial results, patent trial and ruling dates, exclusivity expiries and agreed entry dates, price negotiation milestones, launches"
+  ],
+  [
+   "G05.drugs.1",
+   "The guidance a drug maker usually gives, each item as a promise with its basis: total revenue or product sales, sales of named products, research and development, selling and administrative costs, the tax rate, earnings per share (and whether acquired in-process research is inside it), and the timing of submissions, trial results and launches"
+  ],
+  [
+   "G07.drugs.1",
+   "For each product above one tenth of revenue and each late-stage candidate: the disease, the number of patients and of treated patients with source and year, the usual treatment, and the marketed products it competes with, with their sales from their makers' filings"
+  ],
+  [
+   "G07.drugs.2",
+   "Pricing and reimbursement rules that bear on the company's products: government price negotiation (which products are selected and when prices take effect), inflation rebates, required manufacturer discounts, Medicaid rebates, discounts to covered hospitals and clinics, price controls abroad; changes pending, with dates"
+  ],
+  [
+   "G08.drugs.1",
+   "For each competitor: its marketed products and late-stage candidates in the same uses as the company's products above one tenth of revenue, with approval status, sales and exclusivity dates where found; and the makers with approved or pending copies of those products"
+  ],
+  [
+   "G09.drugs.1",
+   "Safety and conduct: boxed warnings, studies required after approval, recalls, product liability claims by product, government inquiries into pricing or marketing, claims over patent settlements"
+  ],
+  [
+   "G10.drugs.1",
+   "The basis of each probability: a published study of clinical development success rates (title, publisher, publication date, years of data) and the rate it gives for the candidate's phase and its disease area or kind of medicine"
+  ],
+  [
+   "G10.drugs.2",
+   "Evidence for the fall in sales after loss of exclusivity: the company's own products that lost it (sales in the years before and after, from its filings), comparable products in rivals' filings, and official analyses of generic and biosimilar entry"
+  ]
+ ]
+}
