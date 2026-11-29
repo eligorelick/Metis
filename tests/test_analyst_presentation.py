@@ -217,8 +217,8 @@ def test_body_rounds_for_readers_without_changing_the_saved_record(ticker):
     calc = next(row for row in sample["calcs"] if row["id"].startswith("operating_margin_"))
     figure = {**fig, "authority": {"metric": "revenue", "value": fig["value"], "unit": "USD", "scale": "units"}}
     body = report.figures_table([figure], [calc])
-    assert re.search(r"<td[^>]*>.*?\$[\d.]+ (million|billion)</td>", body)
-    assert f"{calc['value']:.1f}%</td>" in body
+    assert re.search(r"<td[^>]*>.*?\$[\d.]+ (million|billion)</button></td>", body)
+    assert f"{calc['value']:.1f}%</button></td>" in body
     assert view.observation(sample["score"]["profit"]) == f"{sample['score']['profit']['value']:.1f}%"
     ev = report._panel_evidence([], {}, {}, [calc], {})
     assert str(calc["value"]) in ev["calc:" + calc["id"]]["exact"]

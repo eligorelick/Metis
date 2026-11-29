@@ -4,7 +4,7 @@ Métis is an app that reads a public company's SEC filings and writes a research
 
 ## Sample report
 
-![The first screen of the Costco sample report, showing the Errata and business grade B.](docs/screens/report.png)
+![The Costco report cover with the company name, business grade, market grades, bear, base and bull values, and closing price.](docs/screens/report.png)
 
 **Costco, November 28, 2026**, marked Final. Download the HTML file and open it in your browser. No sign-in is required. [Report HTML](docs/samples/costco-2026-11-28.html) · [Grades and audit](docs/results.md#costco)
 

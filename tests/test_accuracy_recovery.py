@@ -326,4 +326,4 @@ def test_normal_report_keeps_ffo_and_normalized_ffo_distinct(tmp_path, monkeypat
         atom = facts[row["id"]]
         assert atom["column"] == "2025-12-31, column 1"
         assert atom["value"] == amount
-        assert f'data-c="{row["id"]}"><span class="origin">{row["confidence"]}</span>{shown}</td>' in table
+        assert f'data-c="{row["id"]}"><span class="origin">{row["confidence"]}</span>{shown}</button></td>' in table

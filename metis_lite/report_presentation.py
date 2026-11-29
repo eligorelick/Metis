@@ -195,12 +195,12 @@ def _plain_reason(reasons: Sequence[str], *, grade: bool = True) -> str:
     return template.format(when) + "." + (" The grade is withheld to avoid guessing." if grade else "")
 
 
-def _withheld(row: Mapping[str, Any], ev: dict[str, Row], ref: str, *, grade: bool = True) -> str:
+def _withheld(row: Mapping[str, Any], ev: dict[str, Row], ref: str, *, grade: bool = True, mark: bool = False) -> str:
     reason = row.get("reason", "")
     reasons = row.get("unavailable") or [reason]
     audit = "\n".join(dict.fromkeys(filter(None, [reason, *reasons])))
     evidence = detail(ev, ref, "Grade evidence" if grade else "Scenario evidence", audit, [])
-    return f"<p>{esc(_plain_reason(reasons, grade=grade))} {evidence}</p>"
+    return f"<p>{WITHHELD_MARK if mark else ''}{esc(_plain_reason(reasons, grade=grade))} {evidence}</p>"
 
 
 def grade_coverage(grade: Grade) -> str:
@@ -217,9 +217,12 @@ def grade_text(grade: Grade) -> str:
     return " to ".join(cast(list[str], grade["band_range"]))
 
 
+WITHHELD_MARK = '<span class="withheld-mark" aria-hidden="true"></span>'
+
+
 def _grade_label(key: str, text: str) -> str:
     tag = "strong" if key == "business" else "b"
-    return f'<{tag} data-grade="{esc(key)}">{esc(text)}</{tag}>'
+    return (WITHHELD_MARK if text == "Grade withheld" else "") + f'<{tag} data-grade="{esc(key)}">{esc(text)}</{tag}>'
 
 
 def grades_present(score: ScorecardView, html: str) -> bool:
@@ -413,21 +416,15 @@ def scorecard_block(score: ScorecardView, company: Row, sources: dict[str, Row],
     """Render the scorecard and register its evidence in the panel."""
     out = ['<section class="assessment" aria-labelledby="business-grade"><h2 id="business-grade">Business grade</h2>']
     if score["status"] != "calculated":
-        out.append(_withheld(score, ev, "report:business"))
+        out.append(_withheld(score, ev, "report:business", mark=True))
         if score["status"] == "unbound" and score.get("market"):
             out.append(_market_grade_block(score["market"], ev))
         return "".join(out) + "</section>"
     business = score["business"]
     grade = _grade_label("business", grade_text(business))
-    meta = detail(
-        ev,
-        "report:rubric",
-        "Grading methodology",
-        f"Rubric {score['rubric_version']} · Evidence cutoff {score['cutoff']} · SEC CIK {score['cik']}\n"
-        f"Business: {grade_stats(business)}\nFundamentals: {grade_stats(score['fundamentals'])}",
-        [],
+    out.append(
+        f"<div class='grade'>{label('Calculated')}<span>{grade}</span><span class='coverage'>{esc(grade_coverage(business))}</span></div>"
     )
-    out.append(f"<div class='grade'>{label('Calculated')}{grade}<span>{esc(grade_coverage(business))}</span></div>")
     if business["status"] != "graded":
         out.append(_withheld(business, ev, "report:business"))
     elif not business["letter"]:
@@ -435,11 +432,6 @@ def scorecard_block(score: ScorecardView, company: Row, sources: dict[str, Row],
             "<p>Missing evidence leaves more than one possible grade band. "
             "The range shows the lowest and highest attainable scores.</p>"
         )
-    out.append(
-        f"<p class='note'>{meta}"
-        + (f" · Fiscal year ended {esc(score['fiscal_year_end'])}" if score["fiscal_year_end"] else "")
-        + f" · Reports in {esc(score['currency'])}</p>"
-    )
     out.append(explain(score, company, sources, ev))
     g = score["fundamentals"]
     out.append(
@@ -464,7 +456,7 @@ def _market_grade_block(market: Mapping[str, MarketGrade | UnboundMarketGrade], 
         title = "Valuation" if key == "valuation" else "Price trend"
         out.append(f"<article class='card' id='{key}-grade'><h3>{title}</h3>")
         if row["status"] == "unavailable":
-            out.append("<p><b>Grade withheld</b></p>" + _withheld(row, ev, f"report:market:{key}"))
+            out.append(f"<p>{WITHHELD_MARK}<b>Grade withheld</b></p>" + _withheld(row, ev, f"report:market:{key}"))
         elif (raw := row["value"]) is None:
             out.append(f"<p>{_grade_label(key, str(row['letter']))} · {esc(row['reason'])}</p>")
         else:
@@ -527,10 +519,9 @@ def _analyst_table(head: list[str], rows: list[str]) -> str:
     return f"<div class='wrap'><table class='analyst'><thead><tr>{columns}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
 
 
-def _forecast_row(end: str, basis: str, cells: list[str], estimate: bool = False) -> str:
-    style = " class='forecast'" if estimate else ""
+def _forecast_row(end: str, basis: str, cells: list[str]) -> str:
     values = "".join(f"<td class='n'>{cell}</td>" for cell in cells)
-    return f"<tr{style}><th scope='row'>{esc(end)}</th><td>{basis}</td>{values}</tr>"
+    return f"<tr><th scope='row'>{esc(end)}</th><td>{basis}</td>{values}</tr>"
 
 
 def _annual_forecast(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[str, Row], ev: dict[str, Row]) -> str:
@@ -559,7 +550,7 @@ def _annual_forecast(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[s
                              row[key], unit, "Saved base-case discounted cash flow projection", model_inputs)
             for key, unit, title in zip(fields, units, names, strict=True)
         ]  # fmt: skip
-        rows.append(_forecast_row(end, period, cells, estimate=True))
+        rows.append(_forecast_row(end, period, cells))
     start = val.get("starting_state", {}).get("end", val.get("valuation_date", ""))
     note = "An annual discounted cash flow forecast is unavailable for this report."
     if projected and model_inputs:
@@ -621,6 +612,7 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
     )  # fmt: skip
     for key, title, top, top_id, bottom, measure, formula in ratios:
         is_yield = key == "fcf_yield"
+        numeric = ""
         bottom_id = ("calc:" if key in ("ev_ebitda", "fcf_yield") else "") + bottom.get("id", "")
         if not quote_bound:
             result = "A comparable dated closing price is unavailable."
@@ -633,12 +625,13 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
         elif not is_yield and bottom["value"] <= 0:
             result = f"{measure} must be positive."
         else:
+            numeric = " class='n'"
             value = 100 * bottom["value"] / top if is_yield else top / bottom["value"]
             unit = "percent" if is_yield else "multiple"
             result = _calculated_cell(ev, "calc:issuer_" + key, title, value, unit, formula, [top_id, bottom_id])
             if key.startswith("ev_") or is_yield and shares.get("confidence") == "Estimated":
                 result += " estimated"
-        rows.append(f"<tr><th scope='row'>{title}</th><td>{result}</td></tr>")
+        rows.append(f"<tr><th scope='row'>{title}</th><td{numeric}>{result}</td></tr>")
     if quote_bound:
         filed_later = any((f.get("authority") or {}).get("filed", "") > price["date"] for f in (eps, revenue))
         heading += (
@@ -774,21 +767,21 @@ def _modeled_cases(val: ScenarioResult, ev: dict[str, Row]) -> str:
 def _assumptions_table(val: ScenarioResult, ev: dict[str, Row]) -> str:
     out = [
         "<h3>Assumptions and rates</h3><div class='wrap'><table><thead><tr><th scope='col'>Assumption</th>"
-        + "".join(f"<th scope='col'>{CASE_NAMES[case]}</th>" for case in SCENARIOS)
-        + "</tr></thead><tbody>"
+        + "".join(f"<th scope='col' class='n'>{CASE_NAMES[case]}</th>" for case in SCENARIOS)
+        + "</tr></thead>"
     ]
     for name, assumption in val["assumptions"].items():
         title = name.replace("ronic", "return on new invested capital").replace("_", " ").capitalize()
-        out.append(f"<tr><th scope='row'>{esc(title)}</th>")
+        out.append(f"<tbody class='assumption'><tr><th scope='row'>{esc(title)}</th>")
         for case in SCENARIOS:
             spec = assumption["cases"][case]
             market = spec["source_type"] == "market"
             kind = str(val.get("market_rate", {}).get("confidence", "Standard")) if market else "Estimated"
             value = cite([f"assumption:{name}", *spec["inputs"]], amount(spec["value"], "percent"), ev)
             origin = "Model default" if spec.get("default") else ("Market inputs" if market else "Filing evidence")
-            out.append(f"<td>{label(kind)}{value}<br><small>{origin}</small></td>")
-        out.append(f"</tr><tr><td colspan='4'>{esc(readable_text(assumption['reason']))}</td></tr>")
-    out.append("</tbody></table></div>")
+            out.append(f"<td class='n'>{label(kind)}{value}<br><small>{origin}</small></td>")
+        out.append(f"</tr><tr><td colspan='4'>{esc(readable_text(assumption['reason']))}</td></tr></tbody>")
+    out.append("</table></div>")
     rejected = [
         f"<li>{esc(name.replace('ronic', 'return on new invested capital').replace('_', ' ').capitalize())}, {esc(row['end'])} · "
         f"{cite(row['inputs'], amount(row['value'], 'percent'), ev)}. {esc(row['formula'])}. {esc(row['rejection'])}</li>"

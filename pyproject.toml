@@ -1,6 +1,6 @@
 [project]
 name = "metis-lite"
-version = "0.2.0"
+version = "0.2.1"
 description = "Writes a sourced research report on a US-listed company."
 requires-python = ">=3.11"
 dependencies = []

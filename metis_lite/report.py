@@ -20,80 +20,70 @@ from .text import numbers_in
 from .writer import MISSING, SECTIONS
 
 CSS = """
-:root{--paper:#f6f2e9;--bg:#fffdf8;--ink:#181b19;--muted:#5e605a;--line:#e4ddcf;--soft:#f6f2e9;--accent:#785b32;
---bronze:#a68557;--mark:#ede1cb;--mark-ink:#181b19;--neg:#9b3d26;--warn-bg:#f6f2e9;--warn-line:#cdc3b0;--warn:#5e4520;
---sans:'Schibsted Grotesk',system-ui,sans-serif;--serif:'Newsreader',Georgia,serif;color-scheme:light}
-@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--paper:#181b19;--bg:#1e221f;--ink:#f6f2e9;
---muted:#aca89d;--line:#2e332f;--soft:#232825;--accent:#cfaf7d;--bronze:#a68557;--mark:#3a3326;--mark-ink:#f6f2e9;
---neg:#e8a08a;--warn-bg:#232825;--warn-line:#3d433e;--warn:#e3cfa6;color-scheme:dark}}
-:root[data-theme=dark]{--paper:#181b19;--bg:#1e221f;--ink:#f6f2e9;--muted:#aca89d;--line:#2e332f;--soft:#232825;
---accent:#cfaf7d;--bronze:#a68557;--mark:#3a3326;--mark-ink:#f6f2e9;--neg:#e8a08a;--warn-bg:#232825;--warn-line:#3d433e;
---warn:#e3cfa6;color-scheme:dark}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);
-font:18px/1.62 var(--serif);-webkit-font-smoothing:antialiased}
-main{max-width:46rem;margin:0 auto;padding:24px 20px 140px}
-h1{font:500 clamp(2rem,4.5vw,2.7rem)/1.08 var(--serif);letter-spacing:-.02em;margin:.4em 0 .2em}
-h2{font:500 1.6rem/1.2 var(--serif);letter-spacing:-.015em;margin:2.4em 0 .6em;padding-top:.8em;
-border-top:1px solid var(--ink);scroll-margin-top:12px}h3{font:600 1.02rem/1.3 var(--sans);margin:1.6em 0 .4em}
-.meta,.small,table,.panel,.strip,.note,figcaption,summary{font-family:var(--sans)}.meta{color:var(--muted);font-size:.9rem}
-.brandline{display:flex;align-items:center;gap:10px;color:var(--ink);margin:4px 0 18px}.brandline svg{height:22px;width:auto}
-.brandline span{font:500 .85rem var(--sans);color:var(--muted)}
-.notice{background:var(--warn-bg);border:1px solid var(--warn-line);color:var(--warn);padding:12px 14px;border-radius:10px;
-font:.9rem/1.5 var(--sans);margin:16px 0}.strip{background:var(--soft);border-radius:10px;padding:12px 14px;
-font-size:.88rem;line-height:1.55}.s{cursor:pointer;border-bottom:1px dotted color-mix(in srgb,var(--accent) 55%,transparent);
-transition:background-color .15s}.s:hover{background:color-mix(in srgb,var(--mark) 40%,transparent)}
-.s.on{background:var(--mark);color:var(--mark-ink);border-bottom-color:var(--bronze)}
-.s:focus-visible{outline:2px solid var(--bronze);outline-offset:2px;border-radius:2px}
-sup{font:700 .6rem var(--sans);color:var(--accent);margin-left:1px}.s.on sup{color:var(--accent)}
-.judg{border-left:3px solid var(--bronze);padding-left:12px}.note{font-size:.84rem;color:var(--muted);line-height:1.5}
-.wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.84rem;margin:.9em 0;line-height:1.45}
-th,td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
-th{font-weight:600;color:var(--muted)}tr:first-child th{color:var(--ink);border-bottom:2px solid var(--ink)}
-td.n{text-align:right;white-space:nowrap}a{color:var(--accent)}
-.panel{position:fixed;left:0;right:0;bottom:0;max-height:62vh;overflow:auto;background:var(--bg);color:var(--ink);
-border-top:3px solid var(--bronze);box-shadow:0 -10px 40px rgba(10,16,28,.22);padding:16px 18px 22px;display:none;
-font-size:.9rem;line-height:1.5}.panel.open{display:block}.panel .x{float:right;border:1px solid var(--line);
-background:var(--soft);color:var(--ink);border-radius:999px;padding:5px 14px;font:600 .85rem var(--sans);cursor:pointer}
-.panel .x:focus-visible{outline:2px solid var(--bronze);outline-offset:2px}.ev{border-top:1px solid var(--line);padding:10px 0}
-.ev .detail,.ev blockquote{white-space:pre-line}.ev blockquote{margin:8px 0;padding:8px 12px;background:var(--soft);border-left:3px solid var(--accent);
-font:.92rem/1.5 var(--serif)}.ev blockquote:last-of-type{border-left-color:var(--bronze)}
-details{margin:.7em 0}summary{cursor:pointer;font-weight:600;font-size:.95rem}
-.chart{margin:1em 0}.chart svg{width:100%;height:auto;max-width:560px}.chart figcaption{font-weight:600;font-size:.85rem;
-color:var(--muted)}.chart rect{fill:var(--accent)}.chart rect.neg{fill:var(--neg)}.chart polyline{stroke:var(--accent)}
-.chart circle{fill:var(--accent)}.chart text{fill:var(--ink)}.chart text.ax{fill:var(--muted)}.chart line{stroke:var(--line)}
-h3.mean{margin-top:1.4em}h3.sub{font:600 1.08rem/1.3 var(--sans);margin:1.7em 0 .3em}h3.sub+p{margin-top:.3em}
-@media(min-width:900px){.panel{left:auto;right:20px;bottom:20px;width:460px;border-radius:14px;border:1px solid var(--line);
-border-top:3px solid var(--bronze)}}
-.assessment{margin:2rem 0;font-family:var(--sans);font-size:.92rem;line-height:1.5;overflow-wrap:anywhere}
-.assessment h2{margin-top:1.4rem}.assessment h3{margin:.25rem 0 .5rem}
-.assessment h4{margin:1rem 0 .35rem}.assessment p{margin:.5rem 0}
-.assessment ul{padding-left:1.25rem;margin:.5rem 0}.assessment li{margin:.35rem 0}
-.assessment .grade{border-block:1px solid var(--line);padding:1rem 0;margin:1rem 0}
-.grade strong{font:600 clamp(1.7rem,5vw,2.9rem)/1.1 var(--serif);display:block;color:var(--accent)}
-.grade span{display:block;margin-top:.35rem;color:var(--muted)}
-.assessment .cards{display:grid;gap:.8rem;grid-template-columns:repeat(2,minmax(0,1fr))}
-.assessment .card{padding:1rem;border:1px solid var(--line);min-width:0;overflow-wrap:anywhere}
-.assessment .cases{grid-template-columns:repeat(3,minmax(0,1fr))}
-.assessment .case-value{display:block;font:600 1.75rem var(--serif);color:var(--accent)}
-.case-value .s{display:inline-block}.analyst td.n{font-variant-numeric:tabular-nums}
-.analyst .forecast{background:var(--soft)}.analyst th[scope=row]{border-bottom:1px solid var(--line)}
-.ev{overflow-wrap:anywhere}
-.origin{font:600 .73rem var(--sans);color:var(--accent);margin-right:.35em}
-.assessment summary{font-weight:600;cursor:pointer;margin-top:.65rem}
+:root{--bg:light-dark(#ffffff,#111315);--surface:light-dark(#f5f5f3,#16191c);--ink:light-dark(#16181a,#e8e6e1);
+--muted:light-dark(#575a5e,#a3a39d);--line:light-dark(#d9dadc,#2b2f34);--rule:light-dark(#b8bbbf,#3a3f45);
+--accent:light-dark(#8a6420,#d0a65a);--neg:light-dark(#a8402e,#e58f7e);
+--sans:'IBM Plex Sans',system-ui,sans-serif;--serif:'Source Serif 4',Georgia,serif;color-scheme:light dark}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 var(--sans)}
+main{max-width:62rem;margin:auto;padding:clamp(24px,5vw,56px) clamp(16px,4vw,32px) 100px}
+h1{font:600 2.1rem/1.12 var(--serif);margin:.5em 0 .25em;overflow-wrap:anywhere}
+h2{font:600 1.35rem/1.2 var(--serif);border-top:1px solid var(--rule);margin:2em 0 .7em;padding-top:.8em;scroll-margin-top:12px}
+h3{font:600 .95rem/1.4 var(--sans);color:var(--muted);margin:1.5em 0 .4em}
+h4{margin:1em 0 .35em}p,main ul,blockquote{max-width:70ch}main ul{padding-left:1.25em}li+li{margin-top:.35em}
+.brandline{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:right}.brandline svg{height:22px;width:auto;flex:none}
+.meta,.note,.small{color:var(--muted);font-size:.875em}.cover>p{margin:.65em 0 1.25em}.cover h1+.meta{max-width:none;margin:0}
+.cover-data dl{display:grid;grid-template-columns:subgrid;margin:0}.cover-grades{grid-column:span 3}.cover-values{grid-column:span 4}
+.cover-data{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:12px 16px;margin:0;padding:16px;
+background:var(--surface);border-top:2px solid var(--accent);font-variant-numeric:tabular-nums lining-nums}
+.cover-data dt{color:var(--muted);font-weight:600;font-size:.8em}.cover-data dd{margin:.35em 0 0;font-weight:600}
+.cover-data dd small{display:block;font-weight:400;color:var(--muted)}
+.badge,[data-grade],.withheld-mark{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;
+min-width:1.75em;height:1.75em;padding:0 .15em;border:1px solid var(--muted);border-radius:2px;color:var(--ink);font:600 1em/1 var(--sans)}
+.withheld-mark{margin-right:.35em}.withheld-mark::before{content:'—' / ''}.withheld-mark+[data-grade]{display:inline;height:auto;border:0;padding:0}
+.grade{display:flex;align-items:center;flex-wrap:wrap;gap:.5em;margin:1em 0}.grade .coverage{color:var(--muted)}
+.notice,.judg{border-left:1px solid var(--rule);padding-left:1em}.strip{max-width:70ch}
+.s{cursor:pointer}.s:not(:has(sup)),.s sup{text-decoration:underline dotted var(--muted);text-underline-offset:.2em}
+.s:is(:hover,:focus-visible,.on),.s:is(:hover,:focus-visible,.on) sup{text-decoration-color:var(--accent)}
+button.s{border:0;background:none;padding:0;color:inherit;font:inherit;text-align:inherit}
+sup,.origin,main a,.panel a{font-size:.78em;color:var(--muted)}sup,.origin{margin-inline-end:.35em}
+main a,.panel a{text-decoration:underline 1px var(--muted);text-underline-offset:2px}
+main a:is(:hover,:focus),.panel a:is(:hover,:focus){color:var(--accent);text-decoration-color:var(--accent)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-@media(min-width:900px){main{max-width:62rem}.narrative{max-width:46rem}}
-@media(max-width:600px){.assessment .cards,.assessment .cases{grid-template-columns:minmax(0,1fr)}}
+.wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;margin:.6em 0;font:.875rem/1.45 var(--sans)}
+table,.chart,.case-value{font-variant-numeric:tabular-nums lining-nums}
+th,td{border-bottom:1px solid var(--line);padding:.5em .65em;text-align:left;vertical-align:top}
+th{font-weight:600}thead th{color:var(--muted);font-size:.9em;border-bottom-color:var(--rule)}
+.n,.analyst thead th:nth-child(n+3){text-align:right}td.n,.analyst tbody th{white-space:nowrap}.n .origin,.narrative td.n{white-space:normal}
+.panel{position:fixed;inset:auto 0 0;width:auto;max-width:none;max-height:62vh;margin:0;overflow:auto;background:var(--bg);color:var(--ink);
+border:0;border-top:1px solid var(--rule);padding:16px 20px;font-size:.9rem;overflow-wrap:anywhere}
+.panel::backdrop{background:transparent}.panel .x{float:right;border:1px solid var(--muted);background:var(--bg);color:inherit;
+border-radius:2px;padding:5px 12px;font:600 .85rem var(--sans);cursor:pointer}
+.ev{border-top:1px solid var(--line);padding:10px 0}.ev .detail,.ev blockquote{white-space:pre-line}
+.ev blockquote{margin:8px 0;padding-left:12px;border-left:1px solid var(--rule)}
+details{margin:.7em 0}summary{cursor:pointer;font-weight:600;font-size:.95em}
+.chart{margin:1em 0}.chart svg{width:100%;height:auto;max-width:560px;font-family:var(--sans)}
+.chart figcaption{font-weight:600;font-size:.875em;color:var(--muted)}
+.chart rect,.chart circle,.chart text{fill:var(--ink)}.chart rect.neg{fill:var(--neg)}
+.chart polyline{stroke:var(--ink)}.chart text.ax{fill:var(--muted)}.chart line{stroke:var(--rule)}
+.assessment{overflow-wrap:anywhere}.cards{display:grid;gap:0 24px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.card{padding:.75em 0;border-top:1px solid var(--line);min-width:0}.card h3{margin:0 0 .5em}.card p{margin:.5em 0}
+.cases{grid-template-columns:repeat(3,minmax(0,1fr));gap:0 16px}.cases .card{border:0}.cases h3{text-transform:uppercase;border-bottom:1px solid var(--rule);padding-bottom:.45em}
+.case-value{display:block;text-align:right;font-size:1.15em;font-weight:600}
+@media(min-width:900px){.panel{left:auto;right:20px;bottom:20px;width:460px;border:1px solid var(--rule)}}
+@media screen and (max-width:680px), print and (max-width:760px){.cover-data{grid-template-columns:repeat(4,minmax(0,1fr))}.cover-values{grid-column:1/-1}.cards,.cases{grid-template-columns:1fr}}
+@media screen and (max-width:480px){.cover-data .cover-grades{grid-column:1/-1;grid-template-columns:repeat(3,minmax(0,1fr))}
+.cover-data .cover-values{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:12px}}
+@page{size:auto;margin:18mm 16mm;font:9pt 'IBM Plex Sans',system-ui,sans-serif;color:#575a5e;
+@bottom-right{content:'Page ' counter(page) ' of ' counter(pages)}}
 @media print{
-:root{--paper:#fff;--bg:#fff;--ink:#000;--muted:#444;--line:#ccc;--soft:#f4f4f4;--accent:#1d3bb8;
---warn-bg:#fff;--warn-line:#999;--warn:#333;color-scheme:light}body{font-size:11pt}main{max-width:none;padding:0}
-.panel,.tapnote{display:none!important}.s{border:0;cursor:auto}.s.on{background:none}h2{break-after:avoid}
-figure,blockquote{break-inside:avoid}a{color:inherit}
-.assessment{font-size:9pt}.assessment .cards,.assessment .cases{display:block}
-.assessment .card{margin:.4rem 0}.assessment h3,.assessment h4{break-after:avoid}
-.wrap{overflow:visible}
-table{table-layout:fixed;font-size:8pt;break-inside:auto}
-th,td,td.n{white-space:normal;overflow-wrap:anywhere;padding:4px}
-tr{break-inside:avoid}
+:root,:root[data-theme]{color-scheme:light}body{font-size:11pt}main{max-width:none;padding:0}
+.cover-data{column-gap:8px;print-color-adjust:exact}
+.panel,.tapnote{display:none!important}.s,.s:not(:has(sup)),.s sup{text-decoration:none;cursor:auto}
+h2,h3,h4,summary,figcaption,thead{break-after:avoid}tr,figure,blockquote,.cover-data,.assumption{break-inside:avoid}
+.cards,.cases{display:block}.wrap{overflow:visible}
+table{table-layout:fixed;font-size:8pt}thead{display:table-header-group}
+th,td,td.n,.analyst tbody th{white-space:normal;overflow-wrap:anywhere;padding:4px}
 details::details-content{content-visibility:visible}
 }
 """
@@ -119,11 +109,13 @@ function show(s){document.querySelectorAll('.on').forEach(x=>x.classList.remove(
 const ids=s.dataset.c.split(' ').filter(Boolean);P.innerHTML='<button class="x" aria-label="Close">Close</button>'+
 (s.dataset.j?'<p><b>Analyst judgment.</b> '+esc(s.dataset.j)+'</p>':'')+
 (ids.length?ids.map(i=>item(i,new Set())).join(''):'<p>No source: this cell records that nothing was found.</p>');
-P.classList.add('open');const x=P.querySelector('.x');x.onclick=()=>{P.classList.remove('open');s.classList.remove('on');s.focus()};x.focus()}
-document.addEventListener('click',ev=>{const s=ev.target.closest('[data-c]');if(s)show(s)});
-document.addEventListener('keydown',ev=>{const s=ev.target.closest&&ev.target.closest('[data-c]');
-if(s&&(ev.key==='Enter'||ev.key===' ')){ev.preventDefault();show(s)}if(ev.key==='Escape'&&P.classList.contains('open'))P.querySelector('.x').click()});
-document.querySelectorAll('[data-c]').forEach(s=>{s.tabIndex=0;s.setAttribute('role','button')});
+const x=P.querySelector('.x');x.onclick=()=>P.close();P.onclose=()=>{P.classList.remove('open');s.classList.remove('on');s.focus()};
+P.showModal();P.classList.add('open')}
+P.onkeydown=ev=>{if(ev.key!=='Tab')return;const stops=P.querySelectorAll('button,a[href]');
+const first=stops[0],last=stops[stops.length-1];if(document.activeElement===(ev.shiftKey?first:last)){
+ev.preventDefault();(ev.shiftKey?last:first).focus()}};
+document.querySelectorAll('[data-c]').forEach(s=>{s.onclick=()=>show(s);if(s.tagName==='BUTTON')return;
+s.tabIndex=0;s.setAttribute('role','button');s.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();s.click()}}});
 """
 
 
@@ -147,7 +139,7 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
     years = sorted({f["period_end"] for f in figs if f["period_type"] == "fiscal_year"})[-3:]
     if not years:
         return "<p class='note'>No headline figures passed the checks.</p>"
-    head = "".join(f"<th>{esc(y)}</th>" for y in years)
+    head = "".join(f"<th class='n'>{esc(y)}</th>" for y in years)
     listings = [entry for f in figs for entry in f.get("common_listings", [])]
     listed = listed_classes(ticker.upper().replace(".", "-"), listings)
     multi = any(len(f.get("share_classes", [])) > 1 for f in figs)
@@ -167,9 +159,8 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
         """Return the weakest financial confidence among the displayed cell inputs."""
         return input_confidence.weakest(levels.get(i, "Estimated") for i in ids)
 
-    def cell(ref: str, origin: str, amount: str) -> str:
-        """Render one historical amount with its confidence and evidence citations."""
-        return f'<td class="n s" data-c="{esc(ref)}">{presentation.label(origin)}{esc(amount)}</td>'
+    def _cell(ref: str, origin: str, amount: str) -> str:
+        return f'<td class="n"><button type="button" class="s" data-c="{esc(ref)}">{presentation.label(origin)}{esc(amount)}</button></td>'
 
     def row(title: str, cells: dict[str, str], missing: str) -> str:
         """Place the dated observations in year order and label missing cells."""
@@ -184,7 +175,7 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
             if metric == "common_shares_outstanding":
                 if shares := common_shares(figs, year):
                     amount = fmt(shares["value"], "shares")
-                    cells[year] = cell(" ".join(shares["ids"]), level(shares["ids"]), amount)
+                    cells[year] = _cell(" ".join(shares["ids"]), level(shares["ids"]), amount)
             elif f := by_period.get((metric, year)):
                 point = f["period_type"] == "balance_sheet_date"
                 origin = levels[f["id"]] + (" · " + reader.LABEL if f.get("reader_verification") else "")
@@ -196,17 +187,17 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
                         amount += f" per Class {security}{equivalent} share"
                     elif multi and not security:
                         amount += " (filed share class unspecified)"
-                cells[year] = cell(f["id"], origin, amount)
+                cells[year] = _cell(f["id"], origin, amount)
         basis = "as of date shown" if point else "year ended"
         rows.append(row(f"{esc(label)} <span class='small'>({basis})</span>", cells, "Not shown"))
     for prefix, label in HISTORICAL_CALCS.items():
         cells = {
-            y: cell("calc:" + k["id"], level(k.get("figure_inputs", [])), presentation.amount(k["value"], k["unit"]))
+            y: _cell("calc:" + k["id"], level(k.get("figure_inputs", [])), presentation.amount(k["value"], k["unit"]))
             for y in years
             if (k := by_calc.get(f"{prefix}_{y}"))
         }
         rows.append(row(label, cells, "-"))
-    table = f"<div class='wrap'><table><tr><th>Figure</th>{head}</tr>{''.join(rows)}</table></div>"
+    table = f"<div class='wrap'><table><thead><tr><th>Figure</th>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
     revisions = dict.fromkeys(
         _restatement(f)
         for f in figs
@@ -247,7 +238,7 @@ def _restatement(row: dict[str, Any]) -> str:
 
 def _calculation_cells(k: dict[str, Any], heading: str) -> str:
     value = presentation.amount(k["value"], k["unit"])
-    return f'<tr><th>{esc(heading)}</th><td class="n s" data-c="calc:{esc(k["id"])}">{esc(value)}</td></tr>'
+    return f'<tr><th>{esc(heading)}</th><td class="n"><button type="button" class="s" data-c="calc:{esc(k["id"])}">{esc(value)}</button></td></tr>'
 
 
 def model_rate_block(val: dict[str, Any], ev: dict[str, Any]) -> str:
@@ -274,8 +265,8 @@ def model_rate_block(val: dict[str, Any], ev: dict[str, Any]) -> str:
         ["market:model_quote", "market:model_treasury", "market:model_beta"], "Market inputs and share basis", ev
     )
     return (
-        "<h3>Company-specific discount rate</h3><div class='wrap'><table>"
-        f"<tr><th>Input or calculation</th><th>Value</th></tr>{rows}</table></div>"
+        "<h3>Company-specific discount rate</h3><div class='wrap'><table><thead>"
+        f"<tr><th>Input or calculation</th><th class='n'>Value</th></tr></thead><tbody>{rows}</tbody></table></div>"
         f"<p>Estimated scenario rate <strong>{presentation.amount(record['rate']['base'], 'percent')}</strong> in all three cases. "
         f"Discount date {esc(record['model_date'])}. Closing price "
         f"{presentation.amount(price['price'], 'usd_per_share')} on {esc(price['date'])} · "
@@ -291,7 +282,8 @@ def sensitivity_block(val: dict[str, Any]) -> str:
         return ""
     base_rate, base_growth = grid["rates"][len(grid["rates"]) // 2], grid["growths"][len(grid["growths"]) // 2]
     head = "".join(
-        f"<th>{presentation.amount(g, 'percent')}{' (base)' if g == base_growth else ''}</th>" for g in grid["growths"]
+        f"<th class='n'>{presentation.amount(g, 'percent')}{' (base)' if g == base_growth else ''}</th>"
+        for g in grid["growths"]
     )
     body = ""
     for rate, row in zip(grid["rates"], grid["per_share"], strict=True):
@@ -300,14 +292,12 @@ def sensitivity_block(val: dict[str, Any]) -> str:
             f"<td class='n'>{'<b>' if (rate, g) == (base_rate, base_growth) else ''}{fmt(v, 'usd_per_share')}"
             f"{'</b>' if (rate, g) == (base_rate, base_growth) else ''}</td>"
             for g, v in zip(grid["growths"], row, strict=True))  # fmt: skip
-        body += (
-            f"<tr><th>{presentation.amount(rate, 'percent')}{' (base)' if rate == base_rate else ''}</th>{cells}</tr>"
-        )
+        body += f"<tr><th class='n'>{presentation.amount(rate, 'percent')}{' (base)' if rate == base_rate else ''}</th>{cells}</tr>"
     names = (grid["rate"].replace("_", " "), grid["growth"].replace("_", " "))
     floor = " A shortfall after senior claims gives common equity a value of $0." if any(
         0 in row for row in grid["per_share"]) else ""  # fmt: skip
-    return ("<h3>Model value per share at other rates (base scenario, Estimated)</h3><div class='wrap judg'><table>"
-            f"<tr><th>{esc(names[0].capitalize())} down, {esc(names[1])} across</th>{head}</tr>{body}</table></div>"
+    return ("<h3>Model value per share at other rates (base scenario, Estimated)</h3><div class='wrap'><table><thead>"
+            f"<tr><th>{esc(names[0].capitalize())} down, {esc(names[1])} across</th>{head}</tr></thead><tbody>{body}</tbody></table></div>"
             f"<p class='note'>Every other base assumption is unchanged. The {esc(names[0])} and the {esc(names[1])} "
             "are held at their base values in all three scenarios. The table shows how much the model value "
             f"moves with them.{floor}</p>")  # fmt: skip
@@ -323,8 +313,8 @@ def market_block(val: dict[str, Any], calcs: list[dict[str, Any]]) -> str:
     )
     rows = "".join(_calculation_cells(k, name) for cid, name in checks if (k := by_id.get(cid)))
     out = (
-        "<h3>Cross-checks on the base scenario (judgment)</h3><div class='wrap judg'><table>"
-        f"<tr><th>Check</th><th>Value</th></tr>{rows}</table></div>" if rows else ""
+        "<h3>Cross-checks on the base scenario (judgment)</h3><div class='wrap'><table><thead>"
+        f"<tr><th>Check</th><th class='n'>Value</th></tr></thead><tbody>{rows}</tbody></table></div>" if rows else ""
     )  # fmt: skip
     if "fiscal_close_price" in by_id:
         out += "<p class='note'>This comparison applies the report's assumptions to the share price at the model balance sheet date. The price row gives the trading date.</p>"
@@ -339,11 +329,12 @@ def rival_block(rows: list[dict[str, Any]]) -> str:
             ("growth", "Revenue growth"), ("margin", rows[0].get("margin_kind", "Operating margin")),
             ("strategy", "Strategy or latest move")]  # fmt: skip
 
-    head = "".join(f"<th>{esc(t)}</th>" for _, t in cols)
+    numeric = {"revenue", "growth", "margin"}
+    head = "".join(f"<th class='{'n' if k in numeric else ''}'>{esc(t)}</th>" for k, t in cols)
     body = "".join(f"<tr><th>{esc(r['name'])}<br><span class='note'>{esc('year to ' + r['year'] if r['year'] else '')}</span></th>"
-                   + "".join(_text_cell(r.get(k) or {}, numeric=k in ("revenue", "growth", "margin", "pe")) for k, _ in cols) + "</tr>" for r in rows)  # fmt: skip
-    return ("<h3>The company and its named rivals (code-built)</h3><div class='wrap'><table>"
-            f"<tr><th>Company</th>{head}</tr>{body}</table></div><p class='note'>Revenue, growth and margin are "
+                   + "".join(_text_cell(r.get(k) or {}, numeric=k in numeric) for k, _ in cols) + "</tr>" for r in rows)  # fmt: skip
+    return ("<h3>The company and its named rivals (code-built)</h3><div class='wrap'><table><thead>"
+            f"<tr><th>Company</th>{head}</tr></thead><tbody>{body}</tbody></table></div><p class='note'>Revenue, growth and margin are "
             "drawn from each company's own annual report. For a bank, revenue is net interest income plus noninterest income "
             "and margin is net income divided by that revenue. Pay peers are named in the proxy statement for pay comparison.</p>")  # fmt: skip
 
@@ -527,24 +518,28 @@ def _assessment(run: dict[str, Any], ev: dict[str, Any]) -> str:
     return f'{lead}<section class="assessment" aria-labelledby="scenarios"><h2 id="scenarios">Bear, base and bull</h2>{cases}</section>'
 
 
-def _text_cell(cell: dict[str, Any], *, numeric: bool = False, narrative: bool = False) -> str:
+def _text_cell(cell: dict[str, Any], *, numeric: bool = False, narrative: bool = False, row_label: bool = False) -> str:
     text = cell.get("text", "")
     if not numeric and not narrative and numbers_in(text):
         text = "see cited evidence" if cell.get("cites") else ""
     text = presentation.readable_text(text)
+    tag, scope = ("th", " scope='row'") if row_label else ("td", "")
+    css = "n" if numeric else ""
     if cell.get("cites") and (text or narrative):
         refs = esc(" ".join(cell["cites"]))
         origin = presentation.label("AI judgment") if narrative else ""
-        return f'<td class="{"n s" if numeric else "s"}" data-c="{refs}">{origin}{esc(text)}</td>'
-    if narrative and text == MISSING:
-        text = "Unverified in this report"
-    return f"<td class='note'>{esc(text if narrative else text or 'not found')}</td>"
+        return (f'<{tag}{scope} class="{css}"><button type="button" class="s" data-c="{refs}">'
+                f'{origin}{esc(text)}</button></{tag}>')  # fmt: skip
+    text = "Unverified in this report" if narrative and text == MISSING else text
+    return f"<{tag}{scope} class='{css} note'>{esc(text if narrative else text or 'not found')}</{tag}>"
 
 
 def _narrative(run: dict[str, Any], sections: list[dict[str, Any]]) -> list[str]:
     c, calcs = run["company"], run["calcs"]
     body: list[str] = []
     numbers = count(1)
+    quantity = re.compile(r"\(?[+−-]?(?:[A-Z]{3} )?[$€£¥]?\d[\d,.]*(?: ?[%x×kKmMbBtT]|"
+                          r" (?:thousand|million|billion|trillion|bps|percentage points|shares))?\)?")  # fmt: skip
 
     def prose(rows: list[dict[str, Any]]) -> str:
         """Render checked sentences in their display order with consecutive citations."""
@@ -570,11 +565,17 @@ def _narrative(run: dict[str, Any], sections: list[dict[str, Any]]) -> list[str]
                 body.append(f"<h3 class='sub'>{esc(heading)}</h3>")
             body.append(f"<p{judg}>{prose(p['sentences'])}</p>")
         for t in sec["tables"]:
-            head = "".join(f"<th>{esc(col)}</th>" for col in t["columns"])
-            rows = "".join(
-                "<tr>" + "".join(_text_cell(cell, narrative=True) for cell in r["cells"]) + "</tr>" for r in t["rows"]
+            columns = zip(*(r["cells"] for r in t["rows"]), strict=False)
+            values = [{cell["text"].strip() for cell in col} - {"", MISSING, "-", "—", "N/A"} for col in columns]
+            numeric = {i for i, v in enumerate(values) if i and v and all(quantity.fullmatch(x) for x in v)}
+            head = "".join(
+                f"<th class='{'n' if i in numeric else ''}'>{esc(col)}</th>" for i, col in enumerate(t["columns"])
             )
-            body.append(f"<h3>{esc(t['title'])}</h3><div class='wrap'><table><tr>{head}</tr>{rows}</table></div>")
+            rows = "".join("<tr>" + "".join(_text_cell(cell, narrative=True, numeric=i in numeric, row_label=i == 0)
+                           for i, cell in enumerate(r["cells"])) + "</tr>" for r in t["rows"])  # fmt: skip
+            body.append(
+                f"<h3>{esc(t['title'])}</h3><div class='wrap'><table class='narrative-data'><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>"
+            )
         if sec["key"] == "competitors":
             body.append(rival_block(run.get("rival_table", [])))
         if sec["key"] == "financials":
@@ -649,6 +650,57 @@ def fiscal_year_label(company: dict[str, Any], sources: dict[str, Any], figures:
     return f"fiscal year ends about {month_day[:2]}/{month_day[2:]}" if month_day else "fiscal year end unavailable"
 
 
+def _grading_method(score: ScorecardView, ev: dict[str, Any]) -> str:
+    if score["status"] != "calculated":
+        return ""
+    meta = presentation.detail(
+        ev,
+        "report:rubric",
+        "Grading methodology",
+        f"Rubric {score['rubric_version']} · Evidence cutoff {score['cutoff']} · SEC CIK {score['cik']}\n"
+        f"Business: {presentation.grade_stats(score['business'])}\n"
+        f"Fundamentals: {presentation.grade_stats(score['fundamentals'])}",
+        [],
+    )
+    year = f" · Fiscal year ended {esc(score['fiscal_year_end'])}" if score["fiscal_year_end"] else ""
+    return f"<p class='note'>{meta}{year} · Reports in {esc(score['currency'])}</p>"
+
+
+def _cover_data(score: ScorecardView, val: dict[str, Any], calcs: list[dict[str, Any]]) -> str:
+    """Repeat the displayed grades, scenario values and comparable closing price."""
+    market: Mapping[str, Any] = score.get("market") or {}
+    business = presentation.grade_text(score["business"]) if score["status"] == "calculated" else "Grade withheld"
+    grades = (("Business grade", business), ("Valuation", market.get("valuation", {}).get("letter")),
+              ("Price trend", market.get("technicals", {}).get("letter")))  # fmt: skip
+    cells = []
+    for title, grade in grades:
+        badge = (f'<span class="badge">{esc(grade)}</span>' if grade and grade != "Grade withheld"
+                 else presentation.WITHHELD_MARK + "<small>Grade withheld</small>")  # fmt: skip
+        cells.append(f"<div><dt>{title}</dt><dd>{badge}</dd></div>")
+    cases = val.get("scenarios", {}) if not val.get("research_only") else {}
+    for case in presentation.SCENARIOS:
+        value = presentation.amount(row["per_share"], "usd_per_share") if (row := cases.get(case)) else "—"
+        cells.append(f"<div><dt>{presentation.CASE_NAMES[case]}</dt><dd>{esc(value)}</dd></div>")
+    comparison = market.get("valuation", {})
+    price = date = None
+    if cases and comparison.get("status") == "graded" and comparison.get("value") is not None:
+        price, date = presentation.amount((quote := comparison["inputs"][0]["price"])["price"], "usd_per_share"), quote.get("date")  # fmt: skip
+    elif cases and val.get("schema_version"):
+        price = next((presentation.amount(row["value"], row["unit"]) for row in reversed([*calcs, *val.get("calcs", [])])
+                      if row["id"] == "fiscal_close_price"), None)  # fmt: skip
+    cells.append(f"<div><dt>Closing price</dt><dd>{esc(price or '—')}{f'<small> on {esc(date)}</small>' if price and date else ''}</dd></div>")  # fmt: skip
+    return ('<div class="cover-data"><dl class="cover-grades">' + "".join(cells[:3])
+            + '</dl><dl class="cover-values">' + "".join(cells[3:]) + "</dl></div>")  # fmt: skip
+
+
+def _print_header(name: str, ticker: str, date: str) -> str:
+    """Escape the saved metadata for CSS strings inside the report's style element."""
+    company, day = (
+        re.sub(r'[\x00-\x1f\x7f"\\<]', lambda m: f"\\{ord(m[0]):x} ", s) for s in (f"{name} ({ticker})", date)
+    )
+    return f'<style>@page{{@top-left{{content:"{company}"}}@top-right{{content:"{day}"}}}}</style>'
+
+
 def build(run: dict[str, Any]) -> str:
     """Render the report HTML and embedded evidence panel from saved run data."""
     c, sources = run["company"], run["sources"]
@@ -665,6 +717,7 @@ def build(run: dict[str, Any]) -> str:
     _restore_evidence_aliases(run["scorecard"], kept, ev)
     ev.update(_judgment_panel(run.get("judgments", {})))
     lead = _assessment(run, ev)
+    methodology = _grading_method(run["scorecard"], ev)
     sections = run["report"]["sections"]
     removed = run.get("removed_sentences", 0)
     runs = run["usage"]
@@ -693,12 +746,13 @@ def build(run: dict[str, Any]) -> str:
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Schibsted+Grotesk:wght@400;600;700&display=swap"><title>{esc(c["name"])} ({esc(c["ticker"])}) research report</title>
-<style>{CSS}</style></head><body><main>
-<div class="brandline">{brand.lockup_svg("lockup", "Metis")}<span>Research report, {esc(c["as_of"])}</span></div><h1>{esc(c["name"])}</h1>
-<p class="meta">{esc(c["ticker"])}{" · " + esc(exch) if exch else ""} · {esc(c["sic_description"])} · {esc(fy)}</p>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=Source+Serif+4:wght@600&amp;display=swap"><title>{esc(c["name"])} ({esc(c["ticker"])}) research report</title>
+<style>{CSS}</style>{_print_header(c["name"], c["ticker"], c["as_of"])}</head><body><main>
+<header class="cover"><div class="brandline">{brand.lockup_svg("lockup", "Metis")}
+<span class="meta">Research report, {esc(c["as_of"])}</span></div><h1>{esc(c["name"])}</h1>
+<p class="meta">{esc(c["ticker"])}{"&nbsp;· " + esc(exch) if exch else ""}&nbsp;· {esc(c["sic_description"])}&nbsp;· {esc(fy)}</p>
 <p class="meta"><b>For information only. Not investment advice.</b></p>
-{("<h2>Errata</h2>" + presentation.items(run["errata"])) if run.get("errata") else ""}
+{_cover_data(run["scorecard"], run["valuation"], run["calcs"])}</header>
 {lead}
 <div class="narrative">
 <p class="notice">{narrative_notice} Forecasts and the valuation range depend on assumptions.</p>
@@ -706,14 +760,15 @@ def build(run: dict[str, Any]) -> str:
 <p class="note tapnote">Select a linked figure or sentence to see its sources and calculations.</p>
 {"".join(_narrative(run, sections))}
 <h2 id="limits">Limits of this report</h2><ul>{"".join(f"<li>{x}</li>" for x in limits)}</ul>
-<h2 id="appendix">Appendix</h2><p>Checking removed {removed} drafted {"sentence" if removed == 1 else "sentences"}.</p>
+{('<h2 id="errata">Errata</h2>' + presentation.items(run["errata"])) if run.get("errata") else ""}
+<h2 id="appendix">Appendix</h2>{methodology}<p>Checking removed {removed} drafted {"sentence" if removed == 1 else "sentences"}.</p>
 <details><summary>Sources cited ({len(src_list)})</summary><ul class="small">{"".join(src_list)}</ul></details>
 <details><summary>Verification record</summary><div class="strip">{_verification_strip(run)}</div></details>
-<details><summary>How this report was made: agent runs, time and list-price cost</summary><div class="wrap"><table>
-<tr><th>Run</th><th>Model</th><th>Time</th><th>List price</th></tr>{usage_rows}
-<tr><th colspan="2">Total</th><td class="n">{run["wall_minutes"]:.0f} min elapsed</td><td class="n">{cost}</td></tr></table></div>
+<details><summary>How this report was made: agent runs, time and list-price cost</summary><div class="wrap"><table><thead>
+<tr><th>Run</th><th>Model</th><th class="n">Time</th><th class="n">List price</th></tr></thead><tbody>{usage_rows}
+<tr><th colspan="2">Total</th><td class="n">{run["wall_minutes"]:.0f} min elapsed</td><td class="n">{cost}</td></tr></tbody></table></div>
 <p class="note">Costs use list prices.</p></details>
 <details><summary>Questions the research agents were given</summary><p class="small">{qtext}</p><ul class="small">{qlist}</ul></details>
 <p class="note">Informational only; not investment advice. SEC filings from sec.gov.</p>
-</div></main><aside id="panel" class="panel" aria-live="polite"></aside>
+</div></main><dialog id="panel" class="panel" aria-label="Evidence"></dialog>
 <script type="application/json" id="ev">{data}</script><script>{JS}</script></body></html>"""

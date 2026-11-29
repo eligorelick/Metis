@@ -1709,7 +1709,11 @@ def test_synthetic_research_grades_reach_published_report(tmp_path, monkeypatch,
     grade_label = grade["letter"] or " to ".join(grade["band_range"])
     assert f'<strong data-grade="business">{grade_label}</strong>' in lead
     assert f"{grade['coverage']:.1f}% weighted coverage" in lead
-    assert "points out of 100" not in lead and "Grading methodology" in lead
+    assert "points out of 100" not in lead
+    appendix = page.split('id="appendix"', 1)[1].split('<script type="application/json"', 1)[0]
+    assert "Grading methodology" not in lead and "Grading methodology" in appendix
+    cover = page.split('class="cover-data"', 1)[1].split("</dl>", 1)[0]
+    assert f'<dt>Business grade</dt><dd><span class="badge">{grade_label}</span></dd>' in cover
     assert f"{grade['lower']!r} to {grade['upper']!r} points" in page
     assert "For Synthetic Retail" in lead and "AI judgment" in lead
     assert "<h3>Moat</h3>" in page and "<h3>Leadership and governance</h3>" in page
