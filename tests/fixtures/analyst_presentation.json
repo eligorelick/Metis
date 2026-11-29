@@ -1,0 +1,691 @@
+{
+  "EOG": {
+    "valuation": {
+      "valuation_date": "2026-09-30",
+      "fiscal_anchor": "2025-12-31",
+      "ticker": "EOG",
+      "currency": "USD",
+      "share_basis": "EOG:economic-common:2026-09-30",
+      "market_relative": {
+        "close": 137.75999450683594,
+        "date": "2026-09-30",
+        "valuation_date": "2026-09-30",
+        "base_to_price": 0.37518470441688656,
+        "observation": {
+          "ticker": "EOG",
+          "date": "2026-09-30",
+          "price": 137.75999450683594,
+          "currency": "USD",
+          "instrument": "XNYS:EOG",
+          "source": "Yahoo Finance (historical daily chart)",
+          "available_at": "2026-09-30T16:00:00-04:00",
+          "source_url": "https://query1.finance.yahoo.com/v8/finance/chart/EOG?period1=1762750800&period2=1795711291&interval=1d&events=div%2Csplits&includePrePost=false",
+          "fetched_at": "2026-11-26T16:41:30.937455+00:00",
+          "provider_symbol": "EOG",
+          "as_of": "2026-09-30",
+          "basis": "as_traded_close",
+          "security_type": "common_share",
+          "share_basis": "EOG:economic-common:2026-09-30",
+          "equivalence_source": "SEC issuer listing and model common shares (https://data.sec.gov/submissions/CIK0000821189.json; filing 0000821189-26-000227)"
+        }
+      },
+      "shares": {
+        "value": 519936013.0,
+        "inputs": [
+          "sec_data.common_shares_outstanding_balance_sheet_date_2026-09-30_b15da569152add0c"
+        ],
+        "period_end": "2026-09-30"
+      },
+      "equity_bridge": {
+        "value": -2175000000.0,
+        "currency": "USD",
+        "inputs": [
+          "sec_data.bridge_5afcf55392e0c1b28aee",
+          "sec_data.bridge_82482ad57120f02b0688",
+          "sec_data.preferred_equity_balance_sheet_date_2023-12-31_d6622483ab8de536"
+        ],
+        "period_end": "2026-09-30",
+        "formula": "signed sum of separately filed carrying balances",
+        "treatments": {
+          "carrying_basis": "Cash and securities outside operations add to enterprise value. Borrowings and senior equity claims reduce it. Operating leases remain in operating profit.",
+          "unreported_adjustments": "Estimated: no separate adjustment for noncontrolling equity, redeemable minority equity, current marketable equity securities outside cash, noncurrent marketable debt securities."
+        }
+      },
+      "scenarios": {
+        "base": {
+          "rows": [
+            {
+              "end": "2026-12-31",
+              "duration": 0.25205479452054796,
+              "revenue": 7155050157.61077,
+              "operating_margin": 35.75404240123819,
+              "fcff": 1454515827.2889078
+            },
+            {
+              "end": "2027-12-31",
+              "duration": 1.0,
+              "revenue": 28159205039.309944,
+              "operating_margin": 35.40654500600079,
+              "fcff": 5668714154.068298
+            },
+            {
+              "end": "2028-12-31",
+              "duration": 1.0,
+              "revenue": 27049836238.689793,
+              "operating_margin": 35.059047610763386,
+              "fcff": 5391943991.793244
+            },
+            {
+              "end": "2029-12-31",
+              "duration": 1.0,
+              "revenue": 26051271588.994846,
+              "operating_margin": 34.711550215525996,
+              "fcff": 5141425582.351578
+            },
+            {
+              "end": "2030-12-31",
+              "duration": 1.0,
+              "revenue": 25154191788.997566,
+              "operating_margin": 34.3640528202886,
+              "fcff": 4914681335.9879465
+            },
+            {
+              "end": "2031-12-31",
+              "duration": 1.0,
+              "revenue": 24413074218.59529,
+              "operating_margin": 34.10414380960419,
+              "fcff": 4787253570.641556
+            },
+            {
+              "end": "2032-12-31",
+              "duration": 1.0,
+              "revenue": 23995678063.67187,
+              "operating_margin": 34.10414380960419,
+              "fcff": 4913835911.286001
+            },
+            {
+              "end": "2033-12-31",
+              "duration": 1.0,
+              "revenue": 23882142695.24892,
+              "operating_margin": 34.10414380960419,
+              "fcff": 5098031100.763876
+            },
+            {
+              "end": "2034-12-31",
+              "duration": 1.0,
+              "revenue": 24064465033.856422,
+              "operating_margin": 34.10414380960419,
+              "fcff": 5345979418.3431
+            },
+            {
+              "end": "2035-12-31",
+              "duration": 1.0,
+              "revenue": 24545754334.53355,
+              "operating_margin": 34.10414380960418,
+              "fcff": 5666108234.074626
+            },
+            {
+              "duration": 1.0,
+              "revenue": 25036669421.22422,
+              "operating_margin": 34.10414380960419,
+              "fcff": 5779430398.756119
+            }
+          ]
+        }
+      },
+      "calcs": [
+        {
+          "id": "fiscal_close_price",
+          "value": 137.75999450683594,
+          "unit": "usd_per_share"
+        },
+        {
+          "id": "value_per_share_base",
+          "value": 189.4454373263551,
+          "unit": "usd_per_share"
+        }
+      ]
+    },
+    "figures": [
+      {
+        "id": "sec_data.diluted_eps_fiscal_year_2025-12-31_faef159c0a2e5c29",
+        "metric": "diluted_eps",
+        "value": 9.12,
+        "currency": "USD",
+        "unit": "USD/shares",
+        "period_type": "fiscal_year",
+        "period_end": "2025-12-31"
+      },
+      {
+        "id": "sec_data.revenue_fiscal_year_2025-12-31_a3ced543ed51f751",
+        "metric": "revenue",
+        "value": 22632000000.0,
+        "currency": "USD",
+        "unit": "USD",
+        "period_type": "fiscal_year",
+        "period_end": "2025-12-31"
+      }
+    ],
+    "calcs": [
+      {
+        "id": "operating_margin_2025-12-31",
+        "label": "Operating margin, year to 2025-12-31",
+        "value": 28.212265818310357,
+        "unit": "percent",
+        "formula": "operating income / revenue",
+        "inputs": [
+          "sec_data.operating_income_fiscal_year_2025-12-31_5ef71cf61447ed8f",
+          "sec_data.revenue_fiscal_year_2025-12-31_a3ced543ed51f751"
+        ],
+        "display": "28.2%",
+        "figure_inputs": [
+          "sec_data.operating_income_fiscal_year_2025-12-31_5ef71cf61447ed8f",
+          "sec_data.revenue_fiscal_year_2025-12-31_a3ced543ed51f751"
+        ]
+      },
+      {
+        "id": "ebitda_2025-12-31",
+        "label": "EBITDA (operating income before depreciation and amortization), year to 2025-12-31",
+        "value": 10846000000.0,
+        "unit": "usd",
+        "formula": "operating income + depreciation and amortization",
+        "inputs": [
+          "sec_data.operating_income_fiscal_year_2025-12-31_5ef71cf61447ed8f",
+          "sec_data.depreciation_amortization_fiscal_year_2025-12-31_99d7982361d84998"
+        ],
+        "display": "$10.85 billion",
+        "figure_inputs": [
+          "sec_data.depreciation_amortization_fiscal_year_2025-12-31_99d7982361d84998",
+          "sec_data.operating_income_fiscal_year_2025-12-31_5ef71cf61447ed8f"
+        ]
+      }
+    ],
+    "score": {
+      "rubric_version": "0.7",
+      "cash": {
+        "id": "cash_generation",
+        "label": "Three-year (operating cash flow - cash capex) / common earnings",
+        "unit": "percent",
+        "value": null
+      },
+      "profit": {
+        "id": "profitability",
+        "label": "Reported operating margin",
+        "unit": "percent",
+        "value": 28.212265818310357
+      }
+    }
+  },
+  "UTMD": {
+    "valuation": {
+      "valuation_date": "2026-09-30",
+      "fiscal_anchor": "2025-12-31",
+      "ticker": "UTMD",
+      "currency": "USD",
+      "share_basis": "UTMD:economic-common:2026-09-30",
+      "market_relative": {
+        "close": 74.05000305175781,
+        "date": "2026-09-30",
+        "valuation_date": "2026-09-30",
+        "base_to_price": -0.31195564930300046,
+        "observation": {
+          "ticker": "UTMD",
+          "date": "2026-09-30",
+          "price": 74.05000305175781,
+          "currency": "USD",
+          "instrument": "XNAS:UTMD",
+          "source": "Yahoo Finance (historical daily chart)",
+          "available_at": "2026-09-30T16:00:00-04:00",
+          "source_url": "https://query1.finance.yahoo.com/v8/finance/chart/UTMD?period1=1762750800&period2=1795708278&interval=1d&events=div%2Csplits&includePrePost=false",
+          "fetched_at": "2026-11-26T15:51:17.294430+00:00",
+          "provider_symbol": "UTMD",
+          "as_of": "2026-09-30",
+          "basis": "as_traded_close",
+          "security_type": "common_share",
+          "share_basis": "UTMD:economic-common:2026-09-30",
+          "equivalence_source": "SEC issuer listing and model common shares (https://data.sec.gov/submissions/CIK0000706698.json; filing 0001096906-26-001742)"
+        }
+      },
+      "shares": {
+        "value": 3175000.0,
+        "inputs": [
+          "sec_data.common_shares_outstanding_balance_sheet_date_2026-09-30_669553252206bc8f"
+        ],
+        "period_end": "2026-09-30"
+      },
+      "equity_bridge": {
+        "value": 85202000.0,
+        "currency": "USD",
+        "inputs": [
+          "sec_data.bridge_f782c7b904f7c4ad8950",
+          "sec_data.long_term_debt_total_balance_sheet_date_2025-12-31_28e28ab40cc0c841"
+        ],
+        "period_end": "2026-09-30",
+        "formula": "signed sum of separately filed carrying balances",
+        "treatments": {
+          "carrying_basis": "Cash and securities outside operations add to enterprise value. Borrowings and senior equity claims reduce it. Operating leases remain in operating profit.",
+          "unreported_adjustments": "Estimated: no separate adjustment for preferred equity, noncontrolling equity, redeemable minority equity, current marketable equity securities outside cash, noncurrent marketable debt securities."
+        }
+      },
+      "scenarios": {
+        "base": {
+          "rows": [
+            {
+              "end": "2026-12-31",
+              "duration": 0.25205479452054796,
+              "revenue": 8281311.434659485,
+              "operating_margin": 30.102541607457397,
+              "fcff": 1322336.9122826692
+            },
+            {
+              "end": "2027-12-31",
+              "duration": 1.0,
+              "revenue": 32475500.756808955,
+              "operating_margin": 30.79795968165265,
+              "fcff": 5305393.988117963
+            },
+            {
+              "end": "2028-12-31",
+              "duration": 1.0,
+              "revenue": 30721820.80904016,
+              "operating_margin": 31.49337775584791,
+              "fcff": 5132229.073963433
+            },
+            {
+              "end": "2029-12-31",
+              "duration": 1.0,
+              "revenue": 29120949.16174389,
+              "operating_margin": 32.18879583004316,
+              "fcff": 4972217.237100808
+            },
+            {
+              "end": "2030-12-31",
+              "duration": 1.0,
+              "revenue": 27658578.149134956,
+              "operating_margin": 32.884213904238415,
+              "fcff": 4824553.796720192
+            },
+            {
+              "end": "2031-12-31",
+              "duration": 1.0,
+              "revenue": 26421577.647857588,
+              "operating_margin": 33.40434851863651,
+              "fcff": 4734539.911982039
+            },
+            {
+              "end": "2032-12-31",
+              "duration": 1.0,
+              "revenue": 25667427.809324663,
+              "operating_margin": 33.40434851863652,
+              "fcff": 4803137.8177659605
+            },
+            {
+              "end": "2033-12-31",
+              "duration": 1.0,
+              "revenue": 25350127.877763387,
+              "operating_margin": 33.40434851863651,
+              "fcff": 4944978.660204418
+            },
+            {
+              "end": "2034-12-31",
+              "duration": 1.0,
+              "revenue": 25446940.416624475,
+              "operating_margin": 33.40434851863651,
+              "fcff": 5165849.143416469
+            },
+            {
+              "end": "2035-12-31",
+              "duration": 1.0,
+              "revenue": 25955879.224956967,
+              "operating_margin": 33.40434851863652,
+              "fcff": 5475191.368501613
+            },
+            {
+              "duration": 1.0,
+              "revenue": 26474996.809456106,
+              "operating_margin": 33.40434851863652,
+              "fcff": 5584695.195871645
+            }
+          ]
+        }
+      },
+      "calcs": [
+        {
+          "id": "fiscal_close_price",
+          "value": 74.05000305175781,
+          "unit": "usd_per_share"
+        },
+        {
+          "id": "value_per_share_base",
+          "value": 50.94968626885754,
+          "unit": "usd_per_share"
+        }
+      ]
+    },
+    "figures": [
+      {
+        "id": "sec_data.diluted_eps_fiscal_year_2025-12-31_15945dddc92798b0",
+        "metric": "diluted_eps",
+        "value": 3.48,
+        "currency": "USD",
+        "unit": "USD/shares",
+        "period_type": "fiscal_year",
+        "period_end": "2025-12-31"
+      },
+      {
+        "id": "sec_data.revenue_fiscal_year_2025-12-31_786d9be90d785fd4",
+        "metric": "revenue",
+        "value": 38520000.0,
+        "currency": "USD",
+        "unit": "USD",
+        "period_type": "fiscal_year",
+        "period_end": "2025-12-31"
+      }
+    ],
+    "calcs": [
+      {
+        "id": "operating_margin_2025-12-31",
+        "label": "Operating margin, year to 2025-12-31",
+        "value": 29.600207684319834,
+        "unit": "percent",
+        "formula": "operating income / revenue",
+        "inputs": [
+          "sec_data.operating_income_fiscal_year_2025-12-31_6cb408606c59ea06",
+          "sec_data.revenue_fiscal_year_2025-12-31_786d9be90d785fd4"
+        ],
+        "display": "29.6%",
+        "figure_inputs": [
+          "sec_data.operating_income_fiscal_year_2025-12-31_6cb408606c59ea06",
+          "sec_data.revenue_fiscal_year_2025-12-31_786d9be90d785fd4"
+        ]
+      },
+      {
+        "id": "free_cash_flow_2025-12-31",
+        "label": "Free cash flow, year to 2025-12-31",
+        "value": 14321000.0,
+        "unit": "usd",
+        "formula": "cash from operations - capital spending",
+        "inputs": [
+          "sec_data.operating_cash_flow_fiscal_year_2025-12-31_901839b4d332a034",
+          "sec_data.capital_expenditures_fiscal_year_2025-12-31_0f62b24afc767361"
+        ],
+        "display": "$14.3 million",
+        "figure_inputs": [
+          "sec_data.capital_expenditures_fiscal_year_2025-12-31_0f62b24afc767361",
+          "sec_data.operating_cash_flow_fiscal_year_2025-12-31_901839b4d332a034"
+        ]
+      }
+    ],
+    "score": {
+      "rubric_version": "0.7",
+      "cash": {
+        "id": "cash_generation",
+        "label": "Three-year (operating cash flow - cash capex) / common earnings",
+        "unit": "percent",
+        "value": null
+      },
+      "profit": {
+        "id": "profitability",
+        "label": "Reported operating margin",
+        "unit": "percent",
+        "value": 29.600207684319834
+      }
+    }
+  },
+  "KALU": {
+    "valuation": {
+      "valuation_date": "2025-12-31",
+      "fiscal_anchor": "2025-12-31",
+      "ticker": "KALU",
+      "currency": "USD",
+      "share_basis": "KALU:economic-common:2025-12-31",
+      "market_relative": {
+        "close": 114.86000061035156,
+        "date": "2025-12-31",
+        "valuation_date": "2025-12-31",
+        "base_to_price": -0.5326517459104221,
+        "observation": {
+          "ticker": "KALU",
+          "date": "2025-12-31",
+          "price": 114.86000061035156,
+          "currency": "USD",
+          "instrument": "XNAS:KALU",
+          "source": "Yahoo Finance (historical daily chart)",
+          "available_at": "2025-12-31T16:00:00-05:00",
+          "source_url": "https://query1.finance.yahoo.com/v8/finance/chart/KALU?period1=1762750800&period2=1795722200&interval=1d&events=div%2Csplits&includePrePost=false",
+          "fetched_at": "2026-11-26T19:43:19.044012+00:00",
+          "provider_symbol": "KALU",
+          "as_of": "2025-12-31",
+          "basis": "as_traded_close",
+          "security_type": "common_share",
+          "share_basis": "KALU:economic-common:2025-12-31",
+          "equivalence_source": "SEC issuer listing and model common shares (https://data.sec.gov/submissions/CIK0000811596.json; filing 0001193125-26-059575)"
+        }
+      },
+      "shares": {
+        "value": 16210443.0,
+        "inputs": [
+          "sec_data.common_shares_outstanding_balance_sheet_date_2025-12-31_858c791b3e30dbb0"
+        ],
+        "period_end": "2025-12-31"
+      },
+      "equity_bridge": {
+        "value": -1067300000.0,
+        "currency": "USD",
+        "inputs": [
+          "sec_data.bridge_b43c1417216509feb20c",
+          "sec_data.long_term_debt_balance_sheet_date_2025-12-31_73cc21ebafbb5d3a",
+          "sec_data.finance_lease_total_balance_sheet_date_2025-12-31_ee530f49709a90cd",
+          "sec_data.bridge_6d7e5dabb068f92198af"
+        ],
+        "period_end": "2025-12-31",
+        "formula": "signed sum of separately filed carrying balances",
+        "treatments": {
+          "carrying_basis": "Cash and securities outside operations add to enterprise value. Borrowings and senior equity claims reduce it. Operating leases remain in operating profit.",
+          "unreported_adjustments": "Estimated: no separate adjustment for noncontrolling equity, redeemable minority equity, current marketable equity securities outside cash, noncurrent marketable debt securities."
+        }
+      },
+      "scenarios": {
+        "base": {
+          "rows": [
+            {
+              "end": "2026-12-31",
+              "duration": 1.0,
+              "revenue": 3716466624.1496606,
+              "operating_margin": 5.219976329300373,
+              "fcff": 129009120.91452901
+            },
+            {
+              "end": "2027-12-31",
+              "duration": 1.0,
+              "revenue": 4044431460.4077654,
+              "operating_margin": 4.842561612054644,
+              "fcff": 130242966.74283239
+            },
+            {
+              "end": "2028-12-31",
+              "duration": 1.0,
+              "revenue": 4346407269.325683,
+              "operating_margin": 4.465146894808917,
+              "fcff": 129058857.03265977
+            },
+            {
+              "end": "2029-12-31",
+              "duration": 1.0,
+              "revenue": 4611897849.410627,
+              "operating_margin": 4.087732177563188,
+              "fcff": 125367151.53715742
+            },
+            {
+              "end": "2030-12-31",
+              "duration": 1.0,
+              "revenue": 4830967354.681905,
+              "operating_margin": 3.71031746031746,
+              "fcff": 119197409.79989448
+            },
+            {
+              "end": "2031-12-31",
+              "duration": 1.0,
+              "revenue": 5033871635.103378,
+              "operating_margin": 3.710317460317461,
+              "fcff": 128935364.1023764
+            },
+            {
+              "end": "2032-12-31",
+              "duration": 1.0,
+              "revenue": 5217610803.453379,
+              "operating_margin": 3.7103174603174605,
+              "fcff": 138545856.07590562
+            },
+            {
+              "end": "2033-12-31",
+              "duration": 1.0,
+              "revenue": 5379358710.246603,
+              "operating_margin": 3.7103174603174605,
+              "fcff": 147897142.5402264
+            },
+            {
+              "end": "2034-12-31",
+              "duration": 1.0,
+              "revenue": 5516533373.865583,
+              "operating_margin": 3.7103174603174605,
+              "fcff": 156853797.11366895
+            },
+            {
+              "end": "2035-12-31",
+              "duration": 1.0,
+              "revenue": 5626864041.3428955,
+              "operating_margin": 3.7103174603174605,
+              "fcff": 165279827.53713053
+            },
+            {
+              "duration": 1.0,
+              "revenue": 5739401322.169753,
+              "operating_margin": 3.71031746031746,
+              "fcff": 168585424.08787313
+            }
+          ]
+        }
+      },
+      "calcs": [
+        {
+          "id": "fiscal_close_price",
+          "value": 114.86000061035156,
+          "unit": "usd_per_share"
+        },
+        {
+          "id": "value_per_share_base",
+          "value": 53.679620749975655,
+          "unit": "usd_per_share"
+        }
+      ]
+    },
+    "figures": [
+      {
+        "id": "sec_data.diluted_eps_fiscal_year_2025-12-31_868f0824ca56b511",
+        "metric": "diluted_eps",
+        "value": 6.77,
+        "currency": "USD",
+        "unit": "USD/shares",
+        "period_type": "fiscal_year",
+        "period_end": "2025-12-31"
+      },
+      {
+        "id": "sec_data.revenue_fiscal_year_2025-12-31_5d11e3fa66c2ce26",
+        "metric": "revenue",
+        "value": 3373000000.0,
+        "currency": "USD",
+        "unit": "USD",
+        "period_type": "fiscal_year",
+        "period_end": "2025-12-31"
+      }
+    ],
+    "calcs": [
+      {
+        "id": "operating_margin_2025-12-31",
+        "label": "Operating margin, year to 2025-12-31",
+        "value": 5.597391046546101,
+        "unit": "percent",
+        "formula": "operating income / revenue",
+        "inputs": [
+          "sec_data.operating_income_fiscal_year_2025-12-31_7a3dd255fa42c347",
+          "sec_data.revenue_fiscal_year_2025-12-31_5d11e3fa66c2ce26"
+        ],
+        "display": "5.6%",
+        "figure_inputs": [
+          "sec_data.operating_income_fiscal_year_2025-12-31_7a3dd255fa42c347",
+          "sec_data.revenue_fiscal_year_2025-12-31_5d11e3fa66c2ce26"
+        ]
+      },
+      {
+        "id": "free_cash_flow_2025-12-31",
+        "label": "Free cash flow, year to 2025-12-31",
+        "value": -25500000.0,
+        "unit": "usd",
+        "formula": "cash from operations - capital spending",
+        "inputs": [
+          "sec_data.operating_cash_flow_fiscal_year_2025-12-31_8e618472bf721010",
+          "sec_data.capital_expenditures_fiscal_year_2025-12-31_cee3e5defe3660b7"
+        ],
+        "display": "-$25.5 million",
+        "figure_inputs": [
+          "sec_data.capital_expenditures_fiscal_year_2025-12-31_cee3e5defe3660b7",
+          "sec_data.operating_cash_flow_fiscal_year_2025-12-31_8e618472bf721010"
+        ]
+      },
+      {
+        "id": "fcff_2025-12-31",
+        "label": "Cash flow to all investors, year to 2025-12-31",
+        "value": 12075000.0,
+        "unit": "usd",
+        "formula": "cash from operations - capital spending + interest expense x (1 - effective tax rate)",
+        "inputs": [
+          "sec_data.operating_cash_flow_fiscal_year_2025-12-31_8e618472bf721010",
+          "sec_data.capital_expenditures_fiscal_year_2025-12-31_cee3e5defe3660b7",
+          "sec_data.interest_expense_fiscal_year_2025-12-31_385a5b99841c7a2d",
+          "sec_data.income_tax_expense_fiscal_year_2025-12-31_51d9cf616be5d592",
+          "sec_data.pretax_income_fiscal_year_2025-12-31_45ab3de33a9d8c46"
+        ],
+        "display": "$12.1 million",
+        "figure_inputs": [
+          "sec_data.capital_expenditures_fiscal_year_2025-12-31_cee3e5defe3660b7",
+          "sec_data.income_tax_expense_fiscal_year_2025-12-31_51d9cf616be5d592",
+          "sec_data.interest_expense_fiscal_year_2025-12-31_385a5b99841c7a2d",
+          "sec_data.operating_cash_flow_fiscal_year_2025-12-31_8e618472bf721010",
+          "sec_data.pretax_income_fiscal_year_2025-12-31_45ab3de33a9d8c46"
+        ]
+      },
+      {
+        "id": "ebitda_2025-12-31",
+        "label": "EBITDA (operating income before depreciation and amortization), year to 2025-12-31",
+        "value": 311300000.0,
+        "unit": "usd",
+        "formula": "operating income + depreciation and amortization",
+        "inputs": [
+          "sec_data.operating_income_fiscal_year_2025-12-31_7a3dd255fa42c347",
+          "sec_data.depreciation_amortization_fiscal_year_2025-12-31_4b4e113ad8222b38"
+        ],
+        "display": "$311.3 million",
+        "figure_inputs": [
+          "sec_data.depreciation_amortization_fiscal_year_2025-12-31_4b4e113ad8222b38",
+          "sec_data.operating_income_fiscal_year_2025-12-31_7a3dd255fa42c347"
+        ]
+      }
+    ],
+    "score": {
+      "rubric_version": "0.8",
+      "cash": {
+        "id": "cash_generation",
+        "label": "Three-year free cash flow margin (general anchors)",
+        "unit": "percent",
+        "value": 0.31105018979333615
+      },
+      "profit": {
+        "id": "profitability",
+        "label": "Reported operating margin (general anchors)",
+        "unit": "percent",
+        "value": 5.597391046546101
+      }
+    }
+  }
+}

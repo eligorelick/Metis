@@ -1,0 +1,298 @@
+"""Synthetic provider status, launch and accounting cases."""
+
+import pytest
+
+from metis_lite import agents, provider_auth, run_settings
+
+
+def test_report_defaults_are_validated():
+    plan = run_settings.defaults()
+    assert run_settings.validate(plan) == plan
+    plan["checking"]["effort"] = "made-up"
+    try:
+        run_settings.validate(plan)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("invalid effort accepted")
+
+
+@pytest.mark.parametrize(
+    "case,checker,enabled",
+    [
+        ("both", "gpt-6.2-astra", True),
+        ("claude", "claude-opus-5-5", False),
+        ("codex", "gpt-6.2-sol", True),
+        ("none", "claude-opus-5-5", False),
+    ],
+)
+def test_automatic_routes_follow_sign_in_and_calibration(case, checker, enabled, monkeypatch):
+    monkeypatch.setattr(
+        run_settings,
+        "FILING_MODELS",
+        {
+            "both": (run_settings.OPUS, "gpt-6.2-astra"),
+            "claude": None,
+            "codex": ("gpt-6.2-astra", "gpt-6.2-sol"),
+        },
+    )
+    plan = run_settings.initial({}, case)
+    assert plan["report"]["checking"]["model"] == checker
+    assert ("filing_reader" in plan) == enabled
+    if enabled:
+        assert plan["filing_reader"]["checker"]["model"] == checker
+    if case == "both":
+        assert run_settings._billing(plan) == {"claude": "claude-subscription", "codex": "chatgpt"}
+    assert plan["report"]["research"]["model"] == ("gpt-6.2-astra" if case == "codex" else run_settings.OPUS)
+    assert plan["report"]["writing"]["model"] == ("gpt-6.2-sol" if case == "codex" else run_settings.FABLE)
+    assert "filing_reader" not in run_settings.initial({"filing_reader_mode": "disabled"}, case)
+
+
+def test_retired_saved_choice_falls_back_without_losing_other_overrides():
+    plan = run_settings.initial(
+        {
+            "report": {
+                "research": {"model": "retired-model", "effort": "medium"},
+                "checking": {"model": run_settings.FABLE, "effort": "low"},
+            }
+        },
+        "claude",
+    )["report"]
+    assert plan["research"] == run_settings.defaults("claude")["research"]
+    assert plan["checking"] == {"provider": "claude", "model": run_settings.FABLE, "effort": "low"}
+
+
+def test_cost_is_unknown_when_any_meter_is_missing():
+    assert agents.total_cost([{"cost_usd": 0.15}, {"cost_usd": None}]) is None
+    assert agents.total_cost([{"cost_usd": 0.15}, {"cost_usd": 0}]) == 0.15
+
+
+def trace_rows(trace):
+    import json
+
+    return [json.loads(line) for line in trace.read_text(encoding="utf-8").splitlines()]
+
+
+def snapshot(path, plan, billing):
+    run_settings.write(
+        path / run_settings.SNAPSHOT,
+        {
+            "report": plan,
+            "billing": billing,
+            "edgar_contact": "Example test@example.com",
+        },
+        immutable=True,
+    )
+
+
+def stage(run, stage="writing"):
+    return agents.run_stage(
+        run,
+        stage,
+        "test-stage",
+        prompt="fixture",
+        system_prompt="fixture",
+        schema={},
+        cwd=run,
+        log_dir=run / "logs",
+        tools=[],
+        max_turns=2,
+        max_budget=1.0,
+    )
+
+
+def test_claude_only_actual_research_writer_and_checker(fake_clis, tmp_path, monkeypatch):
+    from metis_lite import research, verify, writer
+
+    monkeypatch.setenv(provider_auth.OAUTH_TOKEN, "synthetic-only-oauth-token")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic-anthropic")
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-openai")
+    monkeypatch.setenv("OPENAI_IDENTITY_TOKEN_FILE", "synthetic-path")
+    monkeypatch.setenv("FMP_API_KEY", "synthetic-fmp")
+    report = run_settings.defaults()
+    report["research"].update(model=agents.OPUS, effort="medium")
+    report["writing"].update(model=agents.FABLE, effort="low")
+    report["checking"].update(provider="claude", model=agents.OPUS, effort="high")
+    run = tmp_path / "report"
+    snapshot(run, report, {"claude": "claude-subscription"})
+    (run / "sources").mkdir()
+    (run / "sources" / "sec_index.json").write_text("[]", encoding="utf-8")
+    company = dict(
+        name="Example", ticker="EXM", cik="1", sic_description="Widgets", fiscal_year_end="1231", as_of="2026-11-25"
+    )
+    research_runs = research.run_all(run, tmp_path, company, specs=[research.SPECS[0]])
+    assert all(result.ok for result in research_runs.values())
+    monkeypatch.setattr(writer, "judgment_context", lambda *a, **kw: {})
+    monkeypatch.setattr(writer, "task", lambda *_, **__: "synthetic writer input")
+    result = writer.write(run, company, [], [], {}, {})
+    assert result.ok and result.cost_usd == 0.12 and result.billing_mode == "claude-subscription"
+    verdicts = {}
+    verify.judge(run / "check", [{"key": "k", "id": "c1", "block": "synthetic"}], "rules", "header", verdicts, None)
+    assert verdicts["k"]["verdict"] == "supported"
+
+    rows = trace_rows(fake_clis)
+    assert {row["provider"] for row in rows} == {"claude"}
+    assert not any(row["token"] for row in rows)
+    launches = [row["args"] for row in rows if "--print" in row["args"]]
+    assert len([row for row in rows if row["args"][:2] == ["auth", "status"]]) == 2 * len(launches)
+    assert [(args[args.index("--model") + 1], args[args.index("--effort") + 1]) for args in launches] == [
+        (agents.OPUS, "medium"),
+        (agents.FABLE, "low"),
+        (agents.OPUS, "high"),
+    ]
+    assert "--mcp-config" in launches[0]
+    for log in run.rglob("*.err"):
+        assert "synthetic-only-oauth-token" not in log.read_text(encoding="utf-8")
+
+
+def test_unknown_tokens_observed_cost_and_supported_verdict(fake_clis, tmp_path, monkeypatch):
+    from metis_lite import verify
+
+    snapshot(tmp_path, run_settings.defaults(), {"claude": "claude-subscription"})
+    monkeypatch.setenv("METIS_FAKE_NO_METER", "claude")
+    usage, cache = [], {}
+    verify.judge(
+        tmp_path / "check",
+        [{"key": "k", "id": "c1", "block": "fixture"}],
+        "rules",
+        "header",
+        cache,
+        None,
+        on_done=lambda r: usage.append(r.to_json()),
+    )
+    assert cache["k"]["verdict"] == "supported"
+    assert len(usage) == 1 and usage[0]["tokens"] is None and usage[0]["cost_usd"] == 0.12
+
+
+def test_nonzero_cli_exit_keeps_known_usage_and_failure(fake_clis, tmp_path, monkeypatch):
+    snapshot(tmp_path, run_settings.defaults(), {"claude": "claude-subscription"})
+    monkeypatch.setenv("METIS_FAKE_EXIT", "claude")
+    result = stage(tmp_path)
+    assert not result.ok and result.cost_usd == 0.12 and "7" in result.error
+    assert len(trace_rows(fake_clis)) == 3
+
+
+def test_api_key_status_never_launches(fake_clis, tmp_path, monkeypatch):
+    monkeypatch.setenv("METIS_FAKE_KEY_MODE", "claude")
+    snapshot(tmp_path, run_settings.defaults(), {"claude": "claude-subscription"})
+    with pytest.raises(provider_auth.IncludedUsageError, match="sign-in"):
+        stage(tmp_path)
+    assert len(trace_rows(fake_clis)) == 1
+
+
+def test_app_resume_pins_settings_and_billing(fake_clis, tmp_path, monkeypatch):
+    from metis_lite import app, runner
+
+    a = app.App(tmp_path, tmp_path / "settings.json")
+    plan = run_settings.defaults()
+    plan["checking"].update(provider="claude", model=agents.OPUS, effort="low")
+    assert not a.save_settings({"report": plan, "name": "Original", "email": "original@example.com"})
+    real_popen = app.subprocess.Popen
+    contacts = []
+
+    def popen(command, **kwargs):
+        if command[1:3] == ["-m", "metis_lite.runner"]:
+            contacts.append(kwargs["env"]["EDGAR_CONTACT"])
+            return FinishedProcess()
+        return real_popen(command, **kwargs)
+
+    class FinishedProcess:
+        def poll(self):
+            return 0
+
+    monkeypatch.setattr(app.subprocess, "Popen", popen)
+    name = "EXM-2026-11-25"
+    assert a.start("EXM", name) == {"id": name}
+    path = tmp_path / name
+    initial = run_settings.snapshot(path)
+    assert initial["report"] == plan
+    assert initial["billing"] == {"claude": "claude-subscription"}
+    assert not a.save_settings({"report": run_settings.defaults(), "name": "New", "email": "new@example.com"})
+    runner.write_status(path, {"state": "stopped"})
+    assert a.resume(path) == {"id": name}
+    assert run_settings.snapshot(path) == initial
+    assert contacts == ["Original original@example.com", "Original original@example.com"]
+    second = "NEW-2026-11-25"
+    assert a.start("NEW", second) == {"id": second}
+    assert run_settings.snapshot(tmp_path / second)["report"] == run_settings.defaults()
+    assert contacts[-1] == "New new@example.com"
+    assert {row["provider"] for row in trace_rows(fake_clis)} == {"claude"}
+    monkeypatch.setenv("METIS_FAKE_ACCOUNT_EMAIL", "other@example.com")
+    assert "sign-in could not be verified" in a.resume(path)["error"]
+    with pytest.raises(provider_auth.IncludedUsageError):
+        stage(path)
+    assert len(contacts) == 3
+
+
+def test_research_pipeline_keeps_exact_citations(fake_clis, tmp_path, monkeypatch):
+    import json
+
+    from metis_lite import pipeline, research
+
+    run = tmp_path / "report"
+    plan = run_settings.defaults()
+    plan["checking"].update(provider="claude", model=agents.FABLE)
+    billing = {"claude": "claude-subscription"}
+    snapshot(run, plan, billing)
+    source = "sources/sec/10-K_item-1.txt"
+    passage = "The company sells widgets to retailers in North America and Europe."
+    (run / "sources/sec").mkdir(parents=True)
+    (run / source).write_text(passage + "\n", encoding="utf-8")
+    (run / "sources/sec_index.json").write_text(
+        json.dumps(
+            [
+                {
+                    "id": source,
+                    "kind": "sec",
+                    "title": "Annual report",
+                    "filed": "2026-01-01",
+                    "period": "2025-12-31",
+                    "form": "10-K",
+                    "chars": len(passage),
+                    "url": "https://www.sec.gov/Archives/edgar/data/1/0001/report.htm",
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+    company = {
+        "name": "Example",
+        "ticker": "EXM",
+        "cik": "1",
+        "sic_description": "Widgets",
+        "fiscal_year_end": "1231",
+        "as_of": "2026-11-25",
+        "history": True,
+        "structured": True,
+        "playbook": None,
+    }
+    (run / "company.json").write_text(json.dumps(company), encoding="utf-8")
+    monkeypatch.setenv("METIS_FAKE_RESEARCH_SOURCE", source)
+    monkeypatch.setattr(research, "SPECS", [research.SPECS[0]])
+    monkeypatch.setattr(pipeline, "pick_rivals", lambda *_: [])
+
+    # Stop after real research and checking so the synthetic case never renders a report.
+    def stop_after_checking(*args, scorecard_history_root):
+        assert scorecard_history_root == run.parent
+        return False
+
+    monkeypatch.setattr(pipeline, "finish", stop_after_checking)
+    assert pipeline.run("EXM", run) == run
+    checked = json.loads((run / "claims.json").read_text(encoding="utf-8"))
+    assert [(item["source"], item["passage"], item["status"]) for item in checked] == [
+        (source, passage, "kept"),
+    ]
+    usage = json.loads((run / "usage.json").read_text(encoding="utf-8"))
+    research_usage = [result for result in usage if result["name"].startswith("business")]
+    assert research_usage and {result["billing_mode"] for result in research_usage} == {"claude-subscription"}
+    assert usage[-1]["billing_mode"] == "claude-subscription"
+    rows = trace_rows(fake_clis)
+    assert {row["provider"] for row in rows} == set(billing)
+
+
+def test_fable_checks_filing_figures_but_never_every_sentence(monkeypatch):
+    monkeypatch.setitem(run_settings.FILING_MODELS, "claude", (run_settings.OPUS, run_settings.FABLE))
+    plan = run_settings.initial({}, "claude")
+    assert plan["filing_reader"]["checker"]["model"] == run_settings.FABLE
+    assert plan["report"]["checking"]["model"] == run_settings.OPUS
+    assert plan["report"]["writing"]["model"] == run_settings.FABLE

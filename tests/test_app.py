@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -51,7 +52,18 @@ def finished_run(d: Path) -> None:
     first = {"text": "The company sells widgets to retailers.", "cites": ["business.c1"]}
     draft = {"sections": [{"key": "business", "tables": [], "paragraphs": [{"sentences": [first]}]}]}
     (d / "writer.json").write_text(json.dumps(draft), encoding="utf-8")
-    review = {"complete": True, "version": pipeline.REVIEW_VERSION, "draft_sha": None, "rewrites": {},
+    review_sha = pipeline.review_digest(
+        draft,
+        *pipeline.review_context(
+            pipeline._read(d / "company.json"),
+            pipeline._read(d / "claims_for_writer.json"),
+            [],
+            {},
+            verify.load_sources(d),
+            [],
+        ),
+    )
+    review = {"complete": True, "version": pipeline.REVIEW_VERSION, "draft_sha": review_sha, "rewrites": {},
               "verdicts": {writer.unit_key(first): {"verdict": "supported", "reason": "ok"}}}  # fmt: skip
     (d / "writer_review.json").write_text(json.dumps(review), encoding="utf-8")
     pipeline.layout(d)
@@ -66,7 +78,21 @@ def partial_run(d: Path, ticker: str, state: str, beat: float) -> None:
         json.dumps({"name": f"{ticker} Holdings, Inc.", "ticker": ticker}), encoding="utf-8"
     )
     (d / "agents" / "business.json").write_text(json.dumps({"claims": [{"id": "c1"}, {"id": "c2"}]}), encoding="utf-8")
-    (d / "usage.json").write_text(json.dumps([{"name": "business", "cost_usd": 0.42, "ok": True}]), encoding="utf-8")
+    (d / "usage.json").write_text(
+        json.dumps(
+            [
+                {
+                    "name": "business",
+                    "cost_usd": 0.42,
+                    "ok": True,
+                    "auth_tier": "max",
+                    "billing_mode": "claude-subscription",
+                    "included_usage": True,
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
     (d / "app.log").write_text("--- started 2026-11-16 09:00:00 ---\nStep 1: downloading filings from the SEC\n"
                                "Step 2: research agents at once\n  starting research agent 'sector' on claude\n",
                                encoding="utf-8")  # fmt: skip
@@ -105,6 +131,13 @@ def browser() -> Iterator[Any]:
         b.close()
 
 
+def local_page(browser: Any, **options: Any) -> Any:
+    page = browser.new_page(**options)
+    page.route("https://**", lambda route: route.abort())
+    page.set_default_timeout(5000)
+    return page
+
+
 @pytest.fixture
 def app(runs_root: Path, tmp_path: Path) -> app_mod.App:
     a = app_mod.App(runs_root, tmp_path / "settings.json")
@@ -114,7 +147,7 @@ def app(runs_root: Path, tmp_path: Path) -> app_mod.App:
 
 def test_home_lists_every_report_and_opens_one(app: app_mod.App, browser: Any) -> None:
     with serve(app) as base:
-        page = browser.new_page()
+        page = local_page(browser)
         page.goto(base + "/")
         entries = page.locator(".entry")
         entries.first.wait_for()
@@ -122,13 +155,13 @@ def test_home_lists_every_report_and_opens_one(app: app_mod.App, browser: Any) -
         assert page.locator(".entry[data-state=running]").count() == 1  # the running one comes first
         assert "Example Widgets Corp" in page.locator(".entry[data-state=finished]").inner_text()
         assert "1 of 1 claims kept" in page.locator(".entry[data-state=finished]").inner_text()
-        assert "Stopped" in page.locator(".entry[data-state=stopped]").inner_text()
+        assert "Cancelled" in page.locator(".entry[data-state=stopped]").inner_text()
 
-        page.locator(".entry[data-state=finished]").click()  # the report screen
+        page.locator(".entry[data-state=finished]").press("Enter")
         page.locator("#toc a").first.wait_for()
         assert "Business" in page.locator("#toc").inner_text()
         frame = page.frame_locator("#frame")
-        frame.locator(".s").first.click()  # a sentence opens its source and exact passage
+        frame.locator(".narrative .s").first.press("Enter")
         panel = frame.locator(".panel.open")
         panel.wait_for()
         assert "Exact passage confirmed" in panel.inner_text()
@@ -136,43 +169,79 @@ def test_home_lists_every_report_and_opens_one(app: app_mod.App, browser: Any) -
 
         inner = next(f for f in page.frames if f.url.endswith("-report.html"))
         inner.evaluate("() => { window.__printed = false; window.print = () => { window.__printed = true } }")
-        page.click("#pdf")  # Save as PDF opens the print window for the report itself
+        page.locator("#pdf").press("Enter")
         assert inner.evaluate("() => window.__printed") is True
+        sync_api.expect(page.locator("#pdf")).to_be_focused()
+        page.emulate_media(media="print")
+        assert not page.locator(".rail").is_visible()
+        assert frame.get_by_role("heading", level=1).is_visible()
+        assert not panel.is_visible()
         page.close()
 
 
-def test_stopped_run_shows_resume_and_running_run_shows_cancel(app: app_mod.App, browser: Any) -> None:
-    calls: list[tuple[str, str | None]] = []
-    app.start = lambda ticker, run_name=None: calls.append((ticker, run_name)) or {"id": run_name}  # type: ignore[method-assign]
+def test_stopped_run_shows_cancelled_checkpoint(app: app_mod.App, browser: Any) -> None:
     with serve(app) as base:
-        page = browser.new_page()
+        page = local_page(browser)
         page.goto(base + "/#/run/STP-2026-11-16")
         page.locator("#resume").wait_for()
         text = page.locator("#run").inner_text()
         assert "Why it stopped" in text and "Cancelled" in text
         assert "Claims found" in text and "$0.42" in text
         assert page.locator(".steps li[data-state=stopped]").count() == 1
-        page.click("#resume")
-        page.wait_for_function("() => document.getElementById('toast').textContent === 'Resumed'")
-        assert calls == [("STP", "STP-2026-11-16")]
-
-        page.goto(base + "/#/run/RUN-2026-11-17")
-        page.locator("#cancel").wait_for()
-        assert page.locator(".steps li[data-state=active]").count() == 1
-        assert "Running" in page.locator(".agents").inner_text()  # the sector agent was started
         page.close()
 
 
+@pytest.mark.parametrize(
+    ("state", "label"),
+    [
+        ("verified", "Completed"),
+        ("partial", "Partial report"),
+        ("tampered", "Integrity failed"),
+    ],
+)
+def test_saved_report_states(tmp_path: Path, app: app_mod.App, browser: Any, state: str, label: str) -> None:
+    saved = app.runs_root / "EXM-2026-11-17"
+    app.runs_root = tmp_path / "runs"
+    with serve(app) as base:
+        page = local_page(browser, viewport={"width": 375, "height": 812})
+        try:
+            page.goto(base)
+            page.get_by_text("No reports yet.", exact=False).wait_for()
+            d = shutil.copytree(saved, app.runs_root / saved.name)
+            marker = d / pipeline.PUBLICATION
+            if state == "legacy":
+                marker.unlink()
+            elif state == "tampered":
+                (d / "EXM-report.html").write_text("<h1>Invalid report</h1>", encoding="utf-8")
+            else:
+                publication = json.loads(marker.read_text(encoding="utf-8"))
+                marker.write_text(json.dumps({**publication, "state": state}), encoding="utf-8")
+            page.get_by_role("link", name=f"Example Widgets Corp, {label}").press("Enter")
+            if state == "tampered":
+                sync_api.expect(page.get_by_role("status").filter(has_text=label)).to_be_visible()
+                assert page.locator("iframe").count() == 0
+                assert page.request.get(base + f"/runs/{d.name}/EXM-report.html").status == 404
+            else:
+                page.get_by_text(label, exact=True).wait_for()
+                frame = page.frame_locator("#frame")
+                frame.get_by_role("heading", level=1).wait_for()
+                toc_link = page.get_by_role("navigation", name="Report contents").get_by_role("link").first
+                name = toc_link.inner_text()
+                toc_link.press("Enter")
+                sync_api.expect(frame.get_by_role("heading", name=name, exact=True)).to_be_focused()
+                sync_api.expect(toc_link).to_have_attribute("aria-current", "true")
+            assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+        finally:
+            page.close()
+
+
 def test_setup_notice_says_what_is_missing_and_saves_the_contact(
-    runs_root: Path, tmp_path: Path, browser: Any, monkeypatch: pytest.MonkeyPatch
+    runs_root: Path,
+    tmp_path: Path,
+    browser: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_clis: Path,
 ) -> None:
-    home = tmp_path / "home"
-    (home / ".claude").mkdir(parents=True)
-    (home / ".claude" / ".credentials.json").write_text("{}", encoding="utf-8")
-    (home / ".codex").mkdir()
-    (home / ".codex" / "auth.json").write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(app_mod.Path, "home", lambda: home)
-    monkeypatch.setattr(app_mod.shutil, "which", lambda name: f"/bin/{name}")
     monkeypatch.delenv("EDGAR_CONTACT", raising=False)
     monkeypatch.delenv("CODEX_HOME", raising=False)
     from metis_lite import sec
@@ -218,6 +287,20 @@ def test_only_this_pc_and_this_page_can_drive_it(app: app_mod.App) -> None:
         assert status("/runs/EXM-2026-11-17/EXM-report.html") == 200
 
 
+def test_app_shell_uses_report_identity_at_each_supported_url(app: app_mod.App) -> None:
+    from metis_lite.brand import lockup_svg
+
+    with serve(app) as base:
+        for path in ("/", "/index.html", "/static/index.html"):
+            with urllib.request.urlopen(base + path, timeout=5) as response:
+                page = response.read()
+                assert page.count(lockup_svg().encode()) == 1
+            request = urllib.request.Request(base + path, method="HEAD")
+            with urllib.request.urlopen(request, timeout=5) as response:
+                assert int(response.headers["Content-Length"]) == len(page)
+                assert response.read() == b""
+
+
 def test_names() -> None:
     assert app_mod.nice_name("CULLEN/FROST BANKERS, INC.") == "Cullen/Frost Bankers, Inc."
     assert app_mod.nice_name("COSTCO WHOLESALE CORP /NEW") == "Costco Wholesale Corp"
@@ -231,9 +314,47 @@ class FakeProcess:
         return None
 
 
-def test_one_run_per_folder_however_it_was_started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_start_with_lost_reply_opens_one_run(
+    tmp_path: Path, browser: Any, monkeypatch: pytest.MonkeyPatch, fake_clis: Path
+) -> None:
     a = app_mod.App(tmp_path, tmp_path / "settings.json")
-    a.setup = lambda: []  # type: ignore[method-assign]
+    monkeypatch.setenv("EDGAR_CONTACT", "Example example@example.com")
+    monkeypatch.setattr(a, "resolve", lambda _: {"matches": [{"name": "Example Widgets", "ticker": "EXM"}]})
+    launches: list[str] = []
+    popen = subprocess.Popen
+
+    def launch(command, *args, **kw):
+        if command[1:3] != ["-m", "metis_lite.runner"]:
+            return popen(command, *args, **kw)
+        launches.append(command[-1])
+        return FakeProcess()
+
+    monkeypatch.setattr(app_mod.subprocess, "Popen", launch)
+    with serve(a) as base:
+        page = local_page(browser)
+        try:
+            page.goto(base)
+
+            def lose_reply(route):
+                assert route.fetch().json().get("id")
+                route.abort()
+
+            page.route("**/api/start", lose_reply, times=1)
+            company = page.get_by_role("combobox")
+            company.fill("EXM")
+            company.press("Enter")
+            sync_api.expect(page.locator("#hint")).to_contain_text("Connection lost")
+            company.press("Enter")
+            sync_api.expect(page.locator("#run-status")).to_contain_text("In progress")
+            assert len(launches) == 1
+        finally:
+            page.close()
+
+
+def test_one_run_per_folder_however_it_was_started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(app_mod.run_settings, "sign_in", lambda _: {"claude": "Signed in"})
+    a = app_mod.App(tmp_path, tmp_path / "settings.json")
+    monkeypatch.setattr(app_mod.run_settings, "readiness", lambda *_: ([], {"claude": "fixture-account"}))
     started: list[list[str]] = []
     monkeypatch.setattr(app_mod.subprocess, "Popen", lambda cmd, **kw: started.append(cmd) or FakeProcess())
     assert a.start("EXM", "EXM-2026-11-17") == a.start("EXM", "EXM-2026-11-17") == {"id": "EXM-2026-11-17"}
@@ -251,6 +372,11 @@ def test_one_run_per_folder_however_it_was_started(tmp_path: Path, monkeypatch: 
     assert not runlock.RunLock(other).acquire()  # a second process is refused
     lock.release()
     assert not runlock.held(other) and a.summary(other)["state"] == "stopped"
+
+    today = f"EXM-{time.strftime('%Y-%m-%d')}"
+    partial_run(tmp_path / today, "EXM", "stopped", time.time() - 600)
+    assert a.start("EXM") == {"id": today}
+    assert len(started) == 1  # retrying an unconfirmed launch opens its stopped run
 
 
 def test_a_run_that_died_keeps_its_time_and_shows_where_it_stopped(tmp_path: Path) -> None:
@@ -297,3 +423,224 @@ def test_cancel_really_stops_the_process_and_frees_the_folder(tmp_path: Path) ->
     finally:
         proc.kill()
         proc.stdout.close() if proc.stdout else None
+
+
+@pytest.mark.parametrize(("action", "state"), [("cancel", "running"), ("resume", "stopped")])
+def test_stale_action_cannot_affect_a_later_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str, state: str
+) -> None:
+    a = app_mod.App(tmp_path, tmp_path / "settings.json")
+    d = tmp_path / "STP-2026-11-16"
+    partial_run(d, "STP", state, time.time())
+    lock = runlock.RunLock(d)
+    if state == "running":
+        assert lock.acquire()
+    status = runner.read_status(d)
+    calls: list[str] = []
+    monkeypatch.setattr(a, action, lambda *_: calls.append(action) or {"id": d.name})
+    try:
+        runner.write_status(d, {**status, "pid": 1234})
+        revision = a.detail(d)["revision"]
+        runner.write_status(d, {**status, "pid": 5678, "started": status["started"] + 1})
+        with serve(a) as base:
+            req = urllib.request.Request(
+                f"{base}/api/runs/{d.name}/{action}",
+                json.dumps({"revision": revision}).encode(),
+                {"Content-Type": "application/json", "X-Metis": "1"},
+            )
+            assert "changed" in json.load(urllib.request.urlopen(req))["error"]
+        assert not calls
+    finally:
+        lock.release()
+
+
+def test_cancel_and_resume_after_disconnect(
+    tmp_path: Path, browser: Any, monkeypatch: pytest.MonkeyPatch, fake_clis: Path
+) -> None:
+    app = app_mod.App(tmp_path, tmp_path / "settings.json")
+    d = tmp_path / "RUN-2026-11-17"
+    partial_run(d, "RUN", "stopped", time.time() - 600)
+    processes: list[subprocess.Popen] = []
+    popen = subprocess.Popen
+    holder = HOLDER.replace(
+        'print("held", flush=True)',
+        """
+from metis_lite import runner
+import os
+now = time.time()
+runner.write_status(Path(sys.argv[1]), dict(pid=os.getpid(), state="running", started=now, beat=now))
+""",
+    )
+    monkeypatch.setenv("EDGAR_CONTACT", "Example example@example.com")
+    monkeypatch.delenv("METIS_MARKET_SOURCE", raising=False)
+    settings = app_mod.run_settings.initial(app.settings())
+    app_mod.run_settings.write(
+        d / app_mod.run_settings.SNAPSHOT,
+        {**settings, "billing": {"claude": "claude-subscription"}},
+        immutable=True,
+    )
+
+    def launch(command, *args, **kw):
+        if command[1:3] != ["-m", "metis_lite.runner"]:
+            return popen(command, *args, **kw)
+        proc = popen([sys.executable, "-c", holder, command[-1]], *args, **kw)
+        processes.append(proc)
+        return proc
+
+    monkeypatch.setattr(app_mod.subprocess, "Popen", launch)
+    with serve(app) as base:
+        page = local_page(browser, viewport={"width": 390, "height": 844})
+        try:
+            page.goto(base + "/#/run/RUN-2026-11-17")
+            status = page.locator("#run-status")
+            assert status.get_attribute("role") == "status"
+            resume = page.get_by_role("button", name="Resume")
+            cancel = page.get_by_role("button", name="Cancel")
+            resume.press("Enter")
+            sync_api.expect(cancel).to_be_focused()
+            sync_api.expect(status).to_contain_text("In progress")
+            page.wait_for_function(
+                "(path) => fetch(path).then(r => r.json()).then(r => r.revision[1] === 'running')",
+                arg=f"/api/runs/{d.name}",
+                polling=100,
+            )
+            cancel.focus()
+            page.context.set_offline(True)
+            sync_api.expect(status).to_contain_text("Disconnected")
+            sync_api.expect(cancel).to_be_focused()
+            sync_api.expect(cancel).to_have_attribute("aria-disabled", "true")
+            cancel.press("Enter")
+            sync_api.expect(page.get_by_role("heading", name="RUN Holdings, Inc.")).to_be_visible()
+            page.context.set_offline(False)
+            sync_api.expect(status).to_contain_text("Reconnected")
+            sync_api.expect(cancel).to_be_focused()
+            sync_api.expect(cancel).to_be_enabled()
+
+            # Hold a pre-Cancel poll so it arrives after the server has accepted Cancel.
+            delayed: list[tuple[Any, Any]] = []
+
+            def hold_poll(route):
+                delayed.append((route, route.fetch()))
+                page.evaluate("window.oldPollIsWaiting = true")
+
+            page.route(f"**/api/runs/{d.name}", hold_poll, times=1)
+            page.evaluate("window.dispatchEvent(new Event('online'))")
+            page.wait_for_function("window.oldPollIsWaiting")
+
+            # The server processes Cancel, but the reply never reaches the browser.
+            def drop_reply(route):
+                assert route.fetch().ok
+                route.abort()
+
+            recovery: list[Any] = []
+
+            def hold_recovery(route):
+                recovery.append(route)
+                page.evaluate("window.recoveryPollIsWaiting = true")
+
+            page.route(f"**/api/runs/{d.name}", hold_recovery, times=1)
+            page.route("**/cancel", drop_reply, times=1)
+            page.once("dialog", lambda dialog: dialog.accept())
+            cancel.press("Enter")
+            sync_api.expect(status).to_contain_text("Disconnected")
+            sync_api.expect(cancel).to_have_attribute("aria-disabled", "true")
+            old_route, old_response = delayed.pop()
+            assert old_response.json()["state"] == "running"
+            old_route.fulfill(response=old_response)
+            page.wait_for_function("window.recoveryPollIsWaiting")
+            recovery.pop().continue_()
+            sync_api.expect(status).to_contain_text("Cancelled")
+            sync_api.expect(resume).to_be_focused()
+            assert processes[0].wait(timeout=5) != 0
+            snapshot = (d / app_mod.run_settings.SNAPSHOT).read_bytes()
+            monkeypatch.setenv("METIS_MARKET_SOURCE", "filing-only")
+            resume.press("Enter")
+            sync_api.expect(status).to_contain_text("In progress")
+            sync_api.expect(cancel).to_be_focused()
+            assert len(processes) == 2
+            assert (d / app_mod.run_settings.SNAPSHOT).read_bytes() == snapshot
+            assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+        finally:
+            page.close()
+            for proc in processes:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+
+
+def test_settings_restore_and_unknown_cost(
+    runs_root: Path,
+    tmp_path: Path,
+    browser: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_clis: Path,
+    claude_reader_pair: dict,
+) -> None:
+    from metis_lite import sec
+
+    dotenv = tmp_path / ".env"
+    dotenv.write_text("EDGAR_CONTACT=Dot Env dotenv@example.com\n", encoding="utf-8")
+    monkeypatch.setattr(sec, "ENV_FILE", dotenv)
+    monkeypatch.delenv("EDGAR_CONTACT", raising=False)
+    monkeypatch.delenv("METIS_MARKET_SOURCE", raising=False)
+    monkeypatch.setenv("FMP_API_KEY", "synthetic-fmp-key")
+    a = app_mod.App(runs_root, tmp_path / "settings.json")
+    stopped = tmp_path / "runs" / "ZZZ-2026-11-16"
+    a.runs_root = stopped.parent
+    partial_run(stopped, "ZZZ", "stopped", time.time() - 60)
+    (stopped / "usage.json").write_text('[{"name":"business","cost_usd":null}]', encoding="utf-8")
+    with serve(a) as base:
+        page = browser.new_page()
+        page.goto(base + "/")
+        page.get_by_role("link", name="Settings").click()
+        page.get_by_text("Market data source for new reports: Yahoo Finance.", exact=True).wait_for()
+        assert "synthetic-fmp-key" not in page.content()
+        assert "synthetic-fmp-key" not in page.request.get(base + "/api/settings").text()
+        assert page.get_by_text("Contact configured outside Settings.").is_visible()
+        reader_label = page.locator("#filing-reader-policy")
+        assert page.get_by_text("Claude Code requires Claude Max with extra usage off.", exact=False).is_visible()
+        for stage in app_mod.run_settings.STAGES:
+            provider = page.locator(f'[name="{stage}-provider"]')
+            assert provider.input_value() == "claude"
+            provider.select_option("codex")
+            assert page.locator(f'[name="{stage}-model"]').input_value() == "gpt-6.2-astra"
+            provider.select_option("claude")
+        page.locator('[name="research-model"]').select_option(app_mod.run_settings.FABLE)
+        sync_api.expect(reader_label).to_contain_text("Claude only")
+        pair = f"{claude_reader_pair['reader']['model']} reads and {claude_reader_pair['checker']['model']} checks."
+        assert page.get_by_text(pair, exact=False).is_visible()
+        page.get_by_label("SEC filing gap checks").select_option("disabled")
+        page.locator('[name="checking-model"]').select_option("claude-opus-5-5")
+        page.locator('[name="checking-effort"]').select_option("low")
+        page.locator('[name="name"]').fill("Jane Example")
+        page.locator('[name="email"]').fill("jane@example.com")
+        page.get_by_role("button", name="Save settings").click()
+        page.get_by_text("Settings saved.").wait_for()
+        page.reload()
+        page.get_by_text("Saved contact takes precedence.").wait_for()
+        assert page.get_by_label("SEC filing gap checks").input_value() == "disabled"
+        assert page.locator('[name="checking-model"]').input_value() == "claude-opus-5-5"
+        assert page.locator('[name="checking-effort"]').input_value() == "low"
+        assert app_mod.run_settings.contact(a.settings()) == "Jane Example jane@example.com"
+        assert page.locator('[name="research-model"]').input_value() == app_mod.run_settings.FABLE
+        page.get_by_role("button", name="Save settings").click()
+        page.get_by_text("Settings saved.").wait_for()
+        fake_clis.unlink(missing_ok=True)
+        page.get_by_role("link", name="Home").click()
+        page.wait_for_function("() => document.querySelector('#setup') && !document.querySelector('.setup')")
+        # Loading setup now checks only the selected Claude sign-in.
+        deadline = time.monotonic() + 3
+        while not fake_clis.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert {json.loads(line)["provider"] for line in fake_clis.read_text().splitlines()} == {"claude"}
+        page.locator(".entry").first.click()
+        page.get_by_text("Unknown", exact=True).wait_for()
+        page.goto(base + "/#/settings")
+        page.get_by_label("SEC filing gap checks").select_option("automatic")
+        sync_api.expect(page.locator("#filing-reader-policy")).to_contain_text("Claude only")
+        page.get_by_role("button", name="Restore report defaults").click()
+        assert page.locator('[name="research-provider"]').input_value() == "claude"
+        page.get_by_role("button", name="Save settings").click()
+        page.get_by_text("Settings saved.").wait_for()
+        assert a.settings()["report"] == {}
+        page.close()

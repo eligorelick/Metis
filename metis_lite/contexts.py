@@ -2,44 +2,35 @@
 
 from __future__ import annotations
 
-import re
 from collections import defaultdict
 from typing import Any
 
-from .calc import Calc
+from .binding import derived_authority, figure_context_matches, filed_shape
+from .figures import Calc, fmt
+from .source_records import SourceIndex
 
 
-def validate(items: list[dict[str, Any]], company: dict[str, Any], sources: dict[str, dict[str, Any]]) -> None:
+def validate(items: list[dict[str, Any]], company: dict[str, Any], sources: SourceIndex) -> None:
+    """Mark archived figures whose filed authority cannot support their quoted context."""
     spans: dict[tuple[str, str, str], set[str]] = defaultdict(set)
     canonical: dict[tuple[str, str, str], set[str]] = defaultdict(set)
     series: dict[tuple[str, str, str], set[str]] = defaultdict(set)
     figures = [i for i in items if i["type"] == "figure" and i["status"] == "kept" and not i.get("incompatible")]
     for i in figures:
-        issuer = str(i.get("issuer", "")).lstrip("0")
-        url = sources.get(i["source"], {}).get("url", "")
-        filing_issuer = re.search(r"/edgar/data/(\d+)/", url, re.I)
-        expected = (filing_issuer[1] if filing_issuer else "") if i.get("company") else str(company["cik"])
-        unit = i.get("unit", "")
-        correct = (
-            "shares"
-            if i["metric"] == "diluted_shares"
-            else "percent"
-            if i["metric"] == "reported_roe"
-            else i.get("currency", "") + ("/shares" if i["metric"] == "diluted_eps" else "")
-        )
+        authority = i.get("authority")
         source = sources.get(i["source"], {})
-        if str(i.get("company") or "").upper() != str(source.get("rival") or "").upper():
-            i["incompatible"] = "quoted issuer differs from the source filing"
-        elif not issuer or issuer != expected.lstrip("0"):
-            i["incompatible"] = "issuer does not match the filing"
-        elif (
-            not unit
-            or unit != correct
-            or (not i.get("company") and i.get("currency") not in ("", company.get("reporting_currency", "USD")))
-        ):
-            i["incompatible"] = "unit or reporting currency differs"
-        elif not all(i.get(k) for k in ("period_end", "sign_convention", "definition", "filing")) or (
-            bool(i.get("period_start")) != (i["period_type"] != "balance_sheet_date")
+        issuer = str(i.get("issuer", "")).lstrip("0")
+        if authority is None:
+            if derived_authority(i, company, sources) is None:
+                i["incompatible"] = "verified filing derivation is unavailable"
+                continue
+        elif not (filed_shape(authority) and figure_context_matches(i, authority, source, company, sources)):
+            i["incompatible"] = "figure is outside the filing cutoff or its recorded context"
+            continue
+        if (
+            not issuer
+            or not all(i.get(k) for k in ("sign_convention", "definition", "filing"))
+            or (bool(i.get("period_start")) != (i["period_type"] != "balance_sheet_date"))
         ):
             i["incompatible"] = "incomplete period or financial definition"
         else:
@@ -73,6 +64,8 @@ def checked(
         reason = ""
         if any(cid in refused for cid in k.inputs):
             reason = "an input calculation was refused"
+        elif any(cid not in lineage for cid in k.inputs):
+            reason = "an input reference is unavailable"
         elif len({str(f["issuer"]).lstrip("0") for f in inputs}) > 1:
             reason = "inputs are for different issuers"
         elif len({f["currency"] for f in inputs if f["currency"]}) > 1:
@@ -83,15 +76,21 @@ def checked(
             notes.append(f"{k.label} not comparable: {reason}")
             refused.add("calc:" + k.id)
         else:
+            currencies = {f["currency"] for f in inputs if f["currency"]}
+            if k.unit in ("usd", "usd_per_share") and len(currencies) == 1:
+                currency = next(iter(currencies))
+                if currency != "USD":
+                    k.unit = currency if k.unit == "usd" else currency + "/shares"
+                    k.display = fmt(k.value, k.unit)
             lineage["calc:" + k.id] = leaves
             if k in calcs:
                 out.append(k)
     return out
 
 
-def trace(calcs: list[dict[str, Any]], figs: list[dict[str, Any]]) -> None:
+def trace(calcs: list[dict[str, Any]], figs: list[dict[str, Any]], extra: dict[str, Any] | None = None) -> None:
     """Store the source context once per leaf and refer to it by ID at every arithmetic step."""
-    leaves = {i["id"]: {i["id"]} for i in figs}
+    leaves = {i: {i} for i in (*(f["id"] for f in figs), *(extra or {}))}
     for k in calcs:
         refs = set().union(*(leaves.get(i, set()) for i in k["inputs"]))
         k["figure_inputs"] = sorted(refs)

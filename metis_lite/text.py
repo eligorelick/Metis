@@ -5,7 +5,12 @@ from __future__ import annotations
 import html
 import re
 import unicodedata
+from dataclasses import dataclass, field
 from html.parser import HTMLParser
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .reader_ixbrl import Mark
 
 BLOCK_TAGS = {
     "p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6",
@@ -17,97 +22,183 @@ VOID_TAGS = {"br", "hr", "img", "meta", "link", "input", "wbr", "col", "area", "
 WRAP = 400
 
 
-class _Extractor(HTMLParser):
-    def __init__(self) -> None:
+@dataclass
+class _Table:
+    row: list[str] = field(default_factory=list)
+    continuation: dict[int, int] = field(default_factory=dict)
+    span: tuple[int, int] = (1, 1)
+    facts: dict[int, list[Mark]] = field(default_factory=dict)
+
+    def next_column(self) -> int:
+        """Fill columns still occupied by a cell from an earlier row."""
+        while len(self.row) in self.continuation:
+            self.row.append("")
+        return len(self.row)
+
+    def place(self, value: str, facts: list[Mark]) -> None:
+        """Reserve the cell's full rectangle while anchoring evidence at its first column."""
+        first = self.next_column()
+        width, height = self.span
+        self.row.append(value.replace("|", "\\|"))
+        self.row.extend([""] * (width - 1))
+        if height > 1:
+            self.continuation.update(dict.fromkeys(range(first, first + width), height))
+        if facts:
+            self.facts[first] = facts
+        self.span = (1, 1)
+
+
+def _span(value: str | None) -> int:
+    return min(int(value), 1000) if value and re.fullmatch(r"[1-9]\d{0,3}", value) else 1
+
+
+class FilingDocument(HTMLParser):
+    """Extract visible lines and table rows; retain blank cells and inline positions for the filing reader."""
+
+    def __init__(self, *, physical_rows: bool = True) -> None:
         super().__init__(convert_charrefs=True)
+        self.physical_rows = physical_rows
         self.lines: list[str] = []
-        self.buf: list[str] = []
-        self.cells: list[str] | None = None
-        self.skip = 0
-        self.hidden_stack: list[bool] = []
+        self.parts: list[str] = []
+        self.links: set[str] = set()
+        self.hidden: list[str] = []
+        self.tables: list[_Table] = []
+        self.open_facts: list[tuple[int, dict[str, str | None]]] = []
+        self.marks: list[tuple[int, int, dict[str, str | None]]] = []
+        self.coordinates: dict[str, list[Mark]] = {}
+
+    def _facts(self) -> list[Mark]:
+        facts = []
+        for start, end, attributes in self.marks:
+            original = "".join(self.parts[start:end])
+            token = squash(original)
+            if not token:
+                continue
+            leading = original[: len(original) - len(original.lstrip())]
+            before = squash("".join(self.parts[:start]) + leading + "x")[:-1]
+            facts.append((len(before), token, attributes))
+        self.marks.clear()
+        self.open_facts.clear()
+        return facts
+
+    def _flush(self) -> None:
+        line = squash("".join(self.parts))
+        for offset, token, attributes in self._facts():
+            if line[offset : offset + len(token)] == token:
+                key = f"{len(self.lines)}:{offset}:{offset + len(token)}"
+                self.coordinates.setdefault(key, []).append((offset, token, attributes))
+        if line:
+            self.lines.append(line)
+        self.parts.clear()
+
+    def _cell(self, table: _Table) -> None:
+        value = squash("".join(self.parts))
+        if not self.physical_rows:
+            if value:
+                table.row.append(value)
+            self.parts.clear()
+            return
+        table.place(value, self._facts())
+        self.parts.clear()
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in VOID_TAGS:
-            self.handle_startendtag(tag, attrs)
+        """Read visible text, preserving physical table rows and blank columns."""
+        attributes = dict(attrs)
+        if tag not in VOID_TAGS and (
+            self.hidden
+            or tag in SKIP_TAGS
+            or (self.physical_rows and (tag == "ix:hidden" or "hidden" in attributes))
+            or "display:none" in (attributes.get("style") or "").replace(" ", "").lower()
+        ):
+            self.hidden.append(tag)
+        if self.hidden:
             return
-        style = (dict(attrs).get("style") or "").replace(" ", "").lower()
-        if tag in SKIP_TAGS or "display:none" in style:
-            self.skip += 1
-            self.hidden_stack.append(True)
-            return
-        self.hidden_stack.append(False)
-        if self.skip:
-            return
-        if tag == "tr":
+        if self.physical_rows and tag == "ix:nonfraction":
+            self.open_facts.append((len(self.parts), attributes))
+        if self.physical_rows and tag == "a" and (href := attributes.get("href")):
+            self.links.add(href)
+        if not self.physical_rows and tag == "tr":
+            self._finish_block()
+            self.tables.append(_Table())
+        elif self.physical_rows and tag == "table":
             self._flush()
-            self.cells = []
-        elif tag in CELL_TAGS:
-            self._end_cell()
-        elif tag in BLOCK_TAGS:
-            self._break()
-
-    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in ("br", "hr") and not self.skip:
+            self.lines.append("[table]")
+            self.tables.append(_Table())
+        elif tag in CELL_TAGS and self.tables:
+            if self.physical_rows:
+                self.tables[-1].span = (_span(attributes.get("colspan")), _span(attributes.get("rowspan")))
+            else:
+                self._cell(self.tables[-1])
+        elif tag in BLOCK_TAGS or (not self.physical_rows and tag == "hr"):
             self._break()
 
     def _break(self) -> None:
-        if self.cells is not None:
-            self.buf.append(" ")
+        if self.tables:
+            self.parts.append(" ")
         else:
             self._flush()
 
-    def handle_endtag(self, tag: str) -> None:
-        hidden = self.hidden_stack.pop() if self.hidden_stack else False
-        if hidden:
-            self.skip = max(0, self.skip - 1)
-            return
-        if self.skip:
-            return
-        if tag in CELL_TAGS:
-            self._end_cell()
-        elif tag == "tr":
-            self._end_row()
-        elif tag == "table":
+    def _finish_block(self) -> None:
+        if self.tables and not self.physical_rows:
+            table = self.tables.pop()
+            self._cell(table)
+            if table.row:
+                self.lines.append(join_cells(table.row))
+        else:
             self._flush()
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """Treat a self-closed line break as a break in the visible text."""
+        if self.physical_rows:
+            super().handle_startendtag(tag, attrs)
+        elif not self.hidden and tag in ("br", "hr"):
+            self._break()
+
+    def handle_endtag(self, tag: str) -> None:
+        """Close a visible block or table row."""
+        if self.hidden:
+            if tag in self.hidden:
+                last = len(self.hidden) - self.hidden[::-1].index(tag) - 1
+                del self.hidden[last:]
+            return
+        if tag == "ix:nonfraction" and self.open_facts:
+            start, attributes = self.open_facts.pop()
+            self.marks.append((start, len(self.parts), attributes))
+        if self.tables and tag in CELL_TAGS:
+            self._cell(self.tables[-1])
+        elif self.tables and tag == "tr" and self.physical_rows:
+            table = self.tables[-1]
+            table.next_column()
+            for col, facts in table.facts.items():
+                self.coordinates[f"{len(self.lines)}:{col}"] = facts
+            table.facts.clear()
+            self.lines.append(" | ".join(table.row))
+            table.row.clear()
+            table.continuation = {col: count - 1 for col, count in table.continuation.items() if count > 1}
+        elif tag == "table" or (tag == "tr" and not self.physical_rows):
+            self._finish_block()
+            if self.physical_rows and self.tables:
+                self.tables.pop()
+                self.lines.append("[/table]")
         elif tag in BLOCK_TAGS:
             self._break()
 
     def handle_data(self, data: str) -> None:
-        if not self.skip:
-            self.buf.append(data)
+        """Collect a visible text fragment."""
+        if not self.hidden:
+            self.parts.append(data)
 
-    def _end_cell(self) -> None:
-        if self.cells is None:
-            return
-        cell = squash("".join(self.buf))
-        self.buf = []
-        if cell:
-            self.cells.append(cell)
-
-    def _end_row(self) -> None:
-        self._end_cell()
-        if self.cells:
-            self.lines.append(join_cells(self.cells))
-        self.cells = None
-
-    def _flush(self) -> None:
-        if self.cells is not None:
-            self._end_row()
-            return
-        line = squash("".join(self.buf))
-        self.buf = []
-        if line:
-            self.lines.append(line)
-
-    def text(self) -> str:
-        self._flush()
-        out: list[str] = []
-        for line in self.lines:
-            out.extend(wrap(line))
-        return "\n".join(out) + "\n"
+    def finish(self) -> str:
+        """Produce stable LF-delimited text with an unwrapped line for each table row."""
+        self.close()
+        self._finish_block()
+        if self.physical_rows:
+            return "\n".join(self.lines) + "\n"
+        return "\n".join(part for line in self.lines for part in wrap(line)) + "\n"
 
 
 def squash(s: str) -> str:
+    """Collapse whitespace in the supplied string to single spaces."""
     return re.sub(r"\s+", " ", s.replace("\xa0", " ")).strip()
 
 
@@ -124,6 +215,7 @@ def join_cells(cells: list[str]) -> str:
 
 
 def wrap(line: str, width: int = WRAP) -> list[str]:
+    """Wrap a line of text at the requested width and return the wrapped lines."""
     parts: list[str] = []
     while len(line) > width:
         cut = line.rfind(" ", 0, width)
@@ -135,11 +227,11 @@ def wrap(line: str, width: int = WRAP) -> list[str]:
 
 
 def html_to_text(raw: str) -> str:
+    """Convert the supplied HTML into readable text with table rows."""
     raw = re.sub(r"<ix:header>.*?</ix:header>", " ", raw, flags=re.S | re.I)
-    parser = _Extractor()
+    parser = FilingDocument(physical_rows=False)
     parser.feed(raw)
-    parser.close()
-    return html.unescape(parser.text())
+    return html.unescape(parser.finish())
 
 
 _TRANS = str.maketrans(
@@ -180,6 +272,7 @@ def passage_found(passage: str, source_text: str) -> bool:
 
 
 def word_count(s: str) -> int:
+    """Count whitespace-delimited words in the supplied string."""
     return len(s.split())
 
 

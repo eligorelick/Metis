@@ -12,7 +12,3 @@ def lockup_svg(css_class: str = "lockup", label: str = "Metis") -> str:
         f'<svg class="{css_class}" viewBox="0 0 300 76" role="img" aria-label="{label}" fill="currentColor">'
         f'<path d="{MARK_PATH}"/><path d="{WORDMARK_PATH}" transform="{WORDMARK_TRANSFORM}"/></svg>'
     )
-
-
-def mark_svg(css_class: str = "mark") -> str:
-    return f'<svg class="{css_class}" viewBox="0 0 96 72" aria-hidden="true" fill="currentColor"><path d="{MARK_PATH}"/></svg>'

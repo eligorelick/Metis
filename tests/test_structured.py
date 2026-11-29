@@ -8,9 +8,9 @@ from typing import Any
 
 import pytest
 
-from metis_lite import structured
-from metis_lite.calc import figure_value
-from metis_lite.text import passage_found
+from metis_lite import structured, xbrl_facts
+from metis_lite.figures import SCALES
+from metis_lite.text import parse_number, passage_found
 
 
 def fact(end: str, val: float, start: str = "", filed: str = "2026-02-06", form: str = "10-K") -> dict[str, Any]:
@@ -34,6 +34,21 @@ def facts(tags: dict[str, list[dict[str, Any]]], unit: str = "USD") -> dict[str,
 
 
 M = 1_000_000
+
+
+@pytest.mark.parametrize("statement,proxy", [("10-K", "DEFR14A"), ("10-Q/A", "DEF 14A")])
+def test_financial_statements_control_signed_earnings(statement: str, proxy: str) -> None:
+    from metis_lite.xbrl_facts import extract
+
+    annual = year(2025, -82 * M, form=statement)
+    compensation = year(2025, -82_000, form=proxy, filed="2026-04-15")
+    data = {"facts": {"us-gaap": facts({"NetIncomeLoss": [annual, compensation]})}}
+    data["facts"]["us-gaap"].update(facts({"Revenues": [year(2025, 500 * M)]}))
+    extracted = extract(data, "2026-05-01", "USD")
+    assert [(r["form"], r["val"]) for r in extracted["rows"] if r["tag"] == "NetIncomeLoss"] == [(statement, -82 * M)]
+    assert not extracted["scorecard_revisions"]
+
+
 COMPANY = {"entityName": "Example Co", "facts": {"us-gaap": {
     **facts({
         "Revenues": [year(2024, 1000 * M), year(2025, 1200 * M), year(2025, 1100 * M, filed="2025-06-01"),
@@ -74,46 +89,88 @@ def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
+def scaled_fixture_value(value: str, scale: str) -> float:
+    amount = parse_number(value)
+    assert amount is not None
+    return amount * SCALES[scale]
+
+
 def figure(metric: str, period_type: str, end: str, value: str, scale: str = "millions", **more: Any) -> dict[str, Any]:
     return {"id": f"financials.{metric}_{period_type}_{end}", "agent": "financials", "type": "figure", "metric": metric,
             "period_type": period_type, "period_end": end, "value": value, "scale": scale, "company": "",
-            "number": figure_value(value, scale), "status": "kept", **more}  # fmt: skip
+            "number": scaled_fixture_value(value, scale), "status": "kept", **more}  # fmt: skip
 
 
 def test_values_are_written_as_a_filing_writes_them() -> None:
-    assert structured.value_text(24_510_000_000, "USD") == ("24,510", "millions")
-    assert structured.value_text(-648_557_000, "USD") == ("(648,557)", "thousands")
-    assert structured.value_text(1234, "USD") == ("1,234", "units")
-    assert structured.value_text(11.98, "USD/shares") == ("11.98", "units")
-    assert structured.value_text(595_900_000, "shares") == ("595,900", "thousands")
-    assert structured.value_text(0, "USD") == ("0", "units")
+    assert xbrl_facts.value_text(24_510_000_000, "USD") == ("24,510", "millions")
+    assert xbrl_facts.value_text(-648_557_000, "USD") == ("(648,557)", "thousands")
+    assert xbrl_facts.value_text(1234, "USD") == ("1,234", "units")
+    assert xbrl_facts.value_text(11.98, "USD/shares") == ("11.98", "units")
+    assert xbrl_facts.value_text(595_900_000, "shares") == ("595,900", "thousands")
+    assert xbrl_facts.value_text(0, "USD") == ("0", "units")
     for val, unit in ((24_510_000_000, "USD"), (-648_557_000, "USD"), (11.98, "USD/shares")):
-        text, scale = structured.value_text(val, unit)
-        assert figure_value(text, scale) == pytest.approx(val)  # read back as the same number
+        text, scale = xbrl_facts.value_text(val, unit)
+        assert scaled_fixture_value(text, scale) == pytest.approx(val)  # read back as the same number
 
 
 def test_extract_keeps_each_period_once_from_the_latest_filing() -> None:
-    data = structured.extract(COMPANY, "2026-11-17")
+    data = xbrl_facts.extract(COMPANY, "2026-11-17")
     assert data["fiscal_years"] == ["2024-12-31", "2025-12-31"]
     assert (data["interim_end"], data["prior_interim_end"]) == ("2026-09-30", "2025-09-30")
     revenue_2025 = [r for r in data["rows"] if r["tag"] == "Revenues" and r["end"] == "2025-12-31"]
     assert [r["val"] for r in revenue_2025] == [1200 * M]  # the later filing's value, not the earlier one
     assert revenue_2025[0]["line"] == ("Revenue | us-gaap:Revenues | fiscal year ended 2025-12-31 (2025-01-01 to "
                                        "2025-12-31) | 1,200 | US dollars, in millions | 10-K filed 2026-02-06")  # fmt: skip
-    earlier = structured.extract(COMPANY, "2026-03-01")  # as the SEC's data stood on an earlier report date
+    earlier = xbrl_facts.extract(COMPANY, "2026-03-01")  # as the SEC's data stood on an earlier report date
     assert earlier["interim_end"] is None and not [r for r in earlier["rows"] if r["end"] == "2026-09-30"]
 
 
+def test_filed_history_supplies_new_revenue_to_calculations_and_valuation(tmp_path):
+    from metis_lite import financial_history, pipeline, report, scenario_drivers
+
+    old = dict(year(2025, 100), accn="0000000001-26-000001")
+    new = dict(old, filed="2026-03-01", val=102, accn="0000000001-26-000002")
+    issuer = {"cik": 1, "as_of": new["filed"]}
+    snapshot = xbrl_facts.extract(
+        {
+            "cik": 1,
+            "facts": {
+                "us-gaap": facts(
+                    {
+                        "Revenues": [new, old],
+                        "OperatingIncomeLoss": [dict(old, val=51)],
+                    }
+                )
+            },
+        },
+        issuer["as_of"],
+    )
+    source = tmp_path / xbrl_facts.SOURCE_ID
+    source.parent.mkdir(parents=True)
+    source.write_text(structured.render("Example", snapshot, issuer["as_of"]), encoding="utf-8")
+    (tmp_path / "structured.json").write_text(json.dumps(snapshot), encoding="utf-8")
+    items = []
+    structured.apply(tmp_path, items, bank=False)
+    assessed = pipeline._assess_figures(tmp_path, issuer, items)
+    current = [r for r in scenario_drivers.eligible(assessed, issuer) if r["metric"] == "revenue"]
+    assert [(r["value"], r["confidence"]) for r in current] == [(102, "Standard")]
+    assert old["accn"] in current[0]["confidence_reason"] and new["accn"] in current[0]["confidence_reason"]
+    calcs = financial_history.history(list(reversed(assessed)), False)
+    assert any(c.value == 50 and current[0]["id"] in c.inputs for c in calcs)
+    table = report.figures_table(assessed, [])
+    assert "<summary>Restated history</summary>" in table and old["accn"] in table and new["accn"] in table
+
+
 def test_saved_source_holds_every_row_code_may_cite(run: Path) -> None:
-    text = (run / structured.SOURCE_ID).read_text(encoding="utf-8")
+    text = (run / xbrl_facts.SOURCE_ID).read_text(encoding="utf-8")
     index = json.loads((run / "sources" / "sec_index.json").read_text(encoding="utf-8"))
-    assert [s["id"] for s in index] == [structured.SOURCE_ID] and index[0]["structured"] and index[0]["kind"] == "sec"
-    rows = json.loads((run / structured.ROWS_FILE).read_text(encoding="utf-8"))["rows"]
+    assert [s["id"] for s in index] == [xbrl_facts.SOURCE_ID] and index[0]["structured"] and index[0]["kind"] == "sec"
+    rows = json.loads((run / xbrl_facts.ROWS_FILE).read_text(encoding="utf-8"))["rows"]
     assert rows and all(passage_found(r["line"], text) for r in rows)
-    assert structured.HEADER in text and "Example Co" in text.splitlines()[0]
+    assert xbrl_facts.HEADER in text and "Example Co" in text.splitlines()[0]
 
 
-def test_agent_figures_are_confirmed_and_missing_ones_filled(run: Path) -> None:
+def test_primary_figures_come_from_filed_rows(run: Path) -> None:
     items = [
         figure("revenue", "fiscal_year", "2025-12-31", "1,200"),
         figure("revenue", "fiscal_year", "2024-12-31", "1,000"),
@@ -126,20 +183,17 @@ def test_agent_figures_are_confirmed_and_missing_ones_filled(run: Path) -> None:
     ]  # fmt: skip
     out = structured.apply(run, items, bank=False)
     by = {it["id"]: it for it in items}
-    assert (out["checked"], out["confirmed"]) == (5, 2)
-    assert by["financials.revenue_fiscal_year_2025-12-31"]["structured"] == {"status": "confirmed", "tag": "Revenues"}
-    assert by["financials.income_tax_expense_fiscal_year_2025-12-31"]["structured"]["status"] == "opposite_sign"
-    assert by["financials.gross_profit_fiscal_year_2025-12-31"]["structured"] == {"status": "not found"}
-    assert len(out["differs"]) == 1 and "Net income" in out["differs"][0] and "(215)" in out["differs"][0]
+    assert all(it.get("incompatible") for it in items[:6])
     assert "structured" not in items[6]  # the rival's figure was not looked at
-    text = (run / structured.SOURCE_ID).read_text(encoding="utf-8")
-    added = {it["id"].split(".", 1)[1]: it for it in items if it.get("agent") == structured.AGENT}
+    text = (run / xbrl_facts.SOURCE_ID).read_text(encoding="utf-8")
+    added = {it["id"].split(".", 1)[1]: it for it in items if it.get("agent") == xbrl_facts.AGENT}
     assert out["filled"] == len(added)
     for it in added.values():  # each rests on its line of the saved source, word for word
-        assert it["status"] == "kept" and it["checker"] == structured.CHECKER and passage_found(it["passage"], text)
-        assert figure_value(it["value"], it["scale"]) == pytest.approx(abs(it["number"]))
+        assert it["status"] == "kept" and it["checker"] == xbrl_facts.CHECKER and passage_found(it["passage"], text)
+        assert scaled_fixture_value(it["value"], it["scale"]) == pytest.approx(abs(it["number"]))
     assert added["operating_income_fiscal_year_2025-12-31"]["number"] == 300 * M  # the agent's own was dropped
-    assert "revenue_fiscal_year_2025-12-31" not in added  # the agent's kept figure stands
+    assert "authority" not in by["financials.revenue_fiscal_year_2025-12-31"]
+    assert added["revenue_fiscal_year_2025-12-31"]["number"] == 1200 * M
     assert added["capital_expenditures_fiscal_year_2025-12-31"]["number"] == 90 * M
     assert added["revenue_year_to_date_2026-09-30"]["number"] == 960 * M  # the nine months, not the quarter
     assert added["revenue_year_to_date_2025-09-30"]["number"] == 880 * M
@@ -157,15 +211,15 @@ def test_agent_figures_are_confirmed_and_missing_ones_filled(run: Path) -> None:
     assert again["filled"] == 0 and len(items) == 8 + out["filled"]
 
 
-def test_a_balance_sheet_line_is_added_only_beside_a_confirmed_one(run: Path) -> None:
+def test_untrusted_debt_quote_cannot_override_filed_borrowings(run: Path) -> None:
     confirmed = [figure("current_debt", "balance_sheet_date", "2026-09-30", "25,500", "thousands")]
     structured.apply(run, confirmed, bank=False)
     assert "sec_data.long_term_debt_balance_sheet_date_2026-09-30" in {it["id"] for it in confirmed}
     total = [figure("long_term_debt", "balance_sheet_date", "2026-09-30", "325.5")]  # both lines in one figure
     structured.apply(run, total, bank=False)
     ids = {it["id"] for it in total}
-    assert total[0]["structured"]["status"] == "differs"
-    assert not [i for i in ids if "debt" in i and i.startswith("sec_data.")]  # nothing is added to a possible total
+    assert total[0]["incompatible"]
+    assert "sec_data.long_term_debt_balance_sheet_date_2026-09-30" in ids
     assert "sec_data.cash_and_equivalents_balance_sheet_date_2026-09-30" in ids  # the other pair is untouched
 
 
@@ -175,37 +229,38 @@ def period(**tags: float) -> dict[str, dict[str, Any]]:
 
 def test_operating_income_is_worked_out_only_when_it_reconciles() -> None:
     def rows(sga: float, other: float) -> list[dict[str, Any]]:
-        tags = {"GrossProfit": 19_911 * M, "SellingGeneralAndAdministrativeExpense": sga,
+        tags = {"GrossProfit": 19_911 * M, "OperatingExpenses": sga,
                 "InterestIncomeExpenseNonoperatingNet": 50 * M, "InvestmentIncomeInterest": 278 * M,
                 "OtherNonoperatingIncomeExpense": other,
                 "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest": 3_900 * M}  # fmt: skip
         return [{"tag": t, "start": "2025-06-01", "end": "2026-05-31", "days": 364, "kind": "fiscal_year", "val": v,
                  "unit": "USD"} for t, v in tags.items()]  # fmt: skip
 
-    found = structured._operating_income(rows(16_114 * M, 53 * M))
-    assert [r["val"] for r in found] == [3_797 * M] and found[0]["tag"] == structured.DERIVED
-    assert "gross profit less selling, general and administrative expense" in found[0]["line"]
+    found = xbrl_facts._operating_income(rows(16_114 * M, 53 * M))
+    assert [r["val"] for r in found] == [3_797 * M] and found[0]["tag"] == xbrl_facts.DERIVED
+    assert "gross profit less operating expenses" in found[0]["line"]
     assert "3,797 | US dollars, in millions" in found[0]["line"]
-    assert structured._operating_income(rows(16_000 * M, 53 * M)) == []  # an operating line is missing: no guess
+    assert xbrl_facts._operating_income(rows(16_000 * M, 53 * M)) == []  # an operating line is missing: no guess
     filed = [*rows(16_114 * M, 53 * M), {"tag": "OperatingIncomeLoss", "start": "2025-06-01", "end": "2026-05-31",
                                          "days": 364, "kind": "fiscal_year", "val": 1.0, "unit": "USD"}]  # fmt: skip
-    assert structured._operating_income(filed) == []  # the company files its own
-    assert structured._below_operating(period(NonoperatingIncomeExpense=7.0))[:2] == [7.0, -7.0]
-    assert structured._below_operating(period(InvestmentIncomeInterest=5.0, InterestExpense=8.0)) == [-3.0]
-    assert structured._below_operating(period()) == [0.0]
+    assert xbrl_facts._operating_income(filed) == []  # the company files its own
+    assert xbrl_facts._below_operating(period(NonoperatingIncomeExpense=7.0))[:2] == [7.0, -7.0]
+    assert xbrl_facts._below_operating(period(InvestmentIncomeInterest=5.0, InterestExpense=8.0)) == [-3.0]
+    assert xbrl_facts._below_operating(period()) == [0.0]
 
 
 def test_no_structured_data_changes_nothing(tmp_path: Path) -> None:
     items = [figure("revenue", "fiscal_year", "2025-12-31", "1,200")]
     assert structured.apply(tmp_path, items, bank=False) == {} and len(items) == 1 and "structured" not in items[0]
-    assert structured.extract({"facts": {}}, "2026-11-17")["rows"] == []
+    assert xbrl_facts.extract({"facts": {}}, "2026-11-17")["rows"] == []
 
 
 def test_adobe_quarter_cannot_replace_nine_months_ending_on_same_day(run: Path) -> None:
-    from metis_lite import calc, pipeline
+    from metis_lite import figures as filing_figures
+    from metis_lite import pipeline
 
     items = [figure("revenue", "year_to_date", "2026-09-30", "330", period_start="2026-01-01")]
-    counts = structured.apply(run, items, False)
-    assert counts["confirmed"] == 0 and items[0]["incompatible"]
-    replacement = calc.trailing(pipeline.own_figures(items), "revenue")
+    structured.apply(run, items, False)
+    assert items[0]["incompatible"]
+    replacement = filing_figures.trailing(pipeline.own_figures(items), "revenue")
     assert replacement and replacement["value"] == (1200 + 960 - 880) * M

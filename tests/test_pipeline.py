@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from metis_lite import pipeline, verify, writer
+from metis_lite import narrative_checks, pipeline, verify, writer
 
 FILING = (
     "Item 8. Financial Statements\n(In millions, except per share data) | 2025 | 2024\n"
@@ -20,7 +20,7 @@ def make_run(tmp: Path) -> Path:
     (tmp / "agents").mkdir()
     (tmp / "sources" / "sec" / "10-K_item-8.txt").write_text(FILING, encoding="utf-8")
     (tmp / "sources" / "sec_index.json").write_text(json.dumps([{
-        "id": "sources/sec/10-K_item-8.txt", "kind": "sec", "title": "Annual report: Item 8", "url": "https://sec.gov/x",
+        "id": "sources/sec/10-K_item-8.txt", "kind": "sec", "form": "10-K", "title": "Annual report: Item 8", "url": "https://sec.gov/x",
         "chars": len(FILING)}]), encoding="utf-8")  # fmt: skip
     (tmp / "sources" / "web" / "abc.txt").write_text(WEB, encoding="utf-8")
     (tmp / "sources" / "web" / "abc.json").write_text(json.dumps({
@@ -59,8 +59,7 @@ def test_code_check_drops_bad_passages_and_enforces_web_cap(tmp_path: Path) -> N
     assert "word for word" in status["business.c2"][1]
     assert status["business.c3"][0] == "passage ok"
     assert "quotation limit" in status["business.c4"][1]  # 15 + 26 words from one page
-    assert status["financials.f1"][0] == "passage ok"
-    assert "not printed" in status["financials.f2"][1]
+    assert not {"financials.f1", "financials.f2"} & status.keys()  # legacy model figures are ignored
 
 
 def test_writer_sentence_checks() -> None:
@@ -69,14 +68,14 @@ def test_writer_sentence_checks() -> None:
         [{"id": "g", "label": "Revenue growth", "display": "20.0%"}],
     )  # fmt: skip
     ok = {"text": "Revenue was $1.20 billion, up 20.0%.", "cites": ["a.c1", "calc:g"]}
-    assert writer.check_sentence(ok, ev) == ""
-    assert "numbers" in writer.check_sentence({"text": "Revenue was 1,300.", "cites": ["a.c1"]}, ev)
+    assert "unknown" in writer.check_sentence(ok, ev)
+    assert "typed" in writer.check_sentence({"text": "Revenue was 1,300.", "cites": ["a.c1"]}, ev)
     assert writer.check_sentence({"text": "Revenue was high.", "cites": []}, ev) == "cites nothing"
     assert "unknown" in writer.check_sentence({"text": "x", "cites": ["zz"]}, ev)
     assert "banned" in writer.check_sentence({"text": "The stock looks undervalued.", "cites": ["a.c1"]}, ev)
 
 
-def test_layout_from_saved_files(tmp_path: Path, monkeypatch: Any) -> None:
+def test_layout_from_saved_files(tmp_path: Path) -> None:
     run = make_run(tmp_path)
     items = verify.collect(run)
     verify.code_check(items, verify.load_sources(run), run)
@@ -95,7 +94,18 @@ def test_layout_from_saved_files(tmp_path: Path, monkeypatch: Any) -> None:
     with pytest.raises(RuntimeError, match="has not read"):  # no sentence review yet: nothing is published
         pipeline.layout(run)
     first = draft["sections"][0]["paragraphs"][0]["sentences"][0]
-    review = {"complete": True, "version": pipeline.REVIEW_VERSION, "draft_sha": None, "rewrites": {},
+    review_sha = pipeline.review_digest(
+        draft,
+        *pipeline.review_context(
+            pipeline._read(run / "company.json"),
+            pipeline._read(run / "claims_for_writer.json"),
+            [],
+            {},
+            verify.load_sources(run),
+            [],
+        ),
+    )
+    review = {"complete": True, "version": pipeline.REVIEW_VERSION, "draft_sha": review_sha, "rewrites": {},
               "verdicts": {writer.unit_key(first): {"verdict": "supported", "reason": "ok"}}}  # fmt: skip
     (run / "writer_review.json").write_text(json.dumps(review), encoding="utf-8")
     out = pipeline.layout(run)
@@ -103,7 +113,8 @@ def test_layout_from_saved_files(tmp_path: Path, monkeypatch: Any) -> None:
     assert "Example Co" in page and "Not investment advice" in page
     assert "The company sells widgets to retailers." in page
     assert "99 percent" not in page  # removed: a number not in its cited claim
-    assert "Writer sentences removed by the checks: 1" in page
+    assert "Checking removed 1 drafted sentence." in page
+    assert pipeline._read(run / "writer_checked.json")["dropped"][0]["text"] == "It earns 99 percent margins."
 
 
 def test_context_for_table_row_gives_headings() -> None:
@@ -132,22 +143,22 @@ def test_uncited_cells_and_amount_sizes() -> None:
     assert writer.check_sentence({"text": "Five Below", "cites": []}, ev, allow_empty=True) == "cites nothing"
     made_up = {"text": "Competition eliminated its pricing power", "cites": []}
     assert writer.check_sentence(made_up, ev, allow_empty=True, label=names) == "cites nothing"
-    assert writer.label_found("Non-interest income", ["Noninterest income for the year was 5."])
-    assert writer.label_found("2024-02-03", ["Revenue for the fiscal year ended 2024-02-03 was 10."])
-    assert not writer.label_found("2025-02-01", ["Revenue for the fiscal year ended 2024-02-03 was 10."])
+    assert narrative_checks.label_found("Non-interest income", ["Noninterest income for the year was 5."])
+    assert narrative_checks.label_found("2024-02-03", ["Revenue for the fiscal year ended 2024-02-03 was 10."])
+    assert not narrative_checks.label_found("2025-02-01", ["Revenue for the fiscal year ended 2024-02-03 was 10."])
     assert writer.check_sentence({"text": "Revenue $999 billion", "cites": []}, ev, allow_empty=True, label=names) != ""
-    assert writer.check_sentence({"text": "Net loss was $12 million.", "cites": ["a.c1"]}, ev) == ""
-    assert "negative" in writer.check_sentence({"text": "Net income was $12 million.", "cites": ["a.c1"]}, ev)
-    assert "size" in writer.check_sentence({"text": "Net income was $12 billion.", "cites": ["a.c1"]}, ev)
+    assert "typed" in writer.check_sentence({"text": "Net loss was $12 million.", "cites": ["a.c1"]}, ev)
+    assert "typed" in writer.check_sentence({"text": "Net income was $12 million.", "cites": ["a.c1"]}, ev)
+    assert "typed" in writer.check_sentence({"text": "Net income was $12 billion.", "cites": ["a.c1"]}, ev)
 
 
 def test_assumption_reasons_are_not_a_source_of_numbers() -> None:
     a = {"operating_margin": {"lower": 10, "base": 12, "upper": 14, "reason": "An implied margin of 11.8%."}}
     ev = writer.evidence([], [], None, a)
-    assert (
-        writer.check_sentence({"text": "The base case uses 12%.", "cites": ["assumption:operating_margin"]}, ev) == ""
+    assert "typed" in writer.check_sentence(
+        {"text": "The base case uses 12%.", "cites": ["assumption:operating_margin"]}, ev
     )
-    assert "numbers" in writer.check_sentence(
+    assert "typed" in writer.check_sentence(
         {"text": "The margin is 11.8%.", "cites": ["assumption:operating_margin"]}, ev
     )
 
@@ -172,24 +183,6 @@ def test_only_filed_documents_count_as_sec_filings() -> None:
     assert sec_host("www.sec.gov") and sec_host("sec.gov") and not sec_host("notsec.gov")
     assert sec_filing("/Archives/edgar/data/1/0001/a.htm")
     assert not sec_filing("/cgi-bin/browse-edgar") and not sec_filing("/edgar/search/")
-
-
-def test_codex_watch_stops_a_second_turn_or_a_tool(tmp_path: Path) -> None:
-    from metis_lite.agents import codex_watch
-
-    log = tmp_path / "c.jsonl"
-    watch = codex_watch(1, 0.50)
-
-    def events(*evs: str) -> str:
-        log.write_text("".join(e + chr(10) for e in evs))
-        return watch(log)
-
-    assert events('{"type":"turn.started"}', '{"type":"item.completed","item":{"type":"agent_message"}}') == ""
-    assert "tool" in events('{"type":"turn.started"}', '{"type":"item.started","item":{"type":"command_execution"}}')
-    assert "turn" in events(
-        '{"type":"turn.started"}', '{"type":"turn.completed","usage":{}}', '{"type":"turn.started"}'
-    )
-    assert "cost" in events('{"type":"turn.started"}', '{"type":"turn.completed","usage":{"output_tokens":100000}}')
 
 
 def test_filing_cover_names_the_filer() -> None:
@@ -219,6 +212,7 @@ def test_rival_table_keeps_rows_with_evidence() -> None:
               {"name": "Rival B", "ticker": "", "basis": "named as a competitor elsewhere", "claim": "peers.c9"}]  # fmt: skip
     calcs = [{"id": "rival_RVA_revenue_2025-12-31", "display": "$1.0 billion"},
              {"id": "rival_RVA_operating_margin_2025-12-31", "display": "10.0%"}]  # fmt: skip
+    rivals[0]["report"] = {"period": "2025-12-31"}
     rows = pipeline.rival_table(company, rivals, kept, calcs, [])
     assert [r["name"] for r in rows] == ["Example Co", "Rival A (RVA)"]  # Rival B has no evidence that passed
     assert rows[1]["sells"]["cites"] == ["rivals.c1"] and rows[1]["margin"]["text"] == "10.0%"
@@ -228,15 +222,15 @@ def test_a_positive_amount_cannot_become_negative() -> None:
     ev = writer.evidence(
         [{"id": "a.c1", "text": "Net income was 12.", "passage": "Net income | 12", "near": "(In millions)"}], []
     )
-    assert "negative" in writer.check_sentence({"text": "Net income was -$12 million.", "cites": ["a.c1"]}, ev)
+    assert "typed" in writer.check_sentence({"text": "Net income was -$12 million.", "cites": ["a.c1"]}, ev)
     label = {"text": "Example (2029 revenue doubled)", "cites": []}
     assert writer.check_sentence(label, ev, allow_empty=True, label=["Example Co"]) == "cites nothing"
 
 
 def test_headings_may_hold_dates_and_form_names() -> None:
-    assert writer.check_heading("Jan 31, 2026") == ""
-    assert writer.check_heading("Annual results (from the 10-K)") == ""
-    assert writer.check_heading("Revenue up 12 percent") != ""
+    assert narrative_checks.check_heading("Jan 31, 2026") == ""
+    assert narrative_checks.check_heading("Annual results (from the 10-K)") == ""
+    assert narrative_checks.check_heading("Revenue up 12 percent") != ""
 
 
 def test_heading_rows_and_source_facts() -> None:
@@ -258,35 +252,6 @@ def test_amounts_in_one_style() -> None:
     assert writer.style_amounts("It had 950 thousand members.") == "It had 950 thousand members."
 
 
-def test_review_keeps_supported_rewrites_marked_and_drops_the_rest() -> None:
-    ev = writer.evidence([{"id": "a.c1", "text": "Revenue was 1,200 million.", "passage": "Total revenue | 1,200"}], [])
-    good = {"text": "Revenue was 1,200 million.", "cites": ["a.c1"]}
-    over = {"text": "Revenue was 1,200 million, a record.", "cites": ["a.c1"]}
-    gone = {"text": "Revenue rose to 1,200 million.", "cites": ["a.c1"]}
-    fixed = {"text": "Revenue was 1,200 million in the year.", "cites": ["a.c1"]}
-    draft = {"sections": [{"key": "business", "tables": [], "paragraphs": [{"sentences": [good, over, gone]}],
-                           "meaning": {"sentences": []}}]}  # fmt: skip
-    k = writer.unit_key
-    review = {"verdicts": {k(good): {"verdict": "supported"}, k(over): {"verdict": "unsupported", "reason": "record"},
-                           k(gone): {"verdict": "unsupported", "reason": "rose"}, k(fixed): {"verdict": "supported"}},
-              "rewrites": {k(over): fixed}}  # fmt: skip
-    clean, dropped = writer.check_report(draft, ev, (), review)
-    texts = [x["text"] for x in clean["sections"][0]["paragraphs"][0]["sentences"]]
-    assert texts == [good["text"], fixed["text"]] and len(dropped) == 1
-
-
-def test_retyped_header_is_replaced_by_the_sources_own() -> None:
-    text = "Year Ended June 30, | 2026 | 2025\n(In millions)\nTotal revenue | 331,839 | 281,724\n"
-    assert verify.header_lines("Total revenue | 331,839 | 281,724", text) == "Year Ended June 30, | 2026 | 2025"
-
-
-def test_bank_rivals_get_bank_measures() -> None:
-    from metis_lite import research
-
-    assert "net_interest_income" in research.system_prompt(research.RIVALS, bank=True)
-    assert "net_interest_income" not in research.system_prompt(research.RIVALS, bank=False)
-
-
 def test_units_stated_once_for_a_section_reach_the_checker() -> None:
     text = ("Unless otherwise noted, all tabular data is presented in thousands, except per share data.\n"
             + "Text.\n" * 80 + "Year Ended March 31,\n2026 | 2025\nNet sales | $ 4,966 | $ 5,164\n")  # fmt: skip
@@ -296,20 +261,18 @@ def test_units_stated_once_for_a_section_reach_the_checker() -> None:
 def test_a_verdict_is_not_reused_after_its_evidence_changes() -> None:
     s = {"text": "Sales rose.", "cites": ["a.c1"]}
     rep = {"sections": [{"key": "business", "tables": [], "paragraphs": [{"sentences": [s]}]}]}
-    one = writer.review_jobs(rep, [{"id": "a.c1", "text": "Sales rose.", "passage": "Sales rose."}], [], {})
-    two = writer.review_jobs(rep, [{"id": "a.c1", "text": "Sales fell.", "passage": "Sales fell."}], [], {})
+
+    def jobs(passage: str) -> list:
+        bound = writer.evidence([{"id": "a.c1", "text": passage, "passage": passage}], [])
+        return writer.bound_review_jobs(rep, bound, {}, "review", writer.sentence_rules())
+
+    one, two = jobs("Sales rose."), jobs("Sales fell.")
     assert one[0]["unit"] == two[0]["unit"] and one[0]["key"] != two[0]["key"]
 
 
 def test_only_section_wide_units_and_same_table_headers() -> None:
     text = "The following table is presented in thousands.\n" + "Text.\n" * 80 + "Revenue | 1,200 | 1,000\n"
     assert "Stated earlier" not in verify.context_for("Revenue | 1,200 | 1,000", text)
-    other = (
-        "2025 | 2024\nSales | 5 | 4\n"
-        + "A paragraph that is long enough to end the table above it, by far. " * 2
-        + "\nRevenue | 1,200 | 1,000\n"
-    )
-    assert verify.header_lines("Revenue | 1,200 | 1,000", other) == ""
 
 
 def test_a_claims_context_line_must_stand_above_its_passage() -> None:
@@ -336,51 +299,32 @@ def test_paragraph_headings_are_kept_only_when_short_and_plain() -> None:
     assert [p["heading"] for p in clean["sections"][0]["paragraphs"]] == ["Growth and its drivers", "", "", ""]
 
 
-def test_brackets_round_a_whole_amount_are_not_a_minus_sign() -> None:
-    assert writer.scaled_values("deals such as one purchase ($340 million) and others") == {340e6}
-    assert writer.scaled_values("net cash was -$1.2 billion") == {-1.2e9}
-
-
-def test_a_second_research_pass_is_merged_without_reusing_ids() -> None:
-    from metis_lite import research
-
-    spec = next(s for s in research.SPECS if s.name == "peers")
-    first = {"claims": [{"id": "c1", "text": "A competes.", "question": "G08.01"}, {"id": "c2", "text": "B is a peer."}],
-             "rivals": [{"name": "A Corp", "ticker": "AAA", "basis": research.BASES[0], "claim": "c1"}],
-             "notes": "step 3 not done", "calls": 5, "passes": 1}  # fmt: skip
-    assert research.needs_second_pass(spec, first)
-    assert not research.needs_second_pass(spec, {**first, "calls": spec.tool_calls})
-    assert not research.needs_second_pass(spec, {"claims": []})  # saved before tool calls were counted
-    prompt = research.second_pass_prompt(spec, first)
-    assert "Number your claims from c3" in prompt and "- c1 [G08.01]: A competes." in prompt
-    more = {"claims": [{"id": "c1", "text": "C names it."}, {"id": "c4", "text": "D names it."}], "notes": "done",
-            "rivals": [{"name": "A Corp", "ticker": "AAA", "basis": research.BASES[0], "claim": "c9"},
-                       {"name": "C Corp", "ticker": "CCC", "basis": research.BASES[0], "claim": "c1"}]}  # fmt: skip
-    out = research.merge_passes(first, more)
-    assert [c["id"] for c in out["claims"]] == ["c1", "c2", "c3", "c4"]
-    assert out["claims"][2]["text"] == "C names it."
-    assert out["rivals"] == [first["rivals"][0], {**more["rivals"][1], "claim": "c3"}]  # each rival keeps its own claim
-    assert out["passes"] == 2 and out["notes"] == "done"
-    assert not research.needs_second_pass(spec, out)
-
-
 def test_row_labels_and_empty_cells() -> None:
     items = ["GAAP diluted earnings per share were $16.70 in fiscal 2025.", "The 2.30% senior notes are due in 2030."]
-    assert writer.label_found("GAAP EPS", items)
-    assert writer.label_found("2.30% senior notes", items)
-    assert not writer.label_found("4.85% senior notes", items)  # a number the row's items do not hold
-    assert not writer.label_found("Non-GAAP EPS", items)  # a word the row's items do not hold
-    assert not writer.label_found("Total", [])
+    assert narrative_checks.label_found("GAAP EPS", items)
+    assert narrative_checks.label_found("2.30% senior notes", items)
+    assert not narrative_checks.label_found("4.85% senior notes", items)  # a number the row's items do not hold
+    assert not narrative_checks.label_found("Non-GAAP EPS", items)  # a word the row's items do not hold
+    assert not narrative_checks.label_found("Total", [])
     claim = {"id": "a.c1", "text": items[0], "passage": items[0], "source": "s"}
     ev = writer.evidence([claim], [])
-    row = {"cells": [{"text": "GAAP EPS", "cites": []}, {"text": "$16.70", "cites": ["a.c1"]},
+    row = {"cells": [{"text": "GAAP EPS", "cites": []}, {"text": "Increased", "cites": ["a.c1"]},
                      {"text": "Not given", "cites": []}]}  # fmt: skip
     draft = {"sections": [{"key": "financials", "paragraphs": [], "meaning": {"heading": "", "sentences": []},
-                           "tables": [{"title": "Earnings", "columns": ["Measure", "FY2025", "FY2024"], "rows": [row]}]}]}  # fmt: skip
+                           "tables": [{"title": "Earnings", "columns": ["Measure", "Latest period", "Prior period"], "rows": [row]}]}]}  # fmt: skip
     clean, dropped = writer.check_report(draft, ev)
-    cells = clean["sections"][0]["tables"][0]["rows"][0]["cells"]
-    assert [c["text"] for c in cells] == ["GAAP EPS", "$16.70", writer.MISSING] and dropped == []
-    bad = {"cells": [{"text": "Non-GAAP EPS", "cites": []}, {"text": "$16.70", "cites": ["a.c1"]}]}
+    checked_table = clean["sections"][0]["tables"][0]
+    checked_row = checked_table["rows"][0]
+    cells = checked_row["cells"]
+    assert [c["text"] for c in cells] == ["GAAP EPS", "Increased", writer.MISSING] and dropped == []
+    assert cells[0]["cites"] == ["a.c1"]
+    checks = writer.bound_review_jobs(clean, ev, {}, "review", "rules")
+    assert len(checks) == 2 and any('"GAAP EPS"' in check["block"] for check in checks)
+    result = {"verdict": "supported"}
+    key = writer.unit_key(cells[1], writer.cell_where(checked_table, checked_row, 1))
+    without_label_review, _ = writer.check_report(draft, ev, review={"verdicts": {key: result}})
+    assert without_label_review["sections"][0]["tables"] == []
+    bad = {"cells": [{"text": "Non-GAAP EPS", "cites": []}, {"text": "Increased", "cites": ["a.c1"]}]}
     draft["sections"][0]["tables"][0]["rows"] = [row, bad]
     clean, dropped = writer.check_report(draft, ev)
     assert len(clean["sections"][0]["tables"][0]["rows"]) == 1  # a row whose label fails is removed whole
@@ -422,7 +366,7 @@ def test_each_claim_gets_one_repair_even_on_a_later_resume(tmp_path: Path) -> No
     (tmp_path / "agents" / "repairs").mkdir(parents=True)
     failed = [{"id": "business.c1"}, {"id": "business.c2"}, {"id": "business.c3"}]
     assert research.repair_pending(tmp_path, "business", failed) == failed
-    saved = {"claims": [{"id": "c1"}], "figures": [], "withdrawn": ["c2"]}  # a file from before ids were kept
+    saved = {"asked": ["c1", "c2"], "claims": [{"id": "c1"}], "figures": [], "withdrawn": ["c2"]}
     (tmp_path / "agents" / "repairs" / "business.json").write_text(json.dumps(saved), encoding="utf-8")
     assert research.repair_pending(tmp_path, "business", failed) == [{"id": "business.c3"}]
     saved["asked"] = ["c1", "c2", "c3"]  # c3 was asked about and the agent returned nothing for it
@@ -431,12 +375,12 @@ def test_each_claim_gets_one_repair_even_on_a_later_resume(tmp_path: Path) -> No
 
 
 def test_a_sentence_that_repeats_its_neighbour_is_removed() -> None:
-    long = "According to the trade body, trucking is a 906 billion dollar industry, and motor carriers delivered more than 72% of all domestic freight tonnage."
-    short = "According to the trade body, motor carriers delivered more than 72% of all domestic freight tonnage."
+    long = "According to the trade body, trucking is a large industry, and motor carriers delivered more than most domestic freight tonnage."
+    short = "According to the trade body, motor carriers delivered more than most domestic freight tonnage."
     other = "According to the trade body, motor carriers delivered more than 68% of all domestic freight tonnage."
-    assert writer.repeats(short, long) and not writer.repeats(long, short)
-    assert not writer.repeats(other, long)  # another number is another fact
-    assert not writer.repeats("Revenue rose.", "Revenue rose in the year.")  # too short to judge
+    assert narrative_checks.repeats(short, long) and not narrative_checks.repeats(long, short)
+    assert not narrative_checks.repeats(other, long)  # another number is another fact
+    assert not narrative_checks.repeats("Revenue rose.", "Revenue rose in the year.")  # too short to judge
     claim = {"id": "a.c1", "text": long, "passage": long, "source": "s"}
     ev = writer.evidence([claim], [])
     sents = [{"text": t, "cites": ["a.c1"]} for t in (short, long, long)]
@@ -450,16 +394,20 @@ def test_a_sentence_that_repeats_its_neighbour_is_removed() -> None:
 
 
 def test_a_table_row_with_nothing_found_is_removed() -> None:
-    text = "GAAP diluted earnings per share were $16.70 in fiscal 2025."
+    from metis_lite import report
+
+    text = "The company reported a notable increase in GAAP diluted earnings per share."
     ev = writer.evidence([{"id": "a.c1", "text": text, "passage": text, "source": "s"}], [])
-    rows = [{"cells": [{"text": "GAAP EPS", "cites": []}, {"text": "$16.70", "cites": ["a.c1"]}, {"text": "n/a", "cites": []}]},
+    rows = [{"cells": [{"text": "GAAP EPS", "cites": []}, {"text": "Increased", "cites": ["a.c1"]}, {"text": "n/a", "cites": []}]},
             {"cells": [{"text": "GAAP diluted earnings per share", "cites": ["a.c1"]}, {"text": "-", "cites": []},
                        {"text": "not given", "cites": []}]}]  # fmt: skip
     draft = {"sections": [{"key": "financials", "paragraphs": [], "meaning": {"heading": "", "sentences": []},
-                           "tables": [{"title": "Earnings", "columns": ["Measure", "FY2025", "FY2024"], "rows": rows}]}]}  # fmt: skip
+                           "tables": [{"title": "Earnings", "columns": ["Measure", "Latest period", "Prior period"], "rows": rows}]}]}  # fmt: skip
     clean, _ = writer.check_report(draft, ev)
     kept = clean["sections"][0]["tables"][0]["rows"]
-    assert [[c["text"] for c in r["cells"]] for r in kept] == [["GAAP EPS", "$16.70", writer.MISSING]]
+    assert [[c["text"] for c in r["cells"]] for r in kept] == [["GAAP EPS", "Increased", writer.MISSING]]
+    content = report._narrative({"company": {}, "calcs": [], "figures": []}, clean["sections"])
+    assert "Unverified in this report" in "".join(content) and writer.MISSING not in "".join(content)
 
 
 def test_second_hand_sites_are_not_sources(tmp_path: Path) -> None:
@@ -478,153 +426,19 @@ def test_second_hand_sites_are_not_sources(tmp_path: Path) -> None:
     assert status["business.c1"][0] == "passage ok"  # a filing is untouched
 
 
-def test_beta_is_the_slope_of_weekly_returns() -> None:
-    import datetime as dt
-
-    from metis_lite import market
-
-    days = [(dt.date(2023, 1, 6) + dt.timedelta(weeks=n)).isoformat() for n in range(140)]
-    moves = [0.01, -0.02, 0.015, 0.0, -0.005, 0.03, -0.01]
-    index, stock = [(days[0], 100.0)], [(days[0], 50.0)]
-    for n, day in enumerate(days[1:]):
-        r = moves[n % len(moves)]
-        index.append((day, index[-1][1] * (1 + r)))
-        stock.append((day, stock[-1][1] * (1 + 2 * r)))  # the share moves twice as far as the index each week
-    found = market.weekly_beta(stock, index)
-    assert found and found["raw"] == pytest.approx(2.0) and found["weeks"] == 139 and found["end"] == days[-1]
-    gap = market.weekly_beta(stock[:60] + stock[61:], index)
-    assert gap and gap["weeks"] == 137 and gap["raw"] == pytest.approx(2.0)
-    split = [(d, p / 2 if d >= days[70] else p) for d, p in stock]  # a two-for-one split in unadjusted prices
-    after = market.weekly_beta(split, index)
-    assert after and after["raw"] == pytest.approx(2.0) and after["weeks"] == 138  # the split week is left out
-    assert market.weekly_beta(stock[:60], index[:60]) is None  # less than two years of weeks
-
-
-def test_market_data_is_saved_once_and_fails_plainly(tmp_path: Path, monkeypatch: Any) -> None:
-    from metis_lite import market
-
-    calls = []
-
-    def fake(path: str, **params: str) -> Any:
-        calls.append(path)
-        return [{"date": "2026-11-13", "year10": 4.9}, {"date": "2026-11-17", "year10": 5.1}, {"date": "2026-11-16"}]
-
-    monkeypatch.setattr(market, "_get", fake)
-    want = {"rate": 5.1, "date": "2026-11-17", "source": market.RATES_SOURCE}
-    assert market.risk_free(tmp_path, "2026-11-17") == want
-    assert market.risk_free(tmp_path, "2026-11-17") == want and calls == ["treasury-rates"]  # the saved copy is reused
-    monkeypatch.undo()  # the real request function again, with no key set
-    monkeypatch.setattr(market, "api_key", lambda: "")
-    other = tmp_path / "other"
-    other.mkdir()
-    assert market.risk_free(other, "2026-11-17") == {"error": "no Treasury yield was fetched: no FMP_API_KEY is set"}
-    assert market.beta("EXM", other, "2026-11-17") == {"error": "no beta was worked out: no FMP_API_KEY is set"}
-    assert market.latest_close("EXM", other) == {"error": "no price was fetched: no FMP_API_KEY is set"}
-
-
 def test_agents_are_asked_only_for_what_they_quote() -> None:
-    from metis_lite import calc, research
+    from metis_lite import research
 
     spec = next(s for s in research.SPECS if s.name == "financials")
-    asked = research.schema_for(spec, bank=False)["properties"]["figures"]["items"]["properties"]["metric"]["enum"]
-    assert "revenue" in asked and not set(asked) & set(calc.EXTRA_METRICS)  # code reads those from SEC data
-    assert "interest_expense" not in research.system_prompt(spec, bank=False)
+    assert "figures" not in research.schema_for(spec)["properties"]
+    assert "figures" not in research.schema_for(research.RIVALS)["properties"]
+    assert "net_interest_income" not in research.system_prompt(research.RIVALS)
     company = {"name": "Example Co", "ticker": "EXM", "cik": 1, "sic_description": "Widgets", "fiscal_year_end": "1231",
                "as_of": "2026-11-17"}  # fmt: skip
     sources = [{"id": "sources/sec/10-K_item-8.txt", "title": "Annual report: Item 8", "chars": 10},
                {"id": "sources/sec/structured-data.txt", "title": "SEC structured data", "chars": 10, "structured": True}]  # fmt: skip
     prompt = research.task_prompt(spec, company, None, sources)
     assert "10-K_item-8.txt" in prompt and "structured-data.txt" not in prompt
-
-
-def test_the_valuation_agent_does_not_choose_a_rate_code_worked_out(tmp_path: Path, monkeypatch: Any) -> None:
-    from metis_lite import agents, research
-
-    seen: dict[str, Any] = {}
-
-    def fake(name: str, **kw: Any) -> agents.RunResult:
-        seen.update(kw)
-        names = kw["schema"]["properties"]["assumptions"]["items"]["properties"]["name"]["enum"]
-        return agents.RunResult(name, kw["model"], True, 1.0, 0.1, output={"assumptions": [
-            {"name": n, "lower": 2, "base": 2.5, "upper": 3, "reason": "r", "evidence": ["calc:x"]} for n in names]})  # fmt: skip
-
-    monkeypatch.setattr(agents, "run_claude", fake)
-    company = {"name": "Example Co", "ticker": "EXM", "playbook": None}
-    rate = {"name": "discount_rate", "lower": 8.2, "base": 8.2, "upper": 8.2, "evidence": ["calc:cost_of_capital"],
-            "derived": True, "reason": "Worked out by code."}  # fmt: skip
-    latest = [{"id": "ttm_revenue", "label": "Revenue, twelve months to 2026-09-30", "display": "$1.28 billion"}]
-    out = research.choose_assumptions(tmp_path, company, {}, [], lambda a: "", log=lambda m: None, fixed=[rate],
-                                      latest=latest)  # fmt: skip
-    assert out is not None
-    by = {a["name"]: a for a in out}
-    assert by["discount_rate"] == rate and set(by) == set(research.DCF_ASSUMPTIONS)
-    assert "discount_rate" not in seen["schema"]["properties"]["assumptions"]["items"]["properties"]["name"]["enum"]
-    assert "discount_rate: worked out by code from market data at 8.2%" in seen["prompt"]
-    assert "calc:ttm_revenue | Revenue, twelve months to 2026-09-30 | $1.28 billion" in seen["prompt"]
-    assert by["terminal_growth"]["evidence"] == ["calc:x"] and "terminal_growth (reason needed" in seen["prompt"]
-    seen.clear()  # asked again with the same task: the saved answer is used and no agent runs
-    again = research.choose_assumptions(tmp_path, company, {}, [], lambda a: "", log=lambda m: None, fixed=[rate],
-                                        latest=latest)  # fmt: skip
-    assert again == out and seen == {}
-    cache = tmp_path / "assumptions.json"
-    legacy = json.loads(cache.read_text("utf8"))
-    del legacy["reason_check_version"]
-    for a in legacy["assumptions"]:
-        if a["name"] == "revenue_growth":
-            a.update(plain=True, evidence=[], reason="no company-specific basis found")
-        if a["name"] == "operating_margin":
-            a["base"] = 17
-    cache.write_text(json.dumps(legacy), encoding="utf8")
-    reconsidered = research.choose_assumptions(
-        tmp_path, company, {}, [], lambda a: "", log=lambda _: None, fixed=[rate], latest=latest
-    )
-    assert "Reconsider only these assumptions: revenue_growth." in seen["prompt"]
-    by = {a["name"]: a for a in reconsidered}
-    assert not by["revenue_growth"].get("plain") and by["operating_margin"]["base"] == 17
-
-
-def test_report_shows_how_the_rate_was_worked_out_and_what_it_moves() -> None:
-    from dataclasses import asdict
-
-    from metis_lite import calc, report
-
-    def fig(metric: str, end: str, value: float, ptype: str = "fiscal_year") -> dict[str, Any]:
-        return {"id": f"{metric}-{end}", "metric": metric, "period_type": ptype, "period_end": end, "value": value}
-
-    figs = [fig("revenue", "2024-12-31", 100.0), fig("revenue", "2025-12-31", 110.0),
-            fig("operating_income", "2025-12-31", 22.0), fig("diluted_shares", "2025-12-31", 10.0),
-            fig("diluted_eps", "2025-12-31", 1.1), fig("interest_expense", "2025-12-31", 1.0),
-            fig("cash_and_equivalents", "2025-12-31", 30.0, "balance_sheet_date"),
-            fig("long_term_debt", "2025-12-31", 20.0, "balance_sheet_date")]  # fmt: skip
-    hist = calc.history(figs, bank=False)
-    price = {"price": 26.0, "date": "2026-11-17", "source": "a price source"}
-    at_close = calc.market_calcs(figs, hist, price, bank=False)
-    capital = calc.cost_of_capital(figs, [*hist, *at_close], {"rate": 4.0, "date": "2026-11-17", "source": "a rates source"},
-                                   {"raw": 1.0, "weeks": 260, "end": "2026-11-14", "index": "an index", "source": "s"}, False)  # fmt: skip
-    rate = calc.derived_rate(capital, bank=False)
-    assert rate is not None
-    chosen = [{"name": n, "lower": v[0], "base": v[1], "upper": v[2], "reason": "r", "evidence": []} for n, v in
-              {"revenue_growth": (2, 5, 8), "operating_margin": (15, 20, 25), "tax_rate": (20, 20, 20),
-               "reinvestment_rate": (40, 30, 20), "terminal_growth": (2.5, 2.5, 2.5)}.items()]  # fmt: skip
-    val = calc.valuation(figs, hist, [*chosen, rate], False, price)
-    assert val["problems"] == []
-    calcs = [asdict(k) for k in [*hist, *at_close, *capital]]
-    page = report.valuation_block(val, price, calcs)
-    assert "Discount rate (worked out by code from market data)" in page and "Equity beta" in page
-    assert "Model value per share at other rates" in page and f"{rate['base']:g}% (base)" in page
-    assert "worked out by code from market data</span>" in page  # in place of a company history for the rate
-    assert (
-        'data-c="calc:risk_free_rate calc:equity_beta calc:cost_of_equity calc:cost_of_debt calc:cost_of_capital">discount rate'
-        in page
-    )
-    assert "It starts from the fiscal year to 2025-12-31." in page
-    assert "Illustrative model value per share" not in page
-    val["assumptions"]["operating_margin"].update(plain=True, reason="no company-specific basis found")
-    illustrative = report.valuation_block(val, price, calcs)
-    assert "Illustrative model value per share" in illustrative
-    assert "Company-specific support is missing for operating margin." in illustrative
-    old = {k: v for k, v in val.items() if k not in ("sensitivity", "base_period")}  # a run saved before this change
-    assert "at other rates" not in report.valuation_block(old, price, [asdict(k) for k in [*hist, *at_close]])
 
 
 def test_report_states_what_code_found_in_the_figures(tmp_path: Path) -> None:
@@ -643,33 +457,170 @@ def test_report_states_what_code_found_in_the_figures(tmp_path: Path) -> None:
     first = {"text": "The company sells widgets to retailers.", "cites": ["business.c1"]}
     draft = {"sections": [{"key": "business", "tables": [], "paragraphs": [{"sentences": [first]}]}]}
     (run / "writer.json").write_text(json.dumps(draft), encoding="utf-8")
-    review = {"complete": True, "version": pipeline.REVIEW_VERSION, "draft_sha": None, "rewrites": {},
+    review_sha = pipeline.review_digest(
+        draft,
+        *pipeline.review_context(
+            pipeline._read(run / "company.json"),
+            pipeline._read(run / "claims_for_writer.json"),
+            [],
+            {},
+            verify.load_sources(run),
+            [],
+        ),
+    )
+    review = {"complete": True, "version": pipeline.REVIEW_VERSION, "draft_sha": review_sha, "rewrites": {},
               "verdicts": {writer.unit_key(first): {"verdict": "supported", "reason": "ok"}}}  # fmt: skip
     (run / "writer_review.json").write_text(json.dumps(review), encoding="utf-8")
-    checks = {"checked": 5, "confirmed": 3, "filled": 12, "differs": ["Net income for the period to 2025-12-31: x."],
+    checks = {"checked": 5, "confirmed": 3, "exact": 3, "filled": 12, "differs": ["Net income for the period to 2025-12-31: x."],
               "derived_operating_income": ["2025-12-31"], "tax_signs_fixed": 2,
               "figure_checks": ["Gross profit is larger than revenue for the year to 2025-12-31."]}  # fmt: skip
     (run / "data_checks.json").write_text(json.dumps(checks), encoding="utf-8")
     page = pipeline.layout(run).read_text(encoding="utf-8")
-    assert "Code confirmed 3 of the 5 figures the agents quoted" in page and "read 12 more figures from it" in page
-    assert "3 stand there with the same value, and 1 was not found under the data tags code looks for" in page
-    assert "A quoted figure differs from the structured data. Net income for the period to 2025-12-31: x." in page
-    assert "prints no operating income line" in page and "2 income tax figures are printed in brackets" in page
+    assert "Code added 12 financial figures from SEC structured filings" in page
+    assert (
+        "prints no operating income line" in page and "Income tax shown in brackets was treated as an expense" in page
+    )
     assert "A check by code on the figures: Gross profit is larger than revenue" in page
     (run / "data_checks.json").write_text(json.dumps({"tax_signs_fixed": 0, "figure_checks": []}), encoding="utf-8")
     assert "was not read for this report" in pipeline.layout(run).read_text(encoding="utf-8")
 
 
-def test_formula_only_keeps_saved_claims_and_checker_results(tmp_path: Path, monkeypatch: Any) -> None:
-    run = make_run(tmp_path)
-    original = {"claims": [{"saved": "verified evidence"}], "data_checks": {"original": True}}
-    for name, data in original.items():
-        pipeline._write(run / f"{name}.json", data)
-    pipeline._write(run / "valuation.json", {"assumptions": {}})
-    pipeline._write(run / "assumptions.json", {})
-    monkeypatch.setattr(pipeline.market, "fiscal_close", lambda *args: None)
-    company = {"name": "Example", "ticker": "TEST", "cik": 1, "playbook": "", "as_of": "2026-11-18"}
-    assert pipeline.finish(run, company, [], [], lambda _: None, lambda _: None, refresh=True, formula_only=True)
-    assert (run / "valuation-fixed.json").exists()
-    assert {name: pipeline._read(run / f"{name}.json") for name in original} == original
-    assert not (run / "consensus.json").exists()
+@pytest.mark.parametrize("missing", [key for key, _ in writer.SECTIONS])
+def test_required_section_endings_cannot_pass_with_sections_missing(missing: str) -> None:
+    paragraph = {"sentences": [{"text": "Fixture.", "cites": []}]}
+    sections = [{"key": key, "paragraphs": [paragraph], "meaning": paragraph} for key, _ in writer.SECTIONS]
+    html = "".join(f"<h2 id='{s['key']}'>Section</h2>" for s in sections)
+
+    def acceptance(shown):
+        run = {
+            "report": {"sections": shown},
+            "sources": {},
+            "valuation": {},
+            "review": None,
+            "calcs": [],
+            "rival_table": [],
+        }
+        return pipeline.acceptance(run, [], {}, html)
+
+    assert acceptance(sections)["every section ends with a What this means paragraph"]
+    assert acceptance(sections)["every section is present"]
+    checks = acceptance([s for s in sections if s["key"] != missing])
+    assert not checks["every section is present"]
+    assert not checks["every section ends with a What this means paragraph"]
+    incomplete = [s if s["key"] != missing else {**s, "meaning": {}} for s in sections]
+    assert not acceptance(incomplete)["every section ends with a What this means paragraph"]
+
+
+def test_missing_endings_take_priority_and_explain_each_rejection() -> None:
+    claim = {"id": "fees", "text": "The company raised fees.", "passage": "The company raised fees."}
+    ev = writer.evidence([claim], [])
+    accepted = {"text": "The company raised fees.", "cites": ["fees"]}
+    unbound = {"text": "The company raised fees by 30%.", "cites": ["fees"]}
+    causal = {"text": "The fee increase drove stronger renewals.", "cites": ["fees"]}
+    draft = {
+        "sections": [
+            {
+                "key": "business",
+                "paragraphs": [{"sentences": [accepted, causal]}],
+                "meaning": {"sentences": [unbound, causal]},
+                "tables": [],
+            },
+        ]
+    }
+    review = {
+        "verdicts": {
+            writer.unit_key(accepted): {"verdict": "supported"},
+            writer.unit_key(causal): {"verdict": "unsupported", "reason": "The claim gives no renewal outcome."},
+        }
+    }
+    clean, _ = writer.check_report(draft, ev, review=review)
+    targets = writer.repair_targets(draft, clean, ev, review)
+    ending = next(target for target in targets if target["kind"] == "ending" and target["section"] == "business")
+    sentence = next(target for target in targets if target["kind"] == "sentence")
+    assert targets.index(ending) < targets.index(sentence)
+    assert "typed fact" in ending["rejected"][0]
+    assert "no renewal outcome" in ending["rejected"][1]
+    assert not clean["sections"][0]["meaning"]["sentences"]
+
+
+def test_targeted_writer_repair_resumes_at_checker(tmp_path, monkeypatch) -> None:
+    company = {"name": "Fixture Widgets", "ticker": "FWT", "as_of": "2026-01-01"}
+    passage = "The company sells widgets to retailers and sources steel from regional suppliers."
+    claim = {"id": "business.c1", "text": passage, "passage": passage, "agent": "business", "source": "filing"}
+    supported = {"text": "The company sells widgets to retailers.", "cites": [claim["id"]]}
+    failed = {"text": "The company sells gadgets.", "cites": [claim["id"]]}
+    fixed = {"text": "The company sources steel from regional suppliers.", "cites": [claim["id"]]}
+    ending = {"text": "The company's operations depend on selling widgets to retailers.", "cites": [claim["id"]]}
+    draft = {
+        "sections": [
+            {
+                "key": "business",
+                "tables": [],
+                "meaning": {"sentences": []},
+                "paragraphs": [{"heading": "", "sentences": [supported, failed]}],
+            }
+        ]
+    }
+    pipeline._write(tmp_path / "writer.json", draft)
+    calls = []
+
+    def repair(_run, targets, *_args):
+        calls.append(targets)
+        return {
+            t["id"]: {"heading": "", "sentences": [fixed if t["kind"] == "sentence" else ending]}
+            for t in targets
+            if t["section"] in ("business", "sector")
+        }
+
+    def judge(_run, jobs, _rules, _header, cache, path, *_args, tag):
+        if tag == "targeted-repair" and len(calls) == 1 and not judge.resumed:
+            return
+        for job in jobs:
+            cache[job["key"]] = {
+                "verdict": "unsupported" if failed["text"] in job["block"] else "supported",
+                "reason": "Compare the products with the claim.",
+            }
+        path.parent.mkdir(exist_ok=True)
+        pipeline._write(path, cache)
+
+    judge.resumed = False
+    monkeypatch.setattr(writer, "request_repairs", repair, raising=False)
+    monkeypatch.setattr(verify, "judge", judge)
+    args = (tmp_path, company, [claim], [], {}, {}, [], lambda _: None, lambda _: None)
+    assert not pipeline.review(*args)
+    judge.resumed = True
+    assert pipeline.review(*args)
+    assert pipeline.review(*args)
+    assert len(calls) == 1
+    clean, *_ = pipeline._check_saved_draft(
+        tmp_path,
+        company,
+        writer.evidence([claim], []),
+        pipeline.review_context(company, [claim], [], {}, {}, []),
+    )
+    section = clean["sections"][0]
+    assert section["paragraphs"][0]["sentences"] == [supported, fixed]
+    assert section["meaning"]["sentences"] == [ending]
+    assert [s["key"] for s in clean["sections"]] == ["business", "sector"]
+    # The fixture returned the same prose for the missing sector body and ending.
+    sector = clean["sections"][1]
+    assert sector["paragraphs"][0]["sentences"] == [ending]
+    assert not sector["meaning"]["sentences"]
+
+
+def test_unfinished_writer_draft_prints_a_valid_report_command(tmp_path, monkeypatch):
+    from metis_lite import cli
+
+    (tmp_path / "writer.json").write_text('{"sections": [{}]}', encoding="utf-8")
+    with pytest.raises(RuntimeError) as exc:
+        pipeline._check_saved_draft(tmp_path, {"name": "Example", "ticker": "EXM"}, {}, ({}, {}))
+    invocation = str(exc.value).split("(python -m metis_lite ")[1].split(")")[0]
+    assert invocation == "report TICKER RUN_DIR"
+    command, _, _ = invocation.split()
+    assert "python -m metis_lite report TICKER RUN_DIR" in cli.__doc__
+    resumed = []
+    monkeypatch.setattr(pipeline, "run", lambda ticker, path, log: resumed.append((ticker, path)) or path)
+    monkeypatch.setattr(pipeline, "publication", lambda path: ("done", ""))
+    monkeypatch.setattr(pipeline, "print_acceptance", lambda path: 0)
+    assert cli.main([command, "EXM", str(tmp_path)]) == 0
+    assert resumed == [("EXM", tmp_path)]

@@ -11,6 +11,8 @@ from typing import IO
 
 
 class RunLock:
+    """Exclusive ownership of a saved report directory during writes."""
+
     def __init__(self, run_dir: Path) -> None:
         self.path = run_dir / "run.lock"
         self._file: IO[bytes] | None = None
@@ -35,7 +37,7 @@ class RunLock:
         return True
 
     def acquire(self, wait: float = 0.0) -> bool:
-        """Take the lock; with `wait`, keep trying for that many seconds (a status check holds it for an instant)."""
+        """Try to acquire this run's lock for up to wait seconds and return whether it was acquired."""
         deadline = time.monotonic() + wait
         while not self._try():
             if time.monotonic() >= deadline:
@@ -44,13 +46,14 @@ class RunLock:
         return True
 
     def release(self) -> None:
+        """Release this run's lock if this instance owns it."""
         if self._file is not None:
             self._file.close()  # closing the file gives the lock back
             self._file = None
 
 
 def held(run_dir: Path) -> bool:
-    """Whether some live process is making the report in this folder right now."""
+    """Return whether another process holds the lock for run_dir."""
     lock = RunLock(run_dir)
     if not lock.path.exists():
         return False

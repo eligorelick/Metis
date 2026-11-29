@@ -68,3 +68,8 @@ def test_passage_must_match_whole_words() -> None:
     src = "The segment reported unprofitable operations in 2025, and profitable operations in 2024."
     assert passage_found("profitable operations in 2024", src)
     assert not passage_found("profitable operations in 2025", src)  # only "unprofitable" precedes 2025
+
+
+def test_research_text_preserves_captions_open_cells_and_row_fragments() -> None:
+    assert html_to_text("<tr><td>Assets</td><td>$</td><td>500</td></tr>") == "Assets | $ 500\n"
+    assert html_to_text("<table><caption>2025</caption><tr><td>A<td>B</tr></table>") == "2025\nA | B\n"

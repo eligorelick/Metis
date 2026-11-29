@@ -1,0 +1,314 @@
+"""Presentation regressions using excerpts from three saved company reports."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from metis_lite import report
+from metis_lite import report_presentation as view
+
+SAMPLES = json.loads(Path(__file__).with_name("fixtures").joinpath("analyst_presentation.json").read_bytes())
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "FY2026 capital spending of $6,435 million was within the filed $6,000–$6,500 million plan.",
+            "$6.00 billion–$6.50 billion",
+        ),
+        (
+            "FY2026 capex plans of $6,000–6,500m set in the FY2025 annual report were narrowed to about $6,500m "
+            "in the third-quarter report, and actual FY2026 capex was $6,435m.",
+            "$6.00 billion–$6.50 billion",
+        ),
+        ("Cash investments were $1,200 to $1,500 million.", "$1.20 billion to $1.50 billion"),
+        ("Capital spending was $1,200-$1,500 million.", "$1.20 billion-$1.50 billion"),
+    ],
+)
+def test_prose_formats_both_ends_of_a_shared_currency_unit(text, expected):
+    assert expected in view.readable_text(text)
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [
+        ("The model-date share basis is unavailable.", "The closing price could not be matched to the shares"),
+        (
+            "The listed security could not be reconciled to the filed USD common share count.",
+            "The closing price could not be matched to the shares",
+        ),
+        ("Consolidated revenue is unavailable on one concept.", "Sales figures are missing or cover different parts"),
+    ],
+)
+def test_withheld_grades_explain_the_missing_evidence(reason, expected):
+    assert expected in view._plain_reason([reason])
+
+
+@pytest.mark.parametrize(
+    ("head", "text"),
+    [
+        ("Model and merchandise", "Costco sells a range of merchandise."),
+        ("Segments and clients", "JPMorgan reports its business by segment."),
+    ],
+)
+def test_repeated_paragraph_headings_show_once(head, text):
+    sections = [
+        {
+            "key": "business",
+            "paragraphs": [
+                {"heading": head, "sentences": [{"text": text, "cites": ["source"]}]},
+                {"heading": head, "sentences": [{"text": "The next paragraph stays.", "cites": ["source"]}]},
+            ],
+            "tables": [],
+        }
+    ]
+    html = "".join(report._narrative({"company": {}, "calcs": []}, sections))
+    assert html.count(f">{head}</h3>") == 1
+    assert text in html and "The next paragraph stays." in html
+
+
+@pytest.mark.parametrize(
+    ("label", "unit"),
+    [
+        ("Sector-normalized operating margin", "Operating margin"),
+        ("Sector-normalized operating margin (general anchors)", "Operating margin"),
+    ],
+)
+def test_margin_label_describes_the_measure_not_the_grade_thresholds(label, unit):
+    assert view.measure_name({"label": label}) == unit
+
+
+@pytest.mark.parametrize("form", ["10-K", "10-Q"])
+def test_structured_filing_reference_shows_originating_form(form):
+    accession = "0000909832-26-000093"
+    sources = {"facts": {"form": "XBRL"}, "statement": {"accession": accession, "form": form}}
+    html = view.filing({"source": "facts", "accession": accession, "filed": "2026-10-07", "cik": 909832}, sources)
+    assert f"Form {form} filed 2026-10-07" in html and "-index.htm" in html
+
+
+@pytest.mark.parametrize("metric", ["cash_taxes", "operating_lease_total"])
+def test_empty_figure_cell_only_describes_what_the_table_shows(metric):
+    figs = [
+        {
+            "id": "r",
+            "period_type": "fiscal_year",
+            "period_end": "2025-08-31",
+            "metric": "revenue",
+            "value": 10,
+            "unit": "USD",
+        },
+        {
+            "id": "later",
+            "period_type": "fiscal_year",
+            "period_end": "2026-08-30",
+            "metric": metric,
+            "value": 10,
+            "unit": "USD",
+        },
+    ]
+    assert "Not shown" in report.figures_table(figs, [])
+
+
+def test_print_styles_fit_wide_tables_and_include_closed_source_list():
+    assert re.search(r"\.wrap[^{}]*\{[^{}]*overflow:visible", report.CSS)
+    assert "overflow-wrap:anywhere" in report.CSS.split("@media print")[-1]
+    assert "details::details-content{content-visibility:visible}" in report.CSS
+
+
+@pytest.mark.parametrize("cik", ["0000909832", "0000019617"])
+def test_companyfacts_source_opens_the_issuer_filing_index(cik):
+    original = f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
+    assert view.source_url(original) == f"https://www.sec.gov/edgar/browse/?CIK={cik}"
+
+
+@pytest.mark.parametrize(
+    ("query", "public_query"),
+    [
+        (
+            "q=%22Example%20Corp%22%20%22R%26D%22&forms=10-K%2C10-Q&startdt=2025-01-01&enddt=2026-01-01",
+            "q=%22Example%20Corp%22%20%22R%26D%22&forms=10-K%2C10-Q&startdt=2025-01-01&enddt=2026-01-01"
+            "&category=custom&dateRange=custom",
+        ),
+        ("keysTyped=Example+Corp", "entityName=Example%20Corp&dateRange=all"),
+    ],
+)
+def test_edgar_full_text_search_link_preserves_query(query, public_query):
+    original = f"https://efts.sec.gov/LATEST/search-index?{query}"
+    expected = f"https://www.sec.gov/edgar/search/#/{public_query}"
+    assert view.source_url(original) == expected
+    assert view.link(original, "SEC search") == f'<a href="{view.esc(expected)}">SEC search</a>'
+
+
+@pytest.mark.parametrize(
+    ("form", "original"),
+    [
+        ("10-K", "Item 15. Exhibits"),
+        ("10-Q", "Part II, Item 6. Exhibits"),
+    ],
+)
+def test_bridge_title_points_to_financial_statements(form, original):
+    src = {"form": form, "title": f"Form {form}: {original}", "bridge_table": True}
+    shown = report._source_title(src, "")
+    assert "Exhibits" not in shown and (("Item 8" in shown) == (form == "10-K"))
+
+
+def test_structured_evidence_alias_uses_only_identical_bound_authority():
+    authority = {"value": 2183000000.0, "accession": "0000909832-26-000093", "metric": "dividends_paid"}
+    kept = [{"id": "filled_fact", "authority": authority}]
+    score = {
+        "status": "calculated",
+        "factors": [
+            {
+                "inputs": [
+                    {"id": "original_tag", "authority": authority.copy()},
+                    {"id": "other_filing", "authority": {**authority, "accession": "0000909832-25-000101"}},
+                ]
+            }
+        ],
+    }
+    ev = {"filled_fact": {"t": "claim"}}
+    report._restore_evidence_aliases(score, kept, ev)
+    assert ev["original_tag"] == ev["filled_fact"]
+    assert "other_filing" not in ev
+
+
+def test_audited_web_links_use_open_versions_with_original_archive_intact():
+    article = "https://mynorthwest.com/local/costco-child-forced-labor-oregon/4282409"
+    aggregator = "https://www.secform4.com/insider-trading/2087546.htm"
+    assert view.source_url(article) == article
+    assert view.source_url(aggregator).endswith("000090983226000098/xslF345X06/form4.xml")
+    assert "SEC Form 4" in report._source_title({"url": aggregator}, "")
+
+
+@pytest.mark.parametrize("supplement", ["filing_reader", "code", "sec_data"])
+def test_verification_counts_only_research_agent_claims(supplement):
+    run = {
+        "claims": [
+            {"agent": "financials", "status": "kept", "checker": "fixture"},
+            {"agent": "leadership", "status": "dropped", "reason": "not supported"},
+            {"agent": supplement, "status": "kept", "checker": "independent"},
+        ]
+    }
+    shown = report._verification_strip(run)
+    assert "<b>1</b> claims kept of 2 returned by the research agents" in shown
+    assert "Checker: fixture." in shown
+
+
+@pytest.mark.parametrize("ticker", SAMPLES)
+def test_cash_measure_tracks_the_saved_rubric_label(ticker):
+    score = SAMPLES[ticker]["score"]
+    factor = score["cash"]
+    denominator = "revenue" if "free cash flow margin" in factor["label"] else "common earnings"
+    assert denominator in view.plain_measure(factor)
+    assert "common earnings" not in view.plain_measure({**factor, "label": "Three-year free cash flow margin"})
+    assert "revenue" in view.plain_measure({**factor, "label": "Three-year free cash flow margin (general anchors)"})
+
+
+@pytest.mark.parametrize("ticker", SAMPLES)
+def test_body_rounds_for_readers_without_changing_the_saved_record(ticker):
+    sample = SAMPLES[ticker]
+    fig = next(row for row in sample["figures"] if row["metric"] == "revenue")
+    calc = next(row for row in sample["calcs"] if row["id"].startswith("operating_margin_"))
+    figure = {**fig, "authority": {"metric": "revenue", "value": fig["value"], "unit": "USD", "scale": "units"}}
+    body = report.figures_table([figure], [calc])
+    assert re.search(r"<td[^>]*>.*?\$[\d.]+ (million|billion)</td>", body)
+    assert f"{calc['value']:.1f}%</td>" in body
+    assert view.observation(sample["score"]["profit"]) == f"{sample['score']['profit']['value']:.1f}%"
+    ev = report._panel_evidence([], {}, {}, [calc], {})
+    assert str(calc["value"]) in ev["calc:" + calc["id"]]["exact"]
+    assert body.count(calc["id"]) == 1
+
+
+@pytest.mark.parametrize("ticker", SAMPLES)
+def test_annual_base_forecast_and_dated_multiples(ticker):
+    sample = SAMPLES[ticker]
+    val, figs, calcs = (sample[key] for key in ("valuation", "figures", "calcs"))
+    refs = {row["id"] for row in figs} | set(val["shares"]["inputs"]) | set(val["equity_bridge"]["inputs"])
+    ev = {key: {} for key in refs} | {"calc:" + row["id"]: {} for row in calcs + val["calcs"]}
+    html = view.analyst_tables(val, figs, calcs, ev)
+    assert "Base-case forecast" in html and "Free cash flow to the firm" in html and ">Historical<" in html
+    assert "For historical rows, revenue comes from filings." in html
+    assert "Operating margin and free cash flow to the firm are calculated." in html
+    assert "Forecast rows show base-case estimates" in html
+    projected = val["scenarios"]["base"]["rows"]
+    assert projected[-2]["end"] in html and "Terminal year" not in html
+    first = projected[0]
+    assert ev[f"forecast:revenue:{first['end']}"]["value"] == first["revenue"]
+    assert ev[f"forecast:fcff:{first['end']}"]["value"] == first["fcff"]
+    assert ("Remainder of fiscal year (forecast)" in html) == (projected[0]["duration"] < 1)
+    assert "Issuer trading multiples" in html and val["market_relative"]["date"] in html
+    eps = next(row["value"] for row in figs if row["metric"] == "diluted_eps")
+    assert ev["calc:issuer_pe"]["value"] == val["market_relative"]["close"] / eps
+    assert ev["calc:issuer_pe"]["formula"] == "Closing share price ÷ diluted earnings per share"
+    assert "calc:fiscal_close_price" in ev["calc:issuer_pe"]["inputs"]
+    equity = val["market_relative"]["close"] * val["shares"]["value"]
+    enterprise = equity - val["equity_bridge"]["value"]
+    revenue = next(row["value"] for row in figs if row["metric"] == "revenue")
+    assert ev["calc:issuer_ev_sales"]["value"] == enterprise / revenue
+    assert ev["calc:issuer_enterprise"]["inputs"] == ["calc:issuer_equity", *val["equity_bridge"]["inputs"]]
+    if fcf := next((row for row in calcs if row["id"].startswith("free_cash_flow_")), None):
+        assert ev["calc:issuer_fcf_yield"]["value"] == 100 * fcf["value"] / equity
+    else:
+        assert "Free cash flow is unavailable" in html
+    if ebitda := next((row for row in calcs if row["id"].startswith("ebitda_")), None):
+        assert ev["calc:issuer_ev_ebitda"]["value"] == enterprise / ebitda["value"]
+    else:
+        assert "EBITDA is unavailable" in html
+    withheld = view.analyst_tables(
+        {**val, "equity_bridge": {}},
+        [{**row, "value": 0} if row["metric"] == "diluted_eps" else row for row in figs],
+        calcs,
+        ev.copy(),
+    )
+    assert "Diluted earnings per share must be positive" in withheld
+    assert "The bridge could not be used for this dated market comparison" in withheld
+    unmatched = view.analyst_tables(
+        {**val, "shares": {**val["shares"], "period_end": "2000-01-01"}}, figs, calcs, ev.copy()
+    )
+    assert "Dated common shares are unavailable" in unmatched and "calc:issuer_pe" in unmatched
+
+
+def test_diluted_valuation_denominator_is_labelled_as_period_average():
+    sample = next(iter(SAMPLES.values()))
+    val, figs, calcs = (sample[key] for key in ("valuation", "figures", "calcs"))
+    shares = {**val["shares"], "diluted": True}
+    val = {**val, "shares": shares}
+    ev = {key: {} for key in [*shares["inputs"], "calc:fiscal_close_price"]}
+    view.analyst_tables(val, figs, calcs, ev)
+    caption = f"diluted weighted-average common shares for the period ended {shares['period_end']}"
+    assert caption in ev["calc:issuer_equity"]["formula"]
+
+
+@pytest.mark.parametrize("ticker", SAMPLES)
+def test_forecast_caption_without_historical_rows(ticker):
+    html = view._annual_forecast(SAMPLES[ticker]["valuation"], {}, {}, {"calc:value_per_share_base": {}})
+    assert "Forecast rows show base-case estimates" in html
+    assert "Historical" not in html and "Reported revenue" not in html
+
+
+@pytest.mark.parametrize(("ticker", "directory"), [("EOG", "10-EOG"), ("KMT", "04-KMT"), ("UTMD", "03-UTMD")])
+def test_layout_command_replays_saved_reports(ticker, directory, tmp_path):
+    from shutil import copytree
+
+    root = os.getenv("METIS_PRESENTATION_SAVED_REPORTS")
+    if not root:
+        pytest.skip("Set METIS_PRESENTATION_SAVED_REPORTS to the round-two saved reports directory.")
+    original = Path(root) / directory / "report"
+    copy = tmp_path / ticker
+    copytree(original, copy)
+    report_path = copy / f"{ticker}-report.html"
+    before = report_path.read_bytes()
+    result = subprocess.run([sys.executable, "-m", "metis_lite", "layout", str(copy)], capture_output=True)
+    assert result.returncode in (0, 2), result.stdout.decode() + result.stderr.decode()
+    rendered = report_path.read_text(encoding="utf8")
+    assert report_path.read_bytes() != before
+    assert "Issuer trading multiples" in rendered
+    assert "Annual results and base-case forecast" in rendered
+    assert (copy / "valuation.json").read_bytes() == (original / "valuation.json").read_bytes()
+    assert (copy / "scorecard.json").read_bytes() == (original / "scorecard.json").read_bytes()

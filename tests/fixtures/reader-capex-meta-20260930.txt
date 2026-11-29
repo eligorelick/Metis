@@ -1,0 +1,24 @@
+CONDENSED CONSOLIDATED STATEMENTS OF CASH FLOWS
+(In millions)
+(Unaudited)
+[table]
+ |  |  |  |  |  |  |  |  |  |  |
+ |  |  | Nine Months Ended September 30, |  |  |  |  |  |  |  |
+Net cash provided by operating activities |  |  | 96,873 |  |  |  |  |  | 79,586 |  |
+Cash flows from investing activities |  |  |  |  |  |  |  |  |  |  |
+Purchases of property and equipment |  |  | (83,055) |  |  |  |  |  | (48,308) |  |
+
+Purchases of marketable securities |  |  | (117,467) |  |  |  |  |  | (22,349) |  |
+Sales and maturities of marketable securities |  |  | 88,837 |  |  |  |  |  | 23,761 |  |
+
+Payments for non-marketable equity investments |  |  | (2,544) |  |  |  |  |  | (18,260) |  |
+Payments for held-for-sale assets |  |  | (1,612) |  |  |  |  |  | (1,797) |  |
+
+Proceeds from data center venture distribution |  |  | 1,037 |  |  |  |  |  | — |  |
+Acquisitions of businesses and intangible assets |  |  | (584) |  |  |  |  |  | (815) |  |
+
+Other investing activities |  |  | 1,079 |  |  |  |  |  | (48) |  |
+Net cash used in investing activities |  |  | (114,309) |  |  |  |  |  | (67,816) |  |
+Cash flows from financing activities |  |  |  |  |  |  |  |  |  |  |
+Taxes paid related to net share settlement of equity awards |  |  | (12,768) |  |  |  |  |  | (14,128) |  |
+[/table]

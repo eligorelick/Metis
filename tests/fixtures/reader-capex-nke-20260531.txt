@@ -1,0 +1,19 @@
+Table of Contents
+NIKE, INC.
+CONSOLIDATED STATEMENTS OF CASH FLOWS
+[table]
+ |  |  |  |  |  |  |  |  |  |  |
+ |  |  | YEAR ENDED MAY 31, |  |  |  |  |  |  |  |
+(Dollars in millions) |  |  | 2026 |  |  | 2025 |  |  | 2024 |  |
+Cash provided (used) by operations |  |  | 2,868 |  |  | 3,698 |  |  | 7,429 |  |
+Cash provided (used) by investing activities: |  |  |  |  |  |  |  |  |  |  |
+Purchases of short-term investments |  |  | (1,316) |  |  | (3,234) |  |  | (4,767) |  |
+Maturities of short-term investments |  |  | 556 |  |  | 319 |  |  | 2,269 |  |
+Sales of short-term investments |  |  | 1,021 |  |  | 3,062 |  |  | 4,219 |  |
+Additions to property, plant and equipment |  |  | (684) |  |  | (430) |  |  | (812) |  |
+Other investing activities |  |  | (65) |  |  | 8 |  |  | (15) |  |
+Cash provided (used) by investing activities |  |  | (488) |  |  | (275) |  |  | 894 |  |
+Cash provided (used) by financing activities: |  |  |  |  |  |  |  |  |  |  |
+Repayment of borrowings |  |  | — |  |  | (1,000) |  |  | — |  |
+Proceeds from exercise of stock options and other stock issuances |  |  | 354 |  |  | 551 |  |  | 667 |  |
+[/table]

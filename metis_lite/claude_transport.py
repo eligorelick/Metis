@@ -1,0 +1,231 @@
+"""Launch isolated Claude Max sessions and verify the subscription event stream."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import provider_auth
+
+
+def unique_json(text: str | bytes) -> Any:
+    """Reject ambiguous duplicate keys in provider and evidence records."""
+
+    def distinct(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        """Decode an object whose keys each have a single meaning."""
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("Duplicate JSON key in provider evidence.")
+        return result
+
+    return json.loads(text, object_pairs_hook=distinct)
+
+
+def usage(value: Any, *, reader: bool = False) -> dict[str, int] | None:
+    """Keep observed token counts; both input and output counters must be valid."""
+    if not isinstance(value, dict):
+        return None
+    keys = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+    counts = {k: v for k, v in value.items() if (not reader or k in keys) and type(v) is int and v >= 0}
+    if not {"input_tokens", "output_tokens"} <= counts.keys():
+        return None
+    if reader and (
+        set(value).intersection(keys) != counts.keys()
+        or not counts["output_tokens"]
+        or not sum(counts.get(k, 0) for k in keys if k != "output_tokens")
+    ):
+        return None
+    return counts
+
+
+def violation(event: dict[str, Any], *, reader: bool = False) -> str:
+    """Report an explicit route change, paid usage, or an unavailable included reader allowance."""
+    limits = event.get("rate_limit_info") if event.get("type") == "rate_limit_event" else None
+    for obs in (event, limits) if isinstance(limits, dict) else (event,):
+        code = obs.get("error")
+        code = code.get("type") if isinstance(code, dict) else code
+        if code in ("billing_error", "rate_limit_error", "insufficient_credits", "authentication_error"):
+            return "Claude reported an authentication, billing or included-usage limit."
+        if obs.get("apiKeySource", "none") != "none":
+            return "Claude reported an unexpected credential source."
+        if any(
+            obs.get(k, v) != v
+            for k, v in {"subscriptionType": "max", "apiProvider": "firstParty", "authMethod": "claude.ai"}.items()
+        ):
+            return "Claude reported a change from first-party Max sign-in."
+        if provider_auth.overage(obs):
+            return "Claude reported overage."
+        if provider_auth.paid_credit_route(obs):
+            return "Claude reported a paid credit route."
+        if reader and obs.get("effort", "low") != "low":
+            return "Claude reported an unexpected filing-reader effort."
+    if (
+        reader
+        and event.get("type") == "rate_limit_event"
+        and (not isinstance(limits, dict) or limits.get("status") not in ("allowed", "allowed_warning"))
+    ):
+        return "Claude reported an included usage limit."
+    return ""
+
+
+@dataclass
+class Stream:
+    """Parsed CLI events, process exit status and any reason for stopping the session."""
+
+    events: list[dict[str, Any]] = field(default_factory=list)
+    code: int = -1
+    error: str = ""
+    policy: str = ""
+    blocked_items: list[dict[str, str | None]] = field(default_factory=list)
+
+
+def _redactor(env: dict[str, str]) -> Callable[[bytes], bytes]:
+    secrets = {
+        v.encode()
+        for k, v in {**os.environ, **env}.items()
+        if v and any(part in k.upper() for part in ("TOKEN", "API_KEY", "SECRET", "PASSWORD"))
+    }
+    sensitive = re.compile(
+        rb"(?i)(?<!\\)[a-z0-9.!#$%&'*+/=?^`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}|sk-ant-[a-z0-9_-]+|sk-[a-z0-9_-]{12,}"
+    )
+
+    def redact(line: bytes) -> bytes:
+        """Remove known secrets, account addresses and API keys from recorded output."""
+        for secret in secrets:
+            line = line.replace(secret, b"[redacted]")
+        return sensitive.sub(b"[redacted]", line)
+
+    return redact
+
+
+def execute(
+    args: list[str],
+    prompt: str,
+    env: dict[str, str],
+    cwd: Path,
+    timeout: float,
+    log: Path | None,
+    inspect: Callable[[dict[str, Any]], str],
+    label: str,
+    diagnostic: Callable[[str], str] | None = None,
+) -> Stream:
+    """Run a bounded CLI process and stop as soon as its stream violates the provider policy."""
+    result = Stream()
+    redact = _redactor(env)
+    stderr_issue = ""
+    with contextlib.ExitStack() as files:
+        text = files.enter_context(tempfile.TemporaryFile())
+        text.write(prompt.encode())
+        text.seek(0)
+        out = files.enter_context(log.open("wb")) if log else None
+        err = files.enter_context(log.with_suffix(".err").open("wb")) if log else None
+        proc = subprocess.Popen(args, cwd=cwd, env=env, stdin=text, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE if err or diagnostic else subprocess.DEVNULL)  # fmt: skip
+
+        def stop() -> None:
+            """Terminate the active CLI; keep Unix children in the report cancellation group."""
+            if proc.poll() is None:
+                if sys.platform == "win32":
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+                if proc.poll() is None:
+                    proc.kill()
+
+        def collect(events: bool) -> None:
+            """Drain one pipe, scrub persisted bytes and stop on unsafe or unreadable events."""
+            nonlocal stderr_issue
+            pipe, target = (proc.stdout, out) if events else (proc.stderr, err)
+            assert pipe is not None
+            try:
+                with pipe:
+                    for line in pipe:
+                        recorded = redact(line) if target else line
+                        if target:
+                            target.write(recorded)
+                            target.flush()
+                        if events and line.strip():
+                            event = unique_json(line)
+                            if not isinstance(event, dict):
+                                raise ValueError("Invalid CLI record.")
+                            result.events.append(unique_json(recorded) if recorded != line else event)
+                            if issue := inspect(event):
+                                result.policy = issue
+                                stop()
+                                break
+                        elif not events and diagnostic and (issue := diagnostic(line.decode("utf-8", "replace"))):
+                            stderr_issue = issue
+                            stop()
+                            break
+            except (ValueError, TypeError, KeyError, AttributeError, OSError):
+                result.policy = f"{label} emitted an unreadable subscription event."
+                stop()
+
+        streams = [threading.Thread(target=collect, args=(True,), daemon=True)]
+        if err or diagnostic:
+            streams.append(threading.Thread(target=collect, args=(False,), daemon=True))
+        for thread in streams:
+            thread.start()
+        try:
+            result.code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            result.error = "timed out"
+        finally:
+            if proc.poll() is None:
+                stop()
+                proc.wait(timeout=30)
+            for thread in streams:
+                thread.join(timeout=2)
+                if thread.is_alive():
+                    result.policy = f"{label} output could not be completely verified."
+    result.policy = stderr_issue or result.policy
+    return result
+
+
+def launch(
+    cli: list[str],
+    cwd: Path,
+    env: dict[str, str],
+    *,
+    model: str,
+    effort: str,
+    turns: int,
+    options: list[str],
+    prompt: str,
+    pin: Callable[[str], None],
+    timeout: float,
+    log: Path | None = None,
+    reader: bool = False,
+) -> Stream:
+    """Check the same included account around one restricted, time-limited CLI session."""
+    auth_env = env
+    if not reader:
+        routing = {"ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL"}
+        auth_env = {key: value for key, value in env.items() if key not in routing or value != model}
+    account = provider_auth.validation_auth(cli, auth_env, cwd)
+    pin(account)
+    args = [*cli, "--print", "--restricted", "--strict-mcp-config", "--setting-sources=", "--disable-slash-commands",
+            "--permission-mode", "dontAsk", "--model", model, "--effort", effort, "--max-turns", str(turns),
+            "--no-session-persistence", "--output-format", "stream-json", "--verbose", *options]  # fmt: skip
+    result = Stream()
+    try:
+        result = execute(args, prompt, env, cwd, timeout, log, lambda event: violation(event, reader=reader), "Claude")
+    except OSError as error:
+        result.error = f"Claude transport failed ({type(error).__name__})."
+    finally:
+        if reader or not result.policy:
+            try:
+                same = provider_auth.validation_auth(cli, auth_env, cwd) == account
+            except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
+                same = False
+            if not same:
+                result.policy = "Claude Max sign-in or included usage changed during the stage."
+    return result

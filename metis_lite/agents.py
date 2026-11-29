@@ -1,297 +1,346 @@
-"""Start headless Claude Code and Codex runs on the owner's sign-ins, with caps, and measure them."""
+"""Run structured report stages on the configured subscription provider."""
 
 from __future__ import annotations
 
 import contextlib
 import json
-import os
-import shutil
-import subprocess
-import sys
+import math
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
-OPUS = "claude-opus-5-5"
-SONNET = "claude-sonnet-5-5"
-SOL = "gpt-6.1-sol"
-SOL_62 = "gpt-6.2-sol"
-FORBIDDEN_MODELS = ("fable",)
-# GPT-6.1 Sol list price in USD per million tokens: input, cached input, cache write, output.
-SOL_PRICE = (2.00, 0.10, 2.50, 10.00)
-REPO = Path(__file__).resolve().parent.parent
+from . import claude_transport, codex_transport, provider_auth, run_settings, web
+from .run_settings import FABLE as FABLE
+from .run_settings import OPUS as OPUS
 
 
 @dataclass
 class RunResult:
+    """Provider response and observed billing and usage for one stage attempt."""
+
     name: str
     model: str
     ok: bool
     seconds: float
-    cost_usd: float
+    cost_usd: float | None
     output: Any = None
     error: str = ""
     turns: int = 0
     models_used: list[str] = field(default_factory=list)
     tool_calls: dict[str, int] = field(default_factory=dict)
-    tokens: dict[str, int] = field(default_factory=dict)
+    tokens: dict[str, int] | None = field(default_factory=dict)
+
+    billing_mode: str | None = None
+    auth_tier: str | None = None
+    overage_enabled: bool | None = None
+    using_overage: bool | None = None
+    validation_stage: str | None = None
+    policy_violation: str = ""
+    included_usage: bool = False
+    blocked_items: list[str] = field(default_factory=list)
+    blocked_item_details: list[dict[str, str | None]] = field(default_factory=list)
 
     def line(self) -> str:
+        """Format this stage's elapsed time, model, metered cost and result for the log."""
         state = "ok" if self.ok else f"FAILED ({self.error[:120]})"
-        return f"{self.name}: {self.seconds / 60:.1f} min, ${self.cost_usd:.2f} list price, {self.model}, {state}"
+        price = cost_label(self.cost_usd)
+        return f"{self.name}: {self.seconds / 60:.1f} min, {price} list price, {self.model}, {state}"
 
     def to_json(self) -> dict[str, Any]:
-        d = asdict(self)
-        d.pop("output")
-        return d
+        """Return this stage's usage record without its structured output."""
+        return {key: value for key, value in asdict(self).items() if key != "output"}
 
 
-def clean_env() -> dict[str, str]:
-    """The child's environment without API keys or the parent session's Claude Code variables."""
-    drop = ("ANTHROPIC_", "CLAUDE_CODE_", "CLAUDECODE", "OPENAI_API_KEY", "CODEX_API_KEY")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(drop)}
-    env["PYTHONIOENCODING"] = "utf-8"
-    return env
+MISSING_USAGE = "Provider usage is unknown."
 
 
-def _kill(proc: subprocess.Popen[bytes]) -> None:
-    if sys.platform == "win32":
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
-    else:
-        proc.kill()
+def cost_label(cost: float | None) -> str:
+    """Format the USD cost for display, including an unknown cost."""
+    return "Unknown" if cost is None else f"${cost:.2f}"
 
 
-def _run(cmd: list[str], prompt: str, cwd: Path, env: dict[str, str], log: Path, timeout: float,
-         watch: Callable[[Path], str] | None = None) -> tuple[int, str]:  # fmt: skip
-    """Run one program with the prompt on its input. It is stopped at the time limit, or when watch() names a
-    reason (a cap reached) while it runs."""
-    log.parent.mkdir(parents=True, exist_ok=True)
-    with open(log, "wb") as out, open(log.with_suffix(".err"), "wb") as err:
-        try:
-            proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=out, stderr=err)
-        except OSError as exc:
-            return -1, f"could not start: {exc}"
-        send_error: list[str] = []
-
-        def send() -> None:  # in a thread, so a program that does not read its input cannot block the limits
-            try:
-                assert proc.stdin is not None
-                proc.stdin.write(prompt.encode("utf-8"))
-                proc.stdin.close()
-            except OSError as exc:
-                send_error.append(f"could not send the prompt: {exc}")
-
-        threading.Thread(target=send, daemon=True).start()
-        deadline = time.monotonic() + timeout
-        try:
-            while True:
-                try:
-                    proc.wait(timeout=2)
-                    break
-                except subprocess.TimeoutExpired:
-                    note = "timed out" if time.monotonic() > deadline else (watch(log) if watch else "")
-                    if note:
-                        return -9, note
-        finally:  # on a cap, an error or an interrupt the program never outlives this call
-            if proc.poll() is None:
-                _kill(proc)
-                with contextlib.suppress(subprocess.TimeoutExpired):
-                    proc.wait(timeout=30)
-    note = watch(log) if watch else ""  # a cap reached just before the program ended still counts
-    if note:
-        return -9, note
-    return proc.returncode, send_error[0] if send_error and proc.returncode else ""
+def total_cost(entries: list[dict[str, Any]]) -> float | None:
+    """Sum the USD costs in usage entries, or return None if any cost is unknown."""
+    total = 0.0
+    for entry in entries:
+        cost = entry.get("cost_usd")
+        if not _valid_cost(cost):
+            return None
+        total += cost
+    return total
 
 
-def run_claude(
+def _valid_cost(cost: Any) -> TypeGuard[int | float]:
+    return isinstance(cost, (int, float)) and not isinstance(cost, bool) and math.isfinite(cost) and cost >= 0
+
+
+def require_meter(result: RunResult, record: Callable[[RunResult], None] | None = None) -> None:
+    """Record the attempt, then require valid usage and compliance with the stage policy."""
+    if record:
+        record(result)
+    if result.policy_violation:
+        raise RuntimeError(result.policy_violation)
+    if result.cost_usd is None and not result.included_usage:
+        raise RuntimeError(MISSING_USAGE)
+
+
+_stage_lock = threading.Lock()
+_stopped: dict[Path, str] = {}
+_release: Path | None = None
+
+
+@contextlib.contextmanager
+def release_session(run_dir: Path, *, account: str | None = None) -> Iterator[None]:
+    """Bind the release launcher's approved account and directory before any report stage."""
+    global _release
+    if _release is not None:
+        raise RuntimeError("A release validation session is already active.")
+    directory = run_dir.resolve()
+    if account is not None:
+        run_settings.pin_account(directory, account)
+    _release = directory
+    try:
+        yield
+    finally:
+        _release = None
+        _stopped.pop(directory, None)
+
+
+def require_history(run_dir: Path, *, resume: bool = False) -> list[dict[str, Any]]:
+    """Return saved usage after checking the release policy and applicable resume requirements."""
+    usage: Any = []
+    with contextlib.suppress(FileNotFoundError):
+        usage = json.loads((run_dir / "usage.json").read_text(encoding="utf-8"))
+    if not isinstance(usage, list) or not all(isinstance(row, dict) for row in usage):
+        raise RuntimeError("Saved provider usage has an invalid format.")
+    saved = run_settings.snapshot(run_dir) or {}
+    report = saved.get("report", {}) if not saved.get("validation_policy") else {}
+    for row in usage:
+        if report.get(row.get("validation_stage"), {}).get("provider") == "codex":
+            policy = row.get("policy_violation")
+            included = row.get("included_usage") is True and not policy
+            incomplete_stop = (
+                policy == row.get("error") == codex_transport.TOOL_STOP
+                and row.get("ok") is False
+                and row.get("turns") == 0
+                and not any(row.get(key) for key in ("models_used", "tokens", "cost_usd"))
+            )
+            if (
+                row.get("billing_mode") == provider_auth.CHATGPT_BILLING
+                and not any(row.get(key) for key in ("overage_enabled", "using_overage"))
+                and (included or incomplete_stop)
+            ):
+                continue
+            raise RuntimeError("Saved usage does not establish included ChatGPT execution.")
+        if (
+            row.get("billing_mode") != "claude-subscription"
+            or row.get("auth_tier") != "max"
+            or row.get("overage_enabled") is True
+            or row.get("using_overage") is True
+            or row.get("policy_violation")
+            or (row.get("validation_stage") not in run_settings.STAGES and row.get("included_usage") is not True)
+        ):
+            raise RuntimeError("Saved usage does not establish Claude Max-only execution.")
+    if resume:
+        for log in run_dir.rglob("logs/*.jsonl"):
+            for line in filter(bytes.strip, log.read_bytes().splitlines()):
+                event = claude_transport.unique_json(line.replace(b"\\[redacted]", b"[redacted]"))
+                if not isinstance(event, dict):
+                    raise RuntimeError("Saved CLI event has an invalid format.")
+                if issue := claude_transport.violation(event):
+                    raise RuntimeError(issue)
+    return usage
+
+
+def _run_stage(
     name: str, *, model: str, prompt: str, system_prompt: str, schema: dict[str, Any], cwd: Path,
     log_dir: Path, tools: list[str], max_turns: int, max_budget: float, timeout: float = 2400,
-    mcp_config: Path | None = None, effort: str = "medium",
+    mcp_cache: Path | None = None, effort: str = "medium",
+    stage: str, run_dir: Path,
 ) -> RunResult:  # fmt: skip
-    if any(bad in model for bad in FORBIDDEN_MODELS):
-        raise ValueError("This model is not allowed.")
+    """Run Claude for the supplied prompt, schema and limits and return its output, usage and auth status."""
     log_dir.mkdir(parents=True, exist_ok=True)
     sys_file = log_dir / f"{name}.system.md"
     sys_file.write_text(system_prompt, encoding="utf-8")
-    (log_dir / f"{name}.prompt.md").write_text(prompt, encoding="utf-8")
-    env = clean_env()
-    cmd = [
-        "claude",
-        "-p",
-        "--restricted",
-        "--strict-mcp-config",
-        "--setting-sources=",
-        "--disable-slash-commands",
-    ]
-    builtin = [t for t in tools if not t.startswith("mcp__")]
-    cmd += ["--tools", ",".join(builtin)]
+    (log_dir / f"{name}.prompt.md").write_text(prompt, encoding="utf-8", newline="\n")
+    cmd = ["--tools", ",".join(t for t in tools if not t.startswith("mcp__"))]
     if tools:
         cmd += ["--allowedTools", ",".join(tools)]
-    if mcp_config:
-        cmd += ["--mcp-config", str(mcp_config), "--settings", '{"disableAllHooks":true}']
-        env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
-        env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
+    if stage == "research" and mcp_cache is not None:
+        cfg = log_dir.parent / "mcp.json"
+        run_settings.write(cfg, {"mcpServers": {web.MCP_SERVER: web.mcp_settings(cwd, mcp_cache)}}, indent=1)
+        cmd += ["--mcp-config", str(cfg), "--settings", '{"disableAllHooks":true}']
     else:
         cmd.append("--safe-mode")
     cmd += [
-        "--permission-mode", "dontAsk", "--system-prompt-file", str(sys_file),
-        "--json-schema", json.dumps(schema, separators=(",", ":")), "--model", model, "--effort", effort,
-        "--max-turns", str(max_turns), "--max-budget-usd", f"{max_budget:.2f}",
-        "--no-session-persistence", "--output-format", "stream-json", "--verbose",
-    ]  # fmt: skip
+        "--system-prompt-file",
+        str(sys_file),
+        "--json-schema",
+        json.dumps(schema, separators=(",", ":")),
+        "--max-budget-usd",
+        f"{max_budget:.2f}",
+    ]
     start = time.monotonic()
-    log = log_dir / f"{name}.jsonl"
-    code, note = _run(cmd, prompt, cwd, env, log, timeout)
-    res = RunResult(name, model, False, time.monotonic() - start, 0.0, error=note)
-    final: dict[str, Any] = {}
-    for line in log.read_bytes().decode("utf-8", errors="replace").splitlines():
-        try:
-            ev = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if ev.get("type") == "system" and ev.get("subtype") == "init":
-            if ev.get("apiKeySource") not in (None, "none"):
-                res.error = f"not on the plan sign-in (apiKeySource {ev.get('apiKeySource')})"
-                return res
-        elif ev.get("type") == "assistant":
+    stream = claude_transport.launch(
+        provider_auth.command("claude"),
+        cwd,
+        dict(provider_auth.environment(), ANTHROPIC_DEFAULT_HAIKU_MODEL=model, ANTHROPIC_SMALL_FAST_MODEL=model),
+        model=model,
+        effort=effort,
+        turns=max_turns,
+        options=cmd,
+        prompt=prompt,
+        pin=lambda account: run_settings.pin_account(run_dir, account),
+        timeout=timeout,
+        log=log_dir / f"{name}.jsonl",
+    )
+    res = RunResult(name, model, False, time.monotonic() - start, None, tokens=None, included_usage=True,
+                    billing_mode="claude-subscription", auth_tier="max", validation_stage=stage)  # fmt: skip
+    return _report_result(res, stream)
+
+
+def _report_result(res: RunResult, stream: claude_transport.Stream) -> RunResult:
+    res.error = stream.policy or stream.error
+    res.policy_violation = stream.policy
+    for ev in stream.events:
+        info = ev.get("rate_limit_info", {}) if ev.get("type") == "rate_limit_event" else {}
+        for record in (ev, info) if isinstance(info, dict) else (ev,):
+            if type(flag := record.get("overageEnabled")) is bool:
+                res.overage_enabled = res.overage_enabled or flag
+            if type(flag := record.get("isUsingOverage")) is bool:
+                res.using_overage = res.using_overage or flag
+        if ev.get("type") == "assistant":
             for part in ev.get("message", {}).get("content", []):
                 if part.get("type") == "tool_use":
                     res.tool_calls[part["name"]] = res.tool_calls.get(part["name"], 0) + 1
-        elif ev.get("type") == "result":
-            final = ev
-    if final:
-        res.cost_usd = float(final.get("total_cost_usd") or 0.0)
-        res.turns = int(final.get("num_turns") or 0)
-        res.models_used = list((final.get("modelUsage") or {}).keys())
-        usage = final.get("usage") or {}
-        res.tokens = {k: int(v) for k, v in usage.items() if isinstance(v, int)}
-        res.output = final.get("structured_output")
-        if final.get("is_error") or res.output is None:
-            res.error = "; ".join(final.get("errors") or []) or str(final.get("subtype")) or "no structured output"
-            if res.output is None and not final.get("is_error"):
-                res.error = "the run ended without the structured result"
-        else:
-            res.ok = True
-        if any(bad in m for m in res.models_used for bad in FORBIDDEN_MODELS):
-            res.ok, res.error = False, "a forbidden model answered"
-    elif not res.error:
-        err = log.with_suffix(".err").read_text(encoding="utf-8", errors="replace")
-        res.error = f"exit {code}: {err.strip()[:300]}"
+    final: dict[str, Any] = next((ev for ev in reversed(stream.events) if ev.get("type") == "result"), {})
+    cost = final.get("total_cost_usd")
+    if not stream.policy:
+        res.tokens = claude_transport.usage(final.get("usage"))
+        res.cost_usd = float(cost) if _valid_cost(cost) else None
+    res.turns = int(final.get("num_turns") or 0)
+    res.models_used = list(final.get("modelUsage") or {})
+    res.output = final.get("structured_output")
+    if not res.error:
+        if not final or stream.code:
+            res.error = f"Claude exited with code {stream.code}."
+        elif any(model not in run_settings.REPORT_MODELS["claude"] for model in res.models_used):
+            res.error = "Claude returned an unsupported model."
+        elif final.get("is_error"):
+            res.error = "Claude returned an error."
+        elif res.output is None:
+            res.error = "the run ended without the structured result"
+    res.ok = not res.error
     return res
 
 
-def codex_cost(tokens: dict[str, int]) -> float:
-    p_in, p_cached, p_write, p_out = SOL_PRICE
-    cached = tokens.get("cached_input_tokens", 0)
-    write = tokens.get("cache_write_input_tokens", 0)
-    fresh = max(0, tokens.get("input_tokens", 0) - cached - write)
-    out = tokens.get("output_tokens", 0)
-    return (fresh * p_in + cached * p_cached + write * p_write + out * p_out) / 1e6
-
-
-def _events(log: Path) -> list[dict[str, Any]]:
-    out = []
-    for line in log.read_bytes().decode("utf-8", errors="replace").splitlines():
-        with contextlib.suppress(json.JSONDecodeError):
-            ev = json.loads(line)
-            if isinstance(ev, dict):
-                out.append(ev)
-    return out
-
-
-def _tokens(events: list[dict[str, Any]]) -> dict[str, int]:
-    tokens: dict[str, int] = {}
-    for ev in events:
-        if ev.get("type") == "turn.completed":
-            for k, v in (ev.get("usage") or {}).items():
-                tokens[k] = tokens.get(k, 0) + int(v)
-    return tokens
-
-
-def codex_watch(max_turns: int, max_budget: float) -> Callable[[Path], str]:
-    """Codex has no turn or cost flag, so its event log is read while it runs and the run is stopped at a cap.
-    Usage is reported when a turn ends; the time limit bounds the turn that is still running."""
-
-    def watch(log: Path) -> str:
-        events = _events(log)
-        if sum(ev.get("type") == "turn.started" for ev in events) > max_turns:
-            return f"stopped: more than {max_turns} turn(s)"
-        if any(ev.get("type", "").startswith("item.") and (ev.get("item") or {}).get("type") not in
-               (None, "agent_message", "reasoning") for ev in events):  # fmt: skip
-            return "stopped: the checker tried to use a tool"
-        if codex_cost(_tokens(events)) > max_budget:
-            return f"stopped: over the ${max_budget:.2f} cost cap"
-        return ""
-
-    return watch
-
-
-def run_codex(
-    name: str, *, prompt: str, instructions: str, schema: dict[str, Any], work_dir: Path, log_dir: Path,
-    timeout: float = 600, max_turns: int = 1, max_budget: float = 0.50, model: str = SOL,
+def run_provider(
+    provider: str, stage: str, name: str, *, model: str, prompt: str, system_prompt: str, schema: dict[str, Any],
+    cwd: Path, effort: str = "low", timeout: float = 240, pin: Callable[[str], None] = lambda _: None,
+    web_search: bool = False, **options: Any,
 ) -> RunResult:  # fmt: skip
-    est = (len(prompt) + len(instructions)) / 3 * SOL_PRICE[0] / 1e6  # input alone, at about 3 characters a token
-    if est > max_budget / 2:
-        return RunResult(name, model, False, 0.0, 0.0, error=f"the prompt alone would cost about ${est:.2f}")
-    work_dir.mkdir(parents=True, exist_ok=True)
-    log_dir.mkdir(parents=True, exist_ok=True)
-    instr = log_dir / f"{name}.instructions.md"
-    instr.write_text(instructions, encoding="utf-8")
-    schema_file = log_dir / f"{name}.schema.json"
-    schema_file.write_text(json.dumps(schema), encoding="utf-8")
-    (log_dir / f"{name}.prompt.md").write_text(prompt, encoding="utf-8")
-    out_file = log_dir / f"{name}.out.json"
-    out_file.unlink(missing_ok=True)
-    exe = shutil.which("codex") or "codex"
-    disable = [
-        "apps", "plugins", "hooks", "memories", "multi_agent", "image_generation", "goals", "skill_search",
-        "browser_use", "computer_use", "tool_suggest", "view_image", "sleep_tool", "in_app_browser",
-        "workspace_dependencies", "shell_tool", "unified_exec",
-    ]  # fmt: skip
-    cmd = [exe, "exec", "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
-           "-s", "read-only", "-C", str(work_dir), "-m", model, "-c", "model_reasoning_effort=high",
-           "-c", "approval_policy=never", "-c", "web_search=disabled", "-c", f"model_instructions_file={instr}",
-           "-c", "skills.include_instructions=false", "-c", "skills.bundled.enabled=false",
-           "-c", "agents.enabled=false"]  # fmt: skip
-    for feature in disable:
-        cmd += ["--disable", feature]
-    cmd += ["--output-schema", str(schema_file), "-o", str(out_file), "-"]
+    """Return the stage output and subscription usage, including blocked research attempts."""
     start = time.monotonic()
-    log = log_dir / f"{name}.jsonl"
-    code, note = _run(cmd, prompt, work_dir, clean_env(), log, timeout, codex_watch(max_turns, max_budget))
-    res = RunResult(name, model, False, time.monotonic() - start, 0.0, error=note, models_used=[model])
-    events = _events(log)
-    res.tokens = _tokens(events)
-    res.turns = sum(ev.get("type") == "turn.started" for ev in events)
-    for ev in events:
-        if ev.get("type") in ("turn.failed", "error") and not res.error:
-            res.error = json.dumps(ev)[:300]
-    res.cost_usd = codex_cost(res.tokens)
-    if code == 0 and out_file.exists():
+    if provider == "claude":
+        if model not in run_settings.REPORT_MODELS["claude"]:
+            raise ValueError("Choose an allowed Claude model.")
+        if stage != "filing_reader":
+            return _run_stage(name, model=model, prompt=prompt, system_prompt=system_prompt, schema=schema,
+                              cwd=cwd, timeout=timeout, effort=effort, stage=stage, **options)  # fmt: skip
+        from . import reader_provider
+
+        with reader_provider._session() as (cli, env, isolated):
+            reader_options = {} if system_prompt == reader_provider.SYSTEM else {"system_prompt": system_prompt}
+            output, usage = reader_provider._claude(cli, env, isolated, model, prompt, pin, **reader_options)
+        return RunResult(name, model, True, time.monotonic() - start, None, output=output, tokens=usage,
+                         included_usage=True, billing_mode="claude-subscription")  # fmt: skip
+    if provider != "codex" or options.get("tools"):
+        raise ValueError("This stage requires Claude Code tools.")
+    if web_search and stage != "research":
+        raise ValueError("Only research can use Codex web search.")
+    filing_calls: dict[str, int] = {}
+    mcp_cache = options.get("mcp_cache") if stage == "research" else None
+    launch = partial(codex_transport.launch, model=model, effort=effort, prompt=prompt, system_prompt=system_prompt,
+                     schema=schema, cwd=cwd, pin=pin, mcp_cache=mcp_cache, filing_calls=filing_calls)  # fmt: skip
+    blocked_details = []
+    attempts = 2 if stage == "research" and options.get("retry_tool", True) else 1
+    for attempt in range(attempts):
+        stream = launch(timeout=max(1, timeout - (time.monotonic() - start)), web_search=web_search)
+        if not attempt and web_search and codex_transport.search_unavailable(stream):
+            web_search = False
+            stream = launch(timeout=max(1, timeout - (time.monotonic() - start)))
+        blocked_details.extend(stream.blocked_items)
+        result = _codex_result(name, stage, model, stream, time.monotonic() - start)
+        if stream.policy != codex_transport.TOOL_STOP or result.turns:
+            break
+    result.blocked_item_details = blocked_details
+    result.blocked_items = [item["type"] or "unknown" for item in blocked_details]
+    result.tool_calls.update(filing_calls)
+    if result.ok and stage == "research" and not codex_transport.matches_schema(result.output, schema):
+        result.ok, result.output, result.error = False, None, "Codex output did not match the research schema."
+    return result
+
+
+def _codex_result(name: str, stage: str, model: str, stream: claude_transport.Stream, seconds: float) -> RunResult:
+    result = RunResult(name, model, False, seconds, None, tokens=None, validation_stage=stage,
+                       included_usage=not stream.policy, billing_mode=provider_auth.CHATGPT_BILLING,
+                       error=stream.policy or stream.error, policy_violation=stream.policy)  # fmt: skip
+    completed = [ev for ev in stream.events if ev.get("type") == "turn.completed"]
+    result.turns = len(completed)
+    if result.error:
+        return result
+    if len(completed) == 1:
+        result.tokens = claude_transport.usage(completed[0].get("usage"))
+    if stream.code or any(ev.get("type") in ("error", "turn.failed") for ev in stream.events):
+        result.error = f"Codex exited with code {stream.code} or reported a failed turn."
+        return result
+    items = [ev["item"] for ev in stream.events if ev.get("type") == "item.completed"]
+    if searches := sum(item.get("type") == "web_search" for item in items):
+        result.tool_calls["WebSearch"] = searches
+    message = next((item.get("text") for item in reversed(items) if item.get("type") == "agent_message"), None)
+    result.error = "Codex did not return a completed structured result."
+    with contextlib.suppress(ValueError):
+        if result.turns == 1 and isinstance(message, str):
+            output = claude_transport.unique_json(message)
+            if isinstance(output, dict):
+                result.output, result.ok, result.models_used, result.error = output, True, [model], ""
+    return result
+
+
+def run_stage(run_dir: Path, stage: str, name: str, **kwargs: Any) -> RunResult:
+    """Run the named stage with the saved provider settings and return its output and usage."""
+    directory = run_dir.resolve()
+    saved = run_settings.snapshot(directory) or {}
+    marked = saved.get("validation_policy") == run_settings.VALIDATION_POLICY
+    if (_release is not None or marked) and (_release != directory or not marked):
+        raise RuntimeError("Start this validation report with the release launcher.")
+    with _stage_lock:
+        if directory in _stopped:
+            raise RuntimeError(_stopped[directory])
+        history = require_history(directory)
+        choice = (saved.get("report") or run_settings.defaults())[stage]
+        if choice["provider"] == "codex" and stage == "research":
+            kwargs["retry_tool"] = not any(
+                row.get("name") == name and row.get("policy_violation") == codex_transport.TOOL_STOP for row in history
+            )
         try:
-            res.output = json.loads(out_file.read_text(encoding="utf-8"))
-            res.ok = True
-        except json.JSONDecodeError:
-            res.error = "the checker's answer was not valid JSON"
-    elif not res.error:
-        res.error = f"exit {code}"
-    return res
-
-
-def mcp_config(run_dir: Path, cache_dir: Path) -> Path:
-    cfg = {
-        "mcpServers": {
-            "metis": {
-                "command": sys.executable,
-                "args": ["-m", "metis_lite.web", str(run_dir.resolve()), str(cache_dir.resolve())],
-                "env": {"PYTHONPATH": str(REPO), "PYTHONIOENCODING": "utf-8"},
-            }
-        }
-    }
-    path = run_dir / "agents" / "mcp.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(cfg, indent=1), encoding="utf-8")
-    return path
+            result = run_provider(
+                choice["provider"],
+                stage,
+                name,
+                run_dir=directory,
+                model=choice["model"],
+                effort=choice["effort"],
+                pin=lambda identity: run_settings.pin_account(directory, identity, "codex"),
+                **kwargs,
+            )
+        except provider_auth.IncludedUsageError as exc:
+            _stopped[directory] = str(exc)
+            raise
+        if result.policy_violation:
+            _stopped[directory] = result.policy_violation
+        return result

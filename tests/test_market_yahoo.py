@@ -1,0 +1,377 @@
+import datetime as dt
+import json
+import subprocess
+import sys
+from io import BytesIO
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from metis_lite import market, market_yahoo, run_settings
+from tools import release_validation
+
+COMPANY = {
+    "ticker": "COST",
+    "cik": 909832,
+    "as_of": "2023-06-14",
+    "market_source": "yahoo",
+    "listed_tickers": ["COST"],
+    "exchanges": ["Nasdaq"],
+}
+VALUATION = {
+    "valuation_date": "2023-06-13",
+    "currency": "USD",
+    "shares": {"period_end": "2023-06-13", "classes": ["common"]},
+}
+
+
+def stamp(day):
+    return int(dt.datetime.combine(dt.date.fromisoformat(day), dt.time(9, 30), market_yahoo.eastern()).timestamp())
+
+
+def split(day, numerator, denominator=1):
+    return dict(date=stamp(day), numerator=numerator, denominator=denominator, splitRatio=f"{numerator}:{denominator}")
+
+
+def payload(rows, *, symbol="COST", exchange="NMS", type_="EQUITY", splits=(), dividends=()):
+    info = dict(symbol=symbol, currency="USD", exchangeName=exchange, exchangeTimezoneName="America/New_York",
+                instrumentType=type_, dataGranularity="1d")  # fmt: skip
+    events = {"splits": {str(row["date"]): row for row in splits},
+              "dividends": {str(row["date"]): row for row in dividends}}  # fmt: skip
+    result = dict(meta=info, timestamp=[stamp(day) for day, *_ in rows], events=events,
+                  indicators={"quote": [{"close": [quote for _, quote, _ in rows]}],
+                              "adjclose": [{"adjclose": [adjusted for _, _, adjusted in rows]}]})  # fmt: skip
+    return BytesIO(json.dumps({"chart": {"result": [result], "error": None}}).encode())
+
+
+@pytest.fixture(autouse=True)
+def no_independent_capitalization(monkeypatch):
+    monkeypatch.setattr(market_yahoo, "quarterly_cap", lambda *_: None)
+
+
+def test_yahoo_cutoff_without_system_or_site_timezone_data():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-E",
+            "-S",
+            "-c",
+            """
+import zoneinfo
+from metis_lite.market_yahoo import cutoff
+
+zoneinfo.reset_tzpath(())
+for value in ("2024-03-09", "2024-03-10", "2024-11-02", "2024-11-03",
+              "2024-11-03T05:30:00Z", "2024-11-03T06:30:00Z"):
+    stamp = cutoff({"as_of": value})
+    print(stamp.isoformat(), stamp.fold)
+""",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        "2024-03-09T23:59:59.999999-05:00 0",
+        "2024-03-10T23:59:59.999999-04:00 0",
+        "2024-11-02T23:59:59.999999-04:00 0",
+        "2024-11-03T23:59:59.999999-05:00 0",
+        "2024-11-03T01:30:00-04:00 0",
+        "2024-11-03T01:30:00-05:00 1",
+    ]
+
+
+def test_yahoo_split_basis_uses_absolute_instants_during_fall_back(monkeypatch):
+    events = [
+        dict(
+            date=int(dt.datetime(2024, 11, 3, hour, 30, tzinfo=dt.UTC).timestamp()),
+            numerator=ratio,
+            denominator=1,
+            splitRatio=f"{ratio}:1",
+        )
+        for hour, ratio in [(5, 2), (6, 3)]
+    ]
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: payload([("2024-11-01", 10, 10)], splits=events))
+    chart = market_yahoo.chart("COST", dt.date(2024, 11, 1))
+    assert [stamp.isoformat() for stamp in chart.splits] == [
+        "2024-11-03T01:30:00-04:00",
+        "2024-11-03T01:30:00-05:00",
+    ]
+    for cutoff, expected in [("2024-11-03T05:30:00Z", 30), ("2024-11-03T06:30:00Z", 10)]:
+        assert chart.on_basis(10, market_yahoo.cutoff({"as_of": cutoff})) == expected
+
+
+def test_market_snapshot_undoes_future_splits_and_preserves_ex_date_basis(tmp_path, monkeypatch):
+    requests = []
+
+    def transport(request, **kwargs):
+        url = urlsplit(request.full_url)
+        requests.append(url.path)
+        assert url.scheme == "https" and url.netloc == "query1.finance.yahoo.com"
+        assert request.get_method() == "GET"
+        query = parse_qs(url.query)
+        assert query["events"] == ["div,splits"] and query["interval"] == ["1d"]
+        assert int(query["period2"][0]) > stamp("2023-06-15")
+        return payload(
+            [("2023-06-12", 30, 10), ("2023-06-13", 33, 15), ("2023-06-14", 34, 15), ("2023-06-15", 19, 16)],
+            splits=[split("2023-06-13", 3), split("2023-06-15", 2)],
+            dividends=[dict(date=stamp("2023-06-14"), amount=2)],
+        )
+
+    monkeypatch.setattr(market_yahoo, "_open", transport)
+    quote = market.scorecard_price(tmp_path, COMPANY, VALUATION)
+    assert (quote["date"], quote["price"], quote["instrument"]) == ("2023-06-14", 68, "XNAS:COST")
+    assert (quote["model_quote"]["date"], quote["model_quote"]["price"]) == ("2023-06-13", 66)
+    assert quote["share_basis"] == "COST:economic-common:2023-06-13"
+    assert quote["source_url"].startswith("https://query1.finance.yahoo.com/v8/finance/chart/COST?")
+    assert quote["fetched_at"]
+    history = json.loads((tmp_path / "market_history.json").read_bytes())
+    assert [row["price"] for row in history] == [60, 66, 68]
+    assert [row["raw_close"] for row in history] == [180, 66, 68]
+    assert market.scorecard_price(tmp_path, COMPANY, VALUATION) == quote
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize(("ticker", "cik"), [("EXM", 12), ("SMP", 30)])
+def test_exchange_mismatch_withholds_quotes_and_beta(tmp_path, monkeypatch, ticker, cik):
+    company = {**COMPANY, "ticker": ticker, "cik": cik, "listed_tickers": [ticker]}
+    bars = [("2023-06-13", 30, 30)]
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: payload(bars, symbol=ticker, exchange="TEX"))
+    assert "exchange did not match" in market.scorecard_price(tmp_path, company, VALUATION)["error"]
+    assert "exchange did not match" in market.model_beta(tmp_path, company, VALUATION["valuation_date"])["error"]
+
+
+def test_yahoo_failure_preserves_reason_without_sensitive_data(tmp_path, monkeypatch):
+
+    def limited(request, **kwargs):
+        raise HTTPError(request.full_url, 429, "fixture secret", {"Retry-After": "60"}, None)
+
+    monkeypatch.setattr(market_yahoo, "_open", limited)
+    outcome = market.scorecard_price(tmp_path, COMPANY, VALUATION)
+    assert "rate limit" in outcome["error"] and "fixture secret" not in outcome["error"]
+    assert json.loads((tmp_path / "market_history.json").read_bytes()) == []
+
+
+def test_default_and_approved_release_use_yahoo(tmp_path, monkeypatch):
+    monkeypatch.delenv("METIS_MARKET_SOURCE", raising=False)
+    assert run_settings.initial({"edgar_contact": "Fixture"})["market_source"] == "yahoo"
+    directory = release_validation._pin(tmp_path, {"general": "COST", "bank": "JPM"}, "general", "Fixture")
+    assert run_settings.snapshot(directory)["market_source"] == "yahoo"
+    assert market.release_disabled(directory)
+    assert market.automatic_source(directory, COMPANY) == "yahoo"
+
+
+@pytest.mark.parametrize("count", [103, 104, 260])
+def test_versioned_beta_uses_one_chart_per_symbol_and_replays(tmp_path, monkeypatch, count):
+    from metis_lite.market_metrics import _usable_beta
+
+    model_day = dt.date(2023, 6, 13)
+    company = {**COMPANY, "cutoff": "2023-06-13T19:00:00Z"}
+    end = dt.date(2023, 6, 9)
+    gaps = 0 if count == 260 else 2
+    start = end - dt.timedelta(weeks=count + gaps)
+    rows = {"COST": [], "SPY": []}
+    stock, fund = 100, 100
+    for week in range(count + gaps + 1):
+        if gaps and week == 5:
+            continue
+        day = (start + dt.timedelta(weeks=week, days=-int(week == count + gaps - 1))).isoformat()
+        move = (week % 5 - 2) / 100
+        stock *= 1 + 1.25 * move
+        fund *= 1 + move
+        # An adjusted-close field that would erase returns must never supply beta.
+        rows["COST"].append((day, stock, 50))
+        rows["SPY"].append((day, fund, 50))
+    rows["COST"].extend([("2023-06-13", 600, 50), ("2023-06-16", 300, 50)])
+    rows["SPY"].extend([("2023-06-13", 600, 50), ("2023-06-16", 300, 50)])
+    calls = []
+
+    def transport(request, **kwargs):
+        url = urlsplit(request.full_url)
+        symbol = url.path.rsplit("/", 1)[-1]
+        begin = dt.datetime.fromtimestamp(int(parse_qs(url.query)["period1"][0]), market_yahoo.eastern())
+        assert begin.date() == model_day - dt.timedelta(weeks=262)
+        calls.append(symbol)
+        if symbol == "COST":
+            return payload(rows[symbol], splits=[split("2023-06-16", 2)])
+        return payload(rows[symbol], symbol="SPY", exchange="PCX", type_="ETF")
+
+    monkeypatch.setattr(market_yahoo, "_open", transport)
+    date = model_day.isoformat()
+    result = market.model_beta(tmp_path, company, date)
+    receipt = tmp_path / "yahoo-beta.json"
+    saved = receipt.read_bytes()
+    assert result["estimator_version"] == 2
+    if count == 103:
+        assert "104" in result["error"]
+        assert "raw" not in result
+    else:
+        assert result["raw"] == pytest.approx(1.25)
+        assert result["end"] == end.isoformat()
+        assert result["weeks"] == len(result["observations"]) == count
+        assert result["observations"][0]["start_date"] == start.isoformat()
+        assert result["observations"][-1]["start_date"] == "2023-06-01"
+        assert _usable_beta(result, date)
+        assert not _usable_beta({**result, "basis": "total returns"}, date)
+        earlier = {**result["observations"][0], "start_date": "2010-01-01"}
+        assert not _usable_beta({**result, "observations": [earlier, *result["observations"][1:]]}, date)
+    assert market.model_beta(tmp_path, company, date) == result
+    assert market.model_beta(tmp_path, company, date, cached_only=True) == result
+    assert receipt.read_bytes() == saved
+    assert calls == ["COST", "SPY"]
+
+
+@pytest.mark.parametrize("final_error", [False, True])
+def test_legacy_beta_receipts_replay_without_refresh(tmp_path, monkeypatch, final_error):
+    from metis_lite.market_metrics import _usable_beta
+
+    day = dt.date(2023, 6, 9)
+    ends = [day - dt.timedelta(weeks=i) for i in reversed(range(52))]
+    observations = [
+        dict(
+            start_date=(end - dt.timedelta(weeks=1)).isoformat(),
+            date=end.isoformat(),
+            stock_return=2 * (-1) ** index / 100,
+            benchmark_return=(-1) ** index / 100,
+        )
+        for index, end in enumerate(ends)
+    ]
+    date = "2023-06-13"
+    record = dict(
+        market_source="yahoo",
+        ticker="COST",
+        cik="909832",
+        model_date=date,
+        as_of=COMPANY["as_of"],
+        cutoff=COMPANY["as_of"],
+    )
+    if final_error:
+        record.update(error="Yahoo Finance SPY returns have no variation for a beta estimate.")
+    else:
+        record.update(raw=2, end=day.isoformat(), weeks=52, index="SPY", source="legacy", observations=observations)
+    path = tmp_path / "yahoo-beta.json"
+    path.write_text(json.dumps(record), encoding="utf-8")
+    saved = path.read_bytes()
+    monkeypatch.setattr(market_yahoo, "_open", lambda *args, **kwargs: pytest.fail("archived evidence refreshed"))
+    assert market.model_beta(tmp_path, COMPANY, date, cached_only=True) == record
+    assert "error" in market.model_beta(tmp_path, COMPANY, date)
+    assert _usable_beta(record, date) is not final_error
+    assert path.read_bytes() == saved
+
+
+def test_utc_cutoff_and_exact_class_listing(tmp_path, monkeypatch):
+    company = {**COMPANY, "ticker": "BRK.B", "cik": 1067983, "listed_tickers": ["BRK-A", "BRK-B"],
+               "exchanges": ["NYSE", "NYSE"], "cutoff": "2023-06-14T19:59:59Z"}  # fmt: skip
+
+    def transport(request, **kwargs):
+        assert urlsplit(request.full_url).path.endswith("/BRK-B")
+        return payload([("2023-06-13", 330, 330), ("2023-06-14", 331, 331)], symbol="BRK-B", exchange="NYQ")
+
+    monkeypatch.setattr(market_yahoo, "_open", transport)
+    assert "common share count" in market.scorecard_price(tmp_path, company, VALUATION)["error"]
+    history = json.loads((tmp_path / "market_history.json").read_bytes())
+    assert [(r["date"], r["instrument"]) for r in history] == [("2023-06-13", "XNYS:BRK.B")]
+    assert history[0]["available_at"] == "2023-06-13T16:00:00-04:00"
+
+
+def test_listing_failures_withhold_both_yahoo_market_grades(tmp_path, monkeypatch):
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: payload([("2023-06-13", 100, 100)], exchange="NYQ"))
+    result = market.scorecard_price(tmp_path, COMPANY, VALUATION)
+    assert "exchange" in result["error"] == result["history_error"]
+    assert json.loads((tmp_path / "market_history.json").read_bytes()) == []
+
+
+def test_pinned_filing_only_does_not_fetch_yahoo(tmp_path, monkeypatch):
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: pytest.fail("Unexpected market request"))
+    monkeypatch.setenv("METIS_MARKET_SOURCE", "filing-only")
+    initial = run_settings.initial({"edgar_contact": "Fixture"})
+    billing = {"claude": "claude-subscription"}
+    run_settings.write(tmp_path / run_settings.SNAPSHOT, {**initial, "billing": billing})
+    assert market.automatic_source(tmp_path, COMPANY) is None
+    assert market.scorecard_price(tmp_path, COMPANY, VALUATION)["error"] == market.FILING_ONLY
+    assert not (tmp_path / "market_snapshot.json").exists()
+
+
+def test_yahoo_release_source_and_snapshot_resume(tmp_path, monkeypatch):
+    monkeypatch.setattr(release_validation, "ROOT", tmp_path)
+    pair = {"general": "COST", "bank": "JPM"}
+    monkeypatch.setenv("METIS_MARKET_SOURCE", "filing-only")
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: payload([("2023-06-13", 100, 80)]))
+    seen = []
+
+    def run(ticker, slot):
+        assert market.automatic_source(slot, {"market_source": "filing-only"}) == "yahoo"
+        quote = market.scorecard_price(slot, {**COMPANY, "ticker": ticker}, VALUATION)
+        assert quote["source"] == market_yahoo.SOURCE and quote["price"] == 100
+        seen.append(quote)
+
+    monkeypatch.setattr(release_validation.pipeline, "run_held", run)
+    assert release_validation._execute(pair, "general", "Fixture") == 1
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: pytest.fail("Unexpected fetch on resume"))
+    assert release_validation._execute(pair, "general", "Fixture") == 1
+    assert len(seen) == 2 and seen[0] == seen[1]
+
+
+def test_replay_withholds_market_data_from_an_unverified_venue_transfer(tmp_path, monkeypatch):
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: payload([("2023-06-13", 30, 30)]))
+    assert market.scorecard_price(tmp_path, COMPANY, VALUATION)["price"] == 30
+    path = tmp_path / "market_snapshot.json"
+    archived = run_settings.read(path)
+    archived["listing_transfer_source"] = "https://example.test/unverified"
+    run_settings.write(path, archived)
+    beta = {k: archived[k] for k in ("market_source", "ticker", "cik", "as_of", "cutoff", "model_date")}
+    run_settings.write(tmp_path / "yahoo-beta.json", {**beta, "raw": 1.0, "listing_transfer_source": "unverified"})
+    price, history = market.snapshot(tmp_path, COMPANY, VALUATION)
+    assert "venue change" in price["error"] and not history
+    assert (
+        "venue change" in market.model_beta(tmp_path, COMPANY, VALUATION["valuation_date"], cached_only=True)["error"]
+    )
+
+
+def test_quote_recovers_on_resume_then_replays_without_a_fetch(tmp_path, monkeypatch):
+    def offline(*args, **kwargs):
+        raise TimeoutError
+
+    monkeypatch.setattr(market_yahoo, "_open", offline)
+    failed = market.scorecard_price(tmp_path, COMPANY, VALUATION)
+    assert "could not be retrieved" in failed["error"]
+    assert market.snapshot(tmp_path, COMPANY, VALUATION)[0] == failed
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: payload([("2023-06-13", 30, 30)]))
+    quote = market.scorecard_price(tmp_path, COMPANY, VALUATION)
+    assert quote["price"] == 30
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: pytest.fail("Fetched a frozen quote"))
+    assert market.scorecard_price(tmp_path, COMPANY, VALUATION) == quote
+    assert market.snapshot(tmp_path, COMPANY, VALUATION)[0] == quote
+
+
+def test_dated_filing_venue_conflict_withholds_the_chart(tmp_path, monkeypatch):
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: payload([("2023-06-13", 30, 30)]))
+    dated = {
+        **VALUATION,
+        "shares": {
+            **VALUATION["shares"],
+            "common_listings": [
+                {"symbol": COMPANY["ticker"], "title": "Common Stock", "security_class": "common", "exchange": "NYSE"}
+            ],
+        },
+    }
+    quote, history = market.snapshot(tmp_path, COMPANY, dated, materialize=True)
+    assert "venue change" in quote["error"] and not history
+
+
+@pytest.mark.parametrize(("failures", "expected"), [(1, None), (2, "(HTTP 500)")])
+def test_one_retry_after_a_yahoo_server_error(tmp_path, monkeypatch, failures, expected):
+    calls = []
+
+    def flaky(request, **kwargs):
+        calls.append(request.full_url)
+        if len(calls) <= failures:
+            raise HTTPError(request.full_url, 500, "fixture secret", {}, None)
+        return payload([("2023-06-13", 30, 30)])
+
+    monkeypatch.setattr(market_yahoo, "_open", flaky)
+    monkeypatch.setattr(market_yahoo.time, "sleep", lambda seconds: None)
+    outcome = market.scorecard_price(tmp_path, COMPANY, VALUATION)
+    assert len(calls) == 2
+    assert ("(HTTP 500)" in outcome.get("error", "")) == bool(expected)

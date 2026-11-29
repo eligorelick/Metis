@@ -1,0 +1,253 @@
+"""Regression tests for selecting and reconciling comparable filed observations."""
+
+import pytest
+
+from metis_lite import binding, figures, filing_inputs, input_confidence
+
+
+def test_deere_style_operating_subtotal_reopens_its_exact_expense_leaves():
+    cik, start, end, filed, accession = "315189", "2024-10-28", "2025-11-02", "2025-12-18", "0000315189-25-000037"
+    leaves = [
+        dict(
+            id=tag,
+            authority=dict(
+                cik=cik,
+                metric=metric,
+                basis=f"us-gaap:{tag}",
+                start=start,
+                end=end,
+                filed=filed,
+                accession=accession,
+                currency="USD",
+                unit="USD",
+                scale="millions",
+                value=value,
+                source="sources/sec/structured-data.txt",
+                passage=(
+                    f"{metric} | us-gaap:{tag} | {start} to {end} | {value / 1e6:g}"
+                    f" | US dollars, in millions | 10-K filed {filed} {accession}"
+                ),
+            ),
+        )
+        for metric, tag, value in [
+            ("gross_profit", "GrossProfit", 16e9),
+            ("OperatingExpenses", "OperatingExpenses", 11e9),
+        ]
+    ]
+    row = dict(
+        id="operating-subtotal",
+        issuer=cik,
+        metric="operating_income",
+        definition="derived by code",
+        period_type="fiscal_year",
+        period_start=start,
+        period_end=end,
+        filing=accession,
+        source="sources/sec/structured-data.txt",
+        number=5e9,
+        unit="USD",
+        currency="USD",
+        scale="millions",
+        derivation=dict(
+            formula="gross profit less operating expenses", inputs=[leaf["id"] for leaf in leaves], figures=leaves
+        ),
+    )
+    company = {"cik": cik, "as_of": filed}
+    assert binding.derived_authority(row, company)["value"] == 5e9
+    assert binding.derived_authority({**row, "number": 6e9}, company) is None
+    leaves[1]["authority"]["dimensions"] = {"srt:ConsolidationItemsAxis": "us-gaap:OperatingSegmentsMember"}
+    assert binding.derived_authority(row, company) is None
+
+
+def test_parent_eps_requires_tagged_crossfoot_and_same_column():
+    amounts = [
+        ("NetIncomeLoss", "USD", 1_294_000_000, -6, "Net income attributable to parent"),
+        ("WeightedAverageNumberOfSharesOutstandingBasic", "shares", 125_363_000, -3, "Basic shares"),
+        ("EarningsPerShareBasic", "USD/shares", 10.32, 2, "Basic EPS"),
+    ]
+    facts = [
+        dict(
+            definition="us-gaap:" + tag,
+            unit=unit,
+            signed=value,
+            decimals=str(decimals),
+            row_text=label,
+            dimensions={},
+            period_start="2025-01-01",
+            period_end="2025-12-31",
+            column="fy",
+            issuer="1",
+            eps_table=1,
+        )
+        for tag, unit, value, decimals, label in amounts
+    ]
+    reconcile = filing_inputs._filed_basic_eps_numerators
+    assert [r["signed"] for r in reconcile(facts, "2025-12-31")] == [1_294_000_000]
+    assert not reconcile([*facts[:2], {**facts[2], "signed": 8.39}], "2025-12-31")
+    assert not reconcile([*facts[:2], {**facts[2], "column": "prior"}], "2025-12-31")
+    assert not reconcile([*facts[:2], {**facts[2], "dimensions": {"ClassAxis": "B"}}], "2025-12-31")
+
+
+def _class_row(name, count, classes=("A", "B"), day="2026-10-03"):
+    cik, accession, metric = "123", "0000000123-26-000001", "common_shares_outstanding"
+    return dict(
+        id=f"shares-{day}-{name}",
+        metric=metric,
+        value=count,
+        unit="shares",
+        currency="",
+        period_end=day,
+        period_start="",
+        period_type="balance_sheet_date",
+        share_classes=list(classes),
+        decimals="INF",
+        common_listings=[dict(symbol="S-A", security_class="A", title="Class A Common Stock")],
+        authority=dict(
+            cik=cik,
+            accession=accession,
+            filed="2026-10-15",
+            start="",
+            end=day,
+            unit="shares",
+            currency="",
+            security_class=name,
+            dimensions={"class": name} if name else {},
+            metric=metric,
+            basis="us-gaap:CommonStockSharesOutstanding",
+            source="filing",
+            passage=f"Common stock, class {name}: {count} shares outstanding on {day}",
+            scale="units",
+            value=count,
+        ),
+    )
+
+
+def _filed_eps(*shares):
+    rows = []
+    for r in shares:
+        a = r["authority"]
+        start = r["period_end"][:4] + "-01-01"
+        rows.append(
+            dict(
+                id="eps-" + r["id"],
+                metric="diluted_eps",
+                period_type="fiscal_year",
+                period_start=start,
+                period_end=r["period_end"],
+                unit="USD/shares",
+                currency="USD",
+                value=2,
+                authority=dict(
+                    a,
+                    start=start,
+                    metric="diluted_eps",
+                    basis="us-gaap:EarningsPerShareDiluted",
+                    unit="USD/shares",
+                    currency="USD",
+                    value=2,
+                ),
+            )
+        )
+    return rows
+
+
+def test_complete_disjoint_classes_and_filed_eps():
+    day = "2026-10-03"
+    a, b, c = (_class_row(n, v, ("A", "B", "C")) for n, v in zip("ABC", (90, 25, 10), strict=True))
+    total = _class_row("", 125, ("A", "B", "C"))
+    eps = _filed_eps(a, b, c)
+    assert figures.common_shares([a, b, c, total, *eps], day)["value"] == 125
+    assert not figures.common_shares([a, b, *eps], day)
+    assert not figures.common_shares([a, b, c, {**total, "value": 124}, *eps], day)
+    assert not figures.common_shares([a, b, _class_row("Preferred", 10), *eps], day)
+    a, b = _class_row("A", 90), _class_row("B", 35)
+    company = dict(cik="123", as_of="2026-11-01", ticker="S-A")
+    assessed = input_confidence.assess([a, b, *_filed_eps(a, b)], company)
+    shares = input_confidence.standard_balance(assessed, "shares", day)
+    assert shares["confidence"] == "Standard" and shares["class_counts"] == {"A": 90, "B": 35}
+    assert input_confidence.standard_balance(input_confidence.assess([a, b], company), "shares", day) is None
+
+
+def test_common_company_cap_requires_independent_comparable_market_observation():
+    day = "2026-10-03"
+    price = dict(
+        ticker="S-A", date="2026-10-02", instrument="XNYS:S-A", currency="USD", price=10, security_type="common_share"
+    )
+    cap = dict(
+        ticker="S-A",
+        date=price["date"],
+        as_of_date=day,
+        instrument=price["instrument"],
+        currency="USD",
+        value=1250,
+        scope="company",
+        source="independent provider",
+    )
+
+    rows = [_class_row("A", 90), _class_row("B", 35)]
+    shares = figures.common_shares(rows + _filed_eps(*rows), day)
+    assert shares["class_counts"] == {"A": 90, "B": 35}
+    cap["as_of_date"] = price["date"]
+
+    def check(observation):
+        return input_confidence.capitalization_check(shares, {**price, "market_cap": observation})
+
+    assert check(cap) == "pass"
+    assert check({**cap, "value": 1200}) == "pass"
+    assert check({**cap, "value": 1100}) == "fail"
+    for bad in [
+        {},
+        {**cap, "as_of_date": "2026-09-30"},
+        {**cap, "scope": "symbol"},
+        {**cap, "currency": "CAD"},
+        {**cap, "instrument": "XNYS:S-B"},
+        {**cap, "derived": True},
+    ]:
+        assert check(bad) == "unavailable"
+
+
+@pytest.mark.parametrize("ticker", ["LEN", "UHAL", "HEI"])
+def test_a_complete_multiclass_count_requires_filed_eps(ticker):
+    day = "2026-10-03"
+    company = dict(cik="123", as_of="2026-11-01", ticker=ticker)
+    a, b = _class_row("A", 98), _class_row("B", 2)
+    for row in (a, b):
+        row["authority"]["basis"] = "dei:EntityCommonStockSharesOutstanding"
+    rows = input_confidence.assess([a, b, *_filed_eps(a, b)], company)
+    assert input_confidence.valuation_share_counts(rows, day)["value"] == 100
+    shares = input_confidence.valuation_share_counts(input_confidence.assess([a, b], company), day)
+    assert shares is None
+
+
+def test_valuation_prefers_filed_cover_classes_and_falls_back_to_diluted_shares():
+    day = "2026-10-03"
+    a, b = _class_row("A", 98), _class_row("B", 2)
+    for row in (a, b):
+        row["authority"]["basis"] = "dei:EntityCommonStockSharesOutstanding"
+    diluted = {
+        **a,
+        "metric": "diluted_shares",
+        "period_type": "fiscal_year",
+        "value": 111,
+        "authority": {
+            **a["authority"],
+            "metric": "diluted_shares",
+            "dimensions": {},
+            "security_class": "",
+            "basis": "us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding",
+        },
+    }
+    b["authority"]["dimensions"] = {"us-gaap:StatementClassOfStockAxis": "us-gaap:NonvotingCommonStockMember"}
+    b["common_listings"] = a["common_listings"] = [
+        *a["common_listings"],
+        dict(
+            symbol="S-B",
+            security_class="B",
+            title="Class B Common Stock",
+            class_member="us-gaap:NonvotingCommonStockMember",
+        ),
+    ]
+    assert input_confidence.valuation_share_counts([a, b, diluted, *_filed_eps(a, b)], day)["value"] == 100
+    assert input_confidence.valuation_share_counts([a, diluted], day) is None
+    fallback = input_confidence.valuation_share_counts([diluted], day)
+    assert fallback["value"] == 111 and fallback["confidence"] == "Estimated"

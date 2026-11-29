@@ -1,0 +1,17 @@
+MARTEN TRANSPORT, LTD.
+CONSOLIDATED CONDENSED STATEMENTS OF CASH FLOWS
+(Unaudited)
+[table]
+ |  | Nine Months |  |  |  |  |  |
+ |  | Ended September 30, |  |  |  |  |  |
+(In thousands) |  | 2026 |  |  |  | 2025 |  |
+Net cash provided by operating activities |  |  | 83,285 |  |  |  | 87,906 |
+ |  |  |  |  |  |  |  |
+Cash flows used for investing activities: |  |  |  |  |  |  |  |
+Revenue equipment additions |  |  | (64,655 | ) |  |  | (121,725 | )
+Proceeds from revenue equipment dispositions |  |  | 43,385 |  |  |  | 89,372 |
+Buildings and land, office equipment and other additions |  |  | (1,330 | ) |  |  | (3,337 | )
+Proceeds from buildings and land, office equipment and other dispositions |  |  | 1,634 |  |  |  | - |
+Other |  |  | (54 | ) |  |  | (52 | )
+Net cash used for investing activities |  |  | (21,020 | ) |  |  | (35,742 | )
+[/table]

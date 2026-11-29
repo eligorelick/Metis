@@ -1,6 +1,6 @@
 """Checker test: 20 true claims the old checker dropped and 20 claims altered to be false, from ADBE's run.
 
-python tools/checker_eval.py RUN_DIR MODEL     # MODEL: gpt-6.1-sol or gpt-6.2-sol
+python tools/checker_eval.py RUN_DIR MODEL     # MODEL: a supported Claude report model
 The checker must keep at least 18 true claims and reject at least 19 false ones. Results are saved under
 runs/checker-eval/.
 """
@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from metis_lite import verify  # noqa: E402
+from metis_lite import run_settings, verify  # noqa: E402
 
 
 def main(run_dir: Path, model: str) -> int:
@@ -26,10 +26,22 @@ def main(run_dir: Path, model: str) -> int:
         if src["kind"] == "sec":
             it["near"] = verify.context_for(it["passage"], (run_dir / src["id"]).read_text(encoding="utf-8"))
     out = ROOT / "runs" / "checker-eval" / model
+    plan = run_settings.defaults()
+    plan["checking"]["model"] = model
+    run_settings.validate(plan)
+    pinned = run_settings.snapshot(out)
+    if pinned is None:
+        run_settings.write(
+            out / run_settings.SNAPSHOT,
+            {"report": plan, "billing": {"claude": "claude-subscription"}, "edgar_contact": ""},
+            immutable=True,
+        )
+    elif pinned["report"]["checking"] != plan["checking"]:
+        raise ValueError("This evaluation directory has different saved checker settings.")
     jobs = [{"key": it["id"], "id": it["id"], "block": verify.item_block(it, sources, company)} for it in items]
     cache: dict[str, dict[str, object]] = {}
-    runs = verify.judge(out, jobs, verify.CHECKER_RULES, f"The filer is {company}. Judge each item.", cache, None,
-                        model=model, tag="eval", rounds=("codex", "codex"))  # only the model under test  # fmt: skip
+    runs = verify.judge(out / "check", jobs, verify.CHECKER_RULES, f"The filer is {company}. Judge each item.", cache, None,
+                        tag="eval")  # only the model under test  # fmt: skip
     rows, kept_true, rejected_false = [], 0, 0
     for it in items:
         v = cache.get(it["id"], {"verdict": "none", "reason": ""})

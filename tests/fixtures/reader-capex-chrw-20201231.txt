@@ -1,0 +1,15 @@
+CONSOLIDATED STATEMENTS OF CASH FLOWS
+(In thousands)
+[table]
+ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+ |  |  | For the year ended December 31, |  |  |  |  |  |  |  |  |  |  |  |  |  |
+ |  |  | 2020 |  |  |  |  |  | 2019 |  |  |  |  |  | 2018 |  |
+Net cash provided by operating activities |  |  | 499,191 |  |  |  |  |  | 835,419 |  |  |  |  |  | 792,896 |  |
+ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+INVESTING ACTIVITIES |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+Purchases of property and equipment |  |  | (23,133) |  |  |  |  |  | (36,290) |  |  |  |  |  | (45,000) |  |
+Purchases and development of software |  |  | (30,876) |  |  |  |  |  | (34,175) |  |  |  |  |  | (18,871) |  |
+Acquisitions, net of cash acquired |  |  | (223,230) |  |  |  |  |  | (59,200) |  |  |  |  |  | (5,315) |  |
+Other investing activities |  |  | 5,525 |  |  |  |  |  | 16,636 |  |  |  |  |  | (3,622) |  |
+Net cash used for investing activities |  |  | (271,714) |  |  |  |  |  | (113,029) |  |  |  |  |  | (72,808) |  |
+[/table]

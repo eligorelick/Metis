@@ -3,67 +3,80 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
-import json
-import re
-import subprocess
-import threading
+import os
 import time
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Mapping
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 from . import (
-    calc,
-    consensus,
+    agents,
+    binding,
     contexts,
+    filing_recovery,
+    financial_history,
     forecast,
-    forecast_basis,
+    input_confidence,
     market,
+    market_metrics,
     meaning,
-    report,
+    provider_auth,
+    reader,
+    report_inputs,
     research,
+    run_settings,
     runlock,
+    same_date_claims,
+    scenario_drivers,
+    scenario_model,
+    scorecard,
+    scorecard_inputs,
     sec,
     structured,
+    treasury,
     verify,
     writer,
+    xbrl_facts,
 )
+from . import assumptions as scenario_parameters
+from . import figures as filing_figures
+from . import valuation as valuations
 from .agents import RunResult
-from .text import normalize, word_count
-from .valuation import measurement_date
+from .publication import (  # noqa: F401 - public compatibility imports
+    KEY_METRICS,
+    PUBLICATION,
+    _bind_layout_evidence,
+    _layout_coverage,
+    _publish_report,
+    acceptance,
+    invalidate_publication,
+    print_acceptance,
+    publication,
+    rival_table,
+    traces_to_evidence,
+)
+from .report_inputs import read as _read
+from .source_records import SourceIndex
+from .writer_review import REVIEW_VERSION as REVIEW_VERSION
+from .writer_review import (
+    _judgment_review_context,
+    _names,
+    _resume_writer_review,
+    review,
+    review_context,
+    review_matches,
+)
+from .writer_review import review_digest as review_digest
 
 ROOT = Path(__file__).resolve().parent.parent
-KEY_METRICS = {"general": ["revenue", "operating_income", "net_income", "diluted_eps", "operating_cash_flow",
-                           "cash_and_equivalents", "long_term_debt", "diluted_shares"],
-               "banks": ["net_interest_income", "noninterest_income", "noninterest_expense", "net_income",
-                         "total_loans", "total_deposits", "total_equity", "diluted_shares"]}  # fmt: skip
-
-
-def _read(path: Path, default: Any = None) -> Any:
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else default
 
 
 _write = verify.write_json  # through a temporary file, so a stop part way never leaves a truncated file
 
 
-def _version(cmd: str) -> str:
-    try:
-        return subprocess.run([cmd, "--version"], capture_output=True, text=True, shell=cmd == "codex",
-                              timeout=60).stdout.strip()  # fmt: skip
-    except (OSError, subprocess.SubprocessError):
-        return "unknown"
-
-
-GUIDANCE = re.compile(r"\b(target|outlook|guidance|expect|plan|forecast|anticipat|intend|goal|aim)", re.I)
 BASIS_ORDER = {b: i for i, b in enumerate(research.BASES)}
 MAX_RIVALS = 6
-
-
-def _names(company: dict[str, Any]) -> tuple[str, ...]:
-    short = re.sub(r"[,.]?\s+(inc|corp|corporation|co|ltd|plc|company)\.?$", "", company["name"], flags=re.I)
-    return (company["name"], company["ticker"], short)
 
 
 def own_figures(items: list[dict[str, Any]], rival: bool = False) -> list[dict[str, Any]]:
@@ -78,20 +91,8 @@ def own_figures(items: list[dict[str, Any]], rival: bool = False) -> list[dict[s
     ]
 
 
-def valuation_claims(kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [
-        c
-        for c in kept
-        if c["type"] == "claim"
-        and (
-            c["agent"] in ("business", "sector")
-            or (c["agent"] in ("risks", "financials") and GUIDANCE.search(c["text"]))
-        )
-    ]
-
-
 def pick_rivals(run_dir: Path, company: dict[str, Any], cache: Path, log: Any) -> list[dict[str, Any]]:
-    """The rivals the peers agent named, strongest basis first; code saves each SEC filer's latest 10-K."""
+    """The rivals the peers agent named, strongest basis first; code saves each SEC filer's latest annual filing."""
     path = run_dir / "rivals.json"
     if path.exists():
         return list(_read(path))
@@ -102,7 +103,7 @@ def pick_rivals(run_dir: Path, company: dict[str, Any], cache: Path, log: Any) -
         if key in seen or r["ticker"].upper() == company["ticker"].upper():
             continue
         seen.add(key)
-        meta = sec.add_rival(r["ticker"], run_dir, cache / "sec", log, name=r["name"])
+        meta = sec.add_rival(r["ticker"], run_dir, cache / "sec", log, name=r["name"], as_of=company["as_of"])
         ticker = r["ticker"] or (meta or {}).get("ticker", "")  # a filer with no ticker: CIK<number>
         out.append({**r, "ticker": ticker.upper(), "claim": "peers." + r["claim"], "report": meta})
         if len(out) >= MAX_RIVALS:
@@ -118,167 +119,256 @@ def run(ticker: str, run_dir: Path | None = None, log: Any = print) -> Path:
     lock = runlock.RunLock(run_dir)
     if not lock.acquire(wait=2):
         raise RuntimeError(f"This report is already being made by another window or program: {run_dir}")
+    original_contact = os.environ.get("EDGAR_CONTACT")
     try:
+        initial = run_settings.pin(run_dir, ROOT / "settings.json", ROOT)
+        os.environ["EDGAR_CONTACT"] = initial["edgar_contact"]
         return run_held(ticker, run_dir, log)
     finally:
+        if original_contact is None:
+            os.environ.pop("EDGAR_CONTACT", None)
+        else:
+            os.environ["EDGAR_CONTACT"] = original_contact
         lock.release()
+
+
+def _prepare_filings(ticker: str, run_dir: Path, cache: Path, today: str, log: Any) -> dict[str, Any]:
+    company = _read(run_dir / "company.json")
+    earlier = None
+    if company is None:
+        log("Step 1: downloading filings from the SEC")
+        company, earlier = sec.current_filings(ticker, run_dir, cache / "sec", log, as_of=today)
+        company["as_of"] = today
+        company["playbook"] = research.playbook_for(company["sic"])
+        _write(run_dir / "company.json", company)
+    if company["ticker"] != ticker.upper():
+        raise RuntimeError(f"The run folder {run_dir} is for {company['ticker']}, not {ticker.upper()}.")
+    if not company.get("history"):
+        log("Step 1b: the two earlier annual reports and last year's results releases")
+        sec.add_history(company["cik"], run_dir, cache / "sec", log, as_of=company["as_of"], earlier=earlier)
+        company["history"] = True
+        _write(run_dir / "company.json", company)
+    if "structured" not in company:
+        log("Step 1c: the financial data the company filed with the SEC in structured form")
+        try:
+            rows = structured.download(company["cik"], company["name"], company["as_of"], run_dir, cache / "sec", log)
+            company["structured"] = rows > 0
+            _write(run_dir / "company.json", company)
+        except Exception as exc:  # the report can be made without it, and a resumed run tries again
+            log(f"  The structured data could not be read ({type(exc).__name__}); the run goes on without it.")
+    return company
+
+
+def _check_research(
+    run_dir: Path,
+    company: dict[str, Any],
+    score_history: dict[str, Any],
+    log: Any,
+    record: Any,
+) -> list[dict[str, Any]] | None:
+    log("Step 3: passage check and independent checker")
+
+    def checked_claims() -> list[dict[str, Any]] | None:
+        """Return the current research claims once every passage has received a checker decision."""
+        items, _ = verify.verify(
+            run_dir, company["name"], log, on_done=record, scorecard_company=company, scorecard_history=score_history
+        )
+        if any(it["status"] == "passage ok" for it in items):
+            log("Some claims were not checked. Run the same command again to resume.")
+            return None
+        return items
+
+    items = checked_claims()
+    if items is None:
+        return None
+    failed: dict[str, list[dict[str, Any]]] = {}
+    for it in items:  # once: a rejected claim goes back to its agent before it is dropped
+        if it["status"] == "dropped" and it.get("reason", "").startswith(REPAIRABLE) and not it.get("repaired"):
+            failed.setdefault(it["agent"], []).append(it)
+    todo = {a: left for a, f in failed.items() if (left := research.repair_pending(run_dir, a, f))}
+    if todo:
+        log(f"Step 3b: {sum(map(len, todo.values()))} rejected claims go back to their agents once")
+        for agent, claims in todo.items():
+            research.repair(run_dir, company, agent, claims, log, record)
+        return checked_claims()
+    return items
 
 
 def run_held(ticker: str, run_dir: Path, log: Any = print) -> Path:
     """The run itself. The caller holds the run folder's lock."""
+    if _read(run_dir / "valuation.json", {}).get("schema_version") == scenario_parameters.LEGACY_POLICY_VERSION:
+        raise RuntimeError("This report uses the legacy valuation policy. Use a new directory for a fresh report.")
     start = time.monotonic()
     today = dt.date.today().isoformat()
     run_dir.mkdir(parents=True, exist_ok=True)
+    reader.check_stop(run_dir, verify_existing=True)
+    invalidate_publication(run_dir)
     cache = ROOT / "cache"
     usage: list[dict[str, Any]] = _read(run_dir / "usage.json", [])
     state: dict[str, Any] = _read(run_dir / "state.json", {"wall_seconds": 0.0, "failures": {}})
-    lock = threading.Lock()
 
     def record(r: RunResult) -> None:  # called as each run ends, so a stop part way loses no record
-        with lock:
-            usage.append(r.to_json())
-            if not r.ok:
-                state["failures"][r.name] = state["failures"].get(r.name, 0) + 1
-                _write(run_dir / "state.json", state)
-            _write(run_dir / "usage.json", usage)
+        """Persist an agent result and its failure count before checking usage."""
+        usage.append(r.to_json())
+        if not r.ok:
+            state["failures"][r.name] = state["failures"].get(r.name, 0) + max(1, len(r.blocked_items))
+            _write(run_dir / "state.json", state)
+        _write(run_dir / "usage.json", usage)
 
     def research_step(specs: list[research.Spec], extra: str = "") -> bool:
+        """Run eligible research specs and return whether all requested agents completed."""
         for spec in specs:  # an agent that failed twice is left out, not run a third time
             if state["failures"].get(spec.name, 0) >= 2 and not (run_dir / "agents" / f"{spec.name}.json").exists():
                 _write(
                     run_dir / "agents" / f"{spec.name}.json", {"claims": [], "notes": "failed twice", "failed": True}
                 )
-        results = research.run_all(run_dir, cache, company, log, on_done=record, specs=specs, extra=extra)
+        results = research.run_all(
+            run_dir, cache, company, log, on_done=record, specs=specs, extra=extra, scorecard_history=score_history
+        )
         failed = [n for n, r in results.items() if not r.ok]
         if failed:
             log(f"Research agents failed: {', '.join(failed)}. Run the same command again to resume.")
         return not failed
 
-    (run_dir / "acceptance.json").unlink(missing_ok=True)  # only a finished layout writes it again
     try:
+        agents.require_history(run_dir, resume=True)
         log(f"Run folder: {run_dir}")
-        company = _read(run_dir / "company.json")
-        if company is None:
-            log("Step 1: downloading filings from the SEC")
-            company = sec.download(ticker, run_dir, cache / "sec", log)
-            company["as_of"] = today
-            company["playbook"] = research.playbook_for(company["sic"])
-            company["claude_version"], company["codex_version"] = _version("claude"), _version("codex")
-            _write(run_dir / "company.json", company)
-        if company["ticker"] != ticker.upper():
-            raise RuntimeError(f"The run folder {run_dir} is for {company['ticker']}, not {ticker.upper()}.")
-        if not company.get("history"):
-            log("Step 1b: the two earlier annual reports and last year's results releases")
-            sec.add_history(company["cik"], run_dir, cache / "sec", log)
-            company["history"] = True
-            _write(run_dir / "company.json", company)
-        if "structured" not in company:
-            log("Step 1c: the financial data the company filed with the SEC in structured form")
-            try:
-                rows = structured.download(
-                    company["cik"], company["name"], company["as_of"], run_dir, cache / "sec", log
-                )
-                company["structured"] = rows > 0
-                _write(run_dir / "company.json", company)
-            except Exception as exc:  # the report can be made without it, and a resumed run tries again
-                log(f"  The structured data could not be read ({type(exc).__name__}); the run goes on without it.")
-        log(f"Company: {company['name']}; sector questions: {company['playbook'] or 'none'}")
+        resumed = _resume_writer_review(ticker, run_dir, log, record)
+        if resumed is False:
+            log("The writer review is incomplete. Run the same command again to resume.")
+            return run_dir
+        if resumed is None:
+            company = _prepare_filings(ticker, run_dir, cache, today, log)
+            log(f"Company: {company['name']}; sector questions: {company['playbook'] or 'none'}")
+            score_history = scorecard.prior_evidence(run_dir, company, run_dir.parent)
 
-        log("Step 2: research agents at once")
-        if not research_step(research.SPECS):
-            return run_dir
-        log("Step 2b: rivals' own annual reports")
-        rivals = pick_rivals(run_dir, company, cache, log)
-        listing = "Rivals (ticker | name | how it was named | saved annual report):\n" + "\n".join(
-            f"- {r['ticker'] or '-'} | {r['name']} | {r['basis']} | "
-            + (f"filed {r['report']['filed']}, files sources/sec/rival-{r['ticker']}_*" if r["report"] else "none")
-            for r in rivals)  # fmt: skip
-        if rivals and not research_step([research.RIVALS], listing):
-            return run_dir
-
-        log("Step 3: passage check and independent checker")
-        items, _ = verify.verify(run_dir, company["name"], log, on_done=record)
-        if any(it["status"] == "passage ok" for it in items):
-            log("Some claims were not checked. Run the same command again to resume.")
-            return run_dir
-        failed: dict[str, list[dict[str, Any]]] = {}
-        for it in items:  # once: a rejected claim goes back to its agent before it is dropped
-            if it["status"] == "dropped" and it.get("reason", "").startswith(REPAIRABLE) and not it.get("repaired"):
-                failed.setdefault(it["agent"], []).append(it)
-        todo = {a: left for a, f in failed.items() if (left := research.repair_pending(run_dir, a, f))}
-        if todo:
-            log(f"Step 3b: {sum(map(len, todo.values()))} rejected claims go back to their agents once")
-            with ThreadPoolExecutor(max_workers=len(todo)) as pool:
-                list(pool.map(lambda a: research.repair(run_dir, cache, company, a, todo[a], log, record), todo))
-            items, _ = verify.verify(run_dir, company["name"], log, on_done=record)
-            if any(it["status"] == "passage ok" for it in items):
-                log("Some claims were not checked. Run the same command again to resume.")
+            log("Step 2: researching the company")
+            if not research_step(research.SPECS):
+                return run_dir
+            log("Step 2b: rivals' own annual reports")
+            rivals = pick_rivals(run_dir, company, cache, log)
+            listing = "Rivals (ticker | name | how it was named | saved annual report):\n" + "\n".join(
+                f"- {r['ticker'] or '-'} | {r['name']} | {r['basis']} | "
+                + (f"filed {r['report']['filed']}, files sources/sec/rival-{r['ticker']}_*" if r["report"] else "none")
+                for r in rivals)  # fmt: skip
+            if rivals and not research_step([research.RIVALS], listing):
                 return run_dir
 
-        if not finish(run_dir, company, items, rivals, log, record):
-            return run_dir
+            items = _check_research(run_dir, company, score_history, log, record)
+            if items is None:
+                return run_dir
+
+            if not finish(run_dir, company, items, rivals, log, record, scorecard_history_root=run_dir.parent):
+                return run_dir
     finally:
         state["wall_seconds"] += time.monotonic() - start
         _write(run_dir / "state.json", state)
-    out = layout(run_dir)
-    total = sum(u["cost_usd"] for u in usage)
+    out = layout(run_dir, locked=True)
+    total = agents.cost_label(agents.total_cost(usage))
     log("\nRuns (time, list-price cost):")
     for u in usage:
         log(
-            f"  {u['name']}: {u['seconds'] / 60:.1f} min, ${u['cost_usd']:.2f}, {u['model']}"
+            f"  {u['name']}: {u['seconds'] / 60:.1f} min, {agents.cost_label(u['cost_usd'])}, {u['model']}"
             + ("" if u["ok"] else " FAILED")
         )
-    log(f"Total: {state['wall_seconds'] / 60:.1f} min elapsed, ${total:.2f} list price.")
+    log(f"Total: {state['wall_seconds'] / 60:.1f} min elapsed, {total} list price.")
     log(f"Report: {out}")
     return run_dir
 
 
+def _assess_figures(
+    run_dir: Path, company: dict[str, Any], items: list[dict[str, Any]], sources: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    rows = input_confidence.assess(
+        own_figures(items),
+        company,
+        structured=_read(run_dir / "structured.json", {}),
+        market=market.accepted_snapshot(run_dir),
+        sources=sources,
+    )
+    by_id = {row["id"]: row for row in rows}
+    for item in items:
+        if row := by_id.get(item["id"]):
+            item.update({key: row[key] for key in reader.CONFIDENCE_FIELDS if key in row})
+            for key in set(reader.CONFIDENCE_FIELDS) - row.keys():
+                item.pop(key, None)
+    return rows
+
+
+def _checked_history(
+    figs: list[dict[str, Any]], bank: bool, items: list[dict[str, Any]], checks: dict[str, Any], log: Any
+) -> list[filing_figures.Calc]:
+    notes = financial_history.figure_checks(figs, bank)
+    notes.extend(f"{i['id']} not comparable: {i['incompatible']}" for i in items if i.get("incompatible"))
+    checks["figure_checks"] = notes
+    for note in notes:
+        log("  check: " + note)
+    return contexts.checked(financial_history.history(figs, bank), figs, notes)
+
+
 def financial_figures(
-    run_dir: Path, company: dict[str, Any], items: list[dict[str, Any]], log: Any
-) -> tuple[list[dict[str, Any]], list[calc.Calc], dict[str, Any]]:
-    bank = company.get("playbook") == "banks"
-    meaning.attach(run_dir, items, ROOT / "cache/sec")
-    checks = structured.apply(run_dir, items, bank)  # confirms the quoted figures and adds the missing ones
+    run_dir: Path,
+    company: dict[str, Any],
+    items: list[dict[str, Any]],
+    log: Any,
+    *,
+    validate_authority: bool = False,
+) -> tuple[list[dict[str, Any]], list[filing_figures.Calc], dict[str, Any]]:
+    """Reconcile filing figures and return the figures, historical calculations and checks."""
+    bank = research.bank_method(company)
+    items[:] = [it for it in items if not (it["type"] == "figure" and it.get("company"))]
+    checks = structured.apply(run_dir, items, bank)
     if bank:
         meaning.reported_returns(run_dir, items)
+    data = _read(run_dir / xbrl_facts.ROWS_FILE, {})
+    if data or company.get("annual_form") == "20-F":
+        company["reporting_currency"] = data.get("currency", "")
+    filing_recovery.apply_report(run_dir, ROOT / "cache/sec", company, items)
+    same_date_claims.apply_report(run_dir, ROOT / "cache/sec", company, items)
+    rivals = _read(run_dir / "rivals.json", [])
+    if rivals:
+        kept_claims = {it["id"] for it in items if it["type"] == "claim" and it["status"] == "kept"}
+        named = [r for r in rivals if r["claim"] in kept_claims and r.get("report")]
+        peer_rows = structured.peer_figures(run_dir, ROOT / "cache/sec", company, named)
+        items.extend(peer_rows)
+        if peer_rows:
+            checks["filled"] = checks.get("filled", 0) + len(peer_rows)
     sources = verify.load_sources(run_dir)
-    if company.get("annual_form") == "20-F":
-        company["reporting_currency"] = _read(run_dir / structured.ROWS_FILE, {}).get("currency", "")
     contexts.validate(items, company, sources)
     by_item = {it["id"]: it for it in items}
-    signs = calc.tax_signs(own_figures(items))
+    signs = filing_figures.tax_signs(own_figures(items))
     for fid, value in signs.items():  # a tax charge printed in brackets is an expense, not a benefit
         by_item[fid].update(number=value, sign_fixed=True, sign_convention="expense positive, reconciled to net income")
-    figs = own_figures(items)
-    checks = {
-        **checks,
-        "tax_signs_fixed": len(signs),
-        "figure_checks": calc.figure_checks(figs, bank)
-        + [f"{i['id']} not comparable: {i['incompatible']}" for i in items if i.get("incompatible")],
-    }
-    if "checked" in checks:
-        log(f"  SEC structured data: {checks['confirmed']} of {checks['checked']} quoted figures confirmed, "
-            f"{checks['filled']} figures added")  # fmt: skip
-    for note in checks["figure_checks"]:
-        log("  check: " + note)
-    hist = contexts.checked(calc.history(figs, bank), figs, checks["figure_checks"])
-    currency = company.get("reporting_currency", "USD")
-    if currency and currency != "USD":
-        for k in hist:
-            if k.unit in ("usd", "usd_per_share"):
-                k.unit = currency if k.unit == "usd" else currency + "/shares"
-                k.display = calc.fmt(k.value, k.unit)
-    return figs, hist, checks
+    if validate_authority:
+        valid = binding.authorities(items, sources, company)
+        for it in items:
+            if it["type"] == "figure" and it["status"] == "kept" and it["id"] not in valid:
+                it.setdefault("incompatible", "typed filing authority is missing or inconsistent")
+    figs = _assess_figures(run_dir, company, items, sources)
+    checks["tax_signs_fixed"] = len(signs)
+    if "filled" in checks:
+        log(f"  SEC structured data: {checks['filled']} filed figures added")
+    return figs, _checked_history(figs, bank, items, checks, log), checks
 
 
 def offered_method_limit(company: dict[str, Any]) -> str:
+    """Return the reason this company is limited to research, or an empty string."""
     sic = str(company.get("sic", ""))
-    if company.get("annual_form") == "20-F":
+    if company.get("annual_form") in ("20-F", "40-F") or company.get("reporting_currency") not in (None, "", "USD"):
         return "The foreign filing and listed share can use different currencies and share units. Metis has no verified valuation bridge between them."
+    if sic in {"4911", "4923", "4924", "4931", "4932", "4939", "4941"}:
+        return (
+            "Valuation not supported for this electric, gas-distribution, combined-utility or water SIC. "
+            "Metis has no utility model for rate base, allowed returns and the timing of capital recovery."
+        )
     if sic == "6798":
         return "For a real estate investment trust, property values and recurring funds from operations require a property valuation method that Metis does not implement."
     if sic.startswith("63") and len(sic) == 4:
         return "Insurance reserves, investment assets and regulatory capital require an insurance equity valuation method that Metis does not implement."
+    if company.get("research_only"):
+        return str(company["research_only"])
+    if scorecard.route(company) == "research_only":
+        return "This financial intermediary requires an equity valuation method outside the supported routes."
     return ""
 
 
@@ -286,17 +376,15 @@ def estimate(
     run_dir: Path,
     company: dict[str, Any],
     figs: list[dict[str, Any]],
-    hist: list[calc.Calc],
+    hist: list[filing_figures.Calc],
     calcs: list[dict[str, Any]],
-    kept: list[dict[str, Any]],
     sources: dict[str, Any],
-    rate: dict[str, Any] | None,
-    log: Any,
-    record: Any,
-    refresh: bool,
-    formula_only: bool,
-) -> dict[str, Any] | None:
-    bank = company.get("playbook") == "banks"
+    *,
+    materialize: bool = True,
+    legacy: bool = False,
+) -> dict[str, Any]:
+    """Build and return the run's valuation, including the source of any missing inputs."""
+    bank = research.bank_method(company)
     limitation = offered_method_limit(company)
     if limitation:
         return {
@@ -307,194 +395,114 @@ def estimate(
             "calcs": [],
             "problems": [],
         }
-    history = calc.assumption_history(calcs)
-    ev_all = writer.evidence(kept, calcs, sources)
-
-    def reason_problem(a: dict[str, Any]) -> str:
-        if a["name"] == "reinvestment_rate" and any(
-            cid.startswith(
-                ("calc:free_cash_flow", "calc:ttm_free_cash_flow", "calc:fcf_margin", "calc:fcf_after_stock_pay")
-            )
-            for cid in a.get("evidence", [])
-        ):
-            return "use historical cash flow to all investors with verified after-tax interest"
-        issue = writer.check_assumption_reason(a, ev_all)
-
-        if issue:
-            return issue
-        if a["name"] in ("revenue_growth", "operating_margin", "long_term_growth", "terminal_growth") and not any(
-            cid in {c["id"] for c in guidance} for cid in a["evidence"]
-        ):
-            return "cite a specific verified business fact and explain direction, size and timing"
-        facts = [
-            writer.evidence_text(cid, {c["id"]: c for c in kept}, {k["id"]: k for k in calcs}, {}, sources)
-            for cid in a["evidence"]
-        ]
-        rules = (
-            "Judge the assumption reason against the cited facts. A reasonable judgment can be supported; "
-            "reject generic assertions or unsupported mechanisms, magnitudes, or timing. For growth and margin "
-            "require a specific explanation of how each business fact bears on direction, size and timing. "
-            "Return supported or unsupported and a short reason for the specified id."
-        )
-        block = json.dumps([a["name"], [a[s] for s in calc.SCENARIOS], a["reason"], facts], ensure_ascii=False)
-        if a["name"] in ("revenue_growth", "operating_margin"):
-            rules += (
-                " Check the separate comparison against the supplied dated analyst consensus, company history and cited guidance. "
-                "Require explicit comparisons with all three and a reason for the base choice. Accept an honest absence of guidance or a comparable consensus margin. "
-                "EBIT margin is only a proxy. An analyst estimate is not a verified company fact."
-            )
-            block += json.dumps([a.get("comparison", ""), outside, history.get(a["name"], [])], ensure_ascii=False)
-        key = hashlib.sha256((rules + block).encode()).hexdigest()
-        path = run_dir / "check" / "assumption_verdicts.json"
-        cache = _read(path, {})
-        verify.judge(
-            run_dir / "check",
-            [{"key": key, "id": a["name"], "block": f"[{a['name']}] {block}"}],
-            rules,
-            company["name"],
-            cache,
-            path,
-            log,
-            record,
-            tag="assumption",
-        )
-        if key not in cache:
-            raise RuntimeError("Assumption checker returned no verdict")
-        return "" if cache[key]["verdict"] == "supported" else str(cache[key]["reason"])
-
-    guidance = valuation_claims(kept)
-    cash_record = calc.series(calcs, calc.CASH_RECORD)
-    latest = [k for k in calcs if k["id"].startswith(("ttm_", "revenue_growth_ytd_"))]
     quarter = max(
-        (s.get("period", "") for s in sources.values() if not s.get("rival") and s.get("form") == "10-Q"), default=""
-    )
-    anchor = measurement_date(figs, bank, quarter)
-    fiscal_price = market.fiscal_close(company["ticker"], run_dir, anchor)
-    if formula_only or (refresh and not (run_dir / "valuation-fixed.json").exists()):
-        orig = run_dir / "followup-3-before"
-        orig.mkdir(exist_ok=True)
-        for name in ("valuation", "assumptions"):
-            if not (orig / f"{name}.json").exists():
-                _write(orig / f"{name}.json", _read(run_dir / f"{name}.json"))
-        old = list(_read(orig / "valuation.json")["assumptions"].values())
-        _write(
-            run_dir / "valuation-fixed.json",
-            calc.valuation(figs, hist, old, bank, fiscal_price, preserve_scenarios=True),
-        )
-        if formula_only:
-            return {}
-    annual_end = calc.fiscal_anchor(figs, bank)
-    years = sorted(
-        {f["period_end"] for f in figs if f["period_type"] == "fiscal_year" and f["period_end"] <= annual_end}
-    )
-    ends = forecast.year_ends(run_dir, years, 2)
-    fy_revenue = next(
         (
-            f["value"]
-            for f in figs
-            if f["metric"] == "revenue" and f["period_type"] == "fiscal_year" and f["period_end"] == annual_end
+            s.get("period", "")
+            for s in sources.values()
+            if not s.get("rival") and not s.get("reader_inventory") and s.get("form") == "10-Q"
         ),
-        None,
+        default="",
     )
-    outside = consensus.read(run_dir, company["ticker"], ends, fy_revenue)
-    assumptions = research.choose_assumptions(run_dir, company, history, guidance, reason_problem, log, record,
-                                              cash_record, [rate] if rate else [], latest, outside)  # fmt: skip
-    if assumptions is None:
-        log("The valuation agent failed. Run the same command again to resume.")
-        return None
-    val = calc.valuation(figs, hist, assumptions, bank, fiscal_price, reported_quarter=quarter)
-    val["consensus"] = outside
-    for entry in val["assumptions"].values():
-        entry["facts"] = [
-            next((f"{k['label']} = {k['display']}" for k in calcs if cid == "calc:" + k["id"]), ev_all[cid]["text"])
-            for cid in entry.get("evidence", [])
-            if cid in ev_all
-        ]
-    val["missing_basis"] = sum(bool(a.get("plain")) for a in assumptions)
-    val["history"] = history
-    forecast_basis.explain(run_dir, val, guidance, log, record)
-    if val.get("scenarios"):
-        archive = forecast.save(run_dir, company, figs, val)
-        val["base_comparison"] = consensus.base_comparison(figs, val, _read(archive)["periods"])
+    share_totals = [
+        row for row in scorecard_inputs.saved_inputs(run_dir, sources) if row["metric"] == "economic_common_shares"
+    ]
+    share_totals = input_confidence.assess(share_totals, company, sources=sources)
+    eligible = scenario_drivers.eligible([*figs, *share_totals], company, sources, comparatives=True)
+    fiscal = valuations.fiscal_anchor(eligible, bank)
+    years = sorted(
+        {f["period_end"] for f in eligible if f["period_type"] == "fiscal_year" and f["period_end"] <= fiscal}
+    )
+    ends = forecast.year_ends(run_dir, years, scenario_parameters.YEARS)
+    get_price = market.scorecard_price if materialize else report_inputs.cached_price
+    auto = market.automatic_source(run_dir, company) == "yahoo"
+    basis = scenario_model.model_basis(eligible, company, ends, quarter, sources)
+    price: dict[str, Any] = {}
+    record: dict[str, Any] = {}
+    if auto:
+        if basis.header.get("shares"):
+            first_date = basis.header["valuation_date"]
+            if materialize:
+                price = get_price(run_dir, company, basis.header)
+            figs[:] = input_confidence.assess(
+                figs,
+                company,
+                structured=_read(run_dir / "structured.json", {}),
+                market=market.accepted_snapshot(run_dir),
+                sources=sources,
+            )
+            eligible = scenario_drivers.eligible([*figs, *share_totals], company, sources, comparatives=True)
+            basis = scenario_model.model_basis(eligible, company, ends, quarter, sources)
+            if basis.header.get("shares"):
+                if not materialize or first_date != basis.header["valuation_date"]:
+                    price = get_price(run_dir, company, basis.header)
+                record = estimate_market_rate(
+                    run_dir, company, eligible, hist, basis.header, price, materialize, legacy
+                )
+        if not record:
+            record = {"status": "unavailable", "reason": "The model-date share basis is unavailable."}
+    val: dict[str, Any] = dict(scenario_model.build(basis, company, record.get("rate"), legacy=legacy))
+    if auto:
+        if record.get("rate"):
+            scenario_model.add_market_cross_checks(val, price, record["calculations"])
+        val["market_rate"] = record
+    elif val.get("scenarios") and val["measurement_date"]:
+        scenario_model.add_market_cross_checks(val, get_price(run_dir, company, val))
+    contexts.trace([*calcs, *val["calcs"]], eligible, scenario_model.bridge_authorities(val))
+    if materialize:
+        _write(
+            run_dir / "assumptions.json",
+            {
+                "schema_version": val["schema_version"],
+                "assumptions": list(val["assumptions"].values()),
+                "coverage": val["assumption_coverage"],
+            },
+        )
     return val
 
 
-def finish(
+def estimate_market_rate(
     run_dir: Path,
     company: dict[str, Any],
-    items: list[dict[str, Any]],
+    figs: list[dict[str, Any]],
+    hist: list[filing_figures.Calc],
+    basis: dict[str, Any],
+    price: dict[str, Any],
+    materialize: bool,
+    legacy: bool = False,
+) -> dict[str, Any]:
+    """Price the model's share and debt basis from a comparable quote and dated financing inputs."""
+    date = basis["valuation_date"]
+    if not price.get("error") and not (
+        company.get("reporting_currency", "USD") == "USD" and scenario_model.comparable_model_quote(basis, price)
+    ):
+        price = {"error": "A comparable USD as-traded close on the model's economic-share basis is required."}
+    if price.get("error") == market.VENUE_MISMATCH:
+        return {"status": "unavailable", "reason": market.VENUE_MISMATCH}
+    get_beta = market.model_beta if materialize else report_inputs.cached_beta
+    get_yield = treasury.model_yield if materialize else report_inputs.cached_yield
+    beta = get_beta(run_dir, company, date)
+    if not legacy and "raw" in beta and beta.get("estimator_version") != market.BETA_VERSION:
+        beta = {"error": "The current estimator requires newly captured beta evidence in a new report directory."}
+    rates = get_yield(run_dir, date) if not (price.get("error") or beta.get("error")) else {}
+    return market_metrics.model_capital(figs, hist, basis, price, rates, beta, research.bank_method(company))
+
+
+def _write_and_review(
+    run_dir: Path,
+    company: dict[str, Any],
+    kept: list[dict[str, Any]],
+    calcs: list[dict[str, Any]],
+    val: dict[str, Any],
+    sources: SourceIndex,
     rivals: list[dict[str, Any]],
     log: Any,
     record: Any,
-    refresh: bool = False,
-    formula_only: bool = False,
 ) -> bool:
-    log("Step 4: calculations by code")
-    bank = company["playbook"] == "banks"
-    figs, hist, checks = financial_figures(run_dir, company, items, log)
-    sources = verify.load_sources(run_dir)
-    if refresh:
-        price = _read(run_dir / "price.json", {})
-        rival_prices = _read(run_dir / "rival_prices.json", {})
-    else:
-        price = market.latest_close(company["ticker"], run_dir)
-        rival_prices = market.rival_closes(
-            [r["ticker"] for r in rivals if r.get("report") and not r["ticker"].startswith("CIK")], run_dir
-        )
-    rival_figs = own_figures(items, rival=True)
-    at_close = (
-        []
-        if company.get("annual_form") == "20-F"
-        else contexts.checked(calc.market_calcs(figs, hist, price, bank), figs, checks["figure_checks"], hist)
-    )
-    priced = company.get("annual_form") != "20-F" and bool(
-        price.get("price")
-    )  # the same data source gives the Treasury yield and the price history
-    capital = calc.cost_of_capital(figs, [*hist, *at_close],
-                                   _read(run_dir/"rates.json") if refresh else market.risk_free(run_dir, company["as_of"]) if priced else None,
-                                   market.beta(company["ticker"], run_dir, company["as_of"]) if priced else None,
-                                   bank)  # fmt: skip
-    rate = calc.derived_rate(capital, bank)
-    peer_calcs = contexts.checked(
-        calc.rival_calcs(rival_figs) + calc.rival_market_calcs(rival_figs, rival_prices),
-        rival_figs,
-        checks["figure_checks"],
-    )
-    calcs = [asdict(k) for k in [*hist, *at_close, *capital, *peer_calcs]]
-    kept = [it for it in items if it["status"] == "kept" and not it.get("incompatible")]
-    for it in kept:
-        if it["type"] == "figure":
-            metric = it["metric"]
-            if metric == "diluted_shares":
-                it["display"] = f"{it['number'] / 1e6:,.1f} million shares"
-            else:
-                unit = it["currency"] if it["currency"] else "percent"
-                if metric == "diluted_eps":
-                    unit = "usd_per_share" if unit == "USD" else unit + "/shares"
-                amount = abs(it["number"]) if metric in calc.MAGNITUDES else it["number"]
-                it["display"] = calc.fmt(amount, unit.lower() if unit == "USD" else unit)
-    if not formula_only:
-        _write(run_dir / "data_checks.json", checks)
-        _write(run_dir / "claims.json", items)
-        if company.get("annual_form") == "20-F":
-            _write(run_dir / "company.json", company)
-    val = estimate(run_dir, company, figs, hist, calcs, kept, sources, rate, log, record, refresh, formula_only)
-    if val is None:
-        return False
-    if formula_only:
-        return True
-    contexts.trace(calcs + val["calcs"], figs + rival_figs)
-    _write(run_dir / "calcs.json", calcs)
-    _write(run_dir / "valuation.json", val)
-
     log("Step 5: the writer")
     all_calcs = calcs + val["calcs"]
-    if refresh and not writer.revise_saved(run_dir, company, kept, all_calcs, val, sources, rivals, log, record):
-        log("Saved-draft revision failed")
-        return False
-    res = None if refresh else writer.write(run_dir, company, kept, all_calcs, val, sources, log, rivals)
+    res = writer.write(run_dir, company, kept, all_calcs, val, sources, log, rivals)
     if res:
-        record(res)
+        agents.require_meter(res, record)
     if res and not res.ok or not (run_dir / "writer.json").exists():  # never lay out a draft from older evidence
         log("The writer failed. Run the same command again to resume.")
         return False
@@ -506,235 +514,218 @@ def finish(
     return True
 
 
-REPAIRABLE = ("checker:", "the passage is not in the source word for word", "the value is not printed in the passage",
-              "the table header line is not in the source word for word")  # fmt: skip
+def _reader_figures(
+    run_dir: Path,
+    company: dict[str, Any],
+    items: list[dict[str, Any]],
+    figs: list[dict[str, Any]],
+    hist: list[filing_figures.Calc],
+    checks: dict[str, Any],
+    sources: dict[str, Any],
+    log: Any,
+) -> tuple[list[dict[str, Any]], list[filing_figures.Calc], dict[str, Any]]:
+    settings = run_settings.snapshot(run_dir) or {}
+    policy = settings.get("filing_reader")
+    if policy is None:
+        return figs, hist, sources
+    reader.prepare(run_dir, company, figs, ROOT / "cache/sec", policy)
+    from .reader_provider import report_environment
+
+    with (
+        report_environment(),
+        provider_auth.report_account(lambda identity: run_settings.pin_account(run_dir, identity)),
+    ):
+        additions, sources = reader.read_inputs(run_dir, company, figs, sources)
+    if {f["id"] for f in additions} & {f["id"] for f in items}:
+        raise ValueError("A filing reader figure ID collides with existing report evidence.")
+    items[:] = [*reader.primary_rows(items, sources), *additions]
+    if not research.bank_method(company):
+        same_date_claims.apply_report(run_dir, ROOT / "cache/sec", company, items)
+        sources.update({k: v for k, v in verify.load_sources(run_dir).items() if k.startswith("sources/sec/primary-")})
+    figs = _assess_figures(run_dir, company, items, sources)
+    log(f"  Filing reader: {len(additions)} statement figures accepted.")
+    return figs, _checked_history(figs, research.bank_method(company), items, checks, log), sources
 
 
-REVIEW_VERSION = 2  # verdicts keyed by sentence and, for a table cell, its place in the table
-
-
-def review_matches(rv: dict[str, Any], draft: dict[str, Any]) -> bool:
-    """A finished sentence review of exactly this draft."""
-    return bool(
-        rv.get("complete") and rv.get("version") == REVIEW_VERSION and rv.get("draft_sha") == draft.get("input_sha")
+def finish(
+    run_dir: Path,
+    company: dict[str, Any],
+    items: list[dict[str, Any]],
+    rivals: list[dict[str, Any]],
+    log: Any,
+    record: Any,
+    *,
+    scorecard_history_root: Path | None = None,
+) -> bool:
+    """Calculate from checked evidence and report whether the requested finish completed."""
+    invalidate_publication(run_dir)
+    log("Step 4: calculations by code")
+    figs, hist, checks = financial_figures(run_dir, company, items, log, validate_authority=True)
+    sources = verify.load_sources(run_dir)
+    _write(run_dir / "company.json", company)
+    figs, hist, sources = _reader_figures(run_dir, company, items, figs, hist, checks, sources, log)
+    rival_figs = own_figures(items, rival=True)
+    peer_calcs = contexts.checked(financial_history.rival_calcs(rival_figs), rival_figs, checks["figure_checks"])
+    calcs = [asdict(k) for k in [*hist, *peer_calcs]]
+    facts = binding.authorities(items, sources, company)
+    calculated = binding.calc_authorities(calcs, facts)
+    hist = [row for row in hist if "calc:" + row.id in calculated]
+    calcs = [row for row in calcs if "calc:" + row["id"] in calculated]
+    kept = [it for it in items if it["status"] == "kept" and not it.get("incompatible")]
+    for it in kept:
+        if it["type"] == "figure":
+            unit = "shares" if it["unit"] == "shares" else it["currency"] or "percent"
+            if it["metric"] == "diluted_eps" and unit != "shares":
+                unit = "usd_per_share" if unit == "USD" else unit + "/shares"
+            amount = it["number"]
+            if unit != "shares" and it["metric"] in filing_figures.MAGNITUDES:
+                amount = abs(amount)
+            it["display"] = filing_figures.fmt(amount, "usd" if unit == "USD" else unit)
+    _write(run_dir / "data_checks.json", checks)
+    val = estimate(run_dir, company, figs, hist, calcs, sources)
+    figs = _assess_figures(run_dir, company, items, sources)
+    kept = [row for row in kept if not row.get("confidence_blocker") or input_confidence.revenue_comparative(row)]
+    _write(run_dir / "claims.json", items)
+    contexts.trace(calcs + val["calcs"], figs + rival_figs, scenario_model.bridge_authorities(val))
+    _write(run_dir / "calcs.json", calcs)
+    _write(run_dir / "valuation.json", val)
+    scorecard.save(
+        run_dir,
+        company,
+        figs,
+        calcs,
+        kept,
+        sources,
+        val,
+        market.scorecard_price(run_dir, company, val),
+        history_root=scorecard_history_root,
     )
 
-
-def review(run_dir: Path, company: dict[str, Any], kept: list[dict[str, Any]], calcs: list[dict[str, Any]],
-           val: dict[str, Any], sources: dict[str, dict[str, Any]], rivals: list[dict[str, Any]], log: Any,
-           record: Any) -> bool:  # fmt: skip
-    """The checker reads each sentence against what it cites; the writer rewrites each marked one once; the
-    rewrite is checked by code and by the checker again. Saved as writer_review.json for the layout."""
-    draft = _read(run_dir / "writer.json")
-    out = run_dir / "writer_review.json"
-    old = _read(out, {})
-    if review_matches(old, draft):
-        return True
-    ev = writer.evidence(kept, calcs, sources, val.get("assumptions"))
-    clean, _ = writer.check_report(draft, ev, _names(company))  # code checks first
-    cache_file = run_dir / "check" / "sentence_verdicts.json"
-    cache: dict[str, dict[str, Any]] = _read(cache_file, {})
-    assumptions = val.get("assumptions") or {}
-    header = f"The report is about {company['name']}. Judge each sentence."
-    jobs = writer.review_jobs(clean, kept, calcs, assumptions, sources=sources)
-    verify.judge(
-        run_dir / "check", jobs, writer.SENTENCE_RULES, header, cache, cache_file, log, record, tag="sentences"
-    )
-    if any(j["key"] not in cache for j in jobs):
-        return False
-    verdicts = {j["unit"]: cache[j["key"]] for j in jobs}
-    marked = []
-    for sec_ in clean["sections"]:
-        for _, x, where in writer._units(sec_):
-            v = verdicts.get(writer.unit_key(x, where))
-            if x.get("cites") and v and v["verdict"] != "supported":
-                marked.append({**x, "key": writer.unit_key(x, where), "where": where, "reason": v["reason"]})
-    context = writer.task(company, kept, calcs, val, sources, rivals)
-    rewrites = writer.rewrite(run_dir, marked, context, log, record)
-    place = {m["key"]: m["where"] for m in marked}
-    passing = [{**r, "where": place.get(k, "")} for k, r in rewrites.items() if not writer.check_sentence(r, ev)]
-    jobs2 = writer.review_jobs({"sections": []}, kept, calcs, assumptions, extra=passing, sources=sources)
-    verify.judge(
-        run_dir / "check", jobs2, writer.SENTENCE_RULES, header, cache, cache_file, log, record, tag="rewrites"
-    )
-    if any(j["key"] not in cache for j in jobs2):
-        return False
-    verdicts.update({j["unit"]: cache[j["key"]] for j in jobs2})
-    _write(out, {"draft_sha": draft.get("input_sha"), "version": REVIEW_VERSION, "complete": True,
-                 "marked": len(marked), "verdicts": verdicts, "rewrites": rewrites})  # fmt: skip
-    log(f"  sentences: {len(jobs)} checked, {len(marked)} marked, {len(rewrites)} rewritten")
-    return True
+    return _write_and_review(run_dir, company, kept, calcs, val, sources, rivals, log, record)
 
 
-def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: list[dict[str, Any]],
-                calcs: list[dict[str, Any]], figs: list[dict[str, Any]]) -> list[dict[str, Any]]:  # fmt: skip
-    """The company and its named rivals on the same measures. Cells hold (text, cites); empty when not found."""
-    by_calc = {k["id"]: k for k in calcs}
-    ids = {it["id"] for it in kept}
-
-    def calc_cell(cid: str | None) -> dict[str, Any]:
-        k = by_calc.get(cid or "")
-        return {"text": k["display"], "cites": ["calc:" + k["id"]]} if k else {"text": "", "cites": []}
-
-    def claim_cell(tag: str) -> dict[str, Any]:
-        c = next(
-            (c for c in kept if c["agent"] == "rivals" and c.get("question", "").casefold() == tag.casefold()), None
-        )
-        return {"text": c["text"], "cites": [c["id"]]} if c else {"text": "", "cites": []}
-
-    bank = company.get("playbook") == "banks"  # a bank: revenue is net interest plus noninterest income
-    margin = "net_margin" if bank else "operating_margin"
-    if bank:
-        rev = sorted(k["id"].rsplit("_", 1)[1] for k in calcs if k["id"].startswith("total_revenue_2"))
-    else:
-        rev = sorted(f["period_end"] for f in figs if f["metric"] == "revenue" and f["period_type"] == "fiscal_year")
-    last = rev[-1] if rev else ""
-    own_rev = next((f for f in figs if f["metric"] == "revenue" and f["period_type"] == "fiscal_year"
-                    and f["period_end"] == last), None)  # fmt: skip
-    rows = [{"name": company["name"], "basis": {"text": "the company", "cites": []},
-             "sells": {"text": "see Business", "cites": []},
-             "revenue": calc_cell(f"total_revenue_{last}") if bank
-             else {"text": calc.fmt(own_rev["value"], own_rev.get("currency") or "usd"), "cites": [own_rev["id"]]} if own_rev
-             else {"text": "", "cites": []},
-             "growth": calc_cell(f"revenue_growth_{last}"), "margin": calc_cell(f"{margin}_{last}"),
-             "strategy": {"text": "see Business", "cites": []}, "year": last, "pe": calc_cell("price_to_earnings"),
-             "margin_kind": "Net margin" if bank else "Operating margin"}]  # fmt: skip
-    for r in rivals:
-        t = r["ticker"]
-        year = max((k["id"].rsplit("_", 1)[1] for k in calcs if k["id"].startswith(f"rival_{t}_revenue_2")), default="")
-        label = f" (SEC CIK {t[3:]})" if t.startswith("CIK") else f" ({t})" if t else ""
-        row = {"name": r["name"] + label,
-               "basis": {"text": r["basis"], "cites": [r["claim"]] if r["claim"] in ids else []},
-               "sells": claim_cell(f"sells:{t or r['name']}"), "strategy": claim_cell(f"strategy:{t or r['name']}"),
-               "revenue": calc_cell(f"rival_{t}_revenue_{year}" if year else None),
-               "growth": calc_cell(f"rival_{t}_revenue_growth_{year}" if year else None),
-               "margin": calc_cell(f"rival_{t}_{margin}_{year}" if year else None),
-               "pe": calc_cell(f"rival_{t}_price_to_earnings"), "year": year}  # fmt: skip
-        if year:
-            unit = by_calc[f"rival_{t}_revenue_{year}"].get("unit", "usd")
-            own_unit = company.get("reporting_currency") or "USD"
-            if len(unit) == 3 and unit.upper() != own_unit:
-                row["revenue"]["text"] += f" (not comparable with {own_unit} revenue: reported in {unit.upper()})"
-        if row["basis"]["cites"]:  # only a company whose naming as a rival was itself verified
-            rows.append(row)
-    return rows
+REPAIRABLE = ("checker:", "the passage is not in the source word for word", "the filing is outside the scorecard slot")
 
 
-def layout(run_dir: Path) -> Path:
-    """Lay out the report again from the saved files. No AI call."""
+def layout(run_dir: Path, *, locked: bool = False, publish: bool = True) -> Path:
+    """Lay out saved inputs under the same lock as a normal run. No AI call."""
+    if locked:
+        return _layout_held(run_dir, publish=publish)
+    lock = runlock.RunLock(run_dir)
+    if not lock.acquire(wait=2):
+        raise RuntimeError("Report is already in use")
+    try:
+        return _layout_held(run_dir, publish=publish)
+    finally:
+        lock.release()
+
+
+def _layout_held(run_dir: Path, *, publish: bool) -> Path:
+    invalidate_publication(run_dir)
     company = _read(run_dir / "company.json")
     items = _read(run_dir / "claims.json", [])
     kept = _read(run_dir / "claims_for_writer.json", [])
     calcs, val = _read(run_dir / "calcs.json", []), _read(run_dir / "valuation.json", {})
-    sources = verify.load_sources(run_dir)
-    ev = writer.evidence(kept, calcs + val.get("calcs", []), sources, val.get("assumptions"))
-    names = _names(company)
-    draft = _read(run_dir / "writer.json")
-    rv = _read(run_dir / "writer_review.json", {})
-    review_ = rv if review_matches(rv, draft) else None
-    if review_ is None and draft.get("sections"):  # never publish prose the checker has not read
-        raise RuntimeError("The checker has not read every written sentence of this draft yet. "
-                           "Run the same command again (python -m metis_lite TICKER RUN_DIR) to finish.")  # fmt: skip
-    clean, dropped = writer.check_report(draft, ev, names, review_)
-    _write(run_dir / "writer_checked.json", {"report": clean, "dropped": dropped})
-    by_id = {k["id"]: k for k in kept}
-    for it in items:  # keep the code-made display form used by the writer
-        if it["id"] in by_id:
-            it.update({"display": by_id[it["id"]].get("display", "")})
-    figs = own_figures(items)
-    playbook = company.get("playbook")
-    specs = [*research.SPECS, research.RIVALS]
-    questions = [q for s in research.SPECS for q in research.questions_for(s, playbook)]
-    have = {f["metric"] for f in figs}
-    key = KEY_METRICS["banks" if playbook == "banks" else "general"]
-    missing = [f"a verified figure for {calc.METRICS[m].lower()}" for m in key if m not in have]
-    agent_out = {s.name: _read(run_dir / "agents" / f"{s.name}.json", {}) for s in specs}
-    missing += [f"the {s.title.lower()} research (the agent failed)" for s in specs if agent_out[s.name].get("failed")]
-    if val.get("problems"):
-        missing.append("the valuation range (" + "; ".join(val["problems"]) + ")")
+    sources = reader.publication_sources(run_dir, company, items, verify.load_sources(run_dir))
     rivals = _read(run_dir / "rivals.json", [])
+    item_by_id = {it["id"]: it for it in items}
+    kept_ids = {k["id"] for k in kept}
+    if len(kept_ids) != len(kept) or any(item_by_id.get(k["id"]) != k for k in kept):
+        _write(
+            run_dir / PUBLICATION,
+            {"state": "failed", "failed": ["the saved evidence differs from the reviewed evidence"]},
+        )
+        raise RuntimeError("The saved evidence differs from the reviewed evidence. Resume to check it again.")
+    review_inputs = review_context(company, kept, calcs + val.get("calcs", []), val, sources, rivals)
+    facts = binding.authorities(items, sources, company)
+    rows = [f for f in own_figures(items) if f["id"] in facts and (f["id"] in kept_ids or f.get("confidence_blocker"))]
+    annotated = input_confidence.assess(
+        rows,
+        company,
+        structured=_read(run_dir / "structured.json", {}),
+        market=market.accepted_snapshot(run_dir),
+        sources=sources,
+    )
+    figs = [f for f in annotated if f["id"] in kept_ids and not f.get("confidence_blocker")]
+    for row in annotated:
+        if row.get("confidence_blocker") and not input_confidence.revenue_comparative(row):
+            facts.pop(row["id"], None)
+    writer_facts = {cid: fact for cid, fact in facts.items() if cid in kept_ids}
+    historical = binding.calc_authorities(calcs, writer_facts)
+    inputs = report_inputs.Inputs(
+        run_dir,
+        company,
+        annotated,
+        [k for k in calcs if "calc:" + k["id"] in historical],
+        kept,
+        sources,
+    )
+    limitation = offered_method_limit(company)
+    model_matches = True
+    if publish and not limitation:
+        model_matches = inputs.model_matches(val)
+        if not model_matches:
+            val = {
+                "calcs": [],
+                "assumptions": {},
+                "problems": ["the saved model could not be bound to this run's evidence"],
+            }
+    draft = _read(run_dir / "writer.json", {})
+    calcs, val = _bind_layout_evidence(company, calcs, val, facts, historical, limitation)
+    saved_score: Mapping[str, Any] = inputs.score(val)
+    judgments = writer.draft_judgments(draft, run_dir, company, val, score=dict(saved_score))
+    review_inputs = _judgment_review_context(review_inputs, draft, judgments)
+    ev = writer.evidence(
+        kept,
+        calcs + val.get("calcs", []),
+        sources,
+        val.get("assumptions"),
+        company=company,
+        rivals=rivals,
+        judgments=judgments,
+        facts=writer_facts,
+    )
+    clean, dropped, review_ = _check_saved_draft(run_dir, company, ev, review_inputs)
+    if not publish:
+        return run_dir / "writer_checked.json"
+    ev.update(market_metrics.market_authorities(val, company))
+    ev.update(scenario_model.bridge_authorities(val))
     table = rival_table(company, rivals, kept, calcs, figs)
-    if len(table) < 5:
-        missing.append(f"a comparison table of at least five rows: the research named {len(rivals)} rival(s) and "
-                       f"{len(table) - 1} had evidence that passed the checks"
-                       + (" (no named rival was found in the annual report, the proxy statement or other filings)"
-                          if not rivals else ""))  # fmt: skip
+    missing, has_key_metrics = _layout_coverage(run_dir, company, sources, figs, val, len(rivals), len(table))
+    questions = [q for s in research.SPECS for q in research.questions_for(s, company.get("playbook"))]
+    score_matches = saved_score["status"] != "unbound" and not any(
+        row.get("unbound") for row in saved_score.get("market", {}).values()
+    )
     state = _read(run_dir / "state.json", {"wall_seconds": 0.0})
-    html = report.build({
-        "company": company, "report": clean, "claims": items, "calcs": calcs, "valuation": val,
-        "figures": figs, "sources": sources, "writer_dropped": dropped, "rival_table": table,
-        "price": _read(run_dir / "price.json", {"error": "no price was fetched"}), "review": review_,
+    report_data = {
+        "company": company, "report": clean,
+        "claims": [i if i["status"] != "kept" or i["id"] in ev
+                   else {**i, "status": "dropped", "reason": "missing report evidence authority"} for i in items],
+        "calcs": calcs, "valuation": val,
+        "figures": figs, "sources": sources, "removed_sentences": sum(d.get("kind") == "sentence" for d in dropped), "rival_table": table,
+        "scorecard": saved_score, "judgments": judgments,
+        "review": review_, "rivals": rivals,
         "usage": _read(run_dir / "usage.json", []), "wall_minutes": state["wall_seconds"] / 60,
         "data_checks": _read(run_dir / "data_checks.json", {}),
         "questions": questions, "question_count": len(questions), "missing": missing,
-        "claude_version": company.get("claude_version", ""), "codex_version": company.get("codex_version", ""),
-    })  # fmt: skip
-    out = run_dir / f"{company['ticker']}-report.html"
-    out.write_text(html, encoding="utf-8")
-    results = acceptance(clean, items, ev, val, sources, html, calcs + val.get("calcs", []), table, review_ is not None)
-    _write(run_dir / "acceptance.json", results)
-    return out
+    }  # fmt: skip
+    return _publish_report(run_dir, report_data, items, ev, score_matches, model_matches, has_key_metrics)
 
 
-def traces_to_evidence(ev: dict[str, Any], calcs: list[dict[str, Any]]) -> bool:
-    """Every calculation's inputs lead, through other calculations, to kept evidence."""
-    inputs = {"calc:" + k["id"]: k["inputs"] for k in calcs}
-
-    def ok(i: str, seen: frozenset[str]) -> bool:
-        if i in seen:
-            return False
-        if i in inputs:
-            return all(ok(j, seen | {i}) for j in inputs[i])
-        return i in ev and not i.startswith(("calc:", "assumption:"))
-
-    return all(ok(i, frozenset()) for i in inputs)
-
-
-def acceptance(report_: dict[str, Any], items: list[dict[str, Any]], ev: dict[str, Any], val: dict[str, Any],
-               sources: dict[str, dict[str, Any]], html: str,
-               calcs: list[dict[str, Any]] | None = None, table: list[dict[str, Any]] | None = None,
-               reviewed: bool = False) -> dict[str, bool]:  # fmt: skip
-    """The checks a finished report must pass. Recomputed from the saved files on every layout."""
-    keys = {s["key"] for s in report_["sections"] if s["paragraphs"]}
-    sentences = [x for s in report_["sections"] for p in [*s["paragraphs"], s.get("meaning", {"sentences": []})]
-                 for x in p["sentences"]]  # fmt: skip
-    kept = [it for it in items if it["status"] == "kept"]
-    pages = verify.page_groups(sources)
-    web_words: dict[str, int] = {}
-    for it in {(pages.get(it["source"], it["source"]), normalize(it["passage"])): it for it in kept
-               if it.get("source_kind") != "sec"}.values():  # fmt: skip
-        page = pages.get(it["source"], it["source"])
-        web_words[page] = web_words.get(page, 0) + word_count(it["passage"])
-    return {
-        "every section is present": keys >= {k for k, _ in writer.SECTIONS},
-        "every sentence cites kept evidence": all(x["cites"] and all(c in ev for c in x["cites"]) for x in sentences),
-        "every calculation traces back to kept evidence": traces_to_evidence(ev, calcs or []),
-        "every kept claim passed the passage check and the checker": all(
-            it.get("checker") not in (None, "none") for it in kept
-        ),  # fmt: skip
-        "at most 40 words quoted from any non-SEC source": all(v <= verify.WEB_WORD_CAP for v in web_words.values()),
-        "the company and at least four named rivals side by side": len(table or []) >= 5,
-        "every section ends with a What this means paragraph": all(
-            s.get("meaning", {}).get("sentences") for s in report_["sections"]
-        ),
-        "every written sentence was read by the checker against what it cites": reviewed,
-        **(
-            {
-                "research-only valuation explains the limitation": bool(val["research_only"])
-                and not val.get("scenarios")
-                and val["research_only"] in html
-            }
-            if val.get("research_only")
-            else {"valuation range computed in three scenarios": len(val.get("scenarios", {})) == 3}
-        ),
-        "counts, checker and notice shown": "claims kept of" in html
-        and "Checker:" in html
-        and "Not investment advice" in html,  # fmt: skip
-    }
-
-
-def print_acceptance(run_dir: Path) -> int:
-    results: dict[str, bool] = _read(run_dir / "acceptance.json", {})
-    for name, ok in results.items():
-        print(f"  {'PASS' if ok else 'FAIL'}  {name}")
-    return 0 if results and all(results.values()) else 2
+def _check_saved_draft(
+    run_dir: Path,
+    company: dict[str, Any],
+    ev: dict[str, dict[str, Any]],
+    review_inputs: tuple[Any, ...],
+) -> tuple[dict[str, Any], list[dict[str, str]], dict[str, Any] | None]:
+    names = _names(company)
+    draft = _read(run_dir / "writer.json")
+    rv = _read(run_dir / "writer_review.json", {})
+    review_ = rv if review_matches(rv, draft, *review_inputs) else None
+    if review_ is None and draft.get("sections"):
+        raise RuntimeError("The checker has not read every written sentence of this draft yet. "
+                           "Run the same command again (python -m metis_lite report TICKER RUN_DIR) to finish.")  # fmt: skip
+    checked_draft = review_.get("repaired_draft", draft) if review_ else draft
+    clean, dropped = writer.check_report(checked_draft, ev, names, review_)
+    _write(run_dir / "writer_checked.json", {"report": clean, "dropped": dropped})
+    return clean, dropped, review_

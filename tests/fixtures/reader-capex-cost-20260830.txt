@@ -1,0 +1,14 @@
+CONSOLIDATED STATEMENTS OF CASH FLOWS
+(amounts in millions)
+[table]
+ |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+ |  |  | 52 Weeks Ended |  |  |  |  |  |  |  |  |  |  |  |  |  |
+ |  |  | August 30, 2026 |  |  |  |  |  | August 31, 2025 |  |  |  |  |  | September 1, 2024 |  |
+Net cash provided by operating activities |  |  | 15,817 |  |  |  |  |  | 13,335 |  |  |  |  |  | 11,339 |  |
+CASH FLOWS FROM INVESTING ACTIVITIES |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
+Additions to property and equipment |  |  | (6,435) |  |  |  |  |  | (5,498) |  |  |  |  |  | (4,710) |  |
+Purchases of short-term investments |  |  | (788) |  |  |  |  |  | (1,028) |  |  |  |  |  | (1,470) |  |
+Maturities of short-term investments |  |  | 811 |  |  |  |  |  | 1,141 |  |  |  |  |  | 1,790 |  |
+Other investing activities, net |  |  | 34 |  |  |  |  |  | 74 |  |  |  |  |  | (19) |  |
+Net cash used in investing activities |  |  | (6,378) |  |  |  |  |  | (5,311) |  |  |  |  |  | (4,409) |  |
+[/table]

@@ -1,0 +1,373 @@
+"""Select scenario drivers from compatible dated observations."""
+
+from __future__ import annotations
+
+import datetime as dt
+import math
+from statistics import median, quantiles
+from typing import Any
+
+from . import scorecard_inputs
+from .assumptions import (
+    BANK_DEFAULTS,
+    GENERAL_DEFAULTS,
+    HIGHER_IS_WORSE,
+    LEGACY_POLICY_VERSION,
+    POLICY_VERSION,
+    REVENUE_GROWTH_CAP,
+    parameter,
+)
+from .binding import derived_authority, filed_shape
+from .figures import _agrees, one_year_apart, preferred_at, same_value
+from .financial_factors import Facts, Unavailable
+from .financial_history import primary_revenue, revenue_pair
+from .input_confidence import CONFLICT, GROUPS, revenue_comparative
+from .scenario_records import DriverEvidence, DriverObservation, ObservationPeriod, ScenarioAssumption
+from .scorecard_inputs import period_days as period_days
+from .share_reconciliation import with_treasury_treatment
+from .xbrl_facts import OPERATING_CAPITAL_COMPONENTS
+
+Row = dict[str, Any]
+History = dict[str, list[DriverObservation]]
+TAX_BASES = ("cash_net", "cash_paid", "accrual")
+TAX_MAX = 40
+
+
+def rejection(name: str, value: float) -> str:
+    """State why a historical value cannot set a forecast input."""
+    if not math.isfinite(value):
+        return "The ratio must be finite."
+    cap = TAX_MAX if name in (*TAX_BASES, "tax_rate") else 100
+    if name in (*TAX_BASES, "tax_rate", "reinvestment_rate", "payout_rate") and not 0 <= value <= cap:
+        return f"Outside the admissible range of 0% to {cap}% for this ratio."
+    return ""
+
+
+def eligible(
+    figures: list[Row], company: Row, sources: dict[str, Any] | None = None, *, comparatives: bool = False
+) -> list[Row]:
+    """Return figures whose authority matches the issuer, dates, and measurement basis."""
+    cik = str(company.get("cik", "")).lstrip("0")
+    as_of = company.get("as_of", "")
+    excluded = company.get("excluded_accessions", [])
+
+    def valid(row: Row) -> bool:
+        """Return whether a figure satisfies the current issuer and filing constraints."""
+        if (
+            not scorecard_inputs.finite_number(row.get("value"))
+            or not all(row.get(key) for key in ("id", "period_type", "metric", "period_end"))
+            or (
+                row.get("confidence_blocker")
+                and (row["metric"] not in GROUPS["shares"] or row["confidence_blocker"] != CONFLICT)
+                and not (comparatives and revenue_comparative(row))
+            )
+            or row.get("incompatible")
+        ):
+            return False
+        authority = row.get("authority")
+        if authority is None:
+            authority = derived_authority(row, company, sources)
+        elif not filed_shape(authority):
+            return False
+        if not authority:
+            return False
+        return (
+            authority["cik"] == cik
+            and authority["end"] == row["period_end"]
+            and authority["metric"] == row["metric"]
+            and authority["unit"] == row.get("unit", authority["unit"])
+            and authority["currency"] == row.get("currency", authority["currency"])
+            and authority["currency"] in ("USD", "")
+            and authority["filed"] <= as_of
+            and authority["accession"] not in excluded
+        )
+
+    return with_treasury_treatment([row for row in figures if valid(row)], sources or {}, company)
+
+
+def at(figures: list[Row], metric: str, end: str, kind: str = "balance_sheet_date") -> Row | None:
+    """Return the reconciled metric for one issuer period and measurement type."""
+    rows = [f for f in figures if f["metric"] == metric and f["period_end"] == end and f["period_type"] == kind]
+    filed = [f for f in rows if f["id"].startswith("sec_data.primary_")] if metric == "revenue" else []
+    return _same_period(primary_revenue(filed) if filed else rows)
+
+
+def _same_period(rows: list[Row]) -> Row | None:
+    rows = [r for r in rows if not revenue_comparative(r)]
+    if len({(f.get("authority") or {}).get("start", f.get("period_start", "")) for f in rows}) != 1:
+        return None
+    return same_value(rows)
+
+
+def common_book(figures: list[Row], end: str) -> Row | None:
+    """Return reconciled common book equity and evidence for the supplied date."""
+    equity = at(figures, "total_equity", end)
+    pref = preferred_at(figures, end, verified=True)
+    if not equity or not pref or not 0 <= pref["value"] < equity["value"]:
+        return None
+    if equity["authority"]["basis"].split(":")[-1] not in ("StockholdersEquity", "total_equity"):
+        return None
+    return dict(
+        value=equity["value"] - pref["value"],
+        inputs=[equity["id"], pref["id"]],
+        formula="parent stockholders' equity less preferred carrying equity",
+        end=end,
+    )
+
+
+def _observation(value: float, rows: list[Row], formula: str, end: str) -> DriverObservation:
+    return DriverObservation(
+        value=value,
+        inputs=list(dict.fromkeys(i for f in rows for i in f.get("inputs", [f.get("id")]))),
+        formula=formula,
+        end=end,
+        start=min((f.get("authority") or {}).get("start") or f.get("end", end) for f in rows),
+    )
+
+
+def _annual_revenue_growth(earlier: Row, later: Row) -> DriverObservation | None:
+    prior, end = earlier["period_end"], later["period_end"]
+    start_a, start_b = earlier["period_start"], later["period_start"]
+    if min(earlier["value"], later["value"]) <= 0 or not one_year_apart(prior, end):
+        return None
+    if dt.date.fromisoformat(start_b) - dt.date.fromisoformat(prior) != dt.timedelta(days=1):
+        return None
+    days_a, days_b = period_days(start_a, prior), period_days(start_b, end)
+    value_a, value_b = earlier["value"], later["value"]
+    formula = "fiscal-year revenue divided by preceding comparable fiscal-year revenue minus one"
+    if {days_a, days_b} == {364, 371}:
+        weeks_a, weeks_b = days_a // 7, days_b // 7
+        value_a, value_b = value_a / weeks_a, value_b / weeks_b
+        formula = f"revenue per week for {weeks_b} weeks divided by revenue per week for {weeks_a} weeks minus one"
+    if not math.isfinite(value := 100 * (value_b / value_a - 1)):
+        return None
+    observation = _observation(value, [earlier, later], formula, end)
+    observation["periods"] = [
+        ObservationPeriod(start=start_a, end=prior, days=days_a),
+        ObservationPeriod(start=start_b, end=end, days=days_b),
+    ]
+    return observation
+
+
+def _compatible(flow: dict[str, list[Row]], *metrics: str) -> list[Row]:
+    selected, starts = [], set()
+    for row in (_same_period(flow.get(metric, [])) for metric in metrics):
+        if not row:
+            return []
+        authority = row.get("authority") or {}
+        start = authority.get("start", row.get("period_start"))
+        if not start or authority.get("unit", row.get("unit")) != "USD" or authority.get("dimensions"):
+            return []
+        starts.add(start)
+        selected.append(row)
+    return selected if len(starts) == 1 else []
+
+
+def _add(out: History, end: str, name: str, value: float, rows: list[Row], formula: str) -> None:
+    if math.isfinite(value):
+        out.setdefault(name, []).append(_observation(value, rows, formula, end))
+
+
+def _tax_and_reinvestment(
+    flow: dict[str, list[Row]],
+    metric: str,
+    end: str,
+    out: History,
+    investment_by_tax: History,
+    legacy: bool,
+) -> None:
+    direct_wc = "working_capital_investment" in flow
+    wc_terms = ("working_capital_investment",) if direct_wc else tuple(OPERATING_CAPITAL_COMPONENTS)
+    invest_terms = ("operating_income", "capital_expenditures", "depreciation_amortization", *wc_terms)
+    total = "statement_consolidated_pretax"
+    scope = _compatible(flow, "pretax_income", "income_tax_expense", "consolidated_profit")
+    continuing_only = bool(scope and not _agrees([scope[0]], scope[1:]))
+    for basis, tax_metric, formula in (
+        ("cash_net", "cash_taxes", "cash income taxes paid net / positive consolidated pretax income"),
+        ("cash_paid", "cash_taxes_paid", "cash income taxes paid / positive consolidated pretax income"),
+        (
+            "accrual",
+            "income_tax_expense",
+            "accrual effective tax proxy: filed income tax expense / pretax income on the same scope",
+        ),
+    ):
+        pretax = total if basis != "accrual" and total in flow else "pretax_income"
+        if basis != "accrual" and pretax != total and continuing_only:
+            continue
+        taxes = _compatible(flow, metric, tax_metric, pretax)
+        if not taxes or taxes[2]["value"] <= 0:
+            continue
+        rate = taxes[1]["value"] / taxes[2]["value"]
+        if legacy and not 0 <= rate <= 1:
+            continue
+        _add(out, end, basis, 100 * rate, taxes[1:], formula)
+        if not legacy and rejection(basis, 100 * rate):
+            continue
+        investment = _compatible(flow, *invest_terms, tax_metric, pretax)
+        if not investment or investment[0]["value"] <= 0 or rate >= 1:
+            continue
+        ebit, capex, depreciation = [f["value"] for f in investment[:3]]
+        wc_rows = investment[3:-2]
+        wc = wc_rows[0]["value"]
+        wc_formula = "filed noncash operating capital investment"
+        if not direct_wc:
+            inventory, payables, other = [f["value"] for f in wc_rows]
+            wc = inventory - payables + other
+            wc_formula = (
+                "reconciled cash-flow inventory increase - payables increase + other operating capital increase"
+            )
+        numerator = abs(capex) - abs(depreciation) + wc
+        investment_by_tax.setdefault(basis, []).append(
+            _observation(
+                100 * numerator / (ebit * (1 - rate)),
+                investment,
+                f"(cash capex - depreciation + {wc_formula}) / NOPAT using {formula}",
+                end,
+            )
+        )
+
+
+def observations(
+    figures: list[Row], anchor: str, bank: bool, company: Row | None = None, *, legacy: bool = False
+) -> History:
+    """Return comparable annual driver observations through the anchor date."""
+    metric = "common_income" if bank else "revenue"
+    years = scorecard_inputs.period_metrics(figures)
+    ends = sorted(end for end, year in years.items() if metric in year and end <= anchor)[-6:]
+    out: History = {}
+    investment_by_tax: History = {}
+
+    if not bank and company and company.get("cik") and ends:
+        facts = Facts(company, [r for r in figures if r["period_end"] <= anchor], [], {})
+        for a, b in zip(ends, ends[1:], strict=False):
+            try:
+                pair = facts.comparable_revenue([a, b])
+            except Unavailable:
+                continue
+            matched = revenue_pair(figures, *pair)
+            if matched and (point := _annual_revenue_growth(*matched)):
+                out.setdefault("revenue_growth", []).append(point)
+
+    for index, end in enumerate(ends):
+        prior = ends[index - 1] if index and one_year_apart(end, ends[index - 1]) else ""
+        flow = years[end]
+        main = _same_period(flow[metric])
+        if not main:
+            continue
+        if bank:
+            book = common_book(figures, prior) if prior else None
+            if book:
+                _add(
+                    out,
+                    end,
+                    "return_on_equity",
+                    100 * main["value"] / book["value"],
+                    [main, book],
+                    "common earnings divided by opening common equity",
+                )
+            parts = _compatible(flow, metric, "dividends_paid")
+            terms = ["common cash dividends paid"]
+            if not parts or not parts[1]["authority"]["basis"].endswith("PaymentsOfDividendsCommonStock"):
+                parts = _compatible(flow, metric, "common_cash_dividends_declared")
+                terms = ["common cash dividends declared"]
+            if parts and main["value"] > 0:
+                distributions = abs(parts[1]["value"])
+                for item, sign, term in (
+                    ("share_repurchases", 1, "plus common buybacks"),
+                    ("common_stock_issuance", -1, "less common issuance proceeds"),
+                ):
+                    if extra := _compatible(flow, metric, item):
+                        parts.append(extra[1])
+                        distributions += sign * abs(extra[1]["value"])
+                        terms.append(term)
+                _add(out, end, "payout_rate", 100 * distributions / main["value"], parts,
+                     "(" + " ".join(terms) + ") / positive common earnings")  # fmt: skip
+            continue
+        if main["value"] > 0 and (parts := _compatible(flow, metric, "operating_income")):
+            margin = 100 * parts[1]["value"] / main["value"]
+            _add(out, end, "operating_margin", margin, parts, "operating profit / revenue")
+        _tax_and_reinvestment(flow, metric, end, out, investment_by_tax, legacy)
+    for basis in TAX_BASES:
+        sample = [row for row in out.get(basis, []) if legacy or not rejection(basis, row["value"])]
+        if len(sample) >= 3:
+            out["tax_rate"] = sample
+            out["reinvestment_rate"] = investment_by_tax.get(basis, [])
+            break
+    return out
+
+
+def scenario_assumptions(
+    history: History, bank: bool, as_of: str, rate: Row | None, *, legacy: bool = False
+) -> dict[str, ScenarioAssumption]:
+    """Choose the scenario drivers from the same observation history archived with the model."""
+    selected = {}
+    for name, (fallback, reason) in (BANK_DEFAULTS if bank else GENERAL_DEFAULTS).items():
+        obs = history.get(name, [])
+        if not legacy:
+            obs = [o for o in obs if not rejection(name, o["value"])][-5:]
+        elif name in ("tax_rate", "payout_rate", "reinvestment_rate"):
+            obs = [o for o in obs[-5:] if 0 <= o["value"] <= 100]
+        else:
+            obs = obs[-5:]
+        if rate and name == rate["name"] and rate.get("derived") and rate.get("evidence"):
+            selected[name] = parameter(
+                name,
+                (rate["base"],) * 3,
+                "market",
+                rate["reason"],
+                as_of,
+                [DriverEvidence(inputs=rate["evidence"], value=rate["base"], end=rate.get("model_date", as_of))],
+            )
+        elif len(obs) >= 3:
+            sample = [o["value"] for o in obs]
+            low, _, high = quantiles(sample, n=4, method="inclusive")
+            middle = median(sample)
+            if name in HIGHER_IS_WORSE:
+                low, high = high, low
+            rule = "inclusive historical quartiles and median of " + obs[-1]["formula"]
+            if name == "payout_rate":
+                rule = ("historical quartiles and median of common cash dividends plus filed buybacks less filed "
+                        "common issuance proceeds, divided by common earnings. Future buybacks and issuance are "
+                        "modeled through the net payout ratio, with no separate issuance forecast.")  # fmt: skip
+            if name == "revenue_growth":
+                low, middle, high = (min(value, REVENUE_GROWTH_CAP) for value in (low, middle, high))
+                rule = "inclusive historical quartiles and median of comparable fiscal-year revenue growth"
+                if any("per week" in o["formula"] for o in obs):
+                    rule += ", with 52- and 53-week comparisons based on revenue per week"
+                rule += f", capped at {REVENUE_GROWTH_CAP:g}% a year"
+            selected[name] = parameter(name, (low, middle, high), "company", rule, as_of, obs)
+        else:
+            version = LEGACY_POLICY_VERSION if legacy else POLICY_VERSION
+            entry = parameter(name, fallback, "default", reason, as_of, [], default=f"{version}:{name}")
+            entry["unused_observations"] = obs
+            if name == "tax_rate":
+                entry["candidate_observations"] = {basis: history.get(basis, []) for basis in TAX_BASES}
+            gaps = {
+                "tax_rate": "cash payments or accrual tax expense and comparable positive pretax income",
+                "reinvestment_rate": "capex, depreciation, operating capital investment and comparable NOPAT",
+                "revenue_growth": "matching consecutive annual revenue",
+                "operating_margin": "same-period operating income and revenue",
+                "return_on_equity": "common income and reconciled opening common equity",
+                "payout_rate": "net common distributions and positive same-period common earnings",
+            }
+            if name in gaps:
+                entry["evidence_gap"] = f"Fewer than three usable annual observations of {gaps[name]}."
+            elif name in ("discount_rate", "cost_of_equity"):
+                entry["evidence_gap"] = "Dated market capital-cost inputs are required."
+            elif name in ("terminal_growth", "long_term_growth"):
+                entry["evidence_gap"] = (
+                    "Finite-period filings cannot establish a sustainable perpetual nominal growth rate."
+                )
+            else:
+                entry["evidence_gap"] = "Finite-period filings cannot establish a mature incremental return."
+            selected[name] = entry
+        if not legacy:
+            rejected = [
+                DriverObservation(**row, rejection=why)
+                for basis in (TAX_BASES if name == "tax_rate" else (name,))
+                for row in history.get(basis, [])
+                if (why := rejection(basis, row["value"]))
+            ]
+            if rejected:
+                selected[name]["rejected_observations"] = rejected
+    return selected

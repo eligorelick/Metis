@@ -1,0 +1,195 @@
+import sqlite3
+from contextlib import closing
+
+import pytest
+
+from metis_lite import pipeline, report, scorecard, sec, writer
+
+CHECK = "every written sentence was read by the checker against what it cites"
+
+
+def test_scorecard_history_rejects_a_foreign_report_under_the_local_cik(tmp_path):
+    cost = {"ticker": "COST", "cik": "909832", "as_of": "2026-11-27"}
+    bj = {**cost, "ticker": "BJ", "cik": "1531152"}
+    cost_run = tmp_path / "COST-2026-11-27"
+    bj_run = tmp_path / "BJ-2026-11-27"
+    scorecard.save(cost_run, cost, [], [], [], {}, {}, {}, history_root=tmp_path)
+    second = scorecard.save(bj_run, bj, [], [], [], {}, {}, {}, history_root=tmp_path)
+    assert second["qualitative_history"]["reports"] == {}
+    journal = tmp_path / scorecard.HISTORY_FILENAME
+    with closing(sqlite3.connect(journal)) as db, db:
+        db.execute(
+            "INSERT INTO reports SELECT ?, cutoff, run_name, evidence FROM reports WHERE cik=?",
+            (bj["cik"], cost["cik"]),
+        )
+    with pytest.raises(RuntimeError, match="another issuer"):
+        scorecard.prior_evidence(bj_run, bj, tmp_path)
+    with pytest.raises(RuntimeError, match="another issuer"):
+        scorecard.save(bj_run, bj, [], [], [], {}, {}, {}, history_root=tmp_path)
+    journal.rename(tmp_path / "closed.sqlite3")
+
+
+def test_sec_submissions_cache_rejects_a_foreign_issuer(tmp_path, monkeypatch):
+    client = sec.SecClient(tmp_path, contact="Test fixture")
+    monkeypatch.setattr(client, "get", lambda *args, **kwargs: b'{"cik":"0000909832","fiscalYearEnd":"0830"}')
+    with pytest.raises(ValueError, match="another issuer"):
+        client.get_json(f"{sec.SUBMISSIONS}CIK0001531152.json")
+
+
+def test_rival_table_keeps_bound_figures_and_withholds_numbers_in_untyped_cells():
+    page = report.rival_block(
+        [
+            {
+                "name": "Costco (COST)",
+                "year": "2026-08-30",
+                "strategy": {"text": "Opened 50 stores", "cites": ["cost.strategy"]},
+                "revenue": {"text": "$303.15 billion", "cites": ["calc:rival_COST_revenue_2026-08-30"]},
+            }
+        ]
+    )
+    assert "$303.15 billion" in page and "see cited evidence" in page
+    assert "Opened 50 stores" not in page
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "complete",
+        "missing-review",
+        "rejected-cell",
+        "uncited-cell",
+        "section",
+        "omission",
+        "grade",
+        "market-grade",
+        "rival-period",
+        "foreign-citation",
+        "foreign-header",
+        "foreign-name",
+    ],
+)
+def test_final_uses_the_rendered_report(tmp_path, monkeypatch, case):
+    company = {
+        "cik": "123",
+        "as_of": "2026-11-27",
+        "name": "Costco fixture",
+        "ticker": "COST",
+        "sic_description": "Retail",
+        "fiscal_year_end": "0830",
+    }
+    passage = "The company sells goods to its members."
+    claim = {
+        "id": "filing.claim",
+        "text": passage,
+        "passage": passage,
+        "source": "annual",
+        "source_kind": "sec",
+        "status": "kept",
+        "checker": "fixture",
+    }
+    sources = {"annual": {"content": passage, "kind": "sec", "title": "Annual filing"}}
+    if case in ("rival-period", "foreign-citation", "foreign-header"):
+        sources["annual"].update(
+            form="10-K",
+            period="2026-01-31",
+            filed="2026-03-12",
+            accession="own",
+            url="https://www.sec.gov/Archives/edgar/data/123/1/bj.htm",
+        )
+        sources["rival"] = {
+            **sources["annual"],
+            "period": "2026-08-30",
+            "accession": "foreign",
+            "url": "https://www.sec.gov/Archives/edgar/data/909832/2/cost.htm",
+            "rival": "COST",
+        }
+        if case == "foreign-citation":
+            claim["source"] = "rival"
+    unit = {"text": passage, "cites": [claim["id"]]}
+    sections = [
+        {"key": key, "paragraphs": [{"sentences": [unit]}], "meaning": {"sentences": [unit]}, "tables": []}
+        for key, _ in writer.SECTIONS
+    ]
+    card = scorecard.build(company, [], [])
+    card["business"].update(status="graded", letter="B", band_range=["B", "B"])
+    card["market"]["technicals"].update(status="graded", letter="A")
+    card["market"]["technicals"]["grade"].update(status="graded", letter="A", band_range=["A", "A"])
+    removed = [{"kind": "sentence", "reason": "checker rejection", "text": "Private rejected draft."}] * 259
+    review = {"complete": True, "verdicts": {writer.unit_key(unit): {"verdict": "supported"}}}
+    data = {
+        "company": company,
+        "report": {"sections": sections},
+        "calcs": [],
+        "figures": [],
+        "sources": sources,
+        "valuation": {"research_only": "This issuer has no eligible valuation method."},
+        "scorecard": card,
+        "removed_sentences": len(removed),
+        "review": review,
+        "claims": [claim],
+        "rival_table": [{"name": f"Company {i}", "year": ""} for i in range(5)],
+        "missing": [],
+        "questions": [],
+        "question_count": 0,
+        "wall_minutes": 0,
+        "usage": [],
+    }
+    if case == "missing-review":
+        sections[0]["meaning"] = {"sentences": [{**unit, "text": "The company opened a new office."}]}
+    if case in ("rejected-cell", "uncited-cell"):
+        cell = {"cites": unit["cites"] if case == "rejected-cell" else [], "text": "A new office"}
+        table = {"title": "Properties", "columns": ["Office"], "rows": [{"cells": [cell]}]}
+        sections[0]["tables"] = [table]
+        where = writer.cell_where(table, table["rows"][0], 0)
+        review["verdicts"][writer.unit_key(cell, where)] = {"verdict": "unsupported"}
+    if case == "section":
+        sections.pop()
+    if case == "omission":
+        data["missing"] = ["the required coverage"]
+    if case in ("grade", "market-grade", "foreign-header", "foreign-name"):
+        build = report.build
+
+        def missing_letter(run):
+            page = build(run)
+            if case == "foreign-header":
+                return page.replace("latest fiscal year ended 2026-01-31", "latest fiscal year ended 2026-08-30", 1)
+            if case == "foreign-name":
+                return page.replace("<h1>Costco fixture</h1>", "<h1>Another issuer</h1>", 1)
+            if case == "grade":
+                return page.replace(">B</strong>", "></strong>", 1)
+            return page.replace('data-grade="technicals">A</b>', 'data-grade="technicals"></b>', 1)
+
+        monkeypatch.setattr(report, "build", missing_letter)
+
+    args = (tmp_path, data, [claim], writer.evidence([claim], [], sources), True, True, True)
+    if case in ("foreign-citation", "foreign-header", "foreign-name"):
+        with pytest.raises(RuntimeError, match="another issuer"):
+            pipeline._publish_report(*args)
+        assert pipeline.publication(tmp_path) == ("failed", None)
+        assert not list(tmp_path.glob("*-report.html"))
+        return
+    if case in ("missing-review", "rejected-cell", "uncited-cell"):
+        with pytest.raises(RuntimeError, match="written sentence was read"):
+            pipeline._publish_report(*args)
+        assert pipeline.publication(tmp_path) == ("failed", None)
+        assert not list(tmp_path.glob("*-report.html"))
+        return
+    out = pipeline._publish_report(*args)
+    checks = pipeline._read(tmp_path / "acceptance.json")
+    assert len(checks) == 13
+    assert checks[CHECK]
+    if case in ("complete", "rival-period"):
+        assert all(checks.values())
+        assert pipeline.publication(tmp_path) == ("verified", out)
+        page = out.read_text(encoding="utf8")
+        if case == "rival-period":
+            assert "latest fiscal year ended 2026-01-31" in page
+            assert "latest fiscal year ended 2026-08-30" not in page
+        assert "Report integrity: Final." in page
+        assert "Grade withheld" in page and "This issuer has no eligible valuation method." in page
+        appendix = page.split('<h2 id="appendix">', 1)[1]
+        assert "Checking removed 259 drafted sentences." in appendix
+        assert "Private rejected draft" not in page
+    else:
+        assert pipeline.publication(tmp_path) == ("partial", out)
+        assert all(checks.values()) == (case == "omission")

@@ -1,0 +1,51 @@
+# Limits
+
+## Why a grade can be blank
+
+The report names the missing or uncertain input and explains why it could not use it. These problems left grades blank in the blind test.
+
+| Problem | Why it matters |
+| --- | --- |
+| Borrowings could not be confirmed | The filing did not establish how much the company owed or show that it owed nothing. This can also leave the cost of borrowing unconfirmed. |
+| A year of capital spending was missing | The report could not confirm how much the company spent on long-lived assets that year. It needs that figure to grade cash generation. |
+| Diluted share counts could not be compared | The reported share counts, including shares that could be issued, did not support a fair comparison over time. |
+| Revenue did not come from one consistent line | Sales figures covered different parts of the business or used definitions that could not be matched. That can block growth and cash generation grades. |
+| Cash and liquid investments could not be confirmed | The report could not establish the cash and short-term investments available on the date it needed. |
+| Finance leases might already be counted in debt | The filing did not make clear whether debt already included these lease obligations. Counting them twice would overstate what the company owed. |
+| Borrowings or finance leases were too uncertain | The possible amounts could change the middle estimate of value per share by more than 5%. |
+| The range of borrowing costs was too wide | The possible borrowing rates could change the middle estimate of value per share by more than 5%. |
+| The share count did not match the quoted shares | The report could not confirm a share count for the valuation date that matched the shares represented by the quoted price. |
+| Other owners’ claims could not be confirmed | Without the amount owed to owners outside the parent company, the report could not establish what was left for common shareholders. |
+
+A blank can also result from an unconfirmed claim such as preferred stock or a guarantee. Missing or incompatible market data can block a grade too. That includes the share price, its currency, the price history or the Treasury yield. Yahoo Finance prices can be missing or incomplete. A historical comparison can use filings that became public after the price date. The report shows both dates.
+
+Métis withholds a combined share count when the filing gives different diluted earnings per share for the classes or lacks a separate matching figure for each class. This can affect companies such as Meta, Nike, Brown-Forman and HEICO, as well as Alphabet’s Class C listing. Hormel’s price-to-earnings ratio is blank because the filing shows zero shares in a second class.
+
+Métis withholds the price-trend grade when Yahoo Finance’s exchange differs from the SEC listing and the app cannot verify a move. This check also protects the closing price and the market data used to measure how the share price moves with the market.
+
+Extremely small nonzero percentages can be rounded by more than 2%. The report preserves a nonzero digit.
+
+Bank analysis is limited in v0.2. Métis marked its one JPMorgan Chase report Partial. It withheld all five bank financial factors because the filing evidence conflicted or was incomplete. It also withheld the valuation because it could not match the listed shares to the common share count in the U.S.-dollar filings. [JPMorgan Chase results](results.md#jpmorgan-chase)
+
+In v0.2, the report can miss a disclosure that the company has no finance leases or that reported debt already includes them. That can leave the balance-sheet grade blank even when the filing gives enough information to grade it.
+
+Deposit-taking banks use a method based on common book value and future earnings. Valuation is unavailable for real estate investment trusts, insurers, regulated utilities, companies that report in a currency other than U.S. dollars, and foreign filers that use annual Form 20-F or 40-F. Some other financial intermediaries also require a method Métis does not offer. Their reports can still show research and supported grades. A company that is losing money can have a blank valuation when its filings give too little evidence of a path to positive cash flow.
+
+The cash generation grade uses one scale across industries. The scorecard has no separate grade for return on the capital used to run the business.
+
+## What the forecasts can miss
+
+- The model sets no upper or lower bound on the operating profit margin it takes from history. An unusual margin can carry into the forecast.
+- The model uses a constant tax rate. It can miss the effects of past losses that offset future taxable profit or changes in where the company earns its income.
+- The forecast caps annual sales growth at 20%. Very fast growers can look expensive when their price reflects growth above that cap.
+- The middle case can carry a sustained decline in sales from the company’s history into the forecast.
+- The valuation letter ranks the price relative to the middle estimate within a small, fixed development sample.
+- Métis offers weak, middle and strong cases. It does not offer industry-specific scenarios, valuation multiples for peer companies or a written investment thesis.
+
+## AI research and writing
+
+Research through the OpenAI sign-in is unsupported in v0.2. Use Claude for company research. Codex can check report claims against their sources. When both providers are signed in, Codex can also act as the second reader, checking figures Claude locates in filing tables and notes. The filing reader requires Claude.
+
+AI models write the reports. Métis checks reported figures and the filed inputs behind its calculations, but the checks can miss errors. Models can overlook disclosures or misread a table. The report links to its evidence and shows the assumptions behind its estimates.
+
+Grades for competitive advantage and leadership can vary from run to run because an independent checker must accept the evidence each time. [Costco example](results.md#costco)

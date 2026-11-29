@@ -1,0 +1,14 @@
+MARTEN TRANSPORT, LTD.
+Consolidated Statements of Cash Flows
+[table]
+ |  | For the years ended December 31, |  |  |  |  |  |  |  |  |  |
+(In thousands) |  | 2025 |  |  |  | 2024 |  |  |  | 2023 |  |
+Net cash provided by operating activities |  |  | 93,488 |  |  |  | 134,814 |  |  |  | 164,378 |
+CASH FLOWS USED FOR INVESTING ACTIVITIES: |  |  |  |  |  |  |  |  |  |  |  |
+Revenue equipment additions |  |  | (141,631 | ) |  |  | (227,838 | ) |  |  | (231,943 | )
+Proceeds from revenue equipment dispositions |  |  | 101,676 |  |  |  | 81,057 |  |  |  | 68,009 |
+Buildings and land, office equipment and other additions |  |  | (2,922 | ) |  |  | (5,392 | ) |  |  | (8,614 | )
+Proceeds from buildings and land, office equipment and other dispositions |  |  | 52 |  |  |  | 84 |  |  |  | 53 |
+Other |  |  | (52 | ) |  |  | (49 | ) |  |  | (45 | )
+Net cash used for investing activities |  |  | (42,877 | ) |  |  | (152,138 | ) |  |  | (172,540 | )
+[/table]

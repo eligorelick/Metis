@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from typing import Any
 
@@ -20,13 +21,22 @@ def test_select_filings_picks_latest_and_8ks_since_annual() -> None:
     chosen = select_filings(filings)
     assert [(c.form, c.filed) for c in chosen] == [
         ("10-K", "2026-01-15"), ("10-Q", "2026-09-20"), ("DEF 14A", "2026-02-27"),
-        ("8-K", "2026-03-12"), ("8-K/A", "2026-04-01"),
+        ("8-K", "2026-03-12"), ("8-K/A", "2026-04-01"), ("10-Q", "2026-06-10"),
     ]  # fmt: skip
 
 
 def test_no_annual_report_is_refused() -> None:
     with pytest.raises(RuntimeError, match="10-K"):
         select_filings([f("40-F", "2026-03-01")])
+
+
+def test_acquisition_keeps_current_annual_proxy_beside_a_newer_special_proxy() -> None:
+    annual = f("10-K", "2026-10-07")
+    prior = f("DEF 14A", "2025-12-04")
+    current = f("DEF 14A", "2026-11-02")
+    special = f("DEF 14A", "2026-11-20")
+    chosen = select_filings([special, annual, prior, current])
+    assert {record.accession for record in chosen} == {record.accession for record in (annual, prior, current, special)}
 
 
 DOC_10K = """Cover text
@@ -53,6 +63,18 @@ def test_split_sections_skips_contents_entries() -> None:
     assert body["1"].startswith("ITEM 1. BUSINESS")
     assert "Item 1A. | Risk Factors" in body["cover"]
     assert "Revenue grew" in body["7"]
+
+
+def test_cross_reference_at_wrapped_line_start_does_not_replace_a_filing_heading() -> None:
+    text = (
+        "Item 1A. Risk Factors\nReal risk disclosures.\n"
+        "Item 15. Exhibits, Financial Statement Schedules.\nManagement discusses its outlook. Refer to\n"
+        "Part I, Item 1A: Risk Factors on pages 10-37 of this Form 10-K for a further discussion of risks.\n"
+        "Management expects these investments to increase costs during the coming year.\n"
+    )
+    sections = {key: body for key, _, body in split_sections(text, "10-K")}
+    assert sections["1A"].startswith("Item 1A. Risk Factors\nReal risk disclosures.")
+    assert "expects these investments" in sections["15"]
 
 
 def test_split_10q_tracks_parts() -> None:
@@ -171,3 +193,113 @@ def test_rival_without_ticker_is_found_by_its_exact_name() -> None:
 def test_foreign_annual_and_subsequent_current_filings() -> None:
     filings = [f("20-F", "2026-03-01"), f("6-K", "2026-04-01"), f("6-K", "2026-02-01")]
     assert select_filings(filings) == filings[:2]
+
+
+def test_tsm_style_foreign_annual_is_required_and_selects_only_its_filing_family() -> None:
+    annual, release, missing = (
+        Filing(form, f"0001046179-26-00000{i}", filed, filed, f"tsm-{form.lower()}.htm", "")
+        for i, (form, filed) in enumerate((("20-F", "2026-04-17"), ("6-K", "2026-07-16"), ("8-K", "2026-08-01")), 1)
+    )
+    with pytest.raises(RuntimeError, match="No supported annual"):
+        select_filings([release])
+    assert select_filings([release, missing, annual]) == [annual, release]
+
+
+def test_history_reads_archived_annuals_at_the_saved_run_date(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def columns(*dates: str) -> dict[str, Any]:
+        return {
+            "form": ["10-K"] * len(dates),
+            "accessionNumber": list(dates),
+            "filingDate": list(dates),
+            "reportDate": list(dates),
+            "primaryDocument": ["report.htm"] * len(dates),
+        }
+
+    submissions = {
+        "filings": {
+            "recent": columns("2027-02-01", "2026-02-01"),
+            "files": [
+                {"name": "old.json", "filingFrom": "2024-01-01", "filingTo": "2025-12-31"},
+                {"name": "older.json", "filingFrom": "2020-01-01", "filingTo": "2023-12-31"},
+            ],
+        }
+    }
+    replies = {"CIK0000000001.json": submissions, "old.json": columns("2025-02-01", "2024-02-01")}
+    monkeypatch.setattr(sec, "edgar_contact", lambda: "test@example.com")
+    monkeypatch.setattr(sec.SecClient, "get_json", lambda self, url: replies[url.rsplit("/", 1)[-1]])
+    saved = []
+    monkeypatch.setattr(sec, "_save_filing", lambda client, f, *args, **kwargs: saved.append(f.accession))
+    (tmp_path / "sources").mkdir()
+    assert sec.add_history(1, tmp_path, tmp_path, as_of="2026-11-01") == 2
+    assert saved == ["2025-02-01", "2024-02-01"]
+
+
+def test_current_selection_includes_intervening_disclosures_and_amendments() -> None:
+    annual = f("10-K", "2026-02-01")
+    earlier = f("10-Q", "2026-05-01")
+    revised = f("10-Q/A", "2026-05-15")
+    later = f("10-Q", "2026-08-01")
+    amended = f("10-K/A", "2026-02-18")
+    result = select_filings([annual, earlier, amended, revised, later])
+    assert len(result) == len(set(row.accession for row in result)) == 5
+
+
+def test_filing_history_resume_keeps_current_checkpoint_and_cutoff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metis_lite import pipeline, sec
+
+    def rows(*years: int) -> dict[str, list[str]]:
+        return {
+            "form": ["10-K"] * len(years),
+            "accessionNumber": [f"0000000001-{year % 100}-000001" for year in years],
+            "filingDate": [f"{year}-02-01" for year in years],
+            "reportDate": [f"{year - 1}-12-31" for year in years],
+            "primaryDocument": [f"annual{year}.htm" for year in years],
+        }
+
+    cutoff = "2026-11-01"
+    subs = {
+        "cik": 1,
+        "name": "Example",
+        "filings": {
+            "recent": rows(2027, 2026),
+            "files": [{"name": "old.json", "filingFrom": "2024-01-01", "filingTo": "2025-12-31"}],
+        },
+    }
+    requests: list[str] = []
+    interrupted = False
+
+    def cached(self: sec.SecClient, url: str, *args: Any, **kwargs: Any) -> bytes:
+        name = url.rsplit("/", 1)[-1]
+        requests.append(name)
+        if name == "annual2024.htm" and interrupted:
+            raise FileNotFoundError("missing historical body")
+        replies = {
+            "company_tickers.json": {"0": {"cik_str": 1, "ticker": "EXM"}},
+            "CIK0000000001.json": subs,
+            "old.json": rows(2025, 2024),
+        }
+        if name in replies:
+            return json.dumps(replies[name]).encode()
+        assert name in {f"annual{year}.htm" for year in (2026, 2025, 2024)}
+        return f"<p>Item 1. Business</p><p>{name}</p>".encode()
+
+    monkeypatch.setattr(sec.SecClient, "get", cached)
+    monkeypatch.setattr(sec, "edgar_contact", lambda: "fixture@example.com")
+    monkeypatch.setattr(pipeline.structured, "download", lambda *a, **k: 0)
+    baseline, resumed = tmp_path / "complete", tmp_path / "resumed"
+    pipeline._prepare_filings("EXM", baseline, tmp_path, cutoff, lambda _: None)
+    assert requests.count("old.json") == requests.count("CIK0000000001.json") == 1
+    interrupted = True
+    with pytest.raises(FileNotFoundError, match="missing historical body"):
+        pipeline._prepare_filings("EXM", resumed, tmp_path, cutoff, lambda _: None)
+    assert json.loads((resumed / "company.json").read_bytes())["as_of"] == cutoff
+    assert [source["filed"] for source in sec._read_index(resumed)] == ["2026-02-01"]
+    interrupted = False
+    requests.clear()
+    pipeline._prepare_filings("EXM", resumed, tmp_path, "2027-05-10", lambda _: None)
+    assert "annual2027.htm" not in requests and "annual2026.htm" not in requests
+    for source in baseline.rglob("*"):
+        if source.is_file():
+            assert source.read_bytes() == (resumed / source.relative_to(baseline)).read_bytes()

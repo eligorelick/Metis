@@ -1,0 +1,176 @@
+# Blind test results
+
+## Test targets
+
+Each blind test ran Métis once on ten companies it had never run before, registered before the test.
+
+| Measure | Round 6 | Round 5 | Target |
+| --- | ---: | ---: | ---: |
+| Companies with all five financial factor grades | 5 of 10 | 2 of 10 | 8 of 10 |
+| Companies with a valuation letter | 3 of 10 | 1 of 10 | 7 of 10 |
+| Companies with a price-trend grade | 7 of 10 | 10 of 10 | 10 of 10 |
+| Financial factor grades shown | 44 of 50 | 37 of 50 | |
+
+Round 6 missed the financial coverage, valuation coverage and price-trend targets. It also missed the requirement to explain every blank grade in plain words. The United Airlines and Magnolia Oil & Gas reports cited a missing balance when uncertainty about borrowing costs held back the grade.
+
+Round 6 missed the accuracy target of zero material errors. The audit flagged 8 of 60 figures in the main sample, and filing review confirmed 6 material errors. The pooled valuation letters met their target of at least three different letters with none above half. Four letters appeared, and the most common was F at 13 of 28 letters (46%). [Round 6 audit](#audit-1) · [Pooled valuation letters](#where-the-valuation-letters-came-from)
+
+Métis then fixed how it handles sales after excise taxes, share classes, interest cover and display rounding. A separate recheck rebuilt the reports from saved evidence and checked 66 items, finding support for 44 figures and 15 forecast assumptions, with 2 figures withheld and 5 assumptions unavailable. [Fixes and recheck](#fixes-after-the-audit-and-the-recheck)
+
+Round 5 met the price-trend target and missed the financial coverage and valuation targets. Its audit recorded 2 material errors in the main sample of 60 figures. Both were diluted earnings per share. A later review confirmed both figures against the filings. The automatic check had missed the unit in the row heading.
+
+The round 5 additional review recorded 1 material error, for debt Bel Fuse had repaid, and flagged 15 forecast assumptions. Source review confirmed 9 of those assumptions. The other 6 were corrected. An independent recheck found support for all 58 items sent for source review after the fixes. [Round 5 audit findings](#audit) · [Valuation fixes](methodology.md#what-the-audit-found)
+
+## First blind test (round 5)
+
+The fifth blind test used ten companies that Métis had never run before. The list was set before the test, with a filing cutoff of November 25, 2026 (UTC). These are the original results. A later source check tested the fixes against the saved evidence. The blind test itself ran once.
+
+### Company results
+
+A check mark means the report showed a grade for that financial factor. A dash means it left the factor blank.
+
+| Company | Growth | Profitability | Cash generation | Balance sheet | Capital allocation | Valuation letter or reason it was blank | Price trend |
+| --- | :---: | :---: | :---: | :---: | :---: | --- | :---: |
+| Bel Fuse | ✓ | ✓ | ✓ | — | — | The report lacked comparable interest expense and borrowings to estimate the cost of capital. | A |
+| Brown-Forman | ✓ | ✓ | — | ✓ | ✓ | The report could not establish a common share count for the valuation date or match it to the quoted shares. | C |
+| Merit Medical Systems | ✓ | ✓ | ✓ | ✓ | — | The report could not confirm cash and liquid investments. | D |
+| ESCO Technologies | ✓ | ✓ | ✓ | — | ✓ | F | D |
+| Agilysys | ✓ | ✓ | ✓ | — | ✓ | Uncertain borrowings and finance leases could each move the middle value per share by up to 14.6%. The report also lacked comparable interest expense and borrowings to estimate the cost of capital. | D |
+| Heartland Express | ✓ | ✓ | ✓ | ✓ | ✓ | The report could not confirm finance leases or the equity owned by outside investors in subsidiaries. | A |
+| The Cato Corporation | ✓ | ✓ | — | — | ✓ | The report could not confirm borrowings or outside investors’ equity in subsidiaries, or match the listed shares to the filed share count. | F |
+| Interparfums | — | ✓ | — | — | ✓ | The report could not confirm cash and liquid investments. | A |
+| Martin Marietta Materials | ✓ | ✓ | ✓ | ✓ | ✓ | Uncertainty in the borrowing cost could move the middle value per share by up to 10.4%. | F |
+| Chord Energy | ✓ | ✓ | — | ✓ | — | The report could not confirm cash and liquid investments. | A |
+
+The reports showed 37 of 50 possible financial factor grades. Two companies showed all five, one received a valuation letter, and all ten received a price-trend grade. See the [test targets](#test-targets).
+
+### Audit
+
+The main sample contained 60 figures, six from each company. An additional sample contained 20 more figures, one estimated debt balance and 20 forecast assumptions. Two AI reviewers, one using Claude and one using Codex, independently reviewed the same 58 items. That included 22 items from the main sample and 36 from the additional sample. The audit compared the rest with the filings automatically.
+
+The original audit recorded **two material errors in the main sample and one in the additional review**.
+
+- **Brown-Forman, fiscal 2026 diluted earnings per share ($1.53).** The later filing check confirmed the figure. The automatic check had missed the per-share unit in the row heading.
+- **Heartland Express, fiscal 2024 diluted earnings per share (−$0.38).** The later filing check confirmed the figure. The automatic check had missed the same unit. Both earnings figures stayed as printed and were outside the 58 items sent for source review.
+- **Bel Fuse, debt deducted in the September 2026 valuation.** The model used $198.8 million from December 2025, including borrowings the company had since repaid. The audit used the September valuation date to judge the error.
+
+The original audit flagged **15 forecast assumptions** as errors in the basis for the estimate. Source review found nine supported and six that needed correction.
+
+| Company | Flagged assumption | Cases | Source review |
+| --- | --- | --- | --- |
+| Bel Fuse | Starting sales growth | Weak, middle and strong | Supported |
+| Bel Fuse | Forecast sales growth | Weak, middle and strong | Supported |
+| Bel Fuse | Discount rate | Middle | Corrected |
+| ESCO Technologies | Discount rate | Strong | Supported |
+| ESCO Technologies | Operating profit margin | Middle and strong | Supported |
+| ESCO Technologies | Forecast sales growth | Weak and middle | Corrected |
+| ESCO Technologies | Cash tax rate | Weak, middle and strong | Corrected |
+
+The fixes changed seven displays across Bel Fuse and ESCO. The later independent check found all 58 items supported, with zero material errors or unsupported assumptions in that group. The automated check still flagged 14 supported assumptions because it compared rounded numbers too strictly or expected identical wording. The original audit counts stand. [What changed](methodology.md#what-the-audit-found)
+
+An error was material when the displayed amount differed from the matching filing amount by more than 2%, when a nonzero amount was shown for a filed zero, or when the issuer, period, scope or unit was wrong. Forecast assumptions were checked for whether the cited evidence supported them.
+
+## Sample reports
+
+The Costco sample is dated November 28, 2026. Download the HTML file and open it in your browser. No sign-in is required.
+
+### Costco
+
+Métis marked the Costco report **Final**. The report layout was refreshed from saved evidence, and its grades and valuation stayed the same.
+
+| Grade | Letter | Grade | Letter |
+| --- | :---: | --- | :---: |
+| Growth | B | Competitive advantage (moat) | B |
+| Profitability | D | Leadership | A |
+| Cash generation | D | Business | B |
+| Balance sheet | A | Valuation | F |
+| Capital allocation | C | Price trend | B |
+
+- An independent reviewer checked 60 sampled figures against the filings. All 60 matched. The reviewer also confirmed the figures behind the scenarios. Three checked events from filings were tied to profit margin. They were a scheduled trial, lawsuits seeking repayment of tariff costs passed on to members, and tariff refunds Costco received. A fourth link used a sales story from the web.
+- The first review found 1,389 correct items, 101 incorrect and 1 unverifiable out of 1,491. The recheck found 1,398 correct, 63 incorrect and 1 unverifiable out of 1,462. The report still falls short of full reconciliation.
+- The remaining errors include 35 run times whose rounding exceeded the audit's tolerance, 15 figures shown with too little precision and 9 historical rows missing 16 values from company filings. The report's new Errata explains when the outdated board roster was current and who could choose a vesting period for restricted stock units. The reviewer still counted the original claims as errors where they appear in the report and its source details.
+- All 42 source links opened in the recheck. The shareholder-return and financial tables now print in full. The revised report removes some repeated headings and sentences. Some repeated passages and unexplained forecasting terms remain.
+
+[Costco report HTML](samples/costco-2026-11-28.html)
+
+Grades for competitive advantage and leadership can vary from run to run because an independent checker must accept the evidence each time. Some Costco runs showed a competitive advantage grade and some left it blank. Leadership was blank in earlier runs and received an A in the November 28 report.
+
+### JPMorgan Chase
+
+Métis ran JPMorgan Chase once and marked the report **Partial**. Price trend received a **C**. Here is why it withheld each other grade.
+
+| Withheld grade | Reason |
+| --- | --- |
+| Growth | The amount or reporting scope for net interest income conflicted for the year ended December 31, 2022. |
+| Profitability | The amount or reporting scope for total assets conflicted as of December 31, 2024. |
+| Credit quality | The report could not establish total loans before loss allowances as of December 31, 2022. |
+| Balance sheet | The amount or reporting scope for the bank’s core capital ratio (CET1) conflicted as of September 30, 2026. |
+| Capital allocation | Filed amounts for common dividends declared for the year ended December 31, 2023 disagreed. The report could not resolve which filing to use or how the amounts were scaled. |
+| Competitive advantage (moat) | The report found no adequately supported evidence of competitive advantage. |
+| Leadership | The report had unresolved evidence of potential problems and lacked support for another part of the grade. |
+| Overall finances | The financial grades were missing or had conflicting evidence. |
+| Business | Conflicting evidence prevented an overall business grade. |
+| Valuation | The report could not match the listed shares to the common share count in the U.S.-dollar filings. |
+
+## Second blind test (round 6)
+
+Ten companies Métis had never run were registered by identity only on November 28, 2026, before any of this release's final changes were designed, and kept sealed from the people making those changes. Their data date (the latest information a report may use) was first set to November 29, 2026 for an earlier schedule. It was moved to November 28, 2026, 5:30 PM Hawaii time, so the test could run the same day. Only that date changed; the ten companies are exactly as registered.
+
+### Company results
+
+A check mark means the report showed a grade for that financial factor. A dash means it left the factor blank.
+
+| Company | Growth | Profitability | Cash generation | Balance sheet | Capital allocation | Valuation letter or reason it was blank | Price-trend letter or reason it was blank |
+| --- | :---: | :---: | :---: | :---: | :---: | --- | --- |
+| Molson Coors Beverage Co. | ✓ | ✓ | ✓ | ✓ | — | The company was operating at a loss, and its filings did not support a forecast of a return to profit. | F |
+| Biglari Holdings Inc. | ✓ | — | ✓ | ✓ | — | The report lacked comparable operating profit and sales figures for the fiscal year. | The report could not match the price record to the company's listing. |
+| Sensus Healthcare, Inc. | ✓ | ✓ | ✓ | — | ✓ | The filings did not establish what the company owed at the end of the period. | F |
+| BK Technologies Corp. | ✓ | ✓ | ✓ | ✓ | ✓ | The middle and weak forecasts showed operating losses even in the long run. | The report could not match the price record to the company's listing. |
+| Pegasystems Inc. | ✓ | ✓ | ✓ | ✓ | — | F | F |
+| United Airlines Holdings, Inc. | ✓ | ✓ | ✓ | ✓ | ✓ | The report said the filings lacked a reliable balance that affects share value. | C |
+| Village Super Market Inc. | ✓ | ✓ | ✓ | ✓ | ✓ | A | B |
+| Hormel Foods Corp. | ✓ | ✓ | ✓ | ✓ | ✓ | A | D |
+| Eagle Materials Inc. | ✓ | — | ✓ | ✓ | ✓ | The report lacked comparable operating profit and sales figures for the fiscal year. | The report could not match the price record to the company's listing. |
+| Magnolia Oil & Gas Corp. | ✓ | ✓ | ✓ | ✓ | ✓ | The report said the filings lacked a reliable balance that affects share value. | C |
+
+All 10 round 6 reports were published as Partial, showing 44 of 50 financial factor grades, all five factors for 5 of 10 companies, a valuation letter for 3 of 10 and a price-trend grade for 7 of 10, compared with 37 of 50, 2 of 10, 1 of 10 and 10 of 10 in round 5. See the [test targets](#test-targets).
+
+### Fixes to the test harness during the round
+
+The first batch stopped early because of two defects in the test runner. Its report checks did not recognize the grade labels the app had used since an earlier change, so it counted the first company's correct Partial report as a failure. The runner also stopped when Claude warned that usage had reached 75%. The owner's limit was 95%, and two companies in the batch never started.
+
+The owner approved a runner fix in decision 18. The fix applied only to the test runner. The saved report for the first company was checked again without a new model run. The two companies that had never started ran for the first time. An independent reviewer checked the fix and the correction.
+
+The audit sample step later needed two fixes. It had to match each assumption's displayed title to its saved name and accept the corrected runner. Each of the ten companies ran once, and the original list stayed intact.
+
+### Audit
+
+The main sample contained 60 figures. Two reviewers independently checked the same 66 items sent for source review, including 46 filed figures and 20 forecast assumptions. The audit automatically compared the remaining figures with the filings.
+
+The original audit recorded **10 material flags**, 8 in the main sample and 2 in the additional sample. The filing review confirmed **6 material errors**, all in the main sample.
+
+- **Molson Coors.** Métis used sales before excise taxes to calculate the 2024 free cash flow margin, 2025 operating margin and 2023 net profit margin. The filing shows net sales after those taxes.
+- **Biglari Holdings.** The combined share count added Class A and Class B shares one for one. Each Class B share carried one-fifth of the economic rights of a Class A share.
+- **BK Technologies, 2025.** The report showed interest cover of 60.3× after treating net interest income as an expense.
+- **BK Technologies, 2023.** The report rounded interest cover from −1.351× to −1.4×. The difference exceeded the audit’s 2% threshold.
+
+The other four flags were for diluted earnings per share. The main sample flagged United Airlines at $9.45 and $10.20. The additional sample flagged Pegasystems at $2.13 and Magnolia Oil & Gas at $2.04. All four matched the filings. As in round 5, the automatic check read a bare dollar sign as dollars and missed the per-share unit.
+
+The automatic comparison also flagged eight forecast assumptions. Both reviewers found support for all eight in the saved evidence. The original counts stand, and **round 6 failed the accuracy gate**.
+
+### Fixes after the audit and the recheck
+
+- Métis uses net sales when the filing shows that sales less excise taxes equals net sales.
+- It combines share classes one for one only when the filing gives equal, nonzero diluted earnings per share for every outstanding class for the period. Otherwise it withholds the combined count.
+- It leaves interest cover blank when the company has net interest income.
+- It displays more digits when needed to keep rounding within 2% of the value. [Precision limit](limits.md#why-a-grade-can-be-blank)
+
+The recheck rebuilt all ten reports from saved evidence without calling the models. Of the 66 items checked, 44 figures and 15 assumptions had support. Two figures were appropriately withheld. Biglari’s combined share count was blank because its share classes had different diluted earnings per share. BK Technologies’ 2025 interest cover was blank because the company had net interest income.
+
+Five forecast assumptions were unavailable because Métis withheld Village Super Market’s valuation. Its two share classes had different diluted earnings per share, calculated on different bases for converting shares. Round 6 stays as measured.
+
+## Where the valuation letters came from
+
+The round 6 audit pooled the valuation letters from companies used to build Métis and from its blind tests. Each company counted once. Of the 28 letters, 9 were A, 4 were B, 2 were C and 13 were F. F accounted for 46% of the pool. The mix met the target of at least three different letters with none above half. The blind round 6 reports alone had two As and one F.
+
+The earlier round 5 tally covered 45 companies used to build Métis and 35 from blind tests. Of those 80 companies, 31 received letters. The counts were A 1, B 7, C 4, D 3 and F 16. More than half received an F.

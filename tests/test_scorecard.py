@@ -1,0 +1,2222 @@
+"""Scorecard tests with synthetic filing and market fixtures."""
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
+
+import pytest
+
+from metis_lite import (
+    agents,
+    binding,
+    filing_recovery,
+    meaning,
+    pipeline,
+    report_inputs,
+    report_presentation,
+    scorecard,
+    scorecard_evidence,
+    structured,
+    verify,
+    writer,
+    xbrl_facts,
+)
+from metis_lite.figures import filed_authority
+from metis_lite.scorecard import BANK, GENERAL, PAYOUT_POINTS, POINTS, build, interpolate
+from metis_lite.scorecard_evidence import assess, qualitative
+from tools.check_score_dispersion import ceiling_ok
+
+COMPANY = {"ticker": "TEST", "cik": 1, "as_of": "2026-02-20", "playbook": None, "sic": "5331"}
+YEARS = ["2022-12-31", "2023-12-31", "2024-12-31", "2025-12-31"]
+
+
+def test_checker_receives_proposed_scorecard_classification():
+    source = {"kind": "sec", "form": "10-K", "filed": "2026-02-01"}
+    finding = {
+        "id": "controls.1",
+        "type": "claim",
+        "text": "Management identified a material weakness.",
+        "source": "annual",
+        "passage": "Management identified a material weakness.",
+        "question": "scorecard.controls_audit.adverse",
+        "score_event": "control failure",
+    }
+    adverse = verify.item_block(finding, {"annual": source})
+    favorable = verify.item_block({**finding, "question": "scorecard.controls_audit.favorable"}, {"annual": source})
+    assert "scorecard.controls_audit.adverse" in adverse
+    assert "scorecard.controls_audit.favorable" in favorable
+    assert "control failure" in favorable
+
+
+@pytest.mark.parametrize(
+    "variation",
+    (
+        "delivered",
+        "ordinary-tags",
+        "named-metric",
+        "point-target",
+        "repeat-outcome",
+        "wrong-period",
+        "wrong-metric",
+        "same-date",
+        "unchecked",
+        "unchecked-fact",
+        "changed-commitment",
+        "unbound",
+        "outside-range",
+        "wrong-scale",
+    ),
+)
+def test_checked_annual_capex_delivery_uses_the_same_filed_measure_and_period(variation):
+    prior = "previous_item-7.txt"
+    current = "current_item-7.txt"
+    plan = "In 2024, we spent $5,498 on capital expenditures, and it is our current intention to spend $6,000 to $6,500 during fiscal 2025."
+    actual = "In 2025, we spent $6,435 on capital expenditures."
+    if variation == "named-metric":
+        plan = "Revenue is expected to be $6,000 to $6,500 during fiscal 2025."
+        actual = "Revenue was $6,435 during fiscal 2025."
+    if variation == "point-target":
+        plan = "Capital expenditures are expected to be $6,435 during fiscal 2025."
+    if variation == "wrong-period":
+        actual = actual.replace("2025", "2024")
+    if variation == "wrong-metric":
+        actual = actual.replace("capital expenditures", "advertising")
+    if variation == "outside-range":
+        actual = actual.replace("6,435", "6,700")
+    scale = "thousands" if variation == "wrong-scale" else "millions"
+    sources = {f"current_item-{i}.txt": source(f"current_item-{i}.txt", "Disclosure.") for i in (3, 8)}
+    sources[prior] = {
+        **source(prior, f"(amounts in millions)\n{plan}", "2025-02-01"),
+        "accession": "prior",
+        "period": "2024-12-31",
+    }
+    sources[current] = source(current, f"(amounts in {scale})\n{actual}")
+    if variation == "same-date":
+        sources[prior]["filed"] = sources[current]["filed"]
+    checked = {"status": "kept", "checker": "fixture", "check_reason": "The filed figure agrees."}
+    commitment = {
+        **checked,
+        "id": "plan",
+        "source": prior,
+        "question": "scorecard.delivery.screened",
+        "passage": plan,
+        "text": "FY2025 capital expenditures planned at $6,000 million to $6,500 million.",
+        "score_event": "capex",
+    }
+    commitment["scorecard_verdict"] = scorecard_evidence.verdict_digest(commitment, sources[prior])
+    if variation in ("ordinary-tags", "named-metric"):
+        commitment.pop("scorecard_verdict")
+        commitment.update(question="G05.02", text="FY2025 capital expenditures plan: $6,000–6,500m.")
+    outcome = {
+        **checked,
+        "id": "outcome",
+        "source": current,
+        "question": "G05.02",
+        "passage": actual,
+        "text": "FY2025 capital expenditures were $6,435 million.",
+    }
+    if variation == "unchecked":
+        outcome["checker"] = "none"
+    if variation == "unchecked-fact":
+        outcome["text"] = "FY2025 warehouse openings were 28."
+    if variation == "changed-commitment":
+        commitment["text"] += " This was a change of plan."
+    if variation == "unbound":
+        outcome["passage"] += " Unfiled."
+    if variation == "ordinary-tags":
+        outcome["question"] = "G02.01"
+    if variation == "named-metric":
+        for claim in (commitment, outcome):
+            claim["text"] = claim["text"].replace("capital expenditures", "revenue")
+    claims = [commitment, outcome]
+    if variation == "point-target":
+        commitment.pop("scorecard_verdict")
+        commitment.update(question="G05.02", text="FY2025 capital expenditures plan: $6,435 million.")
+    if variation == "repeat-outcome":
+        sources[prior]["content"] += "\n" + actual
+        commitment["scorecard_verdict"] = scorecard_evidence.verdict_digest(commitment, sources[prior])
+        claims.insert(0, {**outcome, "source": prior, "id": "earlier-outcome"})
+    slot = qualitative(COMPANY, sources, claims, {}, {})["delivery"]
+    if variation in ("delivered", "ordinary-tags", "named-metric", "point-target", "repeat-outcome"):
+        assert slot["score"] == 100
+        [finding] = slot["retained_findings"]
+        assert finding["inputs"] == ["plan", "outcome"]
+        assert finding["passage"] == actual
+    else:
+        assert slot["score"] is None
+        assert not slot["retained_findings"]
+
+
+@pytest.mark.parametrize("verdict, expected", [("supported", 100), ("unsupported", None)])
+def test_structured_leadership_finding_requires_its_own_checker_verdict(tmp_path, monkeypatch, verdict, expected):
+    sid = "sources/sec/annual_item-8.txt"
+    quote = "In our opinion, the company maintained effective internal control over financial reporting."
+    sources = {
+        name: source(name, content)
+        for name, content in {
+            sid: quote,
+            "sources/sec/annual_item-9.txt": "Changes in accountants.",
+            "sources/sec/annual_item-9A.txt": "Management evaluated controls.",
+        }.items()
+    }
+    for name, src in sources.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(src["content"], encoding="utf-8")
+    verify.write_json(tmp_path / "sources/sec_index.json", list(sources.values()))
+    ordinary = {
+        "id": "ordinary",
+        "question": "G06.13",
+        "text": "Scorecard (controls_audit, favorable): " + quote,
+        "source": sid,
+        "passage": quote,
+    }
+    finding = {
+        **ordinary,
+        "id": "audit",
+        "question": "scorecard.controls_audit.favorable",
+        "score_event": "effective_controls",
+        "score_candidate": "",
+    }
+    verify.write_json(tmp_path / "agents/leadership.json", {"claims": [ordinary], "scorecard_findings": [finding]})
+    repair = {**finding, "question": "G06.13", "text": quote}
+    verify.write_json(tmp_path / "agents/repairs/leadership.json", {"claims": [repair]})
+
+    def judge(_directory, jobs, _rules, _header, cache, *_args, **_kwargs):
+        assert len(jobs) == 2
+        for job in jobs:
+            scoped = job["id"] == "leadership.audit"
+            assert ("scorecard.controls_audit.favorable" in job["block"]) == scoped
+            cache[job["key"]] = {
+                "model": "fixture",
+                "verdict": verdict if scoped else "supported",
+                "reason": "Fixture independent review.",
+            }
+        return []
+
+    monkeypatch.setattr(verify, "judge", judge)
+    checked, _ = verify.verify(tmp_path, "Fixture", scorecard_company=COMPANY)
+    slot = qualitative(COMPANY, sources, checked, {}, {})["controls_audit"]
+    assert slot["score"] == expected
+    assert [f["id"] for f in slot["findings"]] == (["leadership.audit"] if expected is not None else [])
+
+
+def test_scorecard_research_repairs_a_filed_passage_outside_the_slot(tmp_path, monkeypatch):
+    from metis_lite import research
+
+    company = {**COMPANY, "name": "Fixture"}
+    prior = "sources/sec/prior_item-7.txt"
+    current = "sources/sec/current_item-7.txt"
+    passage = "Member renewal rates were negatively affected by a growing share of online sign-ups."
+    filings = {
+        name: source(name, text)
+        for name, text in {
+            **{f"sources/sec/current_item-{item}.txt": "Annual report section." for item in ("1", "1A", "8")},
+            current: passage,
+        }.items()
+    }
+    filings[prior] = {**source(prior, passage, "2025-02-01"), "accession": "prior", "period": "2024-12-31"}
+    for name, filing in filings.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(filing["content"], encoding="utf-8")
+    verify.write_json(tmp_path / "sources/sec_index.json", list(filings.values()))
+    claim = {
+        "id": "renewal",
+        "question": "scorecard.retention.adverse",
+        "score_event": "online_signups",
+        "score_candidate": "",
+        "source": prior,
+        "text": passage,
+        "passage": passage,
+    }
+    (tmp_path / "agents/repairs").mkdir(parents=True)
+    verify.write_json(tmp_path / "agents/business.json", {"claims": [claim]})
+    seen = []
+
+    def judge(_directory, jobs, _rules, _header, cache, *_args, **_kwargs):
+        for job in jobs:
+            seen.append(job["block"])
+            cache[job["key"]] = {"model": "fixture", "verdict": "supported", "reason": "The filed passage supports it."}
+        return []
+
+    def repair(run, _company, agent, failed, *_):
+        [old] = failed
+        assert old["source"] == prior and current in old["reason"]
+        verify.write_json(run / f"agents/repairs/{agent}.json", {"claims": [{**claim, "source": current}]})
+
+    monkeypatch.setattr(verify, "judge", judge)
+    monkeypatch.setattr(research, "repair", repair)
+    [verified] = pipeline._check_research(tmp_path, company, {}, lambda _: None, None)
+    assert len(seen) == 1 and f"Cited source ID: {current}" in seen[0]
+    assert verified["source"] == current and verified["status"] == "kept"
+    slot = qualitative(company, filings, [verified], {}, {})["retention"]
+    assert slot["score"] == 0 and slot["findings"][0]["passage"] == passage
+
+
+def test_checked_financial_finding_renders_from_new_and_legacy_scorecards(tmp_path):
+    company = {**COMPANY, "ticker": "COST", "cik": 909832}
+    sid = "sources/sec/10-K_2026-10-07_item-7.txt"
+    passage = (
+        "The increase was primarily due to higher operating\nincome, as well as reduced net investment "
+        "in merchandise inventories. The latter was a result of faster inventory turns and improved "
+        "payment terms with suppliers."
+    )
+    filing = {
+        **source(sid, passage, "2026-10-07"),
+        "accession": "0000909832-26-000093",
+        "url": "https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost.htm",
+    }
+    company["as_of"] = "2026-11-27"
+    claim = {
+        "id": "financials.SC-working-capital",
+        "question": "scorecard.feature.working_capital",
+        "score_event": "inventory_turns",
+        "score_candidate": "",
+        "status": "kept",
+        "checker": "fixture",
+        "check_reason": "The filing identifies the causes of the reduced inventory investment.",
+        "source": sid,
+        "text": "Faster inventory turns and better supplier terms lowered inventory investment.",
+        "passage": passage,
+    }
+    claim["scorecard_verdict"] = scorecard_evidence.verdict_digest(claim, filing)
+    rows = [
+        fig(metric, day, value)
+        for day in YEARS
+        for metric, value in (("revenue", 100), ("operating_cash_flow", 15), ("capital_expenditures", 5))
+    ]
+    for row in rows:
+        row["authority"]["cik"] = str(company["cik"])
+    sources = {sid: filing}
+    result = scorecard.save(tmp_path, company, rows, [], [claim], sources, {}, {})
+    factor = factors(result)["cash_generation"]
+    [record] = factor["evidence"]
+    assert factor["grade"]["status"] == "graded"
+    assert record["passage"] == passage and record["source"] == sid
+    fingerprint = record["fingerprint"]
+    assert fingerprint
+    inputs = report_inputs.Inputs(tmp_path, company, rows, [], [claim], sources)
+    assert inputs.score({})["status"] == "calculated"
+    record.pop("fingerprint")
+    context_id = "grade:factor:cash_generation"
+    prior_judgment = writer.judgment_context(tmp_path, company, {}, score=result)[context_id]
+    archive = tmp_path / "scorecard.json"
+    verify.write_json(archive, result)
+    before = archive.read_bytes()
+    replayed = inputs.score({})
+    assert replayed["status"] == "calculated"
+    assert writer.judgment_context(tmp_path, company, {}, score=replayed)[context_id] == prior_judgment
+    ev = {}
+    html = report_presentation.factor_block(factors(replayed)["cash_generation"], sources, ev)
+    assert "Filed passage" in html and filing["url"] in html and claim["text"] in html
+    assert ev["report:finding:" + fingerprint]["text"] == passage
+    assert archive.read_bytes() == before
+    for invalid in ({"fingerprint": "altered"}, {"passage": ""}, {"passage": "different passage"}):
+        factor["evidence"] = [{**record, **invalid}]
+        verify.write_json(archive, result)
+        assert inputs.score({})["status"] == "unbound"
+
+
+@pytest.mark.parametrize(
+    ("cik", "identifier", "passage", "rival"),
+    [
+        (
+            104169,
+            "rivals.WMT-strategy-1",
+            "our commitment to price leadership, which has been and will remain a cornerstone of our business",
+            "WMT",
+        ),
+        (
+            1018724,
+            "rivals.AMZN-comp-1",
+            "We believe that the principal competitive factors in our retail businesses include selection, price, "
+            "and convenience, including fast and reliable fulfillment.",
+            "AMZN",
+        ),
+        (909832, "financials.SC-working-capital", "", ""),
+    ],
+    ids=["walmart-rival", "amazon-rival", "costco-missing-passage"],
+)
+def test_finding_without_eligible_bound_passage_supplies_no_score_evidence(cik, identifier, passage, rival):
+    company = {**COMPANY, "cik": 909832, "ticker": "COST"}
+    sid = "sources/sec/annual_item-7.txt"
+    filing = {
+        **source(sid, passage or "Cash from operations rose."),
+        "url": f"https://www.sec.gov/Archives/edgar/data/{cik}/annual.htm",
+        "rival": rival,
+    }
+    claim = {
+        "id": identifier,
+        "question": "scorecard.feature.working_capital",
+        "status": "kept",
+        "passage": passage,
+        "source": sid,
+        "text": "Proposed working capital modifier.",
+    }
+    if not rival:
+        claim.pop("passage")
+    result = build(company, [], [], sources={sid: filing}, claims=[claim])
+    assert not factors(result)["cash_generation"]["evidence"]
+
+
+@pytest.mark.parametrize(
+    ("ticker", "cik", "question", "replacement_question", "statement", "passage", "verdict", "expected"),
+    [
+        (
+            "COST",
+            909832,
+            "scorecard.pricing.favorable",
+            "",
+            "The fee increase added to membership income growth in both years.",
+            "The fee income increase accounted for approximately 30% and 40% of membership income growth during "
+            "2026 and 2025.",
+            "supported",
+            100,
+        ),
+        (
+            "WMT",
+            104169,
+            "scorecard.pricing.favorable",
+            "G08.03",
+            "Walmart calls price leadership a cornerstone of its business.",
+            "our commitment to price leadership, which has been and will remain a cornerstone of our business",
+            "unsupported",
+            None,
+        ),
+        (
+            "AMZN",
+            1018724,
+            "scorecard.cost_distribution.favorable",
+            "scorecard.retention.favorable",
+            "Amazon identifies fast and reliable fulfillment as a competitive factor.",
+            "We believe that the principal competitive factors in our retail businesses include selection, price, "
+            "and convenience, including fast and reliable fulfillment.",
+            "unsupported",
+            None,
+        ),
+    ],
+    ids=["costco-fee-increase", "walmart-price-strategy", "amazon-fulfillment"],
+)
+def test_repaired_research_requires_a_verdict_on_the_original_classification(
+    tmp_path, monkeypatch, ticker, cik, question, replacement_question, statement, passage, verdict, expected
+):
+    company = {**COMPANY, "ticker": ticker, "cik": cik, "name": ticker}
+    slot = question.split(".")[1]
+    sid = "sources/sec/annual_item-7.txt"
+    filings = {
+        name: {**source(name, content), "url": f"https://www.sec.gov/Archives/edgar/data/{cik}/filing"}
+        for name, content in {
+            **{f"sources/sec/annual_item-{item}.txt": "Annual report section." for item in ("1", "1A", "8")},
+            sid: passage,
+        }.items()
+    }
+    for name, record in filings.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(record["content"], encoding="utf-8")
+    verify.write_json(tmp_path / "sources/sec_index.json", list(filings.values()))
+    claim = {
+        "id": "finding",
+        "question": question,
+        "text": statement + " This is a stronger claim than the passage supports.",
+        "source": sid,
+        "passage": passage,
+        "score_event": "original_event",
+        "score_candidate": "",
+    }
+    (tmp_path / "agents/repairs").mkdir(parents=True)
+    verify.write_json(tmp_path / "agents/business.json", {"claims": [claim]})
+    fix = {"id": "finding", "question": replacement_question, "text": statement, "source": sid, "passage": passage}
+    verify.write_json(tmp_path / "agents/repairs/business.json", {"claims": [fix]})
+
+    def judge(_directory, jobs, _rules, _header, cache, *_args, **_kwargs):
+        [job] = jobs
+        assert f"Proposed scorecard classification: {question}. Event: original_event." in job["block"]
+        assert f"Statement: {statement}" in job["block"]
+        cache[job["key"]] = {"model": "fixture", "verdict": verdict, "reason": "Checked classification fixture."}
+        return []
+
+    monkeypatch.setattr(verify, "judge", judge)
+    [checked], _ = verify.verify(tmp_path, company["name"], scorecard_company=company)
+    assert ("scorecard_verdict" in checked) == (expected is not None)
+    assert qualitative(company, filings, [checked], {}, {})[slot]["score"] == expected
+
+
+def test_saved_adverse_evidence_crosses_report_directories(tmp_path, monkeypatch):
+    sid = "update_main.txt"
+    passage = "We identified a material weakness in inventory reporting."
+    filings = {f"_item-{i}.txt": source(f"_item-{i}.txt", "Annual filing.") for i in (8, 9, "9A")}
+    filings[sid] = {**source(sid, passage, "2026-02-10"), "form": "8-K", "accession": "update"}
+    claims = [
+        {
+            "id": "weakness",
+            "type": "claim",
+            "source": sid,
+            "passage": passage,
+            "text": passage,
+            "question": "scorecard.controls_audit.adverse",
+            "score_event": "inventory",
+        }
+    ]
+    _attach_candidate_ids(COMPANY, filings, claims, "controls_audit")
+    target = claims[0]["score_candidate"]
+    rows = [
+        fig(metric, day, value)
+        for day, revenue in zip(YEARS, (150, 130, 110, 90), strict=True)
+        for metric, value in (
+            ("revenue", revenue),
+            ("operating_income", -10),
+            ("common_income", 10),
+            ("operating_cash_flow", 1),
+            ("capital_expenditures", 4),
+        )
+    ]
+    rows.extend(
+        fig(metric, YEARS[-1], value, stock=True)
+        for metric, value in (
+            ("total_assets", 100),
+            ("cash_investments_total", 1),
+            ("long_term_debt_total", 70),
+            ("finance_lease_total", 0),
+        )
+    )
+    rows.extend(
+        fig("common_shares_outstanding", day, value, stock=True, unit="shares")
+        for day, value in zip((YEARS[0], YEARS[-1]), (100, 145), strict=True)
+    )
+
+    def judge(_dir, jobs, _rules, _header, cache, _file, *_args, **_kwargs):
+        for job in jobs:
+            block = job["block"]
+            if job["id"] == "wrong-resolution":
+                assert target in block and passage in block and "payroll" in block
+            if job["id"] == "weakness":
+                assert target in block and "Candidate trigger: identified a material weakness" in block
+            verdict = "unsupported" if job["id"] in ("wrong-resolution", "irrelevant-screen") else "supported"
+            cache[job["key"]] = {"model": "fixture", "verdict": verdict, "reason": "Fixture checker verdict."}
+        return []
+
+    monkeypatch.setattr(verify, "judge", judge)
+
+    def save(name, company, sources, items=(), *, history_root=tmp_path, after_check=None):
+        run = tmp_path / name
+        run.mkdir()
+        items = [dict(item) for item in items]
+        for key, value in sources.items():
+            (run / key).write_text(value["content"], encoding="utf-8")
+        verify.code_check(items, sources, run)
+        prior = scorecard.prior_evidence(run, company, history_root)
+        scorecard_evidence.bind_claims(items, company, sources, prior)
+        verify.run_checker(run, items, sources, "Fixture")
+        if after_check:
+            after_check(items)
+        scorecard.save(run, company, rows, [], items, sources, {}, {}, history_root=history_root)
+        return scorecard.load(run)
+
+    def controls(result):
+        return factors(result)["leadership"]["slots"][0]
+
+    first = save("TEST-2026-02-20", COMPANY, filings, claims)
+    assert first["qualitative_history"]["status"] == "no_prior_report"
+    assert first["business"]["letter"] == "F"
+
+    later = {**COMPANY, "as_of": "2027-02-20"}
+    annual = {key: {**value, "filed": "2027-02-01", "accession": "new"} for key, value in filings.items() if key != sid}
+    aged = save("TEST-2027-02-20", later, annual)
+    for key in ("lower", "upper", "letter"):
+        assert aged["business"][key] == first["business"][key]
+    assert controls(aged)["adverse"][0]["accession"] == "update"
+    sparse = save("sparse", later, {"_item-8.txt": annual["_item-8.txt"]})
+    assert controls(sparse)["score"] is None
+    assert sparse["business"]["upper"] == first["business"]["upper"]
+    isolated = save("validation", later, annual, history_root=None)
+    assert isolated["qualitative_history"]["status"] == "disabled"
+    assert not controls(isolated)["adverse"]
+    holdout = save("holdout", {**later, "excluded_accessions": []}, annual)
+    assert holdout["qualitative_history"]["status"] == "disabled"
+    assert not controls(holdout)["adverse"]
+
+    repeat = {**filings[sid], "filed": "2027-02-10", "accession": "repeat"}
+    repeated = save("repeat", later, {**annual, sid: repeat}, [{**claims[0], "id": "repeat"}])
+    assert len(controls(repeated)["event_groups"]) == 1
+    assert repeated["business"]["upper"] == aged["business"]["upper"]
+    assert {f["accession"] for f in controls(repeated)["adverse"]} == {"update", "repeat"}
+
+    def resolve(name, text, filed="2027-02-12", candidate=target):
+        return save(
+            name,
+            later,
+            {**annual, sid: {**repeat, "content": text, "filed": filed, "accession": name}},
+            [
+                {
+                    "id": name,
+                    "type": "claim",
+                    "source": sid,
+                    "passage": text,
+                    "text": text,
+                    "question": "scorecard.controls_audit.resolution",
+                    "score_candidate": candidate,
+                    "score_event": "inventory",
+                }
+            ],
+        )
+
+    assert controls(resolve("wrong-resolution", "We completed remediation of the payroll control issue."))["adverse"]
+    assert controls(
+        resolve(
+            "wrong-target", "We completed remediation of the inventory reporting control.", candidate="unrelated-id"
+        )
+    )["adverse"]
+    assert controls(
+        resolve("too-early", "We completed remediation of the inventory reporting control.", filed="2026-02-10")
+    )["adverse"]
+    resolved = resolve("correct-resolution", "We completed remediation of the inventory reporting control.")
+    assert len(controls(resolved)["resolved_findings"]) == 2
+    assert not controls(resolved)["adverse"]
+    assert not controls(save("after-resolution", later, annual))["adverse"]
+    resurrected = save("old-excerpt", later, filings, [{**claims[0], "id": "old-excerpt"}])
+    assert not controls(resurrected)["adverse"]
+    earlier = save("backdated", {**COMPANY, "as_of": "2026-02-15"}, filings)
+    assert earlier["qualitative_history"]["status"] == "no_prior_report"
+    assert not controls(earlier)["adverse"]
+    in_between = save("pre-resolution", {**COMPANY, "as_of": "2027-02-11"}, annual)
+    assert {f["accession"] for f in controls(in_between)["adverse"]} == {"update"}
+
+    other = save("other", {**later, "cik": 2}, annual)
+    assert other["qualitative_history"]["status"] == "no_prior_report"
+    assert not controls(other)["adverse"]
+    assert any(
+        "controls_audit" in row["checked_negative_slots"]
+        for row in resurrected["qualitative_history"]["reports"][later["as_of"]]
+    )
+
+    # A correct-looking candidate ID cannot clear a hit with an unsupported dismissal.
+    screened = {
+        **claims[0],
+        "id": "irrelevant-screen",
+        "text": "Management filed its report.",
+        "question": "scorecard.controls_audit.screened",
+    }
+    clean_root = tmp_path / "clean"
+    clean_root.mkdir()
+    failed = save("clean/rejected", COMPANY, filings, [screened], history_root=clean_root)
+    assert controls(failed)["unresolved_hits"] == [target]
+    assert not controls(failed)["adverse"]
+    mismatched = {**claims[0], "id": "unbound", "score_candidate": "wrong"}
+    missing = save("clean/incomplete", COMPANY, filings, [mismatched], history_root=clean_root)
+    assert controls(missing)["unresolved_hits"] == [target]
+    changed = save(
+        "clean/replayed",
+        COMPANY,
+        filings,
+        [{**screened, "id": "changed-disposition"}],
+        history_root=clean_root,
+        after_check=lambda items: items[0].update(question="scorecard.controls_audit.favorable"),
+    )
+    assert controls(changed)["unresolved_hits"] == [target]
+    assert not controls(save("clean/next", later, annual, history_root=clean_root))["adverse"]
+
+    concurrent_root = tmp_path / "concurrent"
+    concurrent_root.mkdir()
+
+    def report(accession):
+        update = {**filings[sid], "accession": accession}
+        save(f"concurrent/{accession}", COMPANY, {**filings, sid: update}, claims, history_root=concurrent_root)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(report, ["one", "two"]))
+    active = save("concurrent/next", later, annual, history_root=concurrent_root)
+    assert {f["accession"] for f in controls(active)["adverse"]} == {"one", "two"}
+
+
+def test_pipeline_start_carries_evidence_from_custom_run_to_default_sibling(tmp_path, monkeypatch, fake_clis):
+    monkeypatch.setattr(
+        pipeline,
+        "_reader_figures",
+        lambda _r, _c, _i, figures, history, _checks, sources, _log: (figures, history, sources),
+    )
+    monkeypatch.setenv("EDGAR_CONTACT", "Fixture contact fixture@example.test")
+    root = tmp_path / "runs"
+    root.mkdir()
+    monkeypatch.setattr(pipeline, "ROOT", tmp_path)
+    monkeypatch.setattr(pipeline.research, "run_all", lambda *args, **kwargs: {})
+    monkeypatch.setattr(pipeline, "pick_rivals", lambda *args: [])
+    monkeypatch.setattr(pipeline, "financial_figures", lambda *args, **kwargs: ([], [], {"figure_checks": []}))
+    monkeypatch.setattr(pipeline, "estimate", lambda *args: {"calcs": [], "research_only": "fixture"})
+    monkeypatch.setattr(pipeline.writer, "write", lambda *args: None)
+
+    def judge(_dir, jobs, _rules, _header, cache, _file, *_args, **_kwargs):
+        for job in jobs:
+            assert "Candidate trigger: identified a material weakness" in job["block"]
+            cache[job["key"]] = {
+                "model": "fixture",
+                "verdict": "supported",
+                "reason": "The cited weakness is material.",
+            }
+        return []
+
+    monkeypatch.setattr(verify, "judge", judge)
+
+    def stage(run, day, annual_date, adverse):
+        (run / "sources").mkdir(parents=True)
+        company = {**COMPANY, "as_of": day, "name": "Fixture", "history": True, "structured": True}
+        verify.write_json(run / "company.json", company)
+        sources = {
+            f"_item-{key}.txt": source(f"_item-{key}.txt", "Annual filing.", annual_date) for key in (8, 9, "9A")
+        }
+        if adverse:
+            sid = "update.txt"
+            quote = "We identified a material weakness in inventory reporting."
+            sources[sid] = {**source(sid, quote, "2026-02-10"), "form": "8-K", "accession": "update"}
+            claim = {
+                "id": "weakness",
+                "source": sid,
+                "passage": quote,
+                "text": quote,
+                "question": "scorecard.controls_audit.adverse",
+                "score_event": "inventory",
+            }
+            _attach_candidate_ids(company, sources, [claim], "controls_audit")
+            (run / "agents").mkdir()
+            verify.write_json(run / "agents" / "leadership.json", {"claims": [claim]})
+        for key, filing in sources.items():
+            (run / key).write_text(filing["content"], encoding="utf-8")
+        verify.write_json(run / "sources" / "sec_index.json", list(sources.values()))
+
+    first = root / "custom-report"
+    stage(first, "2026-02-20", "2026-02-01", True)
+    pipeline.run("TEST", first)
+    default = root / f"TEST-{date.today().isoformat()}"
+    stage(default, "2027-02-20", "2027-02-01", False)
+    assert pipeline.run("TEST") == default
+    result = scorecard.load(default)
+    assert result["qualitative_history"]["reports"]["2026-02-20"][0]["run"] == first.name
+    assert factors(result)["leadership"]["slots"][0]["adverse"][0]["accession"] == "update"
+
+
+def fig(
+    metric, end, value, *, start=None, stock=False, basis=None, filed="2026-02-01", accession="0001-26-001", unit="USD"
+):
+    if start is None:
+        start = "" if stock else end[:4] + "-01-01"
+    authority = filed_authority(
+        cik="1",
+        metric=metric,
+        basis=basis
+        or ("dei:EntityCommonStockSharesOutstanding" if metric == "common_shares_outstanding" else "us-gaap:" + metric),
+        start=start,
+        end=end,
+        filed=filed,
+        accession=accession,
+        unit=unit,
+        scale="units",
+        value=value,
+        source="source",
+        passage=f"{metric} {value}",
+    )
+    return {
+        "id": f"{metric}.{end}.{accession}.{value}",
+        "authority": authority,
+        "value": value,
+        "metric": metric,
+        "period_end": end,
+        "period_start": start,
+        "currency": authority["currency"],
+        "unit": unit,
+        "period_type": "balance_sheet_date" if stock else "fiscal_year",
+    }
+
+
+def factors(result):
+    return {f["id"]: f for f in result["factors"]}
+
+
+def test_rubric_08_selects_one_total_revenue_concept_before_filing_dates():
+    total = [fig("revenue", y, v, basis="us-gaap:Revenues") for y, v in zip(YEARS, (100, 109, 118, 130), strict=True)]
+    contracts = [
+        fig("revenue", y, 85, basis="us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax") for y in YEARS
+    ]
+    revision = fig("revenue", YEARS[-2], 119, basis="us-gaap:Revenues", filed="2026-02-10", accession="revision")
+    result = build(COMPANY, total + contracts + [revision, fig("operating_income", YEARS[-1], 13)], [])
+    growth = factors(result)["growth"]
+    assert result["rubric_version"] == "0.8"
+    assert growth["value"] == pytest.approx(100 * (1.3 ** (1 / 3) - 1))
+    assert [row["value"] for row in growth["inputs"]] == [100, 109, 119, 130]
+    assert "revision" in " ".join(growth["notes"])
+    assert factors(result)["profitability"]["value"] == 10
+
+
+@pytest.mark.parametrize(("opening", "ending", "expected"), [(100, 0, -100), (100, -1, None), (0, 120, None)])
+def test_rubric_08_growth_domain(opening, ending, expected):
+    rows = [fig("revenue", y, v) for y, v in zip(YEARS, (opening, 0, 110, ending), strict=True)]
+    assert factors(build(COMPANY, rows, []))["growth"]["value"] == expected
+
+
+def test_rubric_08_rejects_a_change_in_business_perimeter():
+    rows = [fig("revenue", y, 100) for y in YEARS]
+    rows[0]["scope"] = "includes discontinued operations"
+    rows[1]["scope"] = rows[2]["scope"] = rows[3]["scope"] = "continuing operations"
+    assert factors(build(COMPANY, rows, []))["growth"]["score"] is None
+
+
+def test_rubric_08_cash_margin_counts_total_or_disjoint_parts_and_requires_capex():
+    rows = [
+        fig(metric, end, value)
+        for end in YEARS[1:]
+        for metric, value in (("revenue", 100), ("operating_cash_flow", 20), ("common_income", -30))
+    ]
+    first, middle, latest = YEARS[1:]
+    rows += [
+        fig("capital_expenditures", first, 15, basis="us-gaap:PaymentsToAcquireProductiveAssets"),
+        fig("capital_expenditures", first, 12, basis="us-gaap:PaymentsToAcquirePropertyPlantAndEquipment"),
+        fig("capital_expenditures", middle, 10, basis="us-gaap:PaymentsToAcquireOilAndGasProperty"),
+        fig("capital_expenditures", middle, 5, basis="us-gaap:PaymentsToAcquireOtherPropertyPlantAndEquipment"),
+        fig("capital_expenditures", middle, 3, basis="us-gaap:PaymentsToDevelopSoftware"),
+    ]
+    assert factors(build(COMPANY, rows, []))["cash_generation"]["score"] is None
+    scored = factors(build(COMPANY, rows + [fig("capital_expenditures", latest, 0)], []))["cash_generation"]
+    assert scored["value"] == 9
+    assert scored["score"] == pytest.approx(50 + 25 * 5 / 6)
+    assert "general" in scored["label"].lower()
+    assert [r["value"] for r in scored["inputs"] if r["metric"] == "capital_expenditures"] == [15, 5, 10, 3, 0]
+
+
+@pytest.mark.parametrize(
+    "capex",
+    [
+        "ifrs-full:PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+        "issuer:PaymentsToAcquirePropertyAndEquipment",
+    ],
+)
+def test_rubric_08_accepts_preexisting_filed_property_purchases(capex):
+    rows = [
+        fig(metric, day, value, basis=basis)
+        for day in YEARS[1:]
+        for metric, value, basis in (
+            ("revenue", 100, "ifrs-full:Revenue"),
+            ("operating_cash_flow", 20, "ifrs-full:CashFlowsFromUsedInOperatingActivities"),
+            ("capital_expenditures", 10, capex),
+        )
+    ]
+    assert factors(build(COMPANY, rows, []))["cash_generation"]["value"] == 10
+
+
+def test_rubric_08_profitability_uses_sector_margin_and_grades_an_operating_loss():
+    rows = [fig("revenue", YEARS[-1], 100), fig("operating_income", YEARS[-1], -5)]
+    margin = factors(build(COMPANY, rows, []))["profitability"]
+    assert margin["value"] == -5 and margin["score"] == 0
+    assert margin["knots"] == [(-5, 0), (0, 25), (6.8, 50), (8.8, 75), (11.899999999999999, 100)]
+    general = factors(build({**COMPANY, "sic": ""}, rows, []))["profitability"]
+    assert general["score"] == 12.5 and "general" in general["label"].lower()
+
+
+def test_rubric_08_exposes_borrowing_and_capex_concepts_from_saved_facts():
+    from metis_lite.scorecard_inputs import typed_rows
+    from metis_lite.xbrl_facts import paired_statement_tags
+
+    tags = {
+        "LinesOfCreditCurrent": "line_of_credit",
+        "CommercialPaper": "commercial_paper",
+        "ShortTermBankLoansAndNotesPayable": "short_borrowings",
+        "PaymentsToAcquireOilAndGasPropertyAndEquipment": "capital_expenditures",
+        "PaymentsToAcquireOtherPropertyPlantAndEquipment": "capital_expenditures",
+        "PaymentsToDevelopSoftware": "capital_expenditures",
+        "LongTermDebtAndCapitalLeaseObligations": "long_term_debt",
+    }
+    rows = []
+    for tag, metric in tags.items():
+        assert xbrl_facts.statement_concepts().get(tag, ("", ""))[0] == metric
+        rows.append(
+            dict(
+                tag=tag,
+                row_id=tag,
+                issuer="1",
+                accession="test",
+                start="",
+                end=YEARS[-1],
+                filed="2026-02-01",
+                unit="USD",
+                scale="units",
+                val=10,
+                line=tag,
+                kind="instant",
+            )
+        )
+    assert {r["definition"]: r["metric"] for r in typed_rows(rows, set(tags))} == tags
+    assert "us-gaap:LongTermDebtAndCapitalLeaseObligations" not in paired_statement_tags()["long_term_debt"]
+    assert (
+        "us-gaap:PaymentsToAcquireOilAndGasPropertyAndEquipment" not in paired_statement_tags()["capital_expenditures"]
+    )
+
+
+def test_rubric_08_supplemental_flows_exclude_rolling_twelve_months(tmp_path):
+    import json
+
+    from metis_lite.scorecard_inputs import SOURCE, saved_inputs
+
+    tag = "PaymentsToAcquireProductiveAssets"
+    dates = (YEARS[-1], "2025-09-30")
+    rows = [
+        dict(
+            tag=tag,
+            row_id=day,
+            issuer="1",
+            accession="same",
+            start=start,
+            end=day,
+            filed="2026-02-01",
+            unit="USD",
+            scale="units",
+            val=10,
+            line=day,
+            kind="fiscal_year",
+        )
+        for day, start in zip(dates, ("2025-01-01", "2024-10-01"), strict=True)
+    ]
+    (tmp_path / "structured.json").write_text(json.dumps({"rows": rows, "fiscal_years": YEARS}), encoding="utf-8")
+    supplemental = saved_inputs(tmp_path, {SOURCE: {"content": "\n".join(dates)}})
+    assert [r["period_end"] for r in supplemental] == [YEARS[-1]]
+
+
+def test_cash_generation_preserves_a_missing_year_and_requires_three_complete_years():
+    revenue = [fig("revenue", end, 100) for end in YEARS]
+    flow = [fig("operating_cash_flow", end, 20) for end in YEARS]
+    capex = [fig("capital_expenditures", end, 10) for end in (YEARS[0], YEARS[1], YEARS[3])]
+    factor = factors(build(COMPANY, revenue + flow + capex, []))["cash_generation"]
+    assert factor["value"] == 10
+    assert all(YEARS[2] != row["period_end"] for row in factor["inputs"])
+    assert factors(build(COMPANY, revenue + flow + capex[1:], []))["cash_generation"]["score"] is None
+
+
+@pytest.mark.parametrize(
+    ("ticker", "cik", "accession", "filed", "sales", "cfo", "spending", "margin", "letter"),
+    [
+        (
+            "MTDR",
+            1520006,
+            "0001520006-26-000002",
+            "2026-02-26",
+            (2806785, 3504981, 3696277),
+            (1867828, 2246885, 2425015),
+            (
+                (
+                    "Drilling, completion and equipping capital expenditures",
+                    "us-gaap:PaymentsToExploreAndDevelopOilAndGasProperties",
+                    (1192800, 1222831, 1542253),
+                ),
+                (
+                    "Acquisition of oil and natural gas properties",
+                    "us-gaap:PaymentsToAcquireOilAndGasProperty",
+                    (187655, 454443, 339126),
+                ),
+                (
+                    "Midstream capital expenditures",
+                    "mtdr:PaymentsToAcquireMidstreamCapitalExpenditures",
+                    (165719, 283881, 297746),
+                ),
+                (
+                    "Expenditures for other property and equipment",
+                    "us-gaap:PaymentsToAcquireOtherPropertyPlantAndEquipment",
+                    (3636, 5691, 4246),
+                ),
+            ),
+            8.390,
+            "B",
+        ),
+        (
+            "CAT",
+            18230,
+            "0000018230-26-000008",
+            "2026-02-13",
+            (67060000, 64809000, 67589000),
+            (12885000, 12035000, 11739000),
+            (
+                (
+                    "Capital expenditures – excluding equipment leased to others",
+                    "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment",
+                    (1597000, 1988000, 2821000),
+                ),
+                (
+                    "Expenditures for equipment leased to others",
+                    "us-gaap:PaymentsToAcquireEquipmentOnLease",
+                    (1495000, 1227000, 1465000),
+                ),
+            ),
+            13.068,
+            "A",
+        ),
+    ],  # fmt: skip
+)
+def test_cash_generation_sums_separately_filed_investing_lines(
+    tmp_path, ticker, cik, accession, filed, sales, cfo, spending, margin, letter
+):
+    years = YEARS[1:]
+    contexts = "".join(
+        f'<context id="y{i}"><identifier>{cik}</identifier><startDate>{end[:4]}-01-01</startDate>'
+        f"<endDate>{end}</endDate></context>"
+        for i, end in enumerate(years)
+    )
+
+    def row(label, tag, values):
+        cells = "".join(
+            f'<td><nonFraction name="{tag}" contextRef="y{i}" unitRef="usd" scale="3">{value}</nonFraction></td>'
+            for i, value in enumerate(values)
+        )
+        return f"<tr><td>{label}</td>{cells}</tr>"
+
+    cash = [row("Cash from operations", "us-gaap:NetCashProvidedByUsedInOperatingActivities", cfo)]
+    cash.extend(row(*details) for details in spending)
+    cash.append(row("Net investing cash flow", "us-gaap:NetCashProvidedByUsedInInvestingActivities", (1, 1, 1)))
+    # A noncash component after the investing subtotal must stay out of the sum.
+    cash.append(row("Supplemental capital expenditures", "us-gaap:PaymentsToAcquireProductiveAssets", (7, 7, 7)))
+    xml = f'<html>{contexts}<unit id="usd"><measure>USD</measure></unit><table>{"".join(cash)}</table></html>'
+    url = f"https://www.sec.gov/Archives/edgar/data/{cik}/{accession.replace('-', '')}/annual.htm"
+    source = dict(cik=cik, accession=accession, form="10-K", filed=filed, period=years[-1], url=url, kind="sec")
+    company = dict(COMPANY, cik=cik, ticker=ticker, as_of="2026-03-01", reporting_currency="USD")
+    items = []
+    (tmp_path / "sources/sec").mkdir(parents=True)
+    observed = filing_recovery.primary_observations(meaning.InlineFiling(xml.encode(), cik), source, "", "USD")
+    filing_recovery.save_report_rows(observed, source, tmp_path, items, primary=True)
+    sources = verify.load_sources(tmp_path)
+    bound = binding.authorities(items, sources, company)
+    rows = [{**item, "value": item["number"]} for item in items if item["id"] in bound]
+    for end, value in zip(years, sales, strict=True):
+        entry = fig("revenue", end, value * 1_000)
+        entry["authority"].update(cik=str(cik), filed=filed)
+        rows.append(entry)
+    factor = factors(build(company, rows, [], sources=sources))["cash_generation"]
+    assert factor["value"] == pytest.approx(margin, abs=0.0005)
+    assert factor["grade"]["letter"] == letter
+    assert sum(r["value"] for r in factor["inputs"] if r["metric"] == "capital_expenditures") == 1_000 * sum(
+        sum(values) for _, _, values in spending
+    )
+
+
+def test_balance_sheet_keeps_a_letter_when_unknown_leases_can_only_worsen_net_debt():
+    end = YEARS[-1]
+    rows = [
+        fig("total_assets", end, 1000, stock=True),
+        fig("cash_investments_total", end, 10, stock=True),
+        fig("long_term_debt_total", end, 500, stock=True),
+    ]
+    factor = factors(build(COMPANY, rows, []))["balance_sheet"]
+    assert factor["grade"]["letter"] == "F"
+    assert factor["confidence"] == "Estimated"
+
+
+def test_rubric_08_requires_positive_debt_evidence_and_counts_a_revolver():
+    day = YEARS[-1]
+    rows = [
+        fig("total_assets", day, 1000, stock=True),
+        fig("cash_and_equivalents", day, 20, stock=True),
+        fig("short_term_investments", day, 0, stock=True),
+    ]
+    no_lease = fig("finance_lease_total", day, 0, stock=True)
+    unknown = factors(build(COMPANY, rows, []))["balance_sheet"]
+    assert unknown["score"] is None
+    current_zero = fig("current_borrowings", day, 0, stock=True)
+    assert factors(build(COMPANY, rows + [current_zero], []))["balance_sheet"]["score"] is None
+    zero = fig("long_term_debt_total", day, 0, stock=True)
+    assert factors(build(COMPANY, rows + [zero, no_lease], []))["balance_sheet"]["value"] == -2
+    revolver = fig("line_of_credit", day, 120, stock=True, basis="us-gaap:LineOfCredit")
+    assert factors(build(COMPANY, rows + [zero, revolver, no_lease], []))["balance_sheet"]["value"] == 10
+    lease = fig("finance_lease_total", day, 25, stock=True, basis="us-gaap:FinanceLeaseLiability")
+    assert factors(build(COMPANY, rows + [zero, revolver, lease], []))["balance_sheet"]["value"] == 12.5
+
+
+def test_rubric_08_uses_two_intervals_of_diluted_counts_in_one_annual_report():
+    rows = [
+        fig("diluted_shares", day, value, unit="shares") for day, value in zip(YEARS[1:], (100, 105, 110), strict=True)
+    ]
+    latest = dict(rows[-1], authority={**rows[-1]["authority"], "form": "10-K"})
+    rows = [
+        dict(r, authority={**r["authority"], "passage": "Annual diluted shares | 10-K filed 2026-02-01 0001-26-001"})
+        for r in rows
+    ]
+    conflict = dict(latest, authority={**latest["authority"], "accession": "other", "form": "10-Q"})
+    change = factors(build(COMPANY, [*rows, conflict], [], sources={"source": {"form": "XBRL"}}))["capital_allocation"]
+    assert change["value"] == pytest.approx(100 * (1.1**0.5 - 1))
+    assert "2" in change["label"] and "diluted" in change["label"]
+    assert factors(build(COMPANY, rows[1:], []))["capital_allocation"]["score"] is None
+
+
+@pytest.mark.parametrize(
+    ("filing", "ratio"),
+    [
+        ("Finance leases are included in current maturities of long-term debt and in long-term debt.", 28),
+        (
+            "Current maturities of finance lease liabilities | 5\nFinance lease liabilities, less current maturities | 15",
+            30,
+        ),
+        ("We have finance leases.", 28),
+    ],
+)
+def test_rubric_08_reconciles_finance_lease_placement_from_the_same_filing(filing, ratio):
+    day = YEARS[-1]
+    rows = [
+        fig("total_assets", day, 1000, stock=True),
+        fig("cash_investments_total", day, 20, stock=True),
+        fig("long_term_debt_total", day, 300, stock=True, basis="us-gaap:LongTermDebt"),
+        fig("finance_lease_total", day, 20, stock=True, basis="us-gaap:FinanceLeaseLiability"),
+    ]
+    sources = {"source": {"form": "10-K", "accession": "0001-26-001", "content": filing}}
+    assert factors(build(COMPANY, rows, [], sources=sources))["balance_sheet"]["value"] == ratio
+
+
+def test_rubric_08_checks_finance_lease_overlap_for_each_debt_term():
+    day = YEARS[-1]
+    rows = [
+        fig("total_assets", day, 1000, stock=True),
+        fig("cash_investments_total", day, 20, stock=True),
+        fig("long_term_debt", day, 235, stock=True, basis="us-gaap:LongTermDebtAndCapitalLeaseObligations"),
+        fig("current_debt", day, 30, stock=True, basis="us-gaap:LongTermDebtCurrent"),
+        fig("finance_lease_total", day, 20, stock=True, basis="us-gaap:FinanceLeaseLiability"),
+        fig("finance_lease_noncurrent", day, 17, stock=True, basis="us-gaap:FinanceLeaseLiabilityNoncurrent"),
+    ]
+    factor = factors(build(COMPANY, rows, []))["balance_sheet"]
+    assert factor["score"] is None and "crosses a factor letter" in factor["reason"]
+
+
+def test_rubric_08_prefers_reconciled_face_carrying_debt_to_note_amounts():
+    day = YEARS[-1]
+    rows = [
+        fig("total_assets", day, 1000, stock=True),
+        fig("cash_investments_total", day, 20, stock=True),
+        fig("finance_lease_total", day, 0, stock=True),
+        fig("statement_debt", day, 330, stock=True),
+        fig("long_term_debt", day, 300, stock=True),
+        fig("current_debt", day, 30, stock=True),
+        fig("long_term_debt_total", day, 340, stock=True),
+        fig("line_of_credit", day, 75, stock=True, basis="us-gaap:LineOfCredit"),
+    ]
+    f = factors(build(COMPANY, rows, []))["balance_sheet"]
+    assert f["value"] == 31
+    assert any(r["metric"] == "statement_debt" for r in f["inputs"])
+
+
+def test_rubric_08_scores_flat_shares_at_neutral_and_caps_unfunded_shrinkage():
+    rows = [fig("common_shares_outstanding", day, 100, stock=True, unit="shares") for day in (YEARS[0], YEARS[-1])]
+    assert factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]["score"] == 50
+    rows[-1] = fig("common_shares_outstanding", YEARS[-1], 90, stock=True, unit="shares")
+    change = factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]
+    assert change["score"] == change["score_cap"] == 50
+
+
+def test_payout_cannot_replace_share_counts():
+    rows = [
+        fig(metric, end, value, basis="us-gaap:" + basis)
+        for end in YEARS[-3:]
+        for metric, value, basis in (
+            ("operating_cash_flow", 100, "NetCashProvidedByUsedInOperatingActivities"),
+            ("capital_expenditures", 20, "PaymentsToAcquirePropertyPlantAndEquipment"),
+            ("dividends_paid", 10, "PaymentsOfDividendsCommonStock"),
+            ("share_repurchases", 30, "PaymentsForRepurchaseOfCommonStock"),
+        )
+    ]
+    measured = factors(build(COMPANY, rows, []))["capital_allocation"]
+    assert measured["score"] is None
+    assert "diluted share counts" in measured["reason"]
+
+
+def test_profitability_uses_only_matched_operating_income_and_revenue():
+    day = YEARS[-1]
+    rows = [fig("operating_income", day, 20), fig("revenue", day, 200)]
+    profit = factors(build(COMPANY, rows, []))["profitability"]
+    assert profit["value"] == 10
+    assert profit["measurement"]["method"] == "operating_margin"
+    assert profit["measurement"]["benchmark_field"] == "Pre-tax Unadjusted Operating Margin"
+    assert len(profit["inputs"]) == 2
+    assert profit == factors(build(COMPANY, [*rows, fig("long_term_debt", day, 30, stock=True)], []))["profitability"]
+    conflict = fig("operating_income", day, 21, accession="different")
+    result = build(COMPANY, rows + [conflict], [])
+    assert factors(result)["profitability"]["conflict"]
+    assert result["business"]["band_range"] is None
+
+
+def test_thin_business_bounds_have_fixed_weight_and_conflict_blocks_publication():
+    rows = [fig("operating_income", YEARS[-1], 12), fig("revenue", YEARS[-1], 100)]
+    grade = build(COMPANY, rows, [])["business"]
+    assert grade["coverage"] == 15
+    assert grade["band_range"] == ["F", "A"]
+    assert grade["upper"] - grade["lower"] == pytest.approx(85)
+    assert build(COMPANY, [], [])["business"]["band_range"] is None
+    assert build({**COMPANY, "sic": "6798"}, rows, [])["business"]["band_range"] is None
+
+
+def test_cash_margin_interpolates_above_ten_percent():
+    scores = [interpolate(x, GENERAL["cash_generation"][1]) for x in (10, 12, 14)]
+    assert len(set(scores)) == 3
+    assert scores[0] == 75
+
+
+def test_defect_8_withdrawal_of_adverse_evidence_cannot_award_favorable_points():
+    adverse = {"id": "risk", "stance": "adverse"}
+    favorable = {"id": "strength", "stance": "favorable"}
+    result = assess([favorable], [adverse, favorable], True)
+    assert result["score"] is None
+    assert result["adverse"] == [adverse]
+    assert result["conflict"]
+
+
+@pytest.mark.parametrize("rubric", [GENERAL, BANK])
+def test_all_financial_knots(rubric):
+    for metric, (_, knots) in rubric.items():
+        if metric == "profitability" and rubric is GENERAL:
+            continue
+        anchors = PAYOUT_POINTS if rubric is BANK and metric == "capital_allocation" else POINTS
+        assert [interpolate(x, knots, anchors) for x in knots] == list(anchors)
+        assert 0 <= interpolate(min(knots) - 1, knots, anchors) <= 100
+        assert 0 <= interpolate(max(knots) + 1, knots, anchors) <= 100
+
+
+@pytest.mark.parametrize(
+    ("factor", "knot", "observations"),
+    [
+        ("growth", 50, [0, 9, 20, 35, 50, 70]),
+        ("profitability", 11.9, [0, 6.8, 8.8, 10, 11.9, 20]),
+    ],
+)
+def test_general_growth_and_margin_keep_upper_range(factor, knot, observations):
+    entries = []
+    for value in observations:
+        revenue = [100, 100, 100, 100 * (1 + value / 100) ** 3] if factor == "growth" else [100] * 4
+        rows = [fig("revenue", y, rev) for y, rev in zip(YEARS, revenue, strict=True)]
+        if factor == "profitability":
+            rows.append(fig("operating_income", YEARS[-1], value))
+        result = build(COMPANY, rows, [])
+        entries.append(factors(result)[factor])
+
+    scores = [entry["score"] for entry in entries]
+    assert scores == sorted(scores)
+    assert scores[2] < scores[3] < 100
+    assert scores[-2:] == pytest.approx([100, 100])
+    assert entries[-1]["knots"][-1] == pytest.approx((knot, 100))
+    missing_metric = "revenue" if factor == "growth" else "operating_income"
+    unknown = build(COMPANY, [row for row in rows if row["metric"] != missing_metric], [])
+    assert factors(unknown)[factor]["score"] is None
+    assert unknown["business"]["observed_points"] < result["business"]["observed_points"]
+    assert unknown["business"]["lower"] < result["business"]["lower"]
+
+
+def test_costco_growth_and_profitability_scores():
+    filed = "2026-10-07"
+    start = "2022-08-29"
+    rows = []
+    for end, revenue in zip(
+        ("2023-09-03", "2024-09-01", "2025-08-31", "2026-08-30"),
+        (242290, 254453, 275235, 303154),
+        strict=True,
+    ):
+        rows.append(fig("revenue", end, revenue, start=start, filed=filed))
+        start = (date.fromisoformat(end) + timedelta(days=1)).isoformat()
+    rows.append(fig("operating_income", "2026-08-30", 11685, start="2025-09-01", filed=filed))
+    entries = factors(build({**COMPANY, "as_of": "2026-10-08"}, rows, []))
+    growth = entries["growth"]
+    assert growth["value"] == pytest.approx(8.442648)
+    assert growth["score"] == pytest.approx(72.677699)
+    assert [row["value"] for row in growth["inputs"]] == [242290, 254453, 275235, 303154]
+    assert "52/53" in " ".join(growth["notes"])
+    assert entries["profitability"]["score"] == pytest.approx(39.171, abs=0.001)
+
+
+@pytest.mark.parametrize(
+    ("durations", "expected", "adjusted"),
+    [
+        ((364, 364, 364, 371), 0.0, True),
+        ((364, 371, 364, 364), 0.0, False),
+        ((365, 365, 365, 366), 100 * ((366 / 365) ** (1 / 3) - 1), False),
+        ((364, 365, 364, 371), 100 * ((371 / 364) ** (1 / 3) - 1), False),
+        ((364, 364, 364, 370), 100 * ((370 / 364) ** (1 / 3) - 1), False),
+        ((364, 364, 364, 379), None, False),
+    ],
+)
+def test_weekly_growth_uses_only_supported_unequal_endpoints(durations, expected, adjusted):
+    start = date(2021, 1, 3)
+    rows = []
+    for days in durations:
+        end = start + timedelta(days=days - 1)
+        rows.append(fig("revenue", end.isoformat(), days, start=start.isoformat()))
+        start = end + timedelta(days=1)
+    growth = factors(build(COMPANY, rows, []))["growth"]
+    if expected is None:
+        assert growth["score"] is None
+    else:
+        assert growth["value"] == pytest.approx(expected)
+    assert ("52/53" in " ".join(growth["notes"])) is adjusted
+
+
+def test_dispersion_check_requires_enough_observations_and_strict_ceiling_limit():
+    assert not ceiling_ok([50] * 9)
+    assert ceiling_ok([50] * 9 + [100])
+    assert not ceiling_ok([50] * 8 + [100] * 2)
+    assert ceiling_ok([50] * 11 + [100] * 2)
+
+
+def test_fixed_weights_and_consecutive_years():
+    rows = [
+        fig(m, end, v)
+        for end, rev in zip(YEARS, [100, 105, 110, 120], strict=True)
+        for m, v in (
+            ("revenue", rev),
+            ("operating_income", 12),
+            ("common_income", 10),
+            ("operating_cash_flow", 14),
+            ("capital_expenditures", 2),
+        )
+    ]
+    result = build(COMPANY, rows, [])
+    entries = factors(result)
+    cash_margin = 100 * 36 / 335
+    assert entries["cash_generation"]["value"] == pytest.approx(cash_margin)
+    assert entries["cash_generation"]["score"] == pytest.approx(75 + 25 * (cash_margin - 10) / 15)
+    assert entries["growth"]["value"] == pytest.approx(100 * (1.2 ** (1 / 3) - 1))
+    assert entries["profitability"]["value"] == 10
+    grade = result["business"]
+    assert grade["observed_weight"] == 45
+    assert grade["upper"] - grade["lower"] == pytest.approx(55)
+    assert grade["letter"] is None and grade["band_range"] == ["F", "A"]
+    assert result["fundamentals"]["weight"] == 70
+    missing = build(COMPANY, [r for r in rows if r["period_end"] != YEARS[1]], [])
+    assert factors(missing)["growth"]["score"] is None
+    losses = [
+        {**r, "value": -10, "authority": {**r["authority"], "value": -10}} if r["metric"] == "common_income" else r
+        for r in rows
+    ]
+    assert factors(build(COMPANY, losses, []))["cash_generation"]["score"] == entries["cash_generation"]["score"]
+
+
+@pytest.mark.parametrize("amount", [101, 200])
+def test_latest_comparable_restatement_respects_cutoff_and_exclusions(amount):
+    rows = [fig("revenue", y, 100) for y in YEARS]
+    latest = fig("revenue", YEARS[-1], amount, filed="2026-02-10", accession="0001-26-002")
+    future = fig("revenue", YEARS[-1], 1, filed="2026-02-21")
+    latest.update(reader_verification=True, reader_evidence={"test": True})
+    observations = [future, latest, *rows]
+    revision = factors(build(COMPANY, observations, []))["growth"]
+    assert revision["value"] == pytest.approx(100 * ((amount / 100) ** (1 / 3) - 1))
+    current = next(r for r in revision["inputs"] if r["period_end"] == YEARS[-1])
+    assert current["id"] == latest["id"] and current["confidence"] == "Standard"
+    detail = current["confidence_reason"]
+    assert all(
+        x in detail for x in ("Restated", "2026-02-01", "0001-26-001", "100", "2026-02-10", "0001-26-002", str(amount))
+    )
+    cutoff = {**COMPANY, "excluded_accessions": ["0001-26-002"]}
+    assert factors(build(cutoff, observations, []))["growth"]["value"] == 0
+    assert factors(build({**COMPANY, "as_of": "2026-02-09"}, observations, []))["growth"]["value"] == 0
+
+
+@pytest.mark.parametrize("change", [{"filed": "2026-02-01"}, {"accession": "0001-26-001"}])
+def test_different_scope_or_contradiction_is_not_a_restatement(change):
+    rows = [fig("revenue", y, 100) for y in YEARS]
+    other = fig("revenue", YEARS[-1], 101, **({"filed": "2026-02-10", "accession": "0001-26-002"} | change))
+    growth = factors(build(COMPANY, [*rows, other], []))["growth"]
+    assert growth["score"] is None and growth["conflict"]
+    assert not any("Restated" in r["confidence_reason"] for r in growth["inputs"])
+
+
+def test_new_date_cannot_resolve_a_contradiction_in_an_older_filing():
+    from metis_lite import input_confidence
+
+    original = fig("common_shares_outstanding", YEARS[-1], 100, stock=True, unit="shares")
+    duplicate = fig("common_shares_outstanding", YEARS[-1], 101, stock=True, unit="shares")
+    latest = fig(
+        "common_shares_outstanding",
+        YEARS[-1],
+        120,
+        stock=True,
+        unit="shares",
+        filed="2026-02-10",
+        accession="0001-26-002",
+    )
+    for field, value in [("dimensions", {"StockAxis": "ClassB"}), ("security_class", "B"), ("scope", "parent")]:
+        other = {**latest, "authority": {**latest["authority"], field: value}}
+        assessed = input_confidence.assess([original, other], COMPANY)
+        assert not any("Restated" in r["confidence_reason"] for r in assessed)
+    ambiguous = input_confidence.assess([latest, original, duplicate], COMPANY)
+    assert all(r.get("confidence_blocker") for r in ambiguous)
+    assert input_confidence.standard_balance(ambiguous, "shares", YEARS[-1]) is None
+
+
+def test_matching_structured_numerals_with_different_scales_require_printed_support():
+    from metis_lite import input_confidence
+
+    rows = [
+        fig("diluted_shares", YEARS[-1], 321000, unit="shares"),
+        fig("diluted_shares", YEARS[-1], 321, unit="shares", filed="2026-02-10", accession="0001-26-002"),
+    ]
+    for r, scale in zip(rows, ["thousands", "units"], strict=True):
+        r["authority"].update(source="sources/sec/structured-data.txt", scale=scale)
+    first = input_confidence.assess(rows, COMPANY)
+    assert all(r["confidence_blocker"] == input_confidence.SCALE_CONFLICT for r in first)
+    verified = {
+        **rows[-1],
+        "id": "reader",
+        "reader_verification": True,
+        "reader_evidence": {"test": True},
+        "authority": {**rows[-1]["authority"], "source": "filing-table"},
+    }
+    verified["number"] = verified["value"]
+    current = [r for r in input_confidence.assess([*rows, verified], COMPANY) if not r.get("confidence_blocker")]
+    assert {(r["value"], r["confidence"]) for r in current} == {(321, "Standard")}
+
+
+def test_bank_credit_and_deterioration():
+    company = {**COMPANY, "sic": "6021"}
+    rows = [fig("gross_loans", y, 1000, stock=True) for y in YEARS]
+    rows += [fig("net_chargeoffs", y, 10) for y in YEARS[1:]]
+    rows += [fig("past_due_loans", y, past, stock=True) for y, past in zip(YEARS[-2:], [20, 30], strict=True)]
+    rows += [fig("loan_allowance", y, 24, stock=True) for y in YEARS[-2:]]
+    result = build(company, rows, [], fiscal_years=YEARS)
+    credit = factors(result)["credit_quality"]
+    assert credit["value"] == 1 and credit["score"] == 50
+    assert any("Delinquencies rose" in text for text in credit["negative"])
+    assert "cash_generation" not in factors(result)
+    more_losses = [r if r["metric"] != "net_chargeoffs" else fig("net_chargeoffs", r["period_end"], 20) for r in rows]
+    assert factors(build(company, more_losses, [], fiscal_years=YEARS))["credit_quality"]["score"] == 25
+    assert build({**company, "sic": "6199"}, rows, [])["route"] == "research_only"
+
+
+def source(sid, content, filed="2026-02-01"):
+    return {
+        "kind": "sec",
+        "filed": filed,
+        "accession": "current",
+        "url": "https://www.sec.gov/Archives/edgar/data/1/f",
+        "period": YEARS[-1],
+        "form": "10-K",
+        "content": content,
+        "id": sid,
+    }
+
+
+def test_filing_inventory_removal_and_future_resolution():
+    sids = [f"_item-{item}.txt" for item in ("1", "1A", "8")]
+    passages = [
+        "Customer switching costs preserve renewals.",
+        "Customer concentration caused a material loss.",
+        "The revenue note describes deferred revenue.",
+    ]
+    sources = {sid: source(sid, text) for sid, text in zip(sids, passages, strict=True)}
+    claims = [
+        {
+            "id": str(i),
+            "source": sid,
+            "passage": text,
+            "question": f"scorecard.retention.{stance}",
+            "score_event": str(i),
+            "text": text,
+            "status": "kept",
+        }
+        for i, (sid, text, stance) in enumerate(zip(sids, passages, ["favorable", "adverse", "screened"], strict=True))
+    ]
+    sources["_item-7.txt"] = source("_item-7.txt", "Management discussion.")
+    _attach_candidate_ids(COMPANY, sources, claims, "retention")
+    old = build(COMPANY, [], [], sources=sources, claims=claims)
+    slot = factors(old)["moat"]["slots"][0]
+    assert slot["score"] == 0 and slot["conflict"]
+    revised = build(COMPANY, [], [], sources=sources, claims=claims[:1], previous=old)
+    revised_slot = factors(revised)["moat"]["slots"][0]
+    assert revised_slot["score"] is None and revised_slot["adverse"][0]["id"] == "1"
+    gone = qualitative(COMPANY, {sids[0]: sources[sids[0]]}, claims, old)["retention"]
+    assert gone["score"] is None and "Previously checked source" in " ".join(gone["inventory_gaps"])
+
+
+@pytest.mark.parametrize(("ticker", "cik"), [("TEST", 1), ("WMT", 104169)])
+def test_economic_event_cannot_score_in_two_families(ticker, cik):
+    sources = {f"_item-{i}.txt": source(f"_item-{i}.txt", "Supplier terms support low costs.") for i in (1, 7, "1A")}
+    for filing in sources.values():
+        filing["url"] = f"https://www.sec.gov/Archives/edgar/data/{cik}/f"
+    quote = {
+        "source": "_item-1.txt",
+        "passage": "Supplier terms support low costs.",
+        "score_event": "supplier",
+        "text": "Supplier terms support low costs.",
+        "status": "kept",
+    }
+    claims = [
+        {**quote, "id": str(i), "question": f"scorecard.{key}.favorable"}
+        for i, key in enumerate(("cost_distribution", "retention"))
+    ]
+    out = qualitative({**COMPANY, "cik": cik, "ticker": ticker}, sources, claims, {})
+    assert all(out[key]["score"] is None for key in ("cost_distribution", "retention"))
+    assert "same economic evidence" in " ".join(out["cost_distribution"]["inventory_gaps"])
+
+
+@pytest.mark.parametrize(("ticker", "sic"), [("IDA", "4911"), ("DUK", "4931"), ("RIVN", "3711")])
+def test_utility_method_boundary_preserves_other_scores(tmp_path, ticker, sic):
+    company = {**COMPANY, "ticker": ticker, "sic": sic}
+    rows = [
+        fig("revenue", YEARS[-1], 100),
+        fig("operating_income", YEARS[-1], 12),
+        fig("operating_cash_flow", YEARS[-1], -10),
+        fig("capital_expenditures", YEARS[-1], 20),
+    ]
+    valuation = pipeline.estimate(tmp_path, company, rows, [], [], {}, materialize=False)
+    if ticker == "RIVN":
+        assert valuation["method"] == "discounted cash flow to the firm"
+        assert not valuation.get("research_only")
+        return
+    evidence = {}
+    page = report_presentation.case_block(valuation, evidence)
+    assert "This type of company needs a different grading method." in page
+    assert evidence["report:scenarios"]["text"] == valuation["research_only"]
+    assert not valuation["scenarios"]
+    result = build(company, rows, [], valuation=valuation, market_history=weekly_prices(company))
+    assert "Valuation not supported" in result["market"]["valuation"]["reason"]
+    assert result["market"]["valuation"]["letter"] is None
+    assert result["market"]["technicals"]["letter"]
+    assert factors(result)["profitability"]["value"] == 12
+
+
+def weekly_prices(company):
+    cutoff = date.fromisoformat(company["as_of"])
+    return [
+        {
+            "ticker": company["ticker"],
+            "source": "fixture",
+            "date": (cutoff - timedelta(weeks=52 - i, days=int(i == 0))).isoformat(),
+            "price": 100 + 20 * i / 52,
+            "basis": "split_adjusted_close",
+            "adjustment_basis": "fixture-2026",
+            "currency": "USD",
+        }
+        for i in range(53)
+    ]
+
+
+def test_missing_and_saved_market_are_separate(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        scorecard.load(tmp_path)
+    history = weekly_prices(COMPANY)
+    result = build(COMPANY, [], [], market_history=history)
+    assert result["market"]["technicals"]["score"] == pytest.approx(75)
+    assert result["market"]["valuation"]["score"] is None
+    assert result["business"]["observed_points"] == 0
+    assert build(COMPANY, [], [], market_history=history[25:])["market"]["technicals"]["score"] is None
+
+
+def test_pipeline_finish_saves_scorecard_before_writer(tmp_path, monkeypatch):
+    monkeypatch.setattr(pipeline, "financial_figures", lambda *args, **kwargs: ([], [], {"figure_checks": []}))
+    monkeypatch.setattr(pipeline.verify, "load_sources", lambda *_: {})
+    monkeypatch.setattr(pipeline, "estimate", lambda *args: {"calcs": [], "research_only": "fixture"})
+
+    def write(*args):
+        assert scorecard.load(tmp_path)["market"]["valuation"]["reason"] == "fixture"
+        return None
+
+    monkeypatch.setattr(pipeline.writer, "write", write)
+    assert not pipeline.finish(tmp_path, COMPANY, [], [], print, None)
+    assert scorecard.load(tmp_path)["business"]["status"] == "withheld"
+
+
+@pytest.mark.parametrize("variant", ["complete", "adverse", "missing"])
+def test_synthetic_research_grades_reach_published_report(tmp_path, monkeypatch, variant):
+    company = {
+        **COMPANY,
+        "name": "Synthetic Retail",
+        "annual_form": "10-K",
+        "sic_description": "Synthetic general retail",
+    }
+    filings = {
+        f"current_item-{item}.txt": {
+            **source(f"current_item-{item}.txt", "Synthetic filing fixture."),
+            "accession": "0000000001-26-000001",
+        }
+        for item in ("1", "1A", "3", "5", "7", "8", "9", "9A", "10", "12", "13")
+    }
+    previous = "previous_item-7.txt"
+    filings[previous] = {
+        **source(previous, "The company committed to opening ten warehouses.", "2025-02-01"),
+        "accession": "previous",
+        "period": YEARS[-2],
+    }
+    findings = [
+        ("retention", "1", "Customers renewed their membership at a high rate.", "renewal"),
+        ("pricing", "7", "Customers continued to renew after membership fees increased.", "fees"),
+        ("cost_distribution", "1", "Cross-docking reduced handling costs.", "distribution"),
+        ("controls_audit", "9A", "The auditor concluded that internal controls were effective.", "audit"),
+        (
+            "rights_related",
+            "12",
+            "Each common share carries one vote and directors stand for election annually.",
+            "rights",
+        ),
+        ("delivery", "7", "The company opened ten warehouses and met its prior commitment.", "openings"),
+    ]
+    claims = []
+    for slot, item, passage, event in findings:
+        if variant == "missing" and slot == "rights_related":
+            del filings[f"current_item-{item}.txt"]
+            continue
+        stance = "favorable"
+        if variant == "adverse" and slot in ("controls_audit", "cost_distribution"):
+            stance = "adverse"
+            passage = (
+                "We identified a material weakness in inventory reporting."
+                if slot == "controls_audit"
+                else "We rely on a single distributor for our warehouse network."
+            )
+        sid = f"current_item-{item}.txt"
+        filings[sid]["content"] += "\n" + passage
+        claims.append(
+            {
+                "id": slot,
+                "source": sid,
+                "text": passage,
+                "passage": passage,
+                "question": f"scorecard.{slot}.{stance}",
+                "score_event": event,
+            }
+        )
+    claims.append(
+        {
+            "id": "prior",
+            "source": previous,
+            "text": filings[previous]["content"],
+            "passage": filings[previous]["content"],
+            "question": "scorecard.delivery.favorable",
+            "score_event": "openings",
+        }
+    )
+    for slot in ("controls_audit", "cost_distribution"):
+        _attach_candidate_ids(company, filings, claims, slot)
+
+    raw = {"cik": 1, "facts": {"us-gaap": {}}}
+    flows = (
+        ("Revenues", [100, 110, 120, 135]),
+        ("OperatingIncomeLoss", [5, 5, 6, 16]),
+        ("NetIncomeLoss", [4, 4, 5, 7]),
+        ("NetIncomeLossAvailableToCommonStockholdersBasic", [4, 4, 5, 7]),
+        ("NetCashProvidedByUsedInOperatingActivities", [8, 8, 9, 11]),
+        ("PaymentsToAcquirePropertyPlantAndEquipment", [2, 2, 2, 2]),
+    )
+    balances = (
+        ("StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", [30, 30, 30, 31]),
+        ("LongTermDebt", [10, 10, 10, 10]),
+        ("FinanceLeaseLiability", [0, 0, 0, 0]),
+        ("CashAndCashEquivalentsAtCarryingValue", [2, 2, 2, 2]),
+        ("Assets", [70, 70, 70, 75]),
+        ("CashCashEquivalentsAndShortTermInvestments", [2, 2, 2, 2]),
+        ("CommonStockSharesOutstanding", [100, 100, 101, 102]),
+    )
+    for tag, values in (*flows, *balances):
+        unit = "shares" if tag == "CommonStockSharesOutstanding" else "USD"
+        raw["facts"]["us-gaap"][tag] = {
+            "label": tag,
+            "units": {
+                unit: [
+                    {
+                        "val": value,
+                        "end": day,
+                        "filed": "2026-02-01",
+                        "accn": "0000000001-26-000001",
+                        "form": "10-K",
+                        **({"start": day[:4] + "-01-01"} if tag in dict(flows) else {}),
+                    }
+                    for value, day in zip(values, YEARS, strict=True)
+                ]
+            },
+        }
+    data = xbrl_facts.extract(raw, company["as_of"], "USD")
+    data_sid = scorecard.scorecard_inputs.SOURCE
+    filings[data_sid] = {
+        "id": data_sid,
+        "kind": "sec",
+        "structured": True,
+        "title": "Synthetic SEC data",
+        "url": "https://data.sec.gov/api/xbrl/companyfacts/CIK0000000001.json",
+        "content": structured.render("Synthetic Retail", data, company["as_of"]),
+    }
+    for sid, filing in filings.items():
+        path = tmp_path / sid
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_text(filing["content"], encoding="utf8")
+    pipeline._write(
+        tmp_path / "sources/sec_index.json",
+        [{k: v for k, v in filing.items() if k != "content"} for filing in filings.values()],
+    )
+    pipeline._write(tmp_path / "company.json", company)
+    pipeline._write(tmp_path / xbrl_facts.ROWS_FILE, data)
+    (tmp_path / "agents").mkdir()
+    (tmp_path / "check").mkdir()
+    pipeline._write(tmp_path / "agents/business.json", {"claims": claims})
+
+    def forbid(*args, **kwargs):
+        pytest.fail("Synthetic validation attempted a provider call")
+
+    for name in ("run_stage", "_run_stage"):
+        monkeypatch.setattr(agents, name, forbid)
+    sources = verify.load_sources(tmp_path)
+    seed = verify.collect(tmp_path)
+    verify.code_check(seed, sources, tmp_path)
+    assert all(item["status"] == "passage ok" for item in seed)
+    scorecard_evidence.bind_claims(seed, company, sources, {})
+    verdict = {"model": "synthetic fixture", "verdict": "supported", "reason": "Synthetic validation verdict."}
+    pipeline._write(
+        tmp_path / "check/verdicts.json", {verify._key(item, sources, company["name"]): verdict for item in seed}
+    )
+    items, results = verify.verify(tmp_path, company["name"], scorecard_company=company)
+    assert not results and all(item["status"] == "kept" and item["scorecard_verdict"] for item in items)
+
+    def fixture_writer(run, *_args):
+        sentence = {"text": items[0]["text"], "cites": [items[0]["id"]]}
+        pipeline._write(
+            run / "writer.json",
+            {
+                "sections": [
+                    {
+                        "key": key,
+                        "paragraphs": [{"sentences": [sentence]}],
+                        "tables": [],
+                        "meaning": {"sentences": [sentence]},
+                    }
+                    for key, _ in writer.SECTIONS
+                ]
+            },
+        )
+
+    real_judge = verify.judge
+
+    def seed_sentence_verdicts(directory, jobs, rules, header, cache, path, *args, **kwargs):
+        assert kwargs.get("tag") in ("sentences", "rewrites")
+        assert jobs or kwargs.get("tag") == "rewrites"
+        cache.update({job["key"]: verdict for job in jobs})
+        pipeline._write(path, cache)
+        return real_judge(directory, jobs, rules, header, cache, path, *args, **kwargs)
+
+    monkeypatch.setattr(writer, "write", fixture_writer)
+    monkeypatch.setattr(verify, "judge", seed_sentence_verdicts)
+    assert pipeline.finish(tmp_path, company, items, [], print, None)
+    card = scorecard.load(tmp_path)
+    grades = factors(card)
+    assert grades["profitability"]["measurement"]["method"] == "operating_margin"
+    assert grades["moat"]["grade"]["letter"] == ("B" if variant == "adverse" else "A")
+    assert grades["leadership"]["grade"]["letter"] == {"complete": "A", "adverse": "B", "missing": None}[variant]
+    assert (
+        card["business"]["band_range"]
+        == {
+            "complete": ["B", "B"],
+            "adverse": ["B", "B"],
+            "missing": ["B", "B"],
+        }[variant]
+    )
+    assert card["business"]["coverage"] == (95 if variant == "missing" else 100)
+    out = pipeline.layout(tmp_path)
+    assert pipeline.publication(tmp_path) == ("partial", out)
+    page = out.read_text(encoding="utf8")
+    lead = page.split('id="business-grade"', 1)[1].split("<h2 id='fundamentals'>", 1)[0]
+    grade = card["business"]
+    grade_label = grade["letter"] or " to ".join(grade["band_range"])
+    assert f'<strong data-grade="business">{grade_label}</strong>' in lead
+    assert f"{grade['coverage']:.1f}% weighted coverage" in lead
+    assert "points out of 100" not in lead and "Grading methodology" in lead
+    assert f"{grade['lower']!r} to {grade['upper']!r} points" in page
+    assert "For Synthetic Retail" in lead and "AI judgment" in lead
+    assert "<h3>Moat</h3>" in page and "<h3>Leadership and governance</h3>" in page
+    assert "Filed passage" in lead
+    quote = (
+        "material weakness in inventory reporting"
+        if variant == "adverse"
+        else "continued to renew after membership fees increased"
+    )
+    assert quote in page.split('<script type="application/json"', 1)[1]
+    assert page.index('id="business-grade"') < page.index('id="scenarios"') < page.index("Key figures")
+
+
+def test_review_bands_use_unrounded_bounds_and_conflict_blocks_label():
+    slots = [{"score": 99.999, "weight": 80}, {"score": None, "weight": 20}]
+    grade = scorecard._summary(slots, minimum=0.75)
+    assert grade["band_range"] == ["B", "A"] and grade["letter"] is None
+    slots[0]["conflict"] = True
+    assert scorecard._summary(slots)["status"] == "conflict"
+    assert scorecard_evidence.ANCHORS["mixed"] == 50
+
+
+def test_bank_cet1_requires_a_same_approach_and_buffered_requirement():
+    company = {**COMPANY, "sic": "6021"}
+    actual = "The binding CET1 ratio under the standardized approach at December 31, 2025 was 14.0%."
+    minimum = "The CET1 required minimum including all buffers under the standardized approach at December 31, 2025 was 11.0%."
+    sid = "_item-8.txt"
+    sources = {sid: source(sid, actual + "\n" + minimum)}
+    claims = [
+        {"id": str(i), "source": sid, "question": f"scorecard.feature.{metric}", "status": "kept", "passage": text}
+        for i, (metric, text) in enumerate(zip(("cet1_ratio", "cet1_minimum"), (actual, minimum), strict=True))
+    ]
+    data = build(company, [], [], sources=sources, claims=claims, fiscal_years=YEARS)
+    capital = factors(data)["balance_sheet"]
+    assert capital["value"] == 3 and capital["score"] == 75
+    unbuffered = minimum.replace(" including all buffers", "")
+    changed = {sid: source(sid, actual + "\n" + unbuffered)}
+    data = build(
+        company, [], [], sources=changed, claims=[claims[0], {**claims[1], "passage": unbuffered}], fiscal_years=YEARS
+    )
+    assert factors(data)["balance_sheet"]["score"] is None
+
+
+def test_saved_base_case_price_requires_same_date_currency_and_share_basis():
+    row = fig("revenue", YEARS[-1], 100)
+    valuation = {
+        "ticker": "TEST",
+        "scenarios": {"base": {"per_share": 100}},
+        "valuation_date": YEARS[-1],
+        "shares": {"period_end": YEARS[-1], "confidence": "Standard"},
+        "market_rate": {"status": "derived", "confidence": "Standard"},
+        "currency": "USD",
+        "share_basis": "single-common-as-traded",
+        "calcs": [{"id": "value_per_share_base", "inputs": [row["id"]]}],
+    }
+    price = {
+        "ticker": "TEST",
+        "date": YEARS[-1],
+        "price": 80,
+        "source": "fixture",
+        "equivalence_source": "matched SEC issuer and share class",
+        "basis": "as_traded_close",
+        "security_type": "common_share",
+        "instrument": "XNYS:TEST",
+        "currency": "USD",
+        "share_basis": "single-common-as-traded",
+    }
+    for changed in (
+        {"market_rate": {"status": "unavailable", "reason": "A filing-only rate is illustrative."}},
+        {"market_rate": {"status": "derived", "confidence": "Estimated"}},
+    ):
+        result = build(COMPANY, [row], [], valuation={**valuation, **changed}, price=price)
+        assert result["market"]["valuation"]["score"] is None
+        assert result["market"]["valuation"]["unavailable"]
+    for changed in (
+        {"equity_bridge": {"components": [{"name": "carrying borrowings", "confidence": "Estimated"}]}},
+        {"shares": {"period_end": YEARS[-1], "confidence": "Estimated"}},
+    ):
+        result = build(COMPANY, [row], [], valuation={**valuation, **changed}, price=price)
+        grade = result["market"]["valuation"]
+        assert grade["letter"] == "A" and grade["inputs"][0]["measurement_confidence"] == "Estimated"
+    for ratio, at_or_above in ((1, 15), (1.4, 11), (1.7, 9), (1.8, 6), (2, 4), (3, 1)):
+        observed = build(COMPANY, [row], [], valuation=valuation, price={**price, "price": 100 * ratio})
+        assert observed["market"]["valuation"]["score"] == pytest.approx(100 * at_or_above / 15)
+    for mismatch in (
+        {"currency": "EUR"},
+        {"basis": "split_adjusted"},
+        {"security_type": "preferred"},
+        {"instrument": "XNYS:OTHER"},
+        {"equivalence_source": ""},
+        {"price": 0},
+    ):
+        score = build(COMPANY, [row], [], valuation=valuation, price={**price, **mismatch})
+        assert score["market"]["valuation"]["score"] is None
+    assert (
+        build({**COMPANY, "sic": "6798"}, [row], [], valuation=valuation, price=price)["market"]["valuation"]["score"]
+        is None
+    )
+
+
+def test_resolution_must_be_later_and_keeps_the_search_record():
+    sid = "_item-1.txt"
+    adverse, favorable, resolution = (
+        "Customer churn caused lost sales.",
+        "Switching costs preserved renewal rates.",
+        "The customer renewed its contract and resumed purchases.",
+    )
+    sources = {
+        sid: source(sid, adverse + "\n" + favorable),
+        "_item-1A.txt": source("_item-1A.txt", "Industry risks."),
+        "_item-8.txt": source("_item-8.txt", "Accounting notes."),
+        "late_main.txt": {**source("late_main.txt", resolution, "2026-02-19"), "form": "8-K", "accession": "late"},
+    }
+    claims = [
+        {
+            "id": str(i),
+            "source": read_from,
+            "question": f"scorecard.retention.{stance}",
+            "status": "kept",
+            "passage": text,
+            "text": text,
+            "score_event": event,
+        }
+        for i, (read_from, stance, text, event) in enumerate(
+            [
+                (sid, "adverse", adverse, "loss"),
+                (sid, "favorable", favorable, "advantage"),
+                ("late_main.txt", "resolution", resolution, "loss"),
+            ]
+        )
+    ]
+    sources["_item-7.txt"] = source("_item-7.txt", "Management discussion.")
+    _attach_candidate_ids(COMPANY, sources, claims, "retention")
+    old = build({**COMPANY, "as_of": "2026-02-18"}, [], [], sources=sources, claims=claims)
+    assert factors(old)["moat"]["slots"][0]["score"] == 0
+    history = {"adverse": {"retention": factors(old)["moat"]["slots"][0]["adverse"]}}
+    claims[-1]["score_candidate"] = history["adverse"]["retention"][0]["resolution_id"]
+    scorecard_evidence.bind_claims(claims, COMPANY, sources, history)
+    for claim in claims:
+        claim.update(checker="fixture", check_reason="The filing supports this disposition.")
+        claim["scorecard_verdict"] = scorecard_evidence.verdict_digest(claim, sources[claim["source"]])
+    updated = build(COMPANY, [], [], sources=sources, claims=claims, previous=old, evidence_history=history)
+    slot = factors(updated)["moat"]["slots"][0]
+    assert slot["score"] == 100 and len(slot["resolved_findings"]) == 1 and len(slot["dispositions"]) == 1
+
+
+def test_adverse_checklist_is_section_specific_and_preserves_actual_exceptions():
+    actual = "We identified a material weakness in internal control over financial reporting."
+    generic = "A material weakness could adversely affect our reporting and results."
+    sources = {
+        "_item-8.txt": source("_item-8.txt", actual),
+        "_item-9.txt": source("_item-9.txt", "None."),
+        "_item-9A.txt": source("_item-9A.txt", actual),
+        "_item-1A.txt": source("_item-1A.txt", generic + "\nWe could fail to achieve our target."),
+    }
+    output = qualitative(COMPANY, sources, [], {})
+    assert len(output["controls_audit"]["unresolved_hits"]) == 1
+    assert not output["delivery"]["unresolved_hits"]
+
+
+@pytest.mark.parametrize(
+    ("ticker", "section", "slot", "rule", "passage"),
+    [
+        ("WMT", "7", "retention", "retention_deterioration", "Membership renewal rates declined during the year."),
+        ("WMT", "7", "retention", "customer_loss", "We lost a major customer in the wholesale business."),
+        ("BAC", "7", "retention", "deposit_attrition", "Significant deposit outflows reduced available funding."),
+        ("BAC", "7", "pricing", "pricing_pressure", "Net interest income declined due to higher deposit costs."),
+        ("BAC", "7", "pricing", "deposit_funding_pressure", "Higher funding costs reduced net interest income."),
+        ("WMT", "7", "cost_distribution", "supplier_dependency", "We depend on a sole supplier for some inventory."),
+        ("WMT", "7", "cost_distribution", "distribution_disruption", "Our warehouse was disrupted due to flooding."),
+        ("WMT", "8", "controls_audit", "material_weakness", "Management identified a material weakness in inventory."),
+        ("BAC", "8", "controls_audit", "auditor_change", "Our auditor resigned during the fiscal year."),
+        ("WMT", "8", "controls_audit", "restatement", "We restated our previously issued financial statements."),
+        (
+            "BAC",
+            "8",
+            "controls_audit",
+            "audit_exception",
+            "We issued a qualified opinion on the consolidated financial statements.",
+        ),
+        ("WMT", "13", "rights_related", "related_party_transaction", "We made payments to a director-owned company."),
+        ("WMT", "13", "rights_related", "restricted_shareholder_rights", "We have a classified board of directors."),
+        ("WMT", "7", "delivery", "missed_commitment", "We missed our previously announced financial target."),
+        ("WMT", "7", "delivery", "solvency", "We breached a financial covenant during the year."),
+        ("WMT", "7", "delivery", "regulatory_order", "The subsidiary entered into a consent order."),
+    ],
+)
+def test_saved_adverse_patterns_on_second_issuer_filings(ticker, section, slot, rule, passage):
+    cik = {"WMT": 104169, "BAC": 70858}[ticker]
+    company = {**COMPANY, "ticker": ticker, "cik": cik}
+    sid = f"_item-{section}.txt"
+    filing = {**source(sid, passage), "url": f"https://www.sec.gov/Archives/edgar/data/{cik}/f"}
+    found = scorecard_evidence.checklist(company, {sid: filing})[slot]["candidates"]
+    assert any(candidate["rule"] == rule and candidate["sightings"][0]["passage"] == passage for candidate in found)
+
+
+def test_walmart_style_prospective_control_disclosure_is_excluded():
+    company = {**COMPANY, "ticker": "WMT", "cik": 104169}
+    sid = "_item-8.txt"
+    quote = "We could identify an audit exception that constituted a material weakness."
+    filing = {**source(sid, quote), "url": "https://www.sec.gov/Archives/edgar/data/104169/f"}
+    output = scorecard_evidence.checklist(company, {sid: filing})["controls_audit"]
+    assert not output["candidates"] and output["searches"][0]["generic_exclusions"] == 1
+
+
+@pytest.mark.parametrize(
+    ("ticker", "feature", "passage"),
+    [
+        ("JPM", "acquisition", "Our acquisition increased earning assets."),
+        ("BAC", "working_capital", "Collections reduced working capital needs."),
+        ("JPM", "tax", "A discrete tax benefit reduced the effective tax rate."),
+        ("BAC", "capital_needs", "We expect higher regulatory capital needs."),
+        ("JPM", "split", "The board declared a split of the common stock."),
+        ("JPM", "recurring_fcf", "The change in operating cash is expected to recur."),
+        ("JPM", "reserve_release", "A reserve release reduced credit loss provision."),
+        ("BAC", "capital_loss", "Market losses reduced regulatory capital."),
+        ("BAC", "capital_stress", "The stress test increased our required buffer."),
+    ],
+)
+def test_filed_factor_modifier_requires_an_exact_second_issuer_passage(ticker, feature, passage):
+    cik = {"JPM": 19617, "BAC": 70858}[ticker]
+    sid = "_item-7.txt"
+    company = {**COMPANY, "ticker": ticker, "cik": cik}
+    filing = {**source(sid, passage), "url": f"https://www.sec.gov/Archives/edgar/data/{cik}/f"}
+    claim = {
+        "id": feature,
+        "source": sid,
+        "status": "kept",
+        "passage": passage,
+        "text": passage,
+        "question": f"scorecard.feature.{feature}",
+    }
+    [accepted] = scorecard_evidence.checked_features(company, {sid: filing}, [claim])[feature]
+    assert accepted["passage"] == passage
+    assert not scorecard_evidence.checked_features(company, {sid: filing}, [{**claim, "passage": "Different wording."}])
+
+
+@pytest.mark.parametrize(
+    ("proxy_days", "selected"),
+    [
+        (("2025-12-04", "2026-12-04"), "2025-12-04"),
+        (("2025-12-04", "2026-11-02", "2026-11-20"), "2026-11-02"),
+        (("2025-08-27", "2026-12-04"), "2025-08-27"),
+        (("2025-08-26", "2026-12-04"), None),
+    ],
+    ids=["costco-fallback", "current-annual-proxy", "inclusive-15-months", "stale-or-future-only"],
+)
+def test_incorporated_rights_uses_the_eligible_proxy_and_displays_its_date(proxy_days, selected):
+    company = {**COMPANY, "as_of": "2026-12-06", "cutoff": "2026-11-27T23:59:59+00:00"}
+    annual = {
+        f"_item-{i}.txt": source(
+            f"_item-{i}.txt", "Incorporated by reference to our forthcoming proxy statement.", "2026-10-07"
+        )
+        for i in (5, 10, 12, 13)
+    }
+    claims = []
+    for day in proxy_days:
+        sid = f"DEF14A_{day}_main.txt"
+        meeting = "Special meeting of shareholders." if day == "2026-11-20" else "Annual meeting of shareholders."
+        passage = "Each share of common stock has one vote."
+        annual[sid] = {**source(sid, f"{meeting}\n{passage}", day), "form": "DEF 14A", "accession": day}
+        claim = {
+            "id": day,
+            "question": "scorecard.rights_related.mixed",
+            "source": sid,
+            "passage": passage,
+            "text": passage,
+            "status": "kept",
+            "checker": "fixture",
+            "check_reason": "The filed voting rule is stated.",
+        }
+        claim["scorecard_verdict"] = scorecard_evidence.verdict_digest(claim, annual[sid])
+        claims.append(claim)
+    card = build(company, [], [], sources=annual, claims=claims)
+    leadership = factors(card)["leadership"]
+    slot = next(s for s in leadership["slots"] if s["id"] == "rights_related")
+    page = report_presentation.factor_block(leadership, annual, {})
+    if selected:
+        assert not slot["inventory_gaps"]
+        assert [r["filed"] for r in slot["searches"] if r["source"].startswith("DEF14A_")] == [selected]
+        assert slot["score"] == 50 and [f["filed"] for f in slot["findings"]] == [selected]
+        assert f"Form DEF 14A filed {selected}" in page
+    else:
+        assert slot["score"] is None and not slot["findings"]
+        assert "15 months" in page
+
+
+def _attach_candidate_ids(company, sources, claims, slot):
+    for event in scorecard_evidence.checklist(company, sources)[slot]["candidates"]:
+        for sight in event["sightings"]:
+            for claim in claims:
+                if claim["source"] == sight["source"] and sight["trigger"] in claim["passage"]:
+                    claim["score_candidate"] = event["id"]
+
+
+def test_checklist_requires_exact_checked_candidate_with_trigger_and_deduplicates_repetitions():
+    passage = "Last year we identified a material weakness in inventory reporting."
+    event = "inventory control"
+    ids = ("_item-8.txt", "_item-9.txt", "_item-9A.txt")
+    sources = {sid: source(sid, passage if i != 1 else "None.") for i, sid in enumerate(ids)}
+    state = scorecard_evidence.checklist(COMPANY, sources)["controls_audit"]
+    (candidate,) = state["candidates"]
+    assert len(candidate["sightings"]) == 2
+    claim = {
+        "id": "1",
+        "question": "scorecard.controls_audit.adverse",
+        "status": "kept",
+        "source": ids[0],
+        "passage": passage,
+        "text": "The company identified a material weakness.",
+        "score_event": event,
+        "score_candidate": candidate["id"],
+    }
+    result = qualitative(COMPANY, sources, [claim], {})["controls_audit"]
+    assert result["score"] == 0 and result["event_groups"] == {event: ["1"]}
+    for changed in (
+        {**claim, "score_candidate": "wrong"},
+        {**claim, "passage": "Last year we identified"},
+        {**claim, "status": "dropped"},
+    ):
+        slot = qualitative(COMPANY, sources, [changed], {})["controls_audit"]
+        assert slot["score"] is None and slot["unresolved_hits"] == [candidate["id"]]
+
+
+def test_control_exception_in_same_sentence_as_risk_disclaimer_is_kept():
+    sid = "_item-9A.txt"
+    quote = "Audits may identify issues, but we identified a material weakness in inventory reporting."
+    output = scorecard_evidence.checklist(COMPANY, {sid: source(sid, quote)})
+    assert len(output["controls_audit"]["candidates"]) == 1
+
+
+def test_annual_statement_pointer_requires_substantive_same_accession_continuation():
+    sources = {
+        "_item-7.txt": source("_item-7.txt", "Management's discussion and analysis appears on pages 46–160."),
+        "_item-8.txt": source("_item-8.txt", "The financial statements appear on pages 162–306."),
+        "_item-9.txt": source("_item-9.txt", "None."),
+        "_item-9A.txt": source("_item-9A.txt", "Controls evaluated."),
+    }
+    gap = scorecard_evidence.checklist(COMPANY, sources)["controls_audit"]["inventory_gaps"]
+    assert gap == ["Unresolved Item 8 body in current"]
+    sources["_item-15.txt"] = source(
+        "_item-15.txt",
+        "\n".join(
+            [
+                "No matching item above the actual body.",
+                "Management's discussion and analysis",
+                "This discussion did not contain a control event.",
+                "Report of Independent Registered Public Accounting Firm",
+                "Management identified a material weakness in inventory reporting.",
+            ]
+        ),
+    )
+    output = scorecard_evidence.checklist(COMPANY, sources)["controls_audit"]
+    assert not output["inventory_gaps"] and len(output["candidates"]) == 1
+
+
+def test_research_prompt_contains_each_exact_candidate_for_the_assigned_family():
+    from metis_lite import research
+
+    company = {**COMPANY, "name": "Test", "sic_description": "Test", "fiscal_year_end": "1231"}
+    sid = "_item-9A.txt"
+    quote = "Management identified a material weakness in inventory reporting."
+    src = {sid: {**source(sid, quote), "chars": len(quote), "title": "Controls"}}
+    inventory = scorecard_evidence.checklist(company, src)
+    (candidate,) = inventory["controls_audit"]["candidates"]
+    specs = {s.name: s for s in research.SPECS}
+    lead = research.task_prompt(specs["leadership"], company, None, list(src.values()), scorecard_inventory=inventory)
+    business = research.task_prompt(specs["business"], company, None, list(src.values()), scorecard_inventory=inventory)
+    assert candidate["id"] in lead and quote in lead and f"{sid}:1" in lead
+    assert candidate["id"] not in business
+    assert f"Eligible sources: {sid}" in lead
+    assert f"Eligible sources: {sid}" not in business
+    assert research._selected_filings(specs["leadership"], list(src.values())) == list(src.values())
+    schema = research.schema_for(specs["leadership"])
+    assert "scorecard_findings" in schema["required"]
+    assert "score_candidate" not in schema["properties"]["claims"]["items"]["required"]
+    findings = schema["properties"]["scorecard_findings"]["items"]
+    assert "score_candidate" in findings["required"]
+    tags = findings["properties"]["question"]["enum"]
+    assert "scorecard.controls_audit.favorable" in tags
+    assert "scorecard.rights_related.mixed" in tags
+    assert "scorecard.delivery.screened" in tags
+    assert "scorecard.retention.favorable" not in tags and "G06.13" not in tags
+
+
+def test_growth_uses_primary_revenue_as_filed_and_requires_four_years():
+    tag_a = "us-gaap:Revenues"
+    tag_b = "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+    rows = [fig("revenue", y, v, basis=tag_a) for y, v in zip(YEARS[:-1], [100, 106, 117], strict=True)]
+    new = [fig("revenue", y, v, basis=tag_b, accession="new") for y, v in zip(YEARS, [100, 106, 117, 121], strict=True)]
+    growth = factors(build(COMPANY, rows + new, []))["growth"]
+    assert growth["value"] == pytest.approx(100 * (1.21 ** (1 / 3) - 1))
+    assert len(growth["inputs"]) == 4
+    assert factors(build(COMPANY, rows + new[1:], []))["growth"]["value"] == growth["value"]
+    assert factors(build(COMPANY, rows[1:] + new[1:], []))["growth"]["score"] is None
+    assert factors(build(COMPANY, rows[:1] + new, []))["growth"]["score"] == growth["score"]
+
+
+def test_a_missing_factor_never_raises_or_changes_a_shown_grade():
+    import itertools
+    import random
+
+    rng = random.Random(20261126)
+    weights = (15, 15, 15, 15, 10)
+    for _ in range(2000):
+        scores = [rng.uniform(0, 100) for _ in weights]
+        full = scorecard._summary([{"weight": w, "score": s} for w, s in zip(weights, scores, strict=True)])
+        for hidden in itertools.chain.from_iterable(itertools.combinations(range(5), n) for n in (1, 2)):
+            slots = [
+                {"weight": w, "score": None if i in hidden else s}
+                for i, (w, s) in enumerate(zip(weights, scores, strict=True))
+            ]
+            partial = scorecard._summary(slots)
+            # A grade with missing inputs is either withheld or the same letter the full data earns.
+            assert partial["letter"] in (None, full["letter"])
+            assert partial["lower"] <= full["lower"] + 1e-9 and partial["upper"] >= full["upper"] - 1e-9
+
+
+@pytest.mark.parametrize("sic", ["6710", "6711", "6712"])
+def test_holding_company_sics_use_the_same_financial_method(sic, tmp_path):
+    from metis_lite import pipeline, research, scorecard
+
+    company = {"sic": sic, "ticker": "TEST", "as_of": "2026-02-15", "market_source": "none"}
+    assert research.playbook_for(sic) == "banks"
+    assert not pipeline.offered_method_limit(company)
+    assert scorecard.route(company) == "bank"
+    result = pipeline.estimate(tmp_path, company, [], [], [], {}, materialize=False)
+    assert result["method"] == "residual income on opening common equity"
+
+
+@pytest.mark.parametrize(
+    "metric,label",
+    [
+        ("preferred_equity", "preferred equity"),
+        ("minority_interest", "noncontrolling equity"),
+        ("statement_debt", "carrying borrowings"),
+        ("long_term_debt", "carrying borrowings"),
+        ("finance_lease_total", "finance leases"),
+    ],
+)
+def test_unresolved_senior_claim_withholds_the_valuation_grade(metric, label):
+    from test_calc import FIGS, fig
+
+    from metis_lite import scenario_model, scorecard
+
+    end = "2025-12-31"
+    amounts = {"preferred_equity": 0, "minority_interest": 0, "statement_debt": 0, "finance_lease_total": 0}
+    balance = [fig(name, end, amount, "balance_sheet_date") for name, amount in amounts.items()]
+    rows = [item for item in FIGS if item["metric"] not in {*amounts, "current_debt", "long_term_debt"}]
+    value = {
+        "ticker": "TEST",
+        "currency": "USD",
+        "valuation_date": end,
+        "share_basis": "common",
+        "shares": {"period_end": end, "confidence": "Standard"},
+        "scenarios": {"base": {"per_share": 100}},
+        "market_rate": {"status": "derived", "confidence": "Standard"},
+        "calcs": [{"id": "value_per_share_base", "inputs": [rows[0]["id"]]}],
+    }
+    price = {
+        "ticker": "TEST",
+        "date": end,
+        "price": 80,
+        "currency": "USD",
+        "instrument": "XNYS:TEST",
+        "share_basis": "common",
+        "equivalence_source": "filed common listing",
+        "source": "fixture",
+        "basis": "as_traded_close",
+        "security_type": "common_share",
+    }
+
+    def market(bridge):
+        return scorecard._market_score(
+            {"ticker": "TEST", "as_of": "2026-02-15"},
+            {**value, "equity_bridge": bridge},
+            price,
+            [],
+            "general",
+            {rows[0]["id"]},
+        )["valuation"]
+
+    complete = scenario_model._bridge(rows + balance, end)
+    assert market(complete)["letter"] == "A"
+    if metric == "long_term_debt":
+        rows.append(fig("long_term_debt", end, 0, "balance_sheet_date"))
+        metric = "statement_debt"
+    unresolved = scenario_model._bridge(rows + [f for f in balance if f["metric"] != metric], end)
+    grade = market(unresolved)
+    assert grade["letter"] is None and label in grade["reason"]
+    assert complete["claims"][label]["state"] == "established_zero"
+    assert unresolved["claims"][label]["state"] == "unresolved"
+
+
+def test_saved_structured_inputs_cannot_revive_a_value_the_paired_reader_withheld(tmp_path, monkeypatch):
+    class Sources(dict):
+        reader_periods = {("total_debt", "balance_sheet_date", "2026-09-30")}
+
+    withheld = {
+        "type": "figure",
+        "metric": "total_debt",
+        "period_type": "balance_sheet_date",
+        "period_end": "2026-09-30",
+    }
+    other = {**withheld, "metric": "total_assets"}
+    monkeypatch.setattr(scorecard.scorecard_inputs, "saved_inputs", lambda run_dir, sources: [withheld, other])
+    seen = {}
+    monkeypatch.setattr(scorecard, "build", lambda company, rows, *a, **k: seen.setdefault("rows", rows))
+    scorecard.from_run(tmp_path, {"name": "X", "cik": 1}, [], [], [], Sources(), {}, {}, {}, None)
+    assert other in seen["rows"] and withheld not in seen["rows"]

@@ -1,6 +1,6 @@
 [project]
 name = "metis-lite"
-version = "0.1.0"
+version = "0.2.0"
 description = "Writes a sourced research report on a US-listed company."
 requires-python = ">=3.11"
 dependencies = []
@@ -15,7 +15,7 @@ metis-lite = "metis_lite.cli:main"
 include = ["metis_lite*"]
 
 [tool.setuptools.package-data]
-metis_lite = ["*.json", "prompts/*.md", "web/*"]
+metis_lite = ["*.json", "new_york.tzif", "prompts/*.md", "web/*"]
 
 [tool.ruff]
 line-length = 120

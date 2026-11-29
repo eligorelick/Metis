@@ -1,0 +1,285 @@
+"""Exercise primary reader evidence at the report publication boundary."""
+
+import hashlib
+import json
+from decimal import Decimal
+
+import pytest
+from test_report_integrity import saved_run
+
+from metis_lite import binding, pipeline, reader, reader_provider, run_settings, verify
+
+pytestmark = pytest.mark.usefixtures("claude_reader_pair")
+
+
+def test_disabled_overlay_does_not_require_reader_dependencies(tmp_path):
+    company = {"cik": 123, "as_of": "2025-02-01"}
+    figures = [{"id": "frozen"}]
+    assert reader.read_inputs(tmp_path, company, figures, {}) == ([], {})
+    assert not list(tmp_path.iterdir())
+
+
+def test_footed_balance_sheet_zero_binds_as_standard_confidence(tmp_path):
+    end = "2025-12-31"
+    q = dict(
+        id="preferred",
+        cik="123",
+        metric="preferred_equity",
+        start="",
+        end=end,
+        period_type="balance_sheet_date",
+        unit="USD",
+    )
+    sheet = "\n".join(
+        (
+            "Balance Sheets (in millions)",
+            "[table]",
+            " | December 31, 2025",
+            "Cash | 100",
+            "Total assets | 100",
+            "Payables | 20",
+            "Common stock | 80",
+            "Total liabilities and stockholders' equity | 100",
+            "[/table]",
+        )
+    )
+    sid = "reader-inventory/0000000123-26-000001-annual.htm.txt"
+    source = dict(
+        accession="0000000123-26-000001",
+        filed="2026-02-01",
+        cik=123,
+        form="10-K",
+        content=sheet,
+        sha256=hashlib.sha256(sheet.encode()).hexdigest(),
+    )
+    missing = dict(status="missing", start="", end="", quote="", scale="", value="")
+    answers = [
+        (missing, dict(role=role, model=model))
+        for role, model in zip(reader_provider.ROLES, ("first", "second"), strict=True)
+    ]
+    packet = dict(source_id=sid, sections=[sheet], requests=[q])
+    decisions, claims = reader._review(packet, source, {q["id"]: answers}, {})
+    claim = claims[q["id"]]
+    sources = reader._sources({}, {sid: source}, [claim], decisions)
+    assert decisions[0]["rule"] == "A zero" and claim["number"] == 0
+    assert reader.replay_authority(claim, sources) is not None
+    company = dict(ticker="TST", name="Test Company", cik=123, as_of="2026-02-01", reporting_currency="USD")
+    assert pipeline._assess_figures(tmp_path, company, [claim])[0]["confidence"] == "Standard"
+
+
+@pytest.mark.parametrize(
+    "metric,end,statuses,tag,blocks_baseline",
+    [
+        pytest.param(
+            "minority_interest", "2026-08-30", ["missing", "missing"], None, False, id="COST-balance-sheet-zero"
+        ),
+        pytest.param("minority_interest", "2023-09-03", ["missing", "missing"], 0, False, id="COST-filed-zero"),
+        pytest.param("finance_lease_total", "2026-08-31", ["missing", "missing"], None, False, id="NKE-leases"),
+        pytest.param("minority_interest", "2026-08-31", [], None, False, id="NKE-omitted-minority"),
+        pytest.param("finance_lease_total", "2026-10-03", ["missing", "missing"], 187_000_000, False, id="DIS-leases"),
+        pytest.param(
+            "finance_lease_total", "2026-10-03", ["located"], 187_000_000, True, id="one-value-conflicts-with-tag"
+        ),
+    ],
+)
+def test_primary_binding_only_blocks_a_contradicted_baseline(monkeypatch, metric, end, statuses, tag, blocks_baseline):
+    sid = "reader-inventory/statement.txt"
+    kind = "balance_sheet_date"
+    q = dict(id=metric, metric=metric, start="", end=end, period_type=kind, unit="USD")
+    packet = dict(source_id=sid, requests=[q], sections=[])
+    answers = [
+        (
+            dict(
+                status=status,
+                start="",
+                end=end,
+                value="188" if status == "located" else "",
+                scale="millions" if status == "located" else "",
+                quote="Finance leases" if status == "located" else "",
+            ),
+            {},
+        )
+        for status in statuses
+    ]
+    monkeypatch.setattr(
+        reader.xbrl_facts, "paired_votes", lambda *_: [(Decimal(tag), Decimal(1))] if tag is not None else []
+    )
+    decisions, claims = reader._review(packet, {"accession": "filing"}, {metric: answers}, {})
+    assert not claims
+    sources = reader.ReaderSources({}, [], decisions)
+    baseline = dict(metric=metric, period_type=kind, period_end=end)
+    assert reader.primary_rows([baseline], sources) == ([] if blocks_baseline else [baseline])
+
+
+def _filing(run, cik, filed, period, content, sequence):
+    accession = f"{cik:010}-26-{sequence:06}"
+    sid = f"reader-inventory/{accession}-annual.htm.txt"
+    (run / sid).write_bytes(content.encode())
+    return sid, dict(
+        cik=cik,
+        accession=accession,
+        filed=filed,
+        accepted=filed + "T12:00:00+00:00",
+        period=period,
+        form="10-K",
+        url=f"https://www.sec.gov/Archives/edgar/data/{cik}/{accession.replace('-', '')}/annual.htm",
+        sha256=hashlib.sha256(content.encode()).hexdigest(),
+    )
+
+
+def _first_claims(run, company, meta, end):
+    source = "sources/sec/base.txt"
+    inputs = [
+        ("cash_investments_total", 300),
+        ("long_term_debt_total", 400),
+    ]
+    claims = []
+    for metric, amount in inputs:
+        passage = f"{metric} | {amount}"
+        authority = {
+            "cik": str(company["cik"]),
+            "metric": metric,
+            "basis": metric,
+            "start": "",
+            "end": end,
+            "filed": meta["filed"],
+            "accession": meta["accession"],
+            "currency": "USD",
+            "unit": "USD",
+            "scale": "millions",
+            "value": amount * 1_000_000,
+            "source": source,
+            "passage": passage,
+        }
+        claims.append(
+            dict(
+                id=f"first.{metric}",
+                type="figure",
+                status="kept",
+                issuer=str(company["cik"]),
+                source_kind="sec",
+                agent="sec_data",
+                checker="code",
+                definition=metric,
+                metric=metric,
+                number=authority["value"],
+                text=passage,
+                value=str(amount),
+                unit="USD",
+                currency="USD",
+                period_type="balance_sheet_date",
+                period_start="",
+                period_end=end,
+                source=source,
+                passage=passage,
+                authority=authority,
+            )
+        )
+    (run / source).write_bytes("\n".join(c["passage"] for c in claims).encode())
+    verify.write_json(
+        run / "sources/sec_index.json",
+        [{k: v for k, v in meta.items() if k not in ("accepted", "sha256")} | {"id": source, "kind": "sec"}],
+    )
+    return claims
+
+
+@pytest.mark.parametrize("case", ["both", "claude"])
+def test_primary_binding_withholds_disagreement_and_reopens_archived_answers(tmp_path, monkeypatch, case):
+    company = {"cik": 123, "as_of": "2026-03-01", "reporting_currency": "USD"}
+    end = "2025-12-31"
+    (tmp_path / "reader-inventory").mkdir()
+    (tmp_path / "sources/sec").mkdir(parents=True)
+    text = (
+        "Consolidated Balance Sheets\nDollars in millions\n[table]\n"
+        "Total assets | 1,000\nTotal liabilities | 700 | 800\n[/table]\n"
+    )
+    sid, meta = _filing(tmp_path, company["cik"], "2026-02-01", end, text, 1)
+    verify.write_json(tmp_path / "reader-inventory/index.json", {sid: meta})
+    original = _first_claims(tmp_path, company, meta, end)
+    original.extend(
+        {**original[0], "metric": metric, "id": f"baseline.{metric}"}
+        for metric in ("total_assets", "total_liabilities")
+    )
+    calls = []
+
+    def run(provider, stage, role, *, model, prompt, pin, **_):
+        pin("a" * 64 if provider == "claude" else "fixture-codex")
+        calls.append((model, prompt))
+        rows = []
+        for q in json.loads(prompt)["requests"]:
+            value, quote = {
+                "total_assets": ("1000", "Total assets"),
+                "total_liabilities": ("700" if role == "reader" else "800", "Total liabilities"),
+            }.get(q["metric"], ("", ""))
+            rows.append(
+                {
+                    "request_id": q["id"],
+                    "status": "located" if value else "missing",
+                    "start": q["start"],
+                    "end": q["end"],
+                    "value": value,
+                    "scale": "millions" if value else "",
+                    "quote": quote,
+                }
+            )
+        return reader_provider.agents.RunResult(role, model, True, 0, None, output={"answers": rows}, tokens=None)
+
+    monkeypatch.setattr(reader_provider.agents, "run_provider", run)
+    policy = run_settings.reader_default(case)
+    monkeypatch.setattr(run_settings, "snapshot", lambda _: {"filing_reader": policy})
+    first = pipeline.own_figures(original)
+    _, _, sources = pipeline._reader_figures(tmp_path, company, original, first, [], {}, {}, lambda _: None)
+    assert [model for model, _ in calls] == [policy[role]["model"] for role in ("reader", "checker")]
+    assert calls[0][1] == calls[1][1]
+    assert {row["id"] for row in original if row["id"].startswith("baseline.")} == {"baseline.total_assets"}
+    [accepted] = [row for row in original if row.get("reader_verification")]
+    assert accepted["number"] == 1_000_000_000
+    assert binding.authorities([accepted], sources, company)[accepted["id"]]["value"] == 1_000_000_000
+    assert not binding.authorities([{**accepted, "number": 900}], sources, company)
+    archive = reader.publication_sources(tmp_path, company, original, {})
+    assert archive == sources
+    decisions = json.loads((tmp_path / reader.DECISIONS).read_bytes())["questions"]
+    assert next(d for d in decisions if d["metric"] == "total_liabilities")["status"] == "withheld"
+    assert len(calls) == 2
+    assert not (tmp_path / "paired-statement-evidence.json").exists()
+    plan = tmp_path / reader.QUESTIONS
+    original_plan = plan.read_bytes()
+    changed_plan = json.loads(original_plan)
+    changed_plan[0]["label"] += " changed"
+    plan.write_text(json.dumps(changed_plan), encoding="utf-8")
+    with pytest.raises(
+        ValueError, match="The saved issuer, filing text, tagged facts, periods or reader policy changed"
+    ):
+        reader.publication_sources(tmp_path, company, original, {})
+    assert len(calls) == 2
+    plan.write_bytes(original_plan)
+    response = next((tmp_path / ".paired-reader").glob("*/checker.json"))
+    response.write_bytes(response.read_bytes().replace(b"1000", b"1001"))
+    with pytest.raises(ValueError, match="sealed batch"):
+        reader.publication_sources(tmp_path, company, original, {})
+
+
+def test_judgment_evidence_cannot_restore_a_pruned_calculation(tmp_path, monkeypatch):
+    run = saved_run(tmp_path)
+    draft = {"input_sha": "synthetic", "sections": [], "judgment_version": pipeline.writer.JUDGMENT_VERSION}
+    verify.write_json(run / "writer.json", draft)
+    claim = {"id": "tampered"}
+    verify.write_json(run / "valuation.json", {"calcs": [claim]})
+    captured = {}
+
+    def evidence(_claims, calcs, *_args, judgments=None, **_kwargs):
+        return {**{"calc:" + k["id"]: k for k in calcs}, **(judgments or {})}
+
+    def bind(_company, _calcs, _valuation, _facts, _historical, _limitation):
+        return [], {"calcs": []}
+
+    def publish(_run, _report, _items, ev, *_args):
+        captured.update(ev)
+        return run
+
+    monkeypatch.setattr(pipeline.writer, "evidence", evidence)
+    monkeypatch.setattr(pipeline.writer, "draft_judgments", lambda *a, **k: {"grade:business": {"label": "Business"}})
+    monkeypatch.setattr(pipeline, "_bind_layout_evidence", bind)
+    monkeypatch.setattr(pipeline, "_publish_report", publish)
+    assert pipeline.layout(run) == run
+    assert list(captured) == ["grade:business"]

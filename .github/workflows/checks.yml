@@ -5,9 +5,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install ruff mypy pytest playwright
+      - run: pip install ruff==0.17.6 mypy==1.19.1 pytest==9.2.0 playwright==1.65.2
       - run: python -m playwright install --with-deps chromium
       - run: python check.py
+      - name: Check net application growth
+        env:
+          CHANGE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # The no-net-growth rule holds the app's size from v0.2.0 onward; the v0.1 to v0.2 release itself is exempt.
+          if git cat-file -e "$CHANGE_BASE^{commit}" 2>/dev/null && git rev-parse -q --verify "refs/tags/v0.2.0" >/dev/null \
+            && git merge-base --is-ancestor v0.2.0 "$CHANGE_BASE"; then
+            python tools/check_code_quality.py --change-base "$CHANGE_BASE"
+          fi

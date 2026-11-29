@@ -1,0 +1,367 @@
+import datetime as dt
+
+from metis_lite import pipeline
+
+
+def test_beta_requires_recent_returns_from_distinct_adjacent_weeks():
+    from metis_lite.market_metrics import _usable_beta
+
+    end = dt.date(2025, 12, 26)
+    observations = []
+    for i in range(52):
+        day = end - dt.timedelta(weeks=51 - i)
+        market = (-1) ** i * 0.01
+        observations.append(
+            dict(
+                start_date=(day - dt.timedelta(weeks=1)).isoformat(),
+                date=day.isoformat(),
+                stock_return=2 * market,
+                benchmark_return=market,
+            )
+        )
+    beta = dict(raw=2, end=end.isoformat(), source="fixture", weeks=52, index="SPY", observations=observations)
+    assert _usable_beta(beta, "2025-12-31")
+    assert not _usable_beta({**beta, "raw": 1}, "2025-12-31")
+    assert not _usable_beta({**beta, "observations": observations[:-1]}, "2025-12-31")
+    assert not _usable_beta(beta, "2026-02-01")
+    observations[3]["start_date"] = observations[0]["start_date"]
+    assert not _usable_beta(beta, "2025-12-31")
+
+
+def test_treasury_selects_nominal_observation_at_or_before_model_date(tmp_path, monkeypatch):
+    from metis_lite import treasury
+
+    rows = {"2025": [("2025-12-31", 4.18)], "2026": [("2026-01-02", 4.20)]}
+    monkeypatch.setattr(treasury, "_year", lambda year: rows[year])
+    selected = treasury.model_yield(tmp_path, "2026-01-01")
+    assert selected["rate"] == 4.18
+    assert selected["date"] == "2025-12-31"
+    assert "home.treasury.gov" in selected["source"]
+    monkeypatch.setattr(treasury, "_year", lambda year: None)
+    assert treasury.model_yield(tmp_path, "2026-01-01") == selected
+
+
+def test_estimate_records_missing_auto_market_rate_at_valuation_date(tmp_path, monkeypatch):
+    company = {"ticker": "X", "cik": 1, "as_of": "2026-03-01", "market_source": "yahoo"}
+    observed = []
+    monkeypatch.setattr(
+        pipeline.market,
+        "model_beta",
+        lambda run, firm, date: observed.append(date) or {"error": "Beta fixture unavailable."},
+        raising=False,
+    )
+    monkeypatch.setattr(pipeline.market, "scorecard_price", lambda *args: {"error": "Quote fixture unavailable."})
+    from test_scorecard import fig
+
+    day = "2025-12-31"
+    annual = dict(filed="2026-02-01", accession="0000000001-26-000001")
+    rows = [
+        fig("revenue", day, 100.0, **annual),
+        fig("common_shares_outstanding", day, 10, stock=True, unit="shares", **annual),
+    ]
+    from metis_lite import treasury
+
+    monkeypatch.setattr(treasury, "model_yield", lambda run, date: {"date": date, "rate": 4.0})
+    result = pipeline.estimate(tmp_path, company, pipeline.input_confidence.assess(rows, company), [], [], {})
+    assert observed == [dt.date(2025, 12, 31).isoformat()]
+    assert result["market_rate"]["status"] == "unavailable"
+    assert "Beta fixture unavailable" in result["market_rate"]["reason"]
+
+
+def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
+    import json
+
+    import pytest
+    from test_scorecard import fig
+
+    from metis_lite import treasury
+
+    model_date = "2025-12-31"
+    annual = dict(filed="2026-02-01", accession="0000000001-26-000001")
+    rows = [
+        fig("revenue", model_date, 1000.0, **annual),
+        fig("operating_income", model_date, 180.0, **annual),
+        fig("interest_expense", model_date, 2.5, **annual),
+        fig("common_income", model_date, 140.0, **annual),
+        fig("total_equity", model_date, 1300.0, stock=True, **annual),
+        *[
+            fig(metric, model_date, value, stock=True, **annual)
+            for metric, value in (
+                ("cash_and_equivalents", 30.0),
+                ("short_term_investments", 0.0),
+                ("current_debt", 5.0),
+                ("long_term_debt", 45.0),
+                ("preferred_equity", 0.0),
+                ("minority_interest", 0.0),
+                ("finance_lease_total", 0.0),
+            )
+        ],
+        fig("common_shares_outstanding", model_date, 10.0, stock=True, unit="shares", **annual),
+    ]
+    claims = [
+        dict(
+            row,
+            type="figure",
+            status="kept",
+            checker="fixture",
+            text=row["authority"]["passage"],
+            passage=row["authority"]["passage"],
+            source="source",
+            definition=row["authority"]["basis"],
+            number=row["value"],
+        )
+        for row in rows
+    ]
+    sources = {
+        "source": dict(
+            cik="1",
+            **annual,
+            kind="sec",
+            form="10-K",
+            period=model_date,
+            url="https://www.sec.gov/Archives/edgar/data/1/000000000126000001/report.htm",
+            content="Notes to Consolidated Financial Statements\nNote 1. Basis of Presentation\n"
+            + "\n".join(claim["passage"] for claim in claims)
+            + "\nConsolidated Balance Sheets\nAs of December 31,\n"
+            "(Amounts in millions) | 2025 | 2024\n"
+            "Redeemable noncontrolling interest | 0 | 4\n"
+            "Nonredeemable noncontrolling interest | 0 | 0\n"
+            "See accompanying notes.\n",
+        ),
+    }
+    company = dict(
+        ticker="LOW",
+        cik=1,
+        name="Rate Fixture",
+        sic_description="Fixture industry",
+        as_of="2026-03-01",
+        listed_tickers=["LOW"],
+        exchanges=["NYSE"],
+        playbook="general",
+        market_source="yahoo",
+    )
+    monkeypatch.setattr(pipeline.market, "automatic_source", lambda *_: "yahoo", raising=False)
+    monkeypatch.setattr(pipeline.verify, "load_sources", lambda *_: sources)
+    monkeypatch.setattr(
+        pipeline,
+        "financial_figures",
+        lambda run, firm, *_args, **_kwargs: (pipeline.input_confidence.assess(rows, firm), [], {"figure_checks": []}),
+    )
+
+    def quote_fixture(run, firm, val):
+        history = [
+            dict(
+                ticker=firm["ticker"],
+                instrument="XNYS:" + firm["ticker"],
+                date=day,
+                raw_close=close,
+                currency="USD",
+                source="Dated fixture exchange close",
+                available_at=day + "T16:00:00-05:00",
+            )
+            for day, close in [("2025-12-30", 140.0), ("2026-02-27", 150.0)]
+        ]
+        pipeline._write(run / "market_history.json", history)
+        pipeline._write(
+            run / "market_snapshot.json",
+            dict(
+                schema_version=1,
+                ticker=firm["ticker"],
+                cik=str(firm["cik"]),
+                as_of=firm["as_of"],
+                cutoff=firm["as_of"],
+                market_source="yahoo",
+                model_date=val["valuation_date"],
+                history=history,
+            ),
+        )
+        return pipeline.market.snapshot(run, firm, val)[0]
+
+    monkeypatch.setattr(pipeline.market, "scorecard_price", quote_fixture)
+
+    def beta_fixture(run, firm, date):
+        assert date == model_date
+        slope = {"LOW": 0.7, "HIGH": 1.5, "BANK": 1.1}[firm["ticker"]]
+        end = dt.date(2025, 12, 26)
+        observations = []
+        for index in reversed(range(104)):
+            day = end - dt.timedelta(weeks=index)
+            benchmark = 0.01 if index % 2 else -0.01
+            observations.append(
+                dict(
+                    start_date=(day - dt.timedelta(weeks=1)).isoformat(),
+                    date=day.isoformat(),
+                    stock_return=slope * benchmark,
+                    benchmark_return=benchmark,
+                ),
+            )
+        record = dict(
+            raw=slope,
+            weeks=104,
+            estimator_version=2,
+            basis=pipeline.market.BETA_BASIS,
+            adjustment_basis="2025-12-31T23:59:59-05:00",
+            fetched_at="2026-02-27T17:00:00-05:00",
+            end=end.isoformat(),
+            end_available_at="2025-12-26T16:00:00-05:00",
+            index="SPY",
+            source="Fixture weekly closes",
+            observations=observations,
+            market_source="yahoo",
+            ticker=firm["ticker"],
+            cik=str(firm["cik"]),
+            as_of=firm["as_of"],
+            cutoff=firm["as_of"],
+            model_date=date,
+        )
+        pipeline._write(run / "yahoo-beta.json", record)
+        return record
+
+    def treasury_fixture(run, date):
+        record = dict(rate=4.18, date=date, source=treasury._url("2025"), as_of=date)
+        pipeline._write(run / f"treasury-ten-year-{date}.json", record)
+        return record
+
+    monkeypatch.setattr(pipeline.market, "model_beta", beta_fixture, raising=False)
+    monkeypatch.setattr(treasury, "model_yield", treasury_fixture)
+    monkeypatch.setattr(pipeline.writer, "write", lambda *args: None)
+    monkeypatch.setattr(pipeline, "review", lambda *args: True)
+
+    for ticker, slope in (("LOW", 0.7), ("HIGH", 1.5)):
+        run = tmp_path / ticker
+        run.mkdir()
+        firm = {**company, "ticker": ticker, "listed_tickers": [ticker]}
+        pipeline._write(run / "company.json", firm)
+        pipeline._write(run / "writer.json", {"sections": []})
+        assert pipeline.finish(run, firm, claims, [], print, None)
+        val = json.loads((run / "valuation.json").read_bytes())
+        record = val["market_rate"]
+        cap_rows = {row["id"]: row for row in record["calculations"]}
+        ke = 4.18 + (0.67 * slope + 0.33) * 5
+        wacc = (1400 * ke + 50 * 5 * 0.79) / 1450
+        assert cap_rows["cost_of_capital"]["value"] == pytest.approx(wacc)
+        assert cap_rows["model_market_equity"]["value"] == 1400
+        assert val["scenarios"]["base"]["drivers"]["discount_rate"] == round(wacc, 1)
+        assert val["sensitivity"]["rates"][2] == round(wacc, 1)
+        assert val["calcs"][-1]["id"] == "implied_revenue_growth"
+        grade = pipeline.scorecard.load(run)["market"]["valuation"]
+        assert grade["status"] == "graded"
+        assert grade["price_date"] == "2026-02-27"
+        assert record["quote"]["date"] == "2025-12-30"
+        html = pipeline.layout(run).read_text(encoding="utf-8")
+        assert ("The price requires revenue growth beyond the 20% forecast policy." in html) == (ticker == "HIGH")
+        assert html.index("Price versus base") < html.index(
+            "development sample built using the current valuation policy"
+        )
+        for case in ("lower", "base", "upper"):
+            assert f'data-c="calc:value_per_share_{case}"' in html
+        for phrase in (
+            "Company-specific discount rate",
+            f"{wacc:.1f}%",
+            "2025-12-30",
+            "2025-12-31",
+            "Fixture weekly closes",
+            "Market inputs and share basis",
+            "Model value per share at other rates",
+            "Revenue growth the closing price implies",
+            "104 pairs",
+            "Raw slope",
+            "adjusted beta",
+        ):
+            assert phrase in html
+        if ticker == "LOW":
+            component = val["equity_bridge"]["components"][0]
+            bridge_id = component["inputs"][0]
+            assert f'data-c="{bridge_id}"' in html
+            for key, changed in (("value", 4e6), ("period_end", "2024-12-31"), ("inputs", ["unrelated-filing"])):
+                original_field = component[key]
+                component[key] = changed
+                pipeline._write(run / "valuation.json", val)
+                page = pipeline.layout(run).read_text(encoding="utf8")
+                assert 'data-c="calc:value_per_share_base"' not in page
+                assert "The saved model does not match the verified inputs." in page
+                component[key] = original_field
+            pipeline._write(run / "valuation.json", val)
+            score_file = run / "scorecard.json"
+            original_score = score_file.read_bytes()
+            score = json.loads(original_score)
+            score["business"]["observed_points"] = 999
+            pipeline._write(score_file, score)
+            page = pipeline.layout(run).read_text(encoding="utf8")
+            assert "Saved scorecard could not be bound" in page
+            assert "Closing price divided by the reconciled base-case value" in page
+            assert 'data-c="calc:value_per_share_base"' in page
+            score_file.write_bytes(original_score)
+            snapshot_file = run / "market_snapshot.json"
+            original = snapshot_file.read_bytes()
+            snapshot = json.loads(original)
+            snapshot["ticker"] = "WRONG"
+            pipeline._write(snapshot_file, snapshot)
+            page = pipeline.layout(run).read_text(encoding="utf8")
+            assert 'data-c="calc:value_per_share_base"' not in page
+            assert "Saved market evidence differs from this run." in page
+            snapshot_file.write_bytes(original)
+            val["scenarios"]["base"]["per_share"] = 999.0
+            pipeline._write(run / "valuation.json", val)
+            page = pipeline.layout(run).read_text(encoding="utf8")
+            assert "The saved model does not match the verified inputs." in page
+            assert 'data-c="calc:value_per_share_base"' not in page
+            assert "Company-specific discount rate" not in page
+
+    bank_run = tmp_path / "BANK"
+    bank_run.mkdir()
+    bank = {**company, "ticker": "BANK", "listed_tickers": ["BANK"], "playbook": "banks"}
+    pipeline._write(bank_run / "company.json", bank)
+    pipeline._write(bank_run / "writer.json", {"sections": []})
+    assert pipeline.finish(bank_run, bank, claims, [], print, None)
+    bank_val = json.loads((bank_run / "valuation.json").read_bytes())
+    ke = 4.18 + (0.67 * 1.1 + 0.33) * 5
+    assert bank_val["scenarios"]["base"]["drivers"]["cost_of_equity"] == round(ke, 1)
+    assert bank_val["calcs"][-1]["id"] == "implied_return_on_equity"
+    bank_html = pipeline.layout(bank_run).read_text(encoding="utf-8")
+    assert "Return on equity the closing price implies" in bank_html
+    assert "share price alone cannot identify a standalone growth rate" in bank_html
+
+    failed_run = tmp_path / "missing-interest"
+    failed_run.mkdir()
+    no_interest = [row for row in rows if row["metric"] != "interest_expense"]
+    monkeypatch.setattr(
+        pipeline,
+        "financial_figures",
+        lambda run, firm, *_args, **_kwargs: (
+            pipeline.input_confidence.assess(no_interest, firm),
+            [],
+            {"figure_checks": []},
+        ),
+    )
+    pipeline._write(failed_run / "company.json", company)
+    pipeline._write(failed_run / "writer.json", {"sections": []})
+    assert pipeline.finish(
+        failed_run, company, [row for row in claims if row["metric"] != "interest_expense"], [], print, None
+    )
+    fallback = json.loads((failed_run / "valuation.json").read_bytes())
+    # Without comparable interest expense the cost of debt is the top of its range, labelled Estimated.
+    assert fallback["market_rate"]["status"] == "derived"
+    assert "No comparable interest expense was filed" in fallback["market_rate"]["rate"]["estimate"]
+
+
+def test_debt_cost_uses_interest_period_borrowings_and_rejects_stale_expense():
+    from test_calc import fig
+
+    from metis_lite import market_metrics
+
+    model, prior = "2025-12-31", "2024-12-31"
+    debt = [
+        fig("statement_debt", model, 100, "balance_sheet_date"),
+        fig("statement_debt", prior, 20, "balance_sheet_date"),
+    ]
+    rates = {"date": model, "rate": 4}
+    beta = {"raw": 1, "weeks": 52, "end": model}
+    stale = fig("interest_expense", "2019-12-31", 5)
+    result = market_metrics.cost_of_capital(debt + [stale], None, 1000, rates, beta, False)
+    # Stale interest never sets a measured rate; the unfiled-interest range applies instead.
+    assert next(c for c in result if c.id == "cost_of_debt").formula.startswith("the cost of equity")
+    recent = {**fig("interest_expense", model, 6), "period_start": "2025-01-01"}
+    result = market_metrics.cost_of_capital(debt + [stale, recent], None, 1000, rates, beta, False)
+    kd = next(c for c in result if c.id == "cost_of_debt")
+    assert kd.value == 6 and kd.inputs == [recent["id"], debt[0]["id"]]
