@@ -360,6 +360,25 @@ def test_dated_filing_venue_conflict_withholds_the_chart(tmp_path, monkeypatch):
     assert "venue change" in quote["error"] and not history
 
 
+@pytest.mark.parametrize(
+    ("venues", "listed"),
+    [
+        (["Nasdaq", "CHX"], True),
+        (["Nasdaq", "TXSE"], True),
+        (["NYSE", "CHX"], False),
+        (["NYSE", "TXSE"], False),
+        (["BX"], False),
+    ],
+)
+def test_a_dual_listed_symbol_keeps_its_chart_on_a_filed_venue(tmp_path, monkeypatch, venues, listed):
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: payload([("2023-06-13", 30, 30)]))
+    rows = [{"symbol": "COST", "title": "Common Stock", "security_class": "common", "exchange": v} for v in venues]
+    dated = {**VALUATION, "shares": {**VALUATION["shares"], "common_listings": rows}}
+    quote, history = market.snapshot(tmp_path, COMPANY, dated, materialize=True)
+    assert (quote.get("price") == 30 and bool(history)) is listed
+    assert ("venue change" in quote.get("error", "")) is not listed
+
+
 @pytest.mark.parametrize(("failures", "expected"), [(1, None), (2, "(HTTP 500)")])
 def test_one_retry_after_a_yahoo_server_error(tmp_path, monkeypatch, failures, expected):
     calls = []

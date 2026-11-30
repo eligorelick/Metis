@@ -74,7 +74,7 @@ def _filed_venue_matches(ticker: str, shares: dict[str, Any], mic: str) -> bool:
         for row in shares.get("common_listings") or []
         if row.get("exchange") and row["symbol"].upper().replace(".", "-") == symbol
     }
-    return reported <= {mic}
+    return not reported or mic in reported  # a symbol the cover lists on several exchanges trades on each
 
 
 def accepted_snapshot(run_dir: Path) -> dict[str, Any]:

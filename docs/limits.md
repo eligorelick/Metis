@@ -16,6 +16,7 @@ The report names the missing or uncertain input and explains why it could not us
 | The range of borrowing costs was too wide | The possible borrowing rates could change the middle estimate of value per share by more than 5%. |
 | The share count did not match the quoted shares | The report could not confirm a share count for the valuation date that matched the shares represented by the quoted price. |
 | Other owners’ claims could not be confirmed | Without the amount owed to owners outside the parent company, the report could not establish what was left for common shareholders. |
+| A forecast driver had fewer than three years of evidence | Sales growth, operating margin, tax rate or reinvestment (return on equity or payout for banks) would rest on an illustrative default. The report still shows the bear, base and bull values as illustrations. |
 
 A blank can also result from an unconfirmed claim such as preferred stock or a guarantee. Missing or incompatible market data can block a grade too. That includes the share price, its currency, the price history or the Treasury yield. Yahoo Finance prices can be missing or incomplete. A historical comparison can use filings that became public after the price date. The report shows both dates.
 

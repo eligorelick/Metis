@@ -456,7 +456,7 @@ def _equity_history(
                                     100 * income["value"] / average, "percent",
                                     "common earnings / mean opening and closing common equity",
                                     [income["id"], eq["id"], equity[prior]["id"], pref["id"], old_pref["id"]]))  # fmt: skip
-        elif eq and eq["value"]:
+        elif eq and eq["value"] > 0:
             out.append(Calc(key, f"Return on equity, year to {end}", ni["value"] / eq["value"] * 100,
                             "percent", "net income / shareholders' equity at the same year end", [ni["id"], eq["id"]]))  # fmt: skip
     year_ends = sorted(e for e in equity if e in fy["net_income"] or e in rev)

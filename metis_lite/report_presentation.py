@@ -652,7 +652,7 @@ def _modeled_cases(val: ScenarioResult, ev: dict[str, Row]) -> str:
         f"<p>{label(str(shares.get('confidence', 'Standard')))}{cite(shares['inputs'], esc(amount(shares['value'], 'shares')), ev)} "
         f"{esc(_share_caption(shares))}.</p>",
     ]
-    for note in dict.fromkeys(cast(list[str], val.get("estimates", []))):
+    for note in dict.fromkeys([*val.get("problems", []), *cast(list[str], val.get("estimates", []))]):
         out.append(f"<p>{label('Estimated')}{esc(note)}</p>")
     bridge = val.get("equity_bridge", {})
     if components := bridge.get("components", []):
@@ -677,7 +677,7 @@ def _modeled_cases(val: ScenarioResult, ev: dict[str, Row]) -> str:
             continue
         out.append(
             f"<span class='case-value'>{cite(['calc:value_per_share_' + case], esc(amount(row['per_share'], 'usd_per_share')), ev)}</span>"
-            f"<p>Estimated value per common share</p>"
+            f"<p>{'Illustrative value per common share, without a valuation letter' if val.get('problems') else 'Estimated value per common share'}</p>"
         )
         if case != "base" and (delta := row.get("delta_from_base")) is not None:
             diff = f" · {rounded(delta / base * 100, 1, signed=True, grouping=False)}%" if base > 0 else ""

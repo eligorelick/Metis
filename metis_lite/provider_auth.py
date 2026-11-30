@@ -156,7 +156,6 @@ def validation_auth(cli: list[str], env: dict[str, str], cwd: Path) -> str:
             for key in env
         )
         or _managed_settings()
-        or (Path.home() / ".claude" / "remote-settings.json").exists()
     ):
         raise IncludedUsageError(MAX_REQUIRED)
     home = Path.home()
@@ -165,7 +164,8 @@ def validation_auth(cli: list[str], env: dict[str, str], cwd: Path) -> str:
         settings_paths = [home / ".claude" / "settings.json"]
         for directory in (cwd, *cwd.parents):
             settings_paths.extend(directory / ".claude" / name for name in ("settings.json", "settings.local.json"))
-        if not isinstance(state, dict) or _unsafe_settings(state):
+        remote = json.loads(p.read_bytes()) if (p := home / ".claude" / "remote-settings.json").exists() else {}
+        if not isinstance(state, dict) or _unsafe_settings(state) or remote != {}:
             raise IncludedUsageError(MAX_REQUIRED)
         for path in settings_paths:
             if path.exists():

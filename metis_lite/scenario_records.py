@@ -132,7 +132,6 @@ class ScenarioResult(TypedDict):
     base_period: NotRequired[str]
     equity_bridge: NotRequired[dict[str, Any]]
     bridge_treatments: NotRequired[dict[str, str]]
-    missing_basis: NotRequired[int]
     range: NotRequired[dict[str, float]]
     forecast_inputs: NotRequired[dict[str, Any]]
     sensitivity: NotRequired[dict[str, Any]]
