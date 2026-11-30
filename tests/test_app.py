@@ -353,7 +353,7 @@ def test_start_with_lost_reply_opens_one_run(
                 route.abort()
 
             page.route("**/api/start", lose_reply, times=1)
-            company = page.get_by_role("combobox")
+            company = page.get_by_role("combobox", name="Company name or ticker")
             company.fill("EXM")
             company.press("Enter")
             sync_api.expect(page.locator("#hint")).to_contain_text("Connection lost")
@@ -764,6 +764,57 @@ def test_black_workspace_layout(app, browser, width, direction):
             assert body.evaluate("(node) => getComputedStyle(node).backgroundColor") == "rgb(0, 0, 0)"
             page.emulate_media(media="print")
             assert body.evaluate("(node) => getComputedStyle(node).backgroundColor") == "rgb(255, 255, 255)"
+        finally:
+            page.close()
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+def test_theme_selection_applies_to_workspace_and_reader(app, browser, width):
+    black, white = "rgb(0, 0, 0)", "rgb(255, 255, 255)"
+    with serve(app) as base:
+        page = local_page(browser, viewport={"width": width, "height": 860}, color_scheme="light")
+        try:
+            page.goto(base)
+            theme = page.get_by_role("combobox", name="Colour theme")
+            body = page.locator("body")
+            expect = sync_api.expect
+            expect(theme).to_have_value("dark")
+            expect(body).to_have_css("background-color", black)
+            theme.focus()
+            theme.press("ArrowDown")
+            expect(theme).to_have_value("light")
+            expect(theme).to_have_css("outline-color", "rgb(23, 69, 173)")
+            expect(body).to_have_css("background-color", white)
+            page.reload()
+            expect(theme).to_have_value("light")
+            page.emulate_media(color_scheme="dark")
+            expect(body).to_have_css("background-color", white)
+            page.goto(base + "/#/report/EXM-2026-11-17")
+            report = page.frame_locator("#frame").locator("main")
+            reader = page.frame_locator("#frame").locator("body")
+            expect(report).to_be_visible()
+            expect(reader).to_have_css("background-color", white)
+            theme.select_option("auto")
+            expect(theme.locator("option:checked")).to_have_text("Auto (dark)")
+            expect(body).to_have_css("background-color", black)
+            expect(reader).to_have_css("background-color", black)
+            page.emulate_media(color_scheme="light")
+            expect(theme.locator("option:checked")).to_have_text("Auto (light)")
+            expect(reader).to_have_css("background-color", white)
+            expect(body).to_have_css("background-color", white)
+            theme.select_option("dark")
+            expect(reader).to_have_css("background-color", black)
+            page.emulate_media(media="print")
+            expect(reader).to_have_css("background-color", white)
+            page.emulate_media(media="screen")
+            page.goto(base + "/#/settings")
+            expect(page.locator("h1")).to_have_text("Settings")
+            expect(body).to_have_css("background-color", black)
+            theme.select_option("light")
+            page.goto(base + "/#/run/RUN-2026-11-17")
+            expect(page.locator(".steps")).to_be_visible()
+            expect(body).to_have_css("background-color", white)
+            assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
         finally:
             page.close()
 
