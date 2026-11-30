@@ -5,11 +5,13 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import itertools
+import json
 import math
 import re
 from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from functools import cache
+from pathlib import Path
 from typing import Any
 
 from . import share_reconciliation
@@ -29,101 +31,15 @@ DERIVED = "derived by code"
 
 # For each metric, the SEC data tags that can hold it, most usual first. A figure is filled from the tag that
 # already matched the agents' figures for that metric, so a filled series stays on the company's own line.
-TAGS: dict[str, list[str]] = {
-    "revenue": ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax",
-                "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueNet"],
-    "gross_profit": ["GrossProfit"],
-    "operating_income": ["OperatingIncomeLoss"],
-    "pretax_income": ["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
-                      "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"],
-    "income_tax_expense": ["IncomeTaxExpenseBenefit"],
-    "net_income": ["NetIncomeLoss", "ProfitLoss"],
-    "diluted_eps": ["EarningsPerShareDiluted"],
-    "diluted_shares": ["WeightedAverageNumberOfDilutedSharesOutstanding"],
-    "depreciation_amortization": ["DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
-                                  "DepreciationAmortizationAndAccretionNet", "Depreciation"],
-    "operating_cash_flow": ["NetCashProvidedByUsedInOperatingActivities",
-                            "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"],
-    "capital_expenditures": ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"],
-    "cash_and_equivalents": ["CashAndCashEquivalentsAtCarryingValue"],
-    "short_term_investments": ["ShortTermInvestments", "MarketableSecuritiesCurrent",
-                               "AvailableForSaleSecuritiesDebtSecuritiesCurrent", "DebtSecuritiesCurrent"],
-    "long_term_debt_total":["LongTermDebt"],
-    "current_borrowings": ["DebtCurrent"],
-    "common_shares_outstanding": ["CommonStockSharesOutstanding", "dei:EntityCommonStockSharesOutstanding"],
-    "long_term_debt": ["LongTermDebtNoncurrent"],
-    "current_debt": ["LongTermDebtCurrent"],
-    "total_equity": ["StockholdersEquity"],
-    "preferred_equity": ["PreferredStockIncludingAdditionalPaidInCapitalNetOfDiscount",
-                         "PreferredStockValue", "PreferredStockValueOutstanding"],
-    "cash_taxes": ["IncomeTaxesPaidNet"],
-    "working_capital_investment": ["IncreaseDecreaseInOperatingCapital"],
-    "common_income": ["NetIncomeLossAvailableToCommonStockholdersBasic"],
-    "diluted_common_income": ["NetIncomeLossAvailableToCommonStockholdersDiluted"],
-    "net_interest_income": ["InterestIncomeExpenseNet"],
-    "noninterest_income": ["NoninterestIncome"],
-    "noninterest_expense": ["NoninterestExpense"],
-    "provision_for_credit_losses": ["ProvisionForLoanLeaseAndOtherLosses", "ProvisionForCreditLosses",
-                                    "ProvisionForLoanAndLeaseLosses"],
-    "total_loans": ["LoansAndLeasesReceivableNetOfDeferredIncome", "LoansAndLeasesReceivableGrossCarryingAmount",
-                    "FinancingReceivableExcludingAccruedInterestBeforeAllowanceForCreditLoss"],
-    "total_deposits": ["Deposits"],
-    "total_assets": ["Assets"],
-    "interest_expense": ["InterestExpenseNonoperating", "InterestExpense", "InterestExpenseDebt"],
-    "statement_cash_interest": ["InterestPaidNet"],
-    "stock_based_compensation": ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"],
-    "dividends_paid": ["PaymentsOfDividendsCommonStock", "PaymentsOfDividends", "PaymentsOfOrdinaryDividends"],
-    "share_repurchases": ["PaymentsForRepurchaseOfCommonStock"],
-    "common_stock_issuance": ["ProceedsFromIssuanceOfCommonStock"],
-}  # fmt: skip
-TAGS.update(
-    {
-        "consolidated_profit": ["ProfitLoss", "ifrs-full:ProfitLoss"],
-        "cash_investments_total": ["CashCashEquivalentsAndShortTermInvestments"],
-        "finance_lease_total": ["FinanceLeaseLiability"],
-        "operating_lease_total": ["OperatingLeaseLiability"],
-        "short_borrowings": ["ShortTermBorrowings"],
-        "minority_interest": ["MinorityInterest", "NonredeemableNoncontrollingInterest"],
-        "long_term_investments": ["LongTermInvestments", "EquityMethodInvestments"],
-        "convertible_debt": ["ConvertibleDebt", "ConvertibleDebtCurrent", "ConvertibleDebtNoncurrent"],
-        "pension_claim": ["DefinedBenefitPlanNoncurrentLiabilities"],
-        "redeemable_minority": ["TemporaryEquityCarryingAmount"],
-        "property_sale_gains": ["GainLossOnSaleOfProperties"],
-        "property_impairment": ["ImpairmentOfRealEstate"],
-    }
-)
-for _type in ("finance", "operating"):
-    for _term in ("current", "noncurrent"):
-        TAGS[f"{_type}_lease_{_term}"] = [f"{_type.title()}LeaseLiability{_term.title()}"]
-TAGS["revenue"].insert(1, "RegulatedAndUnregulatedOperatingRevenue")
-TAGS["total_assets"].append("ifrs-full:Assets")
+_CATALOG = json.loads(Path(__file__).with_name("xbrl_tags.json").read_bytes())
+TAGS: dict[str, list[str]] = _CATALOG["tags"]
 
 # These are the signed taxonomy terms of a complete, independently checked cash-flow section.
-OPERATING_CAPITAL_COMPONENTS = {
-    "inventory_cash_flow_change": ("IncreaseDecreaseInInventories", "Merchandise inventories", -1),
-    "payables_cash_flow_change": ("IncreaseDecreaseInAccountsPayable", "Accounts payable", 1),
-    "other_operating_capital_change": (
-        "IncreaseDecreaseInOtherOperatingCapitalNet", "Other operating assets and liabilities, net", -1
-    ),
-}  # fmt: skip
+OPERATING_CAPITAL_COMPONENTS = {key: tuple(row) for key, row in _CATALOG["operating_capital_components"].items()}
 TAGS.update({metric: [tag] for metric, (tag, _, _) in OPERATING_CAPITAL_COMPONENTS.items()})
 TAGS["cash_taxes_paid"] = ["IncomeTaxesPaid"]
 
-IFRS_TAGS = {
-    "revenue": ["Revenue", "RevenueFromContractsWithCustomers"],
-    "net_income": ["ProfitLossAttributableToOwnersOfParent", "ProfitLoss"],
-    "gross_profit": ["GrossProfit"],
-    "operating_income": ["ProfitLossFromOperatingActivities"],
-    "pretax_income": ["ProfitLossBeforeTax"],
-    "income_tax_expense": ["IncomeTaxExpenseContinuingOperations"],
-    "diluted_eps": ["DilutedEarningsLossPerShare"],
-    "diluted_shares": ["AdjustedWeightedAverageShares"],
-    "operating_cash_flow": ["CashFlowsFromUsedInOperatingActivities"],
-    "capital_expenditures": ["PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"],
-    "cash_and_equivalents": ["CashAndCashEquivalents"],
-    "total_equity": ["EquityAttributableToOwnersOfParent"],
-    "depreciation_amortization": ["DepreciationAndAmortisationExpense"],
-}
+IFRS_TAGS: dict[str, list[str]] = _CATALOG["ifrs"]
 for _metric, _tags in IFRS_TAGS.items():
     TAGS[_metric].extend("ifrs-full:" + tag for tag in _tags)
 
@@ -235,35 +151,12 @@ def _reporting_basis(raw: dict[str, Any], as_of: str) -> tuple[bool, str]:
 
 CONFIRM_ONLY = {"total_loans"}  # filers tag loans gross or net of allowances: confirmed, never filled
 # Lines used only to work out operating income where the income statement prints none.
-HELPERS = {
-    "PreferredStockSharesOutstanding":"Preferred shares outstanding",
-    "Liabilities": "Total liabilities",
-    "AccountsPayableCurrent": "Trade accounts payable",
-    "EmployeeRelatedLiabilitiesCurrent": "Current employee liabilities",
-    "ContractWithCustomerLiabilityCurrent": "Current deferred customer revenue",
-    "DeferredCompensationLiabilityClassifiedNoncurrent": "Noncurrent deferred compensation",
-    "DeferredIncomeTaxLiabilitiesNet": "Net deferred tax liabilities",
-    "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest": "Consolidated equity",
-    "ifrs-full:Equity": "Consolidated equity",
-    "ifrs-full:Liabilities": "Total liabilities",
-    "OperatingExpenses": "Operating expenses",
-    "SellingGeneralAndAdministrativeExpense": "Selling, general and administrative expense",
-    "ResearchAndDevelopmentExpense": "Research and development expense",
-    "NonoperatingIncomeExpense": "Non-operating income (expense)",
-    "InterestIncomeExpenseNonoperatingNet": "Interest income (expense), net",
-    "InvestmentIncomeInterest": "Interest income",
-    "OtherNonoperatingIncomeExpense": "Other non-operating income (expense)",
-}  # fmt: skip
+HELPERS: dict[str, str] = _CATALOG["helpers"]
 YEARS_KEPT = 6
-FLOWS = ["diluted_common_income", "revenue", "gross_profit", "operating_income", "pretax_income", "income_tax_expense", "net_income",
-         "diluted_eps", "diluted_shares", "depreciation_amortization", "operating_cash_flow", "capital_expenditures",
-         "interest_expense", "stock_based_compensation", "dividends_paid", "share_repurchases"]  # fmt: skip
-FLOWS_BANK = ["common_income", "net_interest_income", "noninterest_income", "noninterest_expense", "provision_for_credit_losses",
-              "pretax_income", "income_tax_expense", "net_income", "diluted_eps", "diluted_shares",
-              "stock_based_compensation", "dividends_paid", "share_repurchases", "common_stock_issuance"]  # fmt: skip
-PART_YEAR = ["interest_expense","pretax_income","income_tax_expense","revenue", "operating_income", "net_income", "diluted_eps", "depreciation_amortization",
-             "operating_cash_flow", "capital_expenditures"]  # fmt: skip
-PART_YEAR_BANK = ["net_interest_income", "noninterest_income", "net_income", "diluted_eps"]
+FLOWS: list[str] = _CATALOG["flow_periods"]["annual"]
+FLOWS_BANK: list[str] = _CATALOG["flow_periods"]["bank_annual"]
+PART_YEAR: list[str] = _CATALOG["flow_periods"]["part_year"]
+PART_YEAR_BANK: list[str] = _CATALOG["flow_periods"]["bank_part_year"]
 UNIT_WORDS = {"USD": "US dollars", "USD/shares": "US dollars per share", "shares": "shares"}
 
 
@@ -428,22 +321,7 @@ def statement_concepts() -> dict[str, tuple[str, str]]:
 def paired_statement_tags() -> dict[str, tuple[str, ...]]:
     """Give the reader exact concepts for the same measure, with total lines first."""
     groups = {metric: tuple(tags) for metric, tags in TAGS.items()}
-    groups.update(
-        net_income=("NetIncomeLoss", "ifrs-full:ProfitLossAttributableToOwnersOfParent"),
-        consolidated_profit=("ProfitLoss", "ifrs-full:ProfitLoss"),
-        operating_expenses=("OperatingExpenses",),
-        consolidated_equity=(
-            "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
-            "ifrs-full:Equity",
-        ),
-        total_liabilities=("Liabilities", "ifrs-full:Liabilities"),
-        gross_loans=(
-            "FinancingReceivableExcludingAccruedInterestBeforeAllowanceForCreditLoss",
-            "LoansAndLeasesReceivableGrossCarryingAmount",
-        ),
-        net_chargeoffs=("FinancingReceivableExcludingAccruedInterestAllowanceForCreditLossWriteoffAfterRecovery",),
-        common_cash_dividends_declared=("DividendsCommonStockCash",),
-    )
+    groups.update({metric: tuple(tags) for metric, tags in _CATALOG["paired_statement_overrides"].items()})
     return {
         metric: tuple(dict.fromkeys(tag if ":" in tag else f"us-gaap:{tag}" for tag in tags))
         for metric, tags in groups.items()

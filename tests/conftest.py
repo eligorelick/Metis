@@ -103,7 +103,8 @@ else:
     if os.environ.get("METIS_FAKE_AUTH_LEAK"):
         print(os.environ["METIS_FAKE_AUTH_LEAK"], file=sys.stderr)
     cost = {} if os.environ.get("METIS_FAKE_NO_COST") == provider else {"total_cost_usd": 0.12}
-    print(json.dumps(dict(type="result", structured_output=answer, usage=usage, **cost)))
+    model_usage = {args[args.index("--model") + 1]: usage}
+    print(json.dumps(dict(type="result", structured_output=answer, modelUsage=model_usage, usage=usage, **cost)))
     if os.environ.get("METIS_FAKE_EXIT") == provider:
         sys.exit(7)
 """

@@ -18,6 +18,7 @@ from .financial_factors import Facts, Unavailable, _date, _measure, _number, _op
 from .financial_factors import _ratio as _ratio
 from .market import TECHNICAL_HISTORY_DAYS, accepted_snapshot
 from .reader import primary_rows
+from .reference_data import SCORECARD_RUBRIC
 from .research import bank_method
 from .scorecard_types import (
     BusinessGrade,
@@ -42,30 +43,17 @@ TECHNICAL_CLOSE_TOLERANCE_DAYS = 7
 FINANCIAL_WEIGHTS = (15, 15, 15, 15, 10)
 BANDS = ((80, "A"), (65, "B"), (50, "C"), (35, "D"), (0, "F"))
 POINTS = (0, 25, 50, 75, 100)
-GENERAL = {
-    "growth": ("Three-year revenue CAGR", (-10, -2, 3, 9, 50)),
-    "profitability": ("Sector profitability", ()),
-    "cash_generation": ("Three-year free cash flow margin (general anchors)", (-10, 0, 4, 10, 25)),
-    "balance_sheet": ("Net financial debt / assets", (65, 45, 25, 5, -20)),
-    "capital_allocation": ("Three-year annualized economic share dilution", (12, 5, 0, -2, -5)),
-}
+
+
+def _rubric(group: str) -> dict[str, tuple[str, tuple[float, ...]]]:
+    return {key: (row["label"], tuple(row["knots"])) for key, row in SCORECARD_RUBRIC[group].items()}
+
+
+GENERAL = _rubric("general")
 INDUSTRIAL_BALANCE = "Industrial operations external net financial debt / assets after eliminations"
-BANK = {
-    "growth": ("Three-year reported net interest income CAGR", (-10, -2, 3, 8, 16)),
-    "profitability": ("Pre-provision pre-tax operating earnings / average assets", (-0.5, 0.25, 1, 2, 3.5)),
-    "credit_quality": ("Three-year annualized net charge-offs / average loans", (4, 2, 1, 0.4, 0)),
-    "balance_sheet": ("CET1 ratio less binding minimum including buffers", (-1, 0, 1, 3, 6)),
-    "capital_allocation": (
-        "Three-year (common cash dividends declared + completed common buybacks) / common earnings",
-        (0, 30, 55, 80, 100, 140),
-    ),
-}
+BANK = _rubric("bank")
 PAYOUT_POINTS = (30, 65, 100, 65, 40, 0)
-BANK_ALLOCATION_INPUTS = {
-    "common_cash_dividends_declared": "Common cash dividends declared",
-    "share_repurchases": "Completed common buybacks",
-    "common_income": "Common earnings",
-}
+BANK_ALLOCATION_INPUTS: dict[str, str] = SCORECARD_RUBRIC["bank_allocation_inputs"]
 
 
 def interpolate(value: float, knots: tuple[float, ...], scores: tuple[int, ...] = POINTS) -> float:

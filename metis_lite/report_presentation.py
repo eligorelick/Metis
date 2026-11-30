@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping, Sequence
 from html import escape
+from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
 
@@ -19,32 +21,11 @@ from .scenario_records import ScenarioResult
 from .scorecard_types import CalculatedScorecard, Factor, Grade, MarketGrade, ScorecardView, UnboundMarketGrade
 from .valuation import CASE_NAMES
 
-SLOT_NAMES = {
-    "retention": "Customer retention and switching costs",
-    "pricing": "Pricing durability",
-    "cost_distribution": "Cost and distribution advantage",
-    "controls_audit": "Controls and audit",
-    "rights_related": "Shareholder rights and related parties",
-    "delivery": "Delivery on commitments",
-}
+_LABELS = json.loads(Path(__file__).with_name("report_labels.json").read_bytes())
+SLOT_NAMES = _LABELS["slot_names"]
 Row = dict[str, Any]
-FINANCIAL_LABELS = {
-    "Sector-normalized operating margin": "Operating margin",
-    "Three-year free cash flow margin": "Three-year free cash flow as a share of revenue",
-    "Three-year (operating cash flow - cash capex) / common earnings": "Three-year free cash flow as a share of common earnings",
-}
-FILING_ITEMS = {
-    "1": "Business description",
-    "1A": "Risk factors",
-    "3": "Legal proceedings",
-    "5": "Shareholder and market information",
-    "7": "Management discussion",
-    "9": "Changes in accountants",
-    "9A": "Internal controls",
-    "10": "Directors and governance",
-    "12": "Beneficial ownership",
-    "13": "Related-party transactions and independence",
-}
+FINANCIAL_LABELS = _LABELS["financial_labels"]
+FILING_ITEMS = _LABELS["filing_items"]
 BODY_NUMBER = re.compile(
     r"(?<![\w.+-])(?P<dollar>-?\$)?(?P<number>-?\d[\d,]*(?:\.\d+)?(?:e[+-]?\d+)?)"
     r"(?P<unit>%| (?:USD(?:/shares?)?|shares)(?![\w/])|(?(dollar)(?![\d.,])|(?!)))",
@@ -134,42 +115,7 @@ def detail(ev: dict[str, Row], ref: str, title: str, text: str, inputs: list[str
 
 
 # Match stable parts of saved reasons, including reasons from older reports.
-# fmt: off
-_PLAIN_REASONS = (
-    ('carrying borrowings could not|no filed borrowing balance', 'The filings do not establish how much the company owed on{}'),
-    ('overlap with carrying borrowings|finance leases and borrowings|overlap between current borrowings|finance lease liabilities cannot', 'The filings do not show how lease payments fit into the reported debt{}'),
-    ('conflicting .*borrowing components|borrowing and finance lease balances', 'The debt figures in the filings cannot be used together{}'),
-    ('aligned operating profit and sales|starting revenue and margin', 'Comparable operating profit and sales figures are missing for the period ending{}'),
-    ('no comparable common share count|diluted share counts require|filed split multiplier', 'The share counts cannot be compared across reporting dates{}'),
-    ("diluted shares require|annual report's diluted share counts", 'The latest annual report lacks enough share counts to measure how the number of shares changed'),
-    ('revenue is unavailable on one concept|revenue business perimeter|material acquisition', 'Sales figures are missing or cover different parts of the company across years'),
-    ('revenue cagr|cagr requires|positive denominator|arithmetic falls', 'The figures cannot support a reliable calculation'),
-    ('unmatched fiscal-year|fiscal-year (start|gap)|consecutive filed fiscal year|fiscal calendar|verified comparable fiscal year', 'The filings lack a reliable set of matching reporting periods{}'),
-    ('common cash dividends|completed common buybacks', 'The filings lack the dividend or share buyback figures needed for this grade'),
-    ('same-period external industrial debt', 'Debt, cash and assets for the company outside its financing business could not be confirmed for the same date'),
-    ('no filed cash and equivalents|cash and (short-term investment balances|current liquid investments)', 'The filings lack usable cash and short-term investment figures{}'),
-    ('common book equity|nonfinite common equity', 'The filings do not establish the net assets belonging to common shareholders{}'),
-    ('filed .*could not be established|uncertainty in .*could move the base value', 'The filings lack a reliable balance for an item that affects share value{}'),
-    ('binding cet1|same-approach stress', "The bank's capital figures could not be checked against its required minimum"),
-    ('average loans require', 'The filings lack comparable loan balances'),
-    ('no eligible (?!observations)|changes accounting basis|conflicting (scope|or unsupported)|scope or amount', 'The financial figures needed for this grade are missing or cannot be compared{}'),
-    ('required saved filing inventory', "Parts of the company's filings needed for this grade are missing"),
-    ('checklist candidates|no substantiated economic finding|no eligible observations', 'The filings provide too little confirmed evidence for this grade'),
-    ('previously checked findings|conflicting evidence prevents', 'Evidence that could change this grade is missing or conflicts with other findings'),
-    ('financial rubric|business rubric|valuation route|insurance equity valuation|outside the supported routes|valuation not supported', 'This type of company needs a different grading method'),
-    ('rate depends on an estimated input', 'The rate used to value the shares relies on an estimate'),
-    ('discount rate|beta|risk-free|treasury|weight debt and equity|derive the cost of capital', 'The rate needed to value the shares could not be verified'),
-    ('reconciled positive base value', 'A reliable share value and a matching closing price are required'),
-    ('loss-making baseline', 'The company is operating at a loss and its filings do not support a forecast of a return to profit'),
-    ('denominator|model(?:-date)? share basis|filed share basis could not|listed security .* common share count', 'The closing price could not be matched to the shares used to calculate their value'),
-    ('technical history|full year of comparable|daily bars|split events', 'A full year of reliable closing prices that account for stock splits is missing'),
-    ('exchange|sec listing|symbol|issuer cik|instrument metadata', "The price record could not be matched to the company's listing"),
-    ('market data is disabled', 'This report did not use stock market data'),
-    ('yahoo finance|market cutoff', 'The stock price data needed for this grade could not be confirmed'),
-    ('saved model', 'The saved model does not match the verified inputs'),
-    ('saved (scorecard|market)', 'The saved grade could not be checked against the evidence for this report'),
-)
-# fmt: on
+_PLAIN_REASONS = tuple((pattern, reason) for pattern, reason in _LABELS["plain_reasons"])
 
 
 def _plain_reason(reasons: Sequence[str], *, grade: bool = True) -> str:

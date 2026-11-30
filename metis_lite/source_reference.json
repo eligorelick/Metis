@@ -1,0 +1,94 @@
+{
+  "secondary_sites": [
+    "finviz.com",
+    "stockanalysis.com",
+    "stocktitan.net",
+    "simplywall.st",
+    "seekingalpha.com",
+    "fool.com",
+    "zacks.com",
+    "tipranks.com",
+    "marketbeat.com",
+    "gurufocus.com",
+    "macrotrends.net",
+    "investing.com",
+    "benzinga.com",
+    "wallstreetzen.com",
+    "tradingview.com",
+    "insidermonkey.com",
+    "companiesmarketcap.com"
+  ],
+  "publication_date_patterns": [
+    "property=\"(?:article:published_time|og:published_time)\"[^>]{0,300}content=\"([^\"]{1,40})\"",
+    "content=\"([^\"]{1,40})\"[^>]{0,300}property=\"(?:article:published_time|og:published_time)\"",
+    "name=\"(?:date|pubdate|publish-date|parsely-pub-date|dc.date|DC.date.issued)\"[^>]{0,300}content=\"([^\"]{1,40})\"",
+    "\"datePublished\"\\s{0,5}:\\s{0,5}\"([^\"]{1,40})\"",
+    "<time[^>]{0,300}datetime=\"([^\"]{1,40})\""
+  ],
+  "web_tool": {
+    "name": "fetch_page",
+    "description": "Download a web page, save it as text in this run's sources, and return the saved text. Quote passages only from text returned by this tool or read from the saved file. Returns the source id to cite. Long pages are cut; read the saved file with Read for more.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "The full http(s) link"
+        }
+      },
+      "required": [
+        "url"
+      ]
+    }
+  },
+  "html_block_tags": [
+    "article",
+    "blockquote",
+    "br",
+    "dd",
+    "div",
+    "dt",
+    "footer",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "li",
+    "ol",
+    "p",
+    "pre",
+    "section",
+    "table",
+    "tr",
+    "ul"
+  ],
+  "text_translations": {
+    "\u2018": "'",
+    "\u2019": "'",
+    "\u201a": "'",
+    "\u201b": "'",
+    "\u2032": "'",
+    "\u201c": "\"",
+    "\u201d": "\"",
+    "\u201e": "\"",
+    "\u2033": "\"",
+    "\u2010": "-",
+    "\u2011": "-",
+    "\u2012": "-",
+    "\u2013": "-",
+    "\u2014": "-",
+    "\u2212": "-",
+    "\u00a0": " ",
+    "\u2009": " ",
+    "\u202f": " ",
+    "|": " ",
+    "\u2022": " ",
+    "\u00b7": " ",
+    "\u200b": "",
+    "\u2060": "",
+    "\ufeff": ""
+  }
+}

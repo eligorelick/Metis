@@ -7,13 +7,14 @@ import json
 import math
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import Any, TypeGuard
 
-from . import claude_transport, codex_transport, provider_auth, run_settings, web
+from . import claude_transport, codex_auth, codex_transport, provider_auth, run_settings, web
 from .run_settings import FABLE as FABLE
 from .run_settings import OPUS as OPUS
 
@@ -120,7 +121,8 @@ def require_history(run_dir: Path, *, resume: bool = False) -> list[dict[str, An
     saved = run_settings.snapshot(run_dir) or {}
     report = saved.get("report", {}) if not saved.get("validation_policy") else {}
     for row in usage:
-        if report.get(row.get("validation_stage"), {}).get("provider") == "codex":
+        choice = report.get(row.get("validation_stage"), {})
+        if choice.get("provider") == "codex":
             policy = row.get("policy_violation")
             included = row.get("included_usage") is True and not policy
             incomplete_stop = (
@@ -131,7 +133,9 @@ def require_history(run_dir: Path, *, resume: bool = False) -> list[dict[str, An
             )
             if (
                 row.get("billing_mode") == provider_auth.CHATGPT_BILLING
-                and not any(row.get(key) for key in ("overage_enabled", "using_overage"))
+                and all(row.get(key) is None or row[key] is False for key in ("overage_enabled", "using_overage"))
+                and row.get("model", choice["model"]) == choice["model"]
+                and (not row.get("ok") or row.get("models_used") == [choice["model"]])
                 and (included or incomplete_stop)
             ):
                 continue
@@ -223,12 +227,17 @@ def _report_result(res: RunResult, stream: claude_transport.Stream) -> RunResult
         res.tokens = claude_transport.usage(final.get("usage"))
         res.cost_usd = float(cost) if _valid_cost(cost) else None
     res.turns = int(final.get("num_turns") or 0)
-    res.models_used = list(final.get("modelUsage") or {})
+    reported = [
+        ev["message"]["model"]
+        for ev in stream.events
+        if ev.get("type") == "assistant" and ev.get("message", {}).get("model")
+    ]
+    res.models_used = list(dict.fromkeys([*(final.get("modelUsage") or {}), *reported]))
     res.output = final.get("structured_output")
     if not res.error:
         if not final or stream.code:
             res.error = f"Claude exited with code {stream.code}."
-        elif any(model not in run_settings.REPORT_MODELS["claude"] for model in res.models_used):
+        elif res.models_used != [res.model]:
             res.error = "Claude returned an unsupported model."
         elif final.get("is_error"):
             res.error = "Claude returned an error."
@@ -246,8 +255,7 @@ def run_provider(
     """Return the stage output and subscription usage, including blocked research attempts."""
     start = time.monotonic()
     if provider == "claude":
-        if model not in run_settings.REPORT_MODELS["claude"]:
-            raise ValueError("Choose an allowed Claude model.")
+        run_settings.validate_choice(stage, {"provider": provider, "model": model, "effort": effort})
         if stage != "filing_reader":
             return _run_stage(name, model=model, prompt=prompt, system_prompt=system_prompt, schema=schema,
                               cwd=cwd, timeout=timeout, effort=effort, stage=stage, **options)  # fmt: skip
@@ -262,53 +270,46 @@ def run_provider(
         raise ValueError("This stage requires Claude Code tools.")
     if web_search and stage != "research":
         raise ValueError("Only research can use Codex web search.")
-    filing_calls: dict[str, int] = {}
     mcp_cache = options.get("mcp_cache") if stage == "research" else None
     launch = partial(codex_transport.launch, model=model, effort=effort, prompt=prompt, system_prompt=system_prompt,
-                     schema=schema, cwd=cwd, pin=pin, mcp_cache=mcp_cache, filing_calls=filing_calls)  # fmt: skip
+                     schema=schema, cwd=cwd, pin=pin, mcp_cache=mcp_cache)  # fmt: skip
     blocked_details = []
-    attempts = 2 if stage == "research" and options.get("retry_tool", True) else 1
-    for attempt in range(attempts):
-        stream = launch(timeout=max(1, timeout - (time.monotonic() - start)), web_search=web_search)
-        if not attempt and web_search and codex_transport.search_unavailable(stream):
-            web_search = False
-            stream = launch(timeout=max(1, timeout - (time.monotonic() - start)))
-        blocked_details.extend(stream.blocked_items)
-        result = _codex_result(name, stage, model, stream, time.monotonic() - start)
-        if stream.policy != codex_transport.TOOL_STOP or result.turns:
+    calls: Counter[str] = Counter()
+    can_retry_tool = stage == "research" and options.get("retry_tool", True)
+    while True:
+        result = launch(timeout=max(0.001, timeout - (time.monotonic() - start)), web_search=web_search)
+        calls.update(result.tool_calls)
+        blocked_details.extend(result.blocked_items)
+        if time.monotonic() - start >= timeout:
             break
-    result.blocked_item_details = blocked_details
-    result.blocked_items = [item["type"] or "unknown" for item in blocked_details]
-    result.tool_calls.update(filing_calls)
-    if result.ok and stage == "research" and not codex_transport.matches_schema(result.output, schema):
-        result.ok, result.output, result.error = False, None, "Codex output did not match the research schema."
-    return result
-
-
-def _codex_result(name: str, stage: str, model: str, stream: claude_transport.Stream, seconds: float) -> RunResult:
-    result = RunResult(name, model, False, seconds, None, tokens=None, validation_stage=stage,
-                       included_usage=not stream.policy, billing_mode=provider_auth.CHATGPT_BILLING,
-                       error=stream.policy or stream.error, policy_violation=stream.policy)  # fmt: skip
-    completed = [ev for ev in stream.events if ev.get("type") == "turn.completed"]
-    result.turns = len(completed)
-    if result.error:
-        return result
-    if len(completed) == 1:
-        result.tokens = claude_transport.usage(completed[0].get("usage"))
-    if stream.code or any(ev.get("type") in ("error", "turn.failed") for ev in stream.events):
-        result.error = f"Codex exited with code {stream.code} or reported a failed turn."
-        return result
-    items = [ev["item"] for ev in stream.events if ev.get("type") == "item.completed"]
-    if searches := sum(item.get("type") == "web_search" for item in items):
-        result.tool_calls["WebSearch"] = searches
-    message = next((item.get("text") for item in reversed(items) if item.get("type") == "agent_message"), None)
-    result.error = "Codex did not return a completed structured result."
-    with contextlib.suppress(ValueError):
-        if result.turns == 1 and isinstance(message, str):
-            output = claude_transport.unique_json(message)
-            if isinstance(output, dict):
-                result.output, result.ok, result.models_used, result.error = output, True, [model], ""
-    return result
+        if web_search and not result.policy and result.error == codex_auth.SEARCH_UNAVAILABLE:
+            web_search = False
+        elif can_retry_tool and result.policy == codex_transport.TOOL_STOP and not result.turns:
+            can_retry_tool = False
+        else:
+            break
+    return RunResult(
+        name,
+        model,
+        not result.error,
+        time.monotonic() - start,
+        None,
+        output=result.output,
+        error=result.error,
+        turns=result.turns,
+        models_used=[result.model] if result.output is not None else [],
+        tokens=result.tokens,
+        validation_stage=stage,
+        tool_calls=dict(calls),
+        included_usage=not result.policy,
+        billing_mode=provider_auth.CHATGPT_BILLING,
+        policy_violation=result.policy,
+        auth_tier="chatgpt" if not result.policy else None,
+        overage_enabled=False if not result.policy else None,
+        using_overage=False if not result.policy else None,
+        blocked_item_details=blocked_details,
+        blocked_items=[item["type"] or "unknown" for item in blocked_details],
+    )
 
 
 def run_stage(run_dir: Path, stage: str, name: str, **kwargs: Any) -> RunResult:

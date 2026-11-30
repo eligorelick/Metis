@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from . import market_yahoo, run_settings, share_reconciliation
+from .reference_data import FILING_REFERENCE
 from .scorecard_inputs import finite_number
 from .verify import write_json
 
@@ -21,20 +22,7 @@ TECHNICAL_HISTORY_DAYS = 366 + 7 + 7
 RELEASE_DISABLED = "Market data is disabled for release validation."
 VENUE_MISMATCH = "The Yahoo Finance exchange did not match the SEC listing. A venue change could not be verified."
 FILING_ONLY = "Market data is disabled for this filing-only report."
-LISTING_MICS = {
-    "NASDAQ": "XNAS",
-    "NYSE": "XNYS",
-    "NYSE AMERICAN": "XASE",
-    "NYSE ARCA": "ARCX",
-    "CBOE BZX": "BATS",
-    "TEXAS STOCK EXCHANGE": "TXSE",
-    "TXSE": "TXSE",
-    "NEW YORK STOCK EXCHANGE": "XNYS",
-    "NASDAQ STOCK MARKET": "XNAS",
-    "NASDAQ GLOBAL SELECT MARKET": "XNAS",
-    "NASDAQ GLOBAL MARKET": "XNAS",
-    "NASDAQ CAPITAL MARKET": "XNAS",
-}
+LISTING_MICS: dict[str, str] = FILING_REFERENCE["listing_mics"]
 
 
 def release_disabled(run_dir: Path) -> bool:

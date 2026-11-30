@@ -1,0 +1,255 @@
+{
+  "credit_tags": {
+    "FinancingReceivableExcludingAccruedInterestAllowanceForCreditLossWriteoffAfterRecovery": [
+      "net_chargeoffs",
+      "Net charge-offs on loans excluding accrued interest"
+    ],
+    "FinancingReceivableExcludingAccruedInterestBeforeAllowanceForCreditLoss": [
+      "gross_loans",
+      "Loans excluding accrued interest before credit allowance"
+    ],
+    "FinancingReceivableAllowanceForCreditLossExcludingAccruedInterest": [
+      "loan_allowance",
+      "Loan allowance excluding accrued interest"
+    ]
+  },
+  "declared_dividend_tags": {
+    "DividendsCommonStockCash": [
+      "common_cash_dividends_declared",
+      "Common cash dividends declared"
+    ]
+  },
+  "revenue_tags": {
+    "Revenues": [
+      "revenue",
+      "Reported revenue"
+    ],
+    "RevenueFromContractWithCustomerExcludingAssessedTax": [
+      "revenue",
+      "Revenue from contracts with customers"
+    ],
+    "ifrs-full:Revenue": [
+      "revenue",
+      "Reported revenue"
+    ],
+    "ifrs-full:RevenueFromContractsWithCustomers": [
+      "revenue",
+      "Revenue from contracts with customers"
+    ]
+  },
+  "capex_components": [
+    [
+      "PaymentsToAcquirePropertyPlantAndEquipment",
+      "PaymentsToAcquireOtherPropertyPlantAndEquipment"
+    ],
+    [
+      "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"
+    ],
+    [
+      "PaymentsToAcquireOilAndGasPropertyAndEquipment",
+      "PaymentsToAcquireOilAndGasProperty",
+      "PaymentsToExploreAndDevelopOilAndGasProperties"
+    ],
+    [
+      "PaymentsToDevelopSoftware",
+      "PaymentsToAcquireSoftware",
+      "PaymentsForCapitalizedSoftware"
+    ],
+    [
+      "PaymentsToAcquireIntangibleAssets"
+    ],
+    [
+      "PaymentsToAcquireEquipmentOnLease",
+      "PaymentsToAcquireEquipmentLeasedToOthers"
+    ]
+  ],
+  "borrowing_tags": {
+    "LongTermDebtAndCapitalLeaseObligations": [
+      "long_term_debt",
+      "Noncurrent debt and finance leases"
+    ],
+    "LongTermDebtAndCapitalLeaseObligationsCurrent": [
+      "current_debt",
+      "Current debt and finance leases"
+    ],
+    "LineOfCredit": [
+      "line_of_credit",
+      "Drawn line of credit"
+    ],
+    "LinesOfCreditCurrent": [
+      "line_of_credit",
+      "Current drawn lines of credit"
+    ],
+    "LinesOfCreditNoncurrent": [
+      "noncurrent_line_of_credit",
+      "Noncurrent drawn lines of credit"
+    ],
+    "CommercialPaper": [
+      "commercial_paper",
+      "Commercial paper"
+    ],
+    "NotesPayable": [
+      "notes_payable",
+      "Notes payable"
+    ],
+    "NotesPayableCurrent": [
+      "notes_payable",
+      "Current notes payable"
+    ],
+    "ShortTermBankLoansAndNotesPayable": [
+      "short_borrowings",
+      "Short-term bank loans and notes payable"
+    ]
+  },
+  "capital_tags": {
+    "Assets": [
+      "total_assets",
+      "Total assets"
+    ],
+    "ifrs-full:Assets": [
+      "total_assets",
+      "Total assets"
+    ],
+    "Liabilities": [
+      "total_liabilities",
+      "Total liabilities"
+    ],
+    "ifrs-full:Liabilities": [
+      "total_liabilities",
+      "Total liabilities"
+    ],
+    "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest": [
+      "consolidated_equity",
+      "Consolidated equity including noncontrolling interests"
+    ],
+    "ifrs-full:Equity": [
+      "consolidated_equity",
+      "Consolidated equity"
+    ],
+    "CashAndCashEquivalentsAtCarryingValue": [
+      "cash_and_equivalents",
+      "Cash and cash equivalents"
+    ],
+    "ifrs-full:CashAndCashEquivalents": [
+      "cash_and_equivalents",
+      "Cash and cash equivalents"
+    ],
+    "LongTermDebt": [
+      "long_term_debt_total",
+      "Long-term debt including current maturities"
+    ],
+    "LongTermDebtNoncurrent": [
+      "long_term_debt",
+      "Noncurrent long-term debt"
+    ],
+    "LongTermDebtCurrent": [
+      "current_debt",
+      "Current maturities of long-term debt"
+    ],
+    "ShortTermBorrowings": [
+      "short_borrowings",
+      "Short-term borrowings"
+    ],
+    "DebtCurrent": [
+      "current_borrowings",
+      "Current borrowings"
+    ]
+  },
+  "bases": {
+    "statement_cash": "primary balance sheet cash and current liquid investments",
+    "statement_marketable_equity": "primary balance sheet current marketable equity securities",
+    "statement_marketable_debt": "primary balance sheet noncurrent marketable debt securities",
+    "statement_debt": "primary balance sheet carrying borrowings",
+    "finance_lease_total": "separately carried finance leases (total)",
+    "finance_lease_current": "separately carried finance leases (current)",
+    "finance_lease_noncurrent": "separately carried finance leases (noncurrent)",
+    "statement_preferred": "primary balance sheet parent preferred carrying equity",
+    "statement_interest": "primary income statement interest expense",
+    "statement_consolidated_pretax": "consolidated net income plus consolidated income tax expense",
+    "redeemable_minority": "balance-sheet carrying amount of redeemable noncontrolling interests"
+  },
+  "investment_tags": [
+    "AvailableForSaleSecuritiesDebtSecuritiesCurrent",
+    "DebtSecuritiesAvailableForSaleExcludingAccruedInterestCurrent",
+    "DebtSecuritiesCurrent",
+    "DebtSecuritiesHeldToMaturityAmortizedCostAfterAllowanceForCreditLossCurrent",
+    "HeldToMaturitySecuritiesCurrent",
+    "MarketableSecurities",
+    "MarketableSecuritiesCurrent",
+    "OtherShortTermInvestments",
+    "ShortTermInvestments"
+  ],
+  "preferred_tags": [
+    "PreferredStockIncludingAdditionalPaidInCapital",
+    "PreferredStockIncludingAdditionalPaidInCapitalNetOfDiscount",
+    "PreferredStockRedeemableAndNonRedeemableValue",
+    "PreferredStockValue",
+    "PreferredStockValueOutstanding"
+  ],
+  "carrying_components": {
+    "CashAndCashEquivalentsAtCarryingValue": "cash",
+    "CashEquivalentsAtCarryingValue": "cash",
+    "ShortTermBankLoansAndNotesPayable": "short",
+    "ConvertibleDebtNoncurrent": "noncurrent",
+    "FinanceLeaseLiabilityCurrent": "lease_current",
+    "FinanceLeaseLiabilityNoncurrent": "lease_noncurrent",
+    "DebtCurrent": "current_total",
+    "LongTermDebtCurrent": "maturity",
+    "LongTermDebtAndCapitalLeaseObligationsCurrent": "maturity",
+    "LongTermDebtNoncurrent": "noncurrent",
+    "LongTermDebtAndCapitalLeaseObligations": "noncurrent",
+    "ShortTermBorrowings": "short",
+    "NotesAndLoansPayable": "short",
+    "CommercialPaper": "short"
+  },
+  "labelled_components": {
+    "EquitySecuritiesFvNi": [
+      [
+        "marketable equity securities"
+      ],
+      "marketable_equity"
+    ],
+    "AvailableForSaleSecuritiesDebtSecuritiesNoncurrent": [
+      [
+        "long-term marketable investments"
+      ],
+      "marketable_debt"
+    ],
+    "LongTermDebtAndFinanceLeasesNoncurrent": [
+      [
+        "long-term borrowings",
+        "long-term debt",
+        "long-term debt and financing obligation"
+      ],
+      "noncurrent"
+    ],
+    "LongTermDebt": [
+      [
+        "borrowings",
+        "debt",
+        "long-term debt"
+      ],
+      "noncurrent"
+    ]
+  },
+  "components": {
+    "capital_expenditures": "Each investing cash-flow row purchasing or adding productive assets, including PP&E, revenue equipment, rental fleet and capitalized software. Use gross purchases whenever shown. Use a filed net purchase line only when the filing provides no separate purchase and disposal lines for those assets.",
+    "asset_disposal_proceeds": "Each investing cash-flow row for proceeds from productive-asset sales or dispositions."
+  },
+  "labels": {
+    "total_liabilities": "Total liabilities, excluding equity",
+    "consolidated_equity": "Consolidated total equity including noncontrolling equity",
+    "total_equity": "Total stockholders' equity attributable to the parent",
+    "current_borrowings": "All current carrying borrowings including current maturities",
+    "long_term_debt": "Noncurrent carrying borrowings excluding current maturities",
+    "net_chargeoffs": "Net loan charge-offs",
+    "common_cash_dividends_declared": "Common cash dividends declared",
+    "gross_loans": "Total loans before allowance for credit losses",
+    "cet1_ratio": "Binding CET1 capital ratio",
+    "cet1_minimum": "Binding minimum CET1 ratio, including all buffers",
+    "net_income": "Net income attributable to the parent",
+    "operating_expenses": "Total operating expenses below gross profit",
+    "interest_expense": "Gross interest expense on borrowings before interest income. Use the gross note row if net on the face.",
+    "asset_disposal_proceeds": "Proceeds from disposals of productive assets"
+  }
+}

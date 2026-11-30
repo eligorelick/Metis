@@ -20,11 +20,6 @@ from .text import numbers_in
 from .writer import MISSING, SECTIONS
 
 CSS = """
-:root{--bg:light-dark(#ffffff,#111315);--surface:light-dark(#f5f5f3,#16191c);--ink:light-dark(#16181a,#e8e6e1);
---muted:light-dark(#575a5e,#a3a39d);--line:light-dark(#d9dadc,#2b2f34);--rule:light-dark(#b8bbbf,#3a3f45);
---accent:light-dark(#8a6420,#d0a65a);--neg:light-dark(#a8402e,#e58f7e);
---sans:'IBM Plex Sans',system-ui,sans-serif;--serif:'Source Serif 4',Georgia,serif;color-scheme:light dark}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 var(--sans)}
 main{max-width:62rem;margin:auto;padding:clamp(24px,5vw,56px) clamp(16px,4vw,32px) 100px}
 h1{font:600 2.1rem/1.12 var(--serif);margin:.5em 0 .25em;overflow-wrap:anywhere}
@@ -47,7 +42,7 @@ min-width:1.75em;height:1.75em;padding:0 .15em;border:1px solid var(--muted);bor
 .s:is(:hover,:focus-visible,.on),.s:is(:hover,:focus-visible,.on) sup{text-decoration-color:var(--accent)}
 button.s{border:0;background:none;padding:0;color:inherit;font:inherit;text-align:inherit}
 sup,.origin,main a,.panel a{font-size:.78em;color:var(--muted)}sup,.origin{margin-inline-end:.35em}
-main a,.panel a{text-decoration:underline 1px var(--muted);text-underline-offset:2px}
+main a,.panel a{color:var(--accent);text-decoration:underline 1px currentColor;text-underline-offset:2px}
 main a:is(:hover,:focus),.panel a:is(:hover,:focus){color:var(--accent);text-decoration-color:var(--accent)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;margin:.6em 0;font:.875rem/1.45 var(--sans)}
@@ -74,7 +69,7 @@ details{margin:.7em 0}summary{cursor:pointer;font-weight:600;font-size:.95em}
 @media screen and (max-width:680px), print and (max-width:760px){.cover-data{grid-template-columns:repeat(4,minmax(0,1fr))}.cover-values{grid-column:1/-1}.cards,.cases{grid-template-columns:1fr}}
 @media screen and (max-width:480px){.cover-data .cover-grades{grid-column:1/-1;grid-template-columns:repeat(3,minmax(0,1fr))}
 .cover-data .cover-values{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:12px}}
-@page{size:auto;margin:18mm 16mm;font:9pt 'IBM Plex Sans',system-ui,sans-serif;color:#575a5e;
+@page{size:auto;margin:18mm 16mm;font:9pt 'Schibsted Grotesk',system-ui,sans-serif;color:#575a5e;
 @bottom-right{content:'Page ' counter(page) ' of ' counter(pages)}}
 @media print{
 :root,:root[data-theme]{color-scheme:light}body{font-size:11pt}main{max-width:none;padding:0}
@@ -743,11 +738,11 @@ def build(run: dict[str, Any]) -> str:
         if sections
         else "This report contains filing figures and code-calculated results."
     )
-    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+    return f"""<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=Source+Serif+4:wght@600&amp;display=swap"><title>{esc(c["name"])} ({esc(c["ticker"])}) research report</title>
-<style>{CSS}</style>{_print_header(c["name"], c["ticker"], c["as_of"])}</head><body><main>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,wght@0,400;0,600;1,400&amp;family=Schibsted+Grotesk:wght@400;600;700&amp;display=swap"><title>{esc(c["name"])} ({esc(c["ticker"])}) research report</title>
+<style>{CSS}</style><style id="metis-palette">{brand.PALETTE}</style>{_print_header(c["name"], c["ticker"], c["as_of"])}</head><body><main>
 <header class="cover"><div class="brandline">{brand.lockup_svg("lockup", "Metis")}
 <span class="meta">Research report, {esc(c["as_of"])}</span></div><h1>{esc(c["name"])}</h1>
 <p class="meta">{esc(c["ticker"])}{"&nbsp;· " + esc(exch) if exch else ""}&nbsp;· {esc(c["sic_description"])}&nbsp;· {esc(fy)}</p>

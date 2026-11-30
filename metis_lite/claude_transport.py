@@ -108,6 +108,15 @@ def _redactor(env: dict[str, str]) -> Callable[[bytes], bytes]:
     return redact
 
 
+def stop_process(proc: subprocess.Popen[Any]) -> None:
+    """Terminate a CLI and its Windows children while preserving the report's Unix process group."""
+    if proc.poll() is None:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+        if proc.poll() is None:
+            proc.kill()
+
+
 def execute(
     args: list[str],
     prompt: str,
@@ -132,14 +141,6 @@ def execute(
         proc = subprocess.Popen(args, cwd=cwd, env=env, stdin=text, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE if err or diagnostic else subprocess.DEVNULL)  # fmt: skip
 
-        def stop() -> None:
-            """Terminate the active CLI; keep Unix children in the report cancellation group."""
-            if proc.poll() is None:
-                if sys.platform == "win32":
-                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
-                if proc.poll() is None:
-                    proc.kill()
-
         def collect(events: bool) -> None:
             """Drain one pipe, scrub persisted bytes and stop on unsafe or unreadable events."""
             nonlocal stderr_issue
@@ -159,15 +160,15 @@ def execute(
                             result.events.append(unique_json(recorded) if recorded != line else event)
                             if issue := inspect(event):
                                 result.policy = issue
-                                stop()
+                                stop_process(proc)
                                 break
                         elif not events and diagnostic and (issue := diagnostic(line.decode("utf-8", "replace"))):
                             stderr_issue = issue
-                            stop()
+                            stop_process(proc)
                             break
             except (ValueError, TypeError, KeyError, AttributeError, OSError):
                 result.policy = f"{label} emitted an unreadable subscription event."
-                stop()
+                stop_process(proc)
 
         streams = [threading.Thread(target=collect, args=(True,), daemon=True)]
         if err or diagnostic:
@@ -180,7 +181,7 @@ def execute(
             result.error = "timed out"
         finally:
             if proc.poll() is None:
-                stop()
+                stop_process(proc)
                 proc.wait(timeout=30)
             for thread in streams:
                 thread.join(timeout=2)

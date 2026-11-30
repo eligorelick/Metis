@@ -12,18 +12,14 @@ from typing import Any, cast
 from . import reader, reader_statements, share_reconciliation
 from .figures import MAGNITUDES, METRICS, SCALES, cik, filed_shape, fmt
 from .filing_recovery import PRIMARY_TAGS, REPORT_BASES, TABLE_PREFIX
+from .reference_data import FILING_REFERENCE
 from .same_date_claims import BASES as BRIDGE_BASES
 from .same_date_claims import NONCURRENT_MARKETABLE_DEBT_TAG
 from .source_records import EvidenceSource, SourceIndex
 from .text import NUM_RE, normalize, parse_number
 from .xbrl_facts import FOREIGN_ANNUALS, TAGS, UNIT_WORDS, filed_statement, statement_unit, value_text
 
-PERIODS = {
-    "fiscal_year": "fiscal year ended",
-    "quarter": "quarter ended",
-    "year_to_date": "year to date ended",
-    "balance_sheet_date": "as of",
-}
+PERIODS: dict[str, str] = FILING_REFERENCE["period_labels"]
 BRIDGE_FLOWS = {"statement_interest", "statement_cash_interest", "statement_consolidated_pretax"}
 PERIOD_LENGTHS = {"fiscal_year": (350, 380), "quarter": (65, 105), "year_to_date": (65, 349)}
 
@@ -126,14 +122,7 @@ def _evaluate_derivation(
         calculated = vals[0] - vals[1]
     elif metric == "operating_income":
         # Recompute the producer's pretax-reconciled subtotal from exactly its typed operating leaves.
-        methods = {
-            "gross profit less operating expenses": ["OperatingExpenses"],
-            "gross profit less selling, general and administrative expense": ["SellingGeneralAndAdministrativeExpense"],
-            "gross profit less selling, general and administrative expense and research and development expense": [
-                "SellingGeneralAndAdministrativeExpense",
-                "ResearchAndDevelopmentExpense",
-            ],
-        }
+        methods: dict[str, list[str]] = FILING_REFERENCE["operating_income_methods"]
         if (
             not isinstance(formula, str)
             or formula not in methods

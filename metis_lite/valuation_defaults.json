@@ -1,0 +1,102 @@
+{
+  "general": {
+    "revenue_growth": {
+      "values": [
+        -2.0,
+        3.0,
+        8.0
+      ],
+      "reason": "Unanchored demand spans mild contraction to moderate expansion"
+    },
+    "operating_margin": {
+      "values": [
+        5.0,
+        10.0,
+        15.0
+      ],
+      "reason": "Illustrative profitable operating margins"
+    },
+    "tax_rate": {
+      "values": [
+        25.0,
+        25.0,
+        25.0
+      ],
+      "reason": "Normalized cash tax proxy where cash tax history is thin"
+    },
+    "reinvestment_rate": {
+      "values": [
+        40.0,
+        30.0,
+        20.0
+      ],
+      "reason": "Reinvestment as a share of absolute after-tax operating profit"
+    },
+    "discount_rate": {
+      "values": [
+        10.0,
+        10.0,
+        10.0
+      ],
+      "reason": "Nominal USD enterprise discount rate absent market-derived capital costs"
+    },
+    "terminal_growth": {
+      "values": [
+        2.0,
+        2.0,
+        2.0
+      ],
+      "reason": "Mature nominal growth policy"
+    },
+    "terminal_ronic": {
+      "values": [
+        12.0,
+        12.0,
+        12.0
+      ],
+      "reason": "Independent mature return on incremental invested capital"
+    }
+  },
+  "bank": {
+    "return_on_equity": {
+      "values": [
+        8.0,
+        11.0,
+        14.0
+      ],
+      "reason": "Illustrative opening-book returns where comparable history is thin"
+    },
+    "terminal_roe": {
+      "values": [
+        10.0,
+        10.0,
+        10.0
+      ],
+      "reason": "Mature return on opening common book"
+    },
+    "cost_of_equity": {
+      "values": [
+        10.0,
+        10.0,
+        10.0
+      ],
+      "reason": "Nominal USD equity discount rate absent market-derived capital costs"
+    },
+    "long_term_growth": {
+      "values": [
+        2.0,
+        2.0,
+        2.0
+      ],
+      "reason": "Mature nominal book growth financed by retention"
+    },
+    "payout_rate": {
+      "values": [
+        50.0,
+        50.0,
+        50.0
+      ],
+      "reason": "Assumes net common distributions of half of positive earnings, with no separate issuance forecast"
+    }
+  }
+}

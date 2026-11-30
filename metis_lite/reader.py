@@ -24,6 +24,7 @@ from . import (
 from .reader_acceptance import DISAGREEMENT, TAG_CONFLICT, TAG_DISAGREEMENT, Amount, Reading
 from .reader_inventory import json_digest as _digest
 from .reader_provider import Answer
+from .reference_data import FILING_REFERENCE
 from .source_records import SourceIndex
 
 POLICY = "reader-policy.json"
@@ -33,19 +34,9 @@ LABEL = "Located by AI \u00b7 verified"
 CLAIM_PREFIX = "reader:"
 PERIOD_CONFLICT = "The same amount would be accepted for different filing periods."
 Row = dict[str, Any]
-_BASIS = {
-    "common_cash_dividends_declared": "us-gaap:DividendsCommonStockCash",
-    "share_repurchases": "us-gaap:PaymentsForRepurchaseOfCommonStock",
-}
+_BASIS: dict[str, str] = FILING_REFERENCE["reader_basis"]
 _SAME_MEASURE = {"statement_interest": "interest_expense", "statement_preferred": "preferred_equity"}
-CONFIDENCE_FIELDS = (
-    "confidence",
-    "confidence_reason",
-    "basis",
-    "cross_checks",
-    "confidence_blocker",
-    "share_split_dates",
-)
+CONFIDENCE_FIELDS = tuple(FILING_REFERENCE["reader_confidence_fields"])
 _METADATA = {*CONFIDENCE_FIELDS, "display"}
 
 

@@ -15,6 +15,7 @@ from typing import Any
 
 from . import captive_finance, meaning, sec, share_reconciliation, xbrl_facts
 from .filing_types import FilingSource
+from .reference_data import FILING_REFERENCE
 from .text import html_to_text
 
 COVER_SHARES = "dei:EntityCommonStockSharesOutstanding"
@@ -27,16 +28,7 @@ SHARE_FIELDS = {
     "share_components": [],
 }
 
-CURRENCY_NAMES = {
-    "new taiwan dollars": "TWD",
-    "danish kroner": "DKK",
-    "euros": "EUR",
-    "pounds sterling": "GBP",
-    "canadian dollars": "CAD",
-    "japanese yen": "JPY",
-    "chinese yuan": "CNY",
-    "swiss francs": "CHF",
-}
+CURRENCY_NAMES: dict[str, str] = FILING_REFERENCE["currency_names"]
 _CURRENCY_NAME = re.compile(r"\b(?:" + "|".join(CURRENCY_NAMES) + r"|(?:u\.?s\.?|united states) dollars)\b", re.I)
 
 
@@ -370,21 +362,7 @@ def split_disclosure(text: str) -> tuple[str, int, str] | None:
     if len(matches) != 1:
         return None
     match = matches[0]
-    integers = (
-        "zero",
-        "one",
-        "two",
-        "three",
-        "four",
-        "five",
-        "six",
-        "seven",
-        "eight",
-        "nine",
-        "ten",
-        "eleven",
-        "twelve",
-    )
+    integers = tuple(FILING_REFERENCE["split_number_words"])
     amounts = {word: n for n, word in enumerate(integers)}
     ratio, extra = (int(v) if v.isdecimal() else amounts.get(v.lower(), -1) for v in match.group(1, 2))
     if ratio < 2 or extra != ratio - 1:
