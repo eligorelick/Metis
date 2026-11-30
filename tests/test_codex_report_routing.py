@@ -139,7 +139,10 @@ def test_only_completed_codex_answers_enter_the_report(messages, expected):
             assert predicate(event)
             return event
 
-    assert codex_transport._collect(Client(), codex_transport.Result("test"), "t", "u", False, False) == expected
+    assert (
+        codex_transport._collect(Client(), "fixture", codex_transport.Result("test"), "t", "u", False, False)
+        == expected
+    )
 
 
 def test_codex_rejects_server_request_while_waiting_for_rpc_response():
@@ -222,6 +225,76 @@ def test_codex_billing_change_before_turn_blocks_inference(tmp_path, monkeypatch
     with pytest.raises(provider_auth.IncludedUsageError, match="paid credits"):
         codex_transport.launch(model="codex-check", effort="low", prompt="", system_prompt="", schema={}, cwd=tmp_path,
                                timeout=10, pin=lambda _: None)  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("notice", "accounts", "error"),
+    [
+        # Codex 0.172 announces workspace routing for the signed-in account right after startup.
+        ({"authMode": "chatgpt", "planType": "pro", "reason": "workspaceRoutingReady"}, ["fixture"] * 3, ""),
+        ({"authMode": None, "planType": None}, ["fixture"], "paid credits"),
+        ({"authMode": "apikey", "planType": None}, ["fixture"], "paid credits"),
+        ({"authMode": "chatgpt", "planType": "pro"}, ["fixture", "another"], "account changed"),
+    ],
+)
+def test_codex_account_notice_is_reverified_not_assumed_changed(tmp_path, monkeypatch, notice, accounts, error):
+    from contextlib import nullcontext
+
+    calls = []
+    identities = iter(accounts)
+
+    class Server:
+        events = [{"method": "account/updated", "params": notice}]
+
+        def call(self, method, **params):
+            calls.append(method)
+            if method == "thread/start":
+                return {"model": params["model"], "modelProvider": "openai", "thread": {"id": "t"}}
+            assert method == "turn/start"
+            return {"turn": {"id": "u"}}
+
+        def wait(self, predicate):
+            event = {
+                "method": "turn/completed",
+                "params": {"threadId": "t", "turn": {"id": "u", "status": "completed"}},
+            }
+            assert predicate(event)
+            return event
+
+    monkeypatch.setattr(codex_auth, "server", lambda **_: nullcontext(Server()))
+    monkeypatch.setattr(codex_auth, "models", lambda _: CATALOG)
+    monkeypatch.setattr(codex_transport, "_identity", lambda _: next(identities))
+
+    def launch():
+        return codex_transport.launch(model="codex-check", effort="low", prompt="", system_prompt="", schema={},
+                                      cwd=tmp_path, timeout=10, pin=lambda _: None)  # fmt: skip
+
+    if error:
+        with pytest.raises(provider_auth.IncludedUsageError, match=error):
+            launch()
+        assert calls == ["thread/start"]
+    else:
+        assert launch().error
+        assert calls == ["thread/start", "turn/start"]
+        assert next(identities, None) is None
+    assert Server.events == []
+
+
+def test_codex_account_notice_during_turn_is_reverified(monkeypatch):
+    events = [
+        {"method": "account/updated", "params": {"authMode": "chatgpt", "reason": "workspaceRoutingReady"}},
+        {"method": "turn/completed", "params": {"threadId": "t", "turn": {"id": "u", "status": "completed"}}},
+    ]
+
+    class Client:
+        def wait(self, predicate):
+            event = events.pop(0)
+            assert predicate(event)
+            return event
+
+    monkeypatch.setattr(codex_transport, "_identity", lambda _: "another")
+    with pytest.raises(provider_auth.IncludedUsageError, match="account changed"):
+        codex_transport._collect(Client(), "fixture", codex_transport.Result("test"), "t", "u", False, False)
 
 
 def test_oversized_filing_remains_intact_in_user_message(tmp_path, monkeypatch):
@@ -320,10 +393,12 @@ for line in sys.stdin:
                            for model, effort in [("codex-research", "high"), ("codex-writer", "medium"),
                                                  ("codex-check", "low")]]}
     elif method == "thread/start":
+        send({"method": "account/updated", "params": {"authMode": "chatgpt", "reason": "workspaceRoutingReady"}})
         assert params["allowProviderModelFallback"] is False
         assert params["modelProvider"] == "openai" and params["ephemeral"]
         result = {"thread": {"id": "thread"}, "model": params["model"], "modelProvider": "openai"}
     elif method == "turn/start":
+        send({"method": "account/updated", "params": {"authMode": "chatgpt"}})
         model = params["model"]
         expected = {"codex-research": "high", "codex-writer": "medium", "codex-check": "low"}
         assert expected[model] == params["effort"]

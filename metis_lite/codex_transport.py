@@ -48,10 +48,7 @@ def _identity(client: codex_auth.Server) -> str:
         limits.get("ordinaryUsageAllowed") is True
         and primary.get("planType") in ("plus", "pro", "prolite", "pro_lite")
         and session.get("planType", primary.get("planType")) == primary.get("planType")
-        and isinstance(identity, str)
-        and identity
-        and isinstance(user, str)
-        and user
+        and all(isinstance(part, str) and part for part in (identity, user))
         and credits.get("hasCredits") is False
         and credits.get("unlimited") is False
         and zero_balance
@@ -156,9 +153,10 @@ def _item(result: Result, event: str, item: dict[str, Any], search: bool, fetch:
         return None
     if kind in ("userMessage", "reasoning"):
         return None
-    key = ""
     if kind == "webSearch" and search:
-        key = "WebSearch"
+        if event == "item/completed":
+            result.tool_calls["WebSearch"] = result.tool_calls.get("WebSearch", 0) + 1
+        return None
     if kind == "mcpToolCall" and fetch:
         if (
             (item.get("server"), item.get("tool")) == (web.MCP_SERVER, web.MCP_TOOL_NAME)
@@ -168,26 +166,22 @@ def _item(result: Result, event: str, item: dict[str, Any], search: bool, fetch:
             result.filing_ids.add(call_id)
             result.tool_calls[web.MCP_TOOL] = len(result.filing_ids)
             return None
-        elif item.get("tool") in ("list_mcp_resources", "list_mcp_resource_templates") and (
+        if item.get("tool") in ("list_mcp_resources", "list_mcp_resource_templates") and (
             item.get("server"),
             item.get("arguments"),
         ) in (("codex", {}), ("metis", {"server": "metis"})):
             return None
-    if not key:
-        redact = claude_transport._redactor({})
-        details: dict[str, str | None] = {"event": event}
-        for label in ("type", "server", "tool", "status"):
-            value = item.get(label)
-            details[label] = (
-                redact(value.encode()).decode()
-                if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_.-]{1,120}", value)
-                else None
-            )
-        result.blocked_items.append(details)
-        raise provider_auth.IncludedUsageError(TOOL_STOP)
-    if event == "item/completed":
-        result.tool_calls[key] = result.tool_calls.get(key, 0) + 1
-    return None
+    redact = claude_transport._redactor({})
+    details: dict[str, str | None] = {"event": event}
+    for label in ("type", "server", "tool", "status"):
+        value = item.get(label)
+        details[label] = (
+            redact(value.encode()).decode()
+            if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_.-]{1,120}", value)
+            else None
+        )
+    result.blocked_items.append(details)
+    raise provider_auth.IncludedUsageError(TOOL_STOP)
 
 
 def _usage(params: dict[str, Any]) -> dict[str, int] | None:
@@ -197,19 +191,20 @@ def _usage(params: dict[str, Any]) -> dict[str, int] | None:
     return usage if usage and usage["input_tokens"] and usage["output_tokens"] else None
 
 
-def _check_account_event(event: dict[str, Any]) -> None:
+def _check_account_event(client: codex_auth.Server, account: str, event: dict[str, Any]) -> None:
     method = event.get("method")
     if (
-        method == "account/updated"
+        (method == "account/updated" and (event.get("params") or {}).get("authMode") != "chatgpt")
         or (method == "account/rateLimits/updated" and _paid(event["params"]["rateLimits"]))
         or event.get("apiKeySource", "none") != "none"
         or event.get("authMode", "chatgpt") != "chatgpt"
     ):
         raise provider_auth.IncludedUsageError(REQUIRED)
+    if method == "account/updated" and _identity(client) != account:
+        raise provider_auth.IncludedUsageError("The ChatGPT account changed during the report.")
 
 
 def _event(result: Result, event: dict[str, Any], thread: str, turn: str, search: bool, fetch: bool) -> str | None:
-    _check_account_event(event)
     method, data = event["method"], event.get("params") or {}
     if data.get("threadId") != thread or data.get("turnId", data.get("turn", {}).get("id")) != turn:
         return None
@@ -233,10 +228,13 @@ def _event(result: Result, event: dict[str, Any], thread: str, turn: str, search
     return None
 
 
-def _collect(client: codex_auth.Server, result: Result, thread: str, turn: str, search: bool, fetch: bool) -> str:
+def _collect(
+    client: codex_auth.Server, account: str, result: Result, thread: str, turn: str, search: bool, fetch: bool
+) -> str:
     message = ""
     while not result.turns:
         event = client.wait(lambda row: "method" in row)
+        _check_account_event(client, account, event)
         answer = _event(result, event, thread, turn, search, fetch)
         if answer is not None:
             message = answer
@@ -269,16 +267,18 @@ def launch(
                 client.call("thread/inject_items", threadId=thread_id,
                             items=[{"type": "message", "role": "user", "content": [{"type": "input_text", "text": prompt}]}])  # fmt: skip
                 prompt = "Respond to the preceding request using its supplied evidence."
-            for event in client.events:
-                _check_account_event(event)
+            while client.events:
+                _check_account_event(client, account, client.events.pop(0))
             submitted = True
             turn = client.call("turn/start", threadId=thread_id, model=model, effort=effort,
                                input=[{"type": "text", "text": prompt}], outputSchema=schema)  # fmt: skip
             turn_id = turn["turn"]["id"]
-            text = _collect(client, result, thread_id, turn_id, web_search, mcp_cache is not None)
+            text = _collect(client, account, result, thread_id, turn_id, web_search, mcp_cache is not None)
             if _identity(client) != account:
                 raise provider_auth.IncludedUsageError("The ChatGPT account changed during the report.")
-            for event in client.events:
+            while client.events:
+                event = client.events.pop(0)
+                _check_account_event(client, account, event)
                 _event(result, event, thread_id, turn_id, web_search, mcp_cache is not None)
     except (codex_auth.TurnFailure, provider_auth.IncludedUsageError) as error:
         if not submitted and str(error) != codex_auth.SEARCH_UNAVAILABLE:
