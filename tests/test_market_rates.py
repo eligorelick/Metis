@@ -226,6 +226,29 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
     monkeypatch.setattr(treasury, "model_yield", treasury_fixture)
     monkeypatch.setattr(pipeline.writer, "write", lambda *args: None)
     monkeypatch.setattr(pipeline, "review", lambda *args: True)
+    gated = tmp_path / "GATED"  # one filed year leaves every company driver on its illustrative default
+    gated.mkdir()
+    pipeline._write(gated / "company.json", company)
+    pipeline._write(gated / "writer.json", {"sections": []})
+    assert pipeline.finish(gated, company, claims, [], print, None)
+    gated_val = json.loads((gated / "valuation.json").read_bytes())
+    assert gated_val["problems"][0].startswith("Fewer than three years") and len(gated_val["scenarios"]) == 3
+    assert pipeline.scorecard.load(gated)["market"]["valuation"]["status"] != "graded"
+    page = pipeline.layout(gated).read_text(encoding="utf-8")
+    assert all(f'data-c="calc:value_per_share_{case}"' in page for case in ("lower", "base", "upper"))
+    assert "Illustrative value per common share, without a valuation letter" in page
+    assert "Estimated value per common share" not in page
+    assert "the valuation letter (Fewer than three years" in page
+    prompt = pipeline.writer.task(company, [], [], gated_val, {}, [])
+    assert "The valuation letter is withheld; present the case values only as illustrations" in prompt
+    starting = pipeline.scenario_model._starting_assumptions
+
+    def one_filed_year(result, *args, **kwargs):
+        """Set aside the default-driver gate, which has its own test, to grade this one-year fixture."""
+        starting(result, *args, **kwargs)
+        result["problems"] = [p for p in result["problems"] if not p.startswith("Fewer than three years")]
+
+    monkeypatch.setattr(pipeline.scenario_model, "_starting_assumptions", one_filed_year)
 
     for ticker, slope in (("LOW", 0.7), ("HIGH", 1.5)):
         run = tmp_path / ticker

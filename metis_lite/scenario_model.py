@@ -287,7 +287,8 @@ def _starting_assumptions(result: ScenarioResult, bank: bool, as_of: str, *, leg
             default=f"{LEGACY_POLICY_VERSION}:{starting_name}",
         )
     result["assumption_coverage"] = coverage(assumptions)
-    result["missing_basis"] = sum(bool(a["plain"]) for a in assumptions.values())
+    thin = [n.replace("_", " ") for n, a in assumptions.items() if a.get("evidence_gap", "").startswith("Fewer than three")]  # fmt: skip
+    result.setdefault("problems", []).extend([] if legacy or not thin else [f"Fewer than three years of filed evidence support the {' and '.join(thin)}, so the forecast would rest on illustrative defaults."])  # fmt: skip
 
 
 def _run_case(

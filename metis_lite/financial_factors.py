@@ -342,7 +342,7 @@ class Facts:
                 net -= sign * claim["value"]
                 a, b = sorted((-sign * claim.get("low", 0), -sign * claim.get("high", 0)))
                 low, high = low + a, high + b
-            self.balance_estimated |= claim["state"] in {"estimated", "bounded"}
+                self.balance_estimated |= claim["state"] in {"estimated", "bounded"}
         self.balance_range = (_ratio(net + low, assets["value"]), _ratio(net + high, assets["value"]))
         return net
 
