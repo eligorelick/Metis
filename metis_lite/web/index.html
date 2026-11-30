@@ -18,10 +18,9 @@
     <span class="lite">Lite</span>
   </a>
   <nav class="primary-nav" aria-label="Main navigation"><a href="#/" id="nav-reports">Reports</a><a href="#/settings" id="nav-settings">Settings</a></nav>
-  <button class="theme" id="theme" type="button" aria-label="Dark colour theme. Press to change.">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" class="half"/></svg>
-      <span id="theme-label">Dark</span>
-  </button>
+  <select class="theme" id="theme" aria-label="Colour theme">
+    <option value="dark">Dark</option><option value="light">Light</option><option value="auto">Auto</option>
+  </select>
 </div></header>
 <main id="main" tabindex="-1"></main>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
