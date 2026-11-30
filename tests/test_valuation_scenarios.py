@@ -165,6 +165,32 @@ def test_forecast_seed_follows_each_case_target_without_a_qualifying_latest_valu
             assert dcf_rows(100, 0.1, values)[0][field] == pytest.approx(target)
 
 
+@pytest.mark.parametrize(
+    ("bank", "thin", "legacy", "problem"),
+    [
+        (False, None, False, None),
+        (False, "operating_margin", False, "operating margin"),
+        (False, "tax_rate", True, None),
+        (True, "payout_rate", False, "payout rate"),
+    ],
+)
+def test_a_default_company_driver_withholds_the_valuation_letter(bank, thin, legacy, problem):
+    names = ("return_on_equity", "payout_rate") if bank else GROWTH_MARGIN_TAX_REINVESTMENT
+    history = {
+        name: [dict(value=10.0 + i, inputs=[f"{name}{i}"], formula="annual", end=f"{2023 + i}-12-31") for i in range(3)]
+        for name in names
+        if name != thin
+    }
+    assumptions = scenario_drivers.scenario_assumptions(history, bank, "2026-01-01", None, legacy=legacy)
+    result = dict(assumptions=assumptions, history=history)
+    scenario_model._starting_assumptions(result, bank, "2026-01-01", legacy=legacy)
+    assert [p for p in result["problems"] if problem and problem in p] == result["problems"]
+    assert bool(result["problems"]) is bool(problem)
+
+
+GROWTH_MARGIN_TAX_REINVESTMENT = ("revenue_growth", "operating_margin", "tax_rate", "reinvestment_rate")
+
+
 def test_terminal_fade_continuous_across_zero_first_stage_growth() -> None:
     a = dict(
         operating_margin=10.0,

@@ -303,6 +303,8 @@ def test_later_filed_cover_count_checks_the_dated_denominator(tmp_path, ticker, 
     ]
     company = {**COMPANY, "ticker": ticker, "cik": 1, "listed_tickers": [ticker], "exchanges": ["NYSE"]}
     result = scenario_model.build(scenario_model.model_basis(rows, company, [], ""), company, None)
+    # One filed year: set aside the default-driver gate, which has its own test, to isolate the share check.
+    result["problems"] = [p for p in result["problems"] if not p.startswith("Fewer than three years")]
     assert result["shares"]["value"] == cover
     assert result["shares"]["period_end"] == later
     val = dict(result, market_rate=dict(status="derived", confidence="Standard"))

@@ -313,3 +313,20 @@ def test_legacy_codex_resume_binds_the_workspace_user(tmp_path):
     for other in ([workspace, "other-user"], ["other-workspace", "first-user"]):
         with pytest.raises(provider_auth.IncludedUsageError, match="sign-in changed"):
             run_settings.pin_account(tmp_path, json.dumps(other), "codex", create=False)
+
+
+@pytest.mark.parametrize(
+    ("content", "declined"),
+    [(None, False), (b"{}", False), (b' {"env": {}} ', True), (b"not json", True), (b"[]", True)],
+)
+def test_only_an_empty_remote_settings_file_is_accepted(fake_clis, tmp_path, content, declined):
+    home = provider_auth.Path.home()
+    if content is not None:
+        (home / ".claude").mkdir()
+        (home / ".claude" / "remote-settings.json").write_bytes(content)
+    cli, env = provider_auth.command("claude"), provider_auth.environment()
+    if declined:
+        with pytest.raises(provider_auth.IncludedUsageError):
+            provider_auth.validation_auth(cli, env, tmp_path)
+    else:
+        assert provider_auth.validation_auth(cli, env, tmp_path) == "fixture@example.test"

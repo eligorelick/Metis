@@ -9,6 +9,7 @@ from metis_lite import (
     agents,
     binding,
     filing_recovery,
+    financial_history,
     meaning,
     pipeline,
     report_inputs,
@@ -1002,6 +1003,34 @@ def test_balance_sheet_keeps_a_letter_when_unknown_leases_can_only_worsen_net_de
     factor = factors(build(COMPANY, rows, []))["balance_sheet"]
     assert factor["grade"]["letter"] == "F"
     assert factor["confidence"] == "Estimated"
+
+
+def test_an_estimated_preferred_claim_leaves_net_debt_confidence_alone():
+    day = YEARS[-1]
+    rows = [
+        fig("total_assets", day, 1000, stock=True),
+        fig("cash_investments_total", day, 20, stock=True),
+        fig("long_term_debt_total", day, 300, stock=True, basis="us-gaap:LongTermDebt"),
+        fig("finance_lease_total", day, 0, stock=True),
+    ]
+    plain = factors(build(COMPANY, rows, []))["balance_sheet"]
+    bounded = dict(rows[0], context="x [Preferred equity upper bound 50 USD: test]")
+    factor = factors(build(COMPANY, [bounded, *rows[1:]], []))["balance_sheet"]
+    assert (factor["value"], factor["score"]) == (plain["value"], plain["score"])
+    assert factor["confidence"] == plain["confidence"] == "Standard"
+
+
+def test_return_on_equity_needs_positive_equity():
+    rows = [fig("revenue", "2025-12-31", 1000), fig("net_income", "2025-12-31", 100)]
+    calcs = {
+        equity: {
+            c.id
+            for c in financial_history.history([*rows, fig("total_equity", "2025-12-31", equity, stock=True)], False)
+        }
+        for equity in (-50, 500)
+    }
+    assert "return_on_equity_2025-12-31" not in calcs[-50]
+    assert "return_on_equity_2025-12-31" in calcs[500]
 
 
 def test_rubric_08_requires_positive_debt_evidence_and_counts_a_revolver():
