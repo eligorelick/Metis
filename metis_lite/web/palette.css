@@ -1,19 +1,18 @@
-/* Shared by the application and its self-contained research reports. */
+/* Shared by the workspace and saved reports. Paper always uses the light palette. */
 :root, :root[data-theme] {
-  color-scheme: light dark;
   --sans: 'Schibsted Grotesk', system-ui, sans-serif;
   --serif: 'Newsreader', Georgia, serif;
-  --paper: light-dark(#fff, #000); --bg: var(--paper);
-  --surface: light-dark(#f6f7f9, #121212); --soft: var(--surface);
-  --ink: light-dark(#191c22, #f1f1f1); --mark-ink: var(--ink);
-  --muted: light-dark(#555e6d, #adadad);
-  --line: light-dark(#dfe3e9, #303030);
-  --border: light-dark(#a7afba, #686868); --rule: var(--border);
-  --accent: light-dark(#174bcb, #79a2ff); --bronze: var(--accent);
-  --wash: light-dark(#f2f6ff, #14213b); --mark: var(--wash);
-  --stop: light-dark(#963e33, #efa49c); --neg: var(--stop);
+  color-scheme: light;
+  --paper: #fff; --surface: #f6f6f6; --ink: #111; --muted: #505050;
+  --line: #d0d0d0; --border: #747474; --accent: #1745ad; --wash: #edf2ff; --stop: #873526;
+  --bg: var(--paper); --soft: var(--surface); --mark-ink: var(--ink); --rule: var(--border);
+  --bronze: var(--accent); --mark: var(--wash); --neg: var(--stop);
   --warn-bg: var(--surface); --warn-line: var(--border); --warn: var(--ink);
 }
-:root[data-theme="dark"] { color-scheme: dark; }
-:root[data-theme="light"] { color-scheme: light; }
-@media print { :root, :root[data-theme] { color-scheme: light; --paper: #fff; --ink: #000; --muted: #444; --line: #ccc; --surface: #f4f4f4; --accent: #1d3bb8; --warn-bg: #fff; --warn-line: #999; --warn: #333; } }
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --paper: #000; --surface: #121212; --ink: #f1f1f1; --muted: #adadad;
+    --line: #484848; --border: #858585; --accent: #79a2ff; --wash: #14213b; --stop: #efa49c;
+  }
+}
