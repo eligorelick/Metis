@@ -2,133 +2,153 @@
 
 import json
 import sys
-import tomllib
-from copy import deepcopy
 from io import StringIO
 from types import SimpleNamespace
 
 import pytest
 
-from metis_lite import agents, app, codex_transport, provider_auth, research, run_settings, verify, web
+from metis_lite import agents, app, codex_auth, codex_transport, provider_auth, research, run_settings, verify, web
 
-FAKE = """
-import json, os, sys
-
-args = sys.argv[3:]
-behavior = sys.argv[2]
+FAKE = r"""
+import json, os, sys, time
 from pathlib import Path
-trace = Path(sys.argv[1])
-attempts = sum(json.loads(row)["args"][0] == "exec" for row in trace.read_text().splitlines()) if trace.exists() else 0
-with open(sys.argv[1], "a", encoding="utf-8") as log:
-    log.write(json.dumps({"args": args, "keys": sorted(os.environ)}) + "\\n")
-if args[:2] == ["login", "status"]:
-    print("Logged in using " + ("an API key" if behavior == "key" else "ChatGPT"), file=sys.stderr)
-elif "app-server" in args:
-    for line in sys.stdin:
-        message = json.loads(line)
-        if message["method"] == "initialize":
-            print(json.dumps({"id": message["id"], "result": {}}), flush=True)
-        if message["method"] == "account/rateLimits/read":
-            limit = {"credits": {"hasCredits": behavior == "credits", "unlimited": False, "balance": "0"},
-                     "planType": "enterprise" if behavior == "enterprise" else "pro",
-                     "primary": {"usedPercent": 1}}
-            account = "changed-id" if behavior == "research-tool-account" and attempts else "test-id"
-            print(json.dumps({"id": message["id"], "result": {"accountId": account,
-                 "ordinaryUsageAllowed": True, "rateLimits": limit}}), flush=True)
-elif args[0] == "exec":
-    prompt = sys.stdin.read()
-    if behavior == "large":
-        from pathlib import Path
-        setting = next(arg for arg in args if arg.startswith("model_instructions_file="))
-        instructions = Path(json.loads(setting.partition("=")[2])).read_text(encoding="utf-8")
-        assert "fixture question" + "x" * 1_048_576 in instructions
-        assert len(prompt) < 1000
-    elif not behavior.startswith("research"):
-        assert "fixture question" in prompt
-    print(json.dumps({"type": "thread.started", "thread_id": "test"}), flush=True)
-    print(json.dumps({"type": "turn.started"}), flush=True)
-    if behavior in ("paid-stream", "research-paid"):
-        print(json.dumps({"type": "error", "message": "Using paid credits"}), flush=True)
-    if behavior == "bad-stream":
-        print(json.dumps({"type": "item.completed", "item": None}), flush=True)
-    if behavior == "tool":
-        print(json.dumps({"type": "item.started", "item": {"type": "mcp_tool_call"}}), flush=True)
-    if "filing-mcp" in behavior:
-        # Matches the installed CLI's item.started / item.completed events from the BJ scratch probe.
-        item = {"type": "mcp_tool_call", "id": "item_0", "server": "metis", "tool": "fetch_page",
-                "arguments": {"url": "https://example.com/release"}, "result": None, "error": None,
-                "status": "in_progress"}
-        if behavior.endswith("failed"):
-            item["arguments"] = {"url": "https://finviz.com/quote.ashx?t=BJ"}
-        if behavior.endswith("foreign"):
-            item["server"] = "other"
-        if behavior.endswith("unlisted"):
-            item["tool"] = "unknown_tool"
-        print(json.dumps({"type": "item.started", "item": item}), flush=True)
-        item.update(status="completed", result={"content": [{"type": "text", "text": "fixture"}]})
-        if behavior.endswith("failed"):
-            item.update(status="failed", result=None,
-                        error={"message": "MCP tool call requires approval, but approval policy is never"})
-        if behavior.endswith("changed"):
-            item["tool"] = "unknown_tool"
-        print(json.dumps({"type": "item.completed", "item": item}), flush=True)
-        if behavior.endswith("retry") and not attempts:
-            item.update(id="item_1", server="other", status="in_progress")
-            print(json.dumps({"type": "item.started", "item": item}), flush=True)
-    if behavior.startswith("research-tool") and (not attempts or behavior.endswith("twice")):
-        item = "command_execution" if attempts else "mcp_tool_call"
-        event = {"type": "item.started", "item": {"type": item}}
-        if behavior == "research-tool-credential":
-            event["apiKeySource"] = "external"
-        if behavior == "research-tool-completed":
-            print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 42, "output_tokens": 6}}), flush=True)
-        print(json.dumps(event), flush=True)
-        sys.exit(1)
-    if behavior == "paid-stderr":
-        print("Using an API key", file=sys.stderr, flush=True)
-    if behavior == "timeout":
-        import time
-        time.sleep(10)
-    answer = "not JSON" if behavior == "malformed" else '{"answer": 3}'
-    if behavior.startswith("research") and "Your part:" in prompt:
-        from pathlib import Path
-        assert "The company operates ten stores." in prompt
-        assert "Irrelevant controls material" not in prompt
-        shape = json.loads(Path(args[args.index("--output-schema") + 1]).read_text())
-        assert set(shape["required"]) == {"claims", "notes"}
-        claim = {"question": "G07.01", "context": "", "id": "filing", "source": "sources/sec/10-K_item-1.txt",
-                 "text": "The company operates ten stores.", "passage": "The company operates ten stores."}
-        url = "https://example.com/release"
-        claims = [claim, dict(claim, id="saved", source=url, passage="The industry has doubled."),
-                  dict(claim, id="invented", source=url, passage="Invented quote."),
-                  dict(claim, id="missing", source="https://example.com/missing")]
+
+trace, behavior, *args = sys.argv[1:]
+trace = Path(trace)
+assert args[0] == "app-server"
+attempts = sum(json.loads(row)["args"][0] == "turn/start" for row in trace.read_text().splitlines()) if trace.exists() else 0
+
+def log(args, **extras):
+    with trace.open("a", encoding="utf-8") as file:
+        print(json.dumps(dict(args=args, keys=sorted(os.environ), **extras)), file=file)
+
+def send(row):
+    print(json.dumps(row), flush=True)
+
+def event(method, **params):
+    send({"method": method, "params": {"threadId": "thread", "turnId": "turn", **params}})
+
+log(args, home=os.environ["CODEX_HOME"])
+for line in sys.stdin:
+    request = json.loads(line)
+    method, params = request["method"], request["params"]
+    log([method], **({"config": params} if method == "thread/start" else {}))
+    if "id" not in request:
+        continue
+    result = {}
+    if method == "account/read":
+        plan = "enterprise" if behavior == "enterprise" else "pro"
+        result = {"account": {"type": "apiKey" if behavior == "key" else "chatgpt", "planType": plan},
+                  "requiresOpenaiAuth": True, "userId": "user:123"}
+    elif method == "account/rateLimits/read":
+        limit = {"credits": {"hasCredits": behavior == "credits", "unlimited": False, "balance": "0"},
+                 "planType": plan, "primary": {"usedPercent": 1}}
+        account = "changed-id" if behavior == "research-tool-account" and attempts else "test-id"
+        result = {"accountId": account, "ordinaryUsageAllowed": True, "rateLimits": limit}
+    elif method == "model/list":
+        models = ["gpt-6.2-sol", "gpt-6.2-astra"]
+        if behavior == "single-model":
+            models = models[:1]
+        result = {"data": [{"model": model, "supportedReasoningEfforts": [{"reasoningEffort": effort}
+                  for effort in ("low", "medium", "high")]} for model in models]}
+    elif method == "thread/start":
+        assert params["modelProvider"] == "openai" and params["allowProviderModelFallback"] is False
+        assert params["approvalPolicy"] == "never" and params["sandbox"] == "read-only" and params["ephemeral"]
+        config = params["config"]
+        assert config["tools"]["update_plan"]["enabled"] is False
+        result = {"thread": {"id": "thread"}, "model": params["model"], "modelProvider": "openai"}
+        if behavior == "research-unavailable-rpc" and config["web_search"] == "live":
+            send({"id": request["id"], "error": {"message": "web search is unavailable"}})
+            continue
+    elif method == "thread/inject_items":
+        assert params["items"] == [{"type": "message", "role": "user", "content": [
+            {"type": "input_text", "text": "fixture question" + "x" * 1_048_576}]}]
+        injected = True
+    elif method == "turn/start":
+        send({"id": request["id"], "result": {"turn": {"id": "turn"}}})
+        prompt = params["input"][0]["text"]
+        if behavior == "large":
+            assert injected and len(prompt) < 100
+        elif not behavior.startswith("research"):
+            assert "fixture question" in prompt
+        if behavior in ("paid-stream", "research-paid"):
+            event("error", error={"message": "Using paid credits"})
+        if behavior == "limit-code":
+            event("turn/completed", turn={"id": "turn", "status": "failed",
+                  "error": {"message": "Request failed.", "codexErrorInfo": "usageLimitExceeded"}})
+        if behavior == "rerouted":
+            event("model/rerouted", fromModel=params["model"], toModel="another-model")
+        if behavior == "bad-stream":
+            event("item/completed", item=None)
+        if behavior == "tool":
+            event("item/started", item={"type": "mcpToolCall"})
         if "filing-mcp" in behavior:
-            claims[1]["source"] = "sources/web/012345abcdef.txt"
-        if behavior == "research-web":
-            assert 'web_search="live"' in args
-            print(json.dumps({"type": "item.completed", "item": {"type": "web_search", "query": "industry"}}))
-        if behavior == "research-unavailable" and 'web_search="live"' in args:
-            print(json.dumps({"type": "turn.failed", "error": {"message": "web search is not supported"}}))
-            sys.exit(1)
-        if behavior.startswith("research-duplicate") and 'web_search="live"' in args:
-            item = ('{"type":"item.started","item":{"id":"item_0","type":"web_search",'
-                    '"id":"exec-11186c93-23af-48b9-a959-114327889b6b","query":"","action":{"type":"other"}}}')
+            item = {"type": "mcpToolCall", "id": "item_0", "server": "metis", "tool": "fetch_page",
+                    "arguments": {"url": "https://example.com/release"}, "status": "inProgress"}
+            if behavior.endswith("foreign"):
+                item["server"] = "other"
+            if behavior.endswith("unlisted"):
+                item["tool"] = "unknown_tool"
+            event("item/started", item=item)
+            item.update(status="failed" if behavior.endswith("failed") else "completed")
+            if behavior.endswith("changed"):
+                item["tool"] = "unknown_tool"
+            event("item/completed", item=item)
+            if behavior.endswith("retry") and not attempts:
+                item.update(id="item_1", server="other", status="inProgress")
+                event("item/started", item=item)
+        if behavior.startswith("research-tool") and (not attempts or behavior.endswith("twice")):
+            item = "commandExecution" if attempts else "mcpToolCall"
+            if behavior == "research-tool-credential":
+                send({"method": "account/updated", "params": {"authMode": "apiKey"}})
+            if behavior == "research-tool-completed":
+                event("turn/completed", turn={"id": "turn", "status": "completed"})
+            event("item/started", item={"type": item})
+            continue
+        if behavior == "paid-stderr":
+            print("Using an API key", file=sys.stderr, flush=True)
+        if behavior == "timeout":
+            time.sleep(10)
+        if behavior == "exit":
+            sys.exit(7)
+        answer = "not JSON" if behavior == "malformed" else '{"answer": 3}'
+        if behavior.startswith("research") and "Your part:" in prompt:
+            assert "The company operates ten stores." in prompt and "Irrelevant controls material" not in prompt
+            assert set(params["outputSchema"]["required"]) == {"claims", "notes"}
+            claim = {"question": "G07.01", "context": "", "id": "filing", "source": "sources/sec/10-K_item-1.txt",
+                     "text": "The company operates ten stores.", "passage": "The company operates ten stores."}
+            url = "https://example.com/release"
+            claims = [claim, dict(claim, id="saved", source=url, passage="The industry has doubled."),
+                      dict(claim, id="invented", source=url, passage="Invented quote."),
+                      dict(claim, id="missing", source="https://example.com/missing")]
+            if "filing-mcp" in behavior:
+                claims[1]["source"] = "sources/web/012345abcdef.txt"
+            if behavior == "research-web":
+                assert config["web_search"] == "live"
+                event("item/completed", item={"type": "webSearch", "query": "industry"})
+            if behavior == "research-unavailable" and config["web_search"] == "live":
+                event("turn/completed", turn={"id": "turn", "status": "failed",
+                      "error": {"message":"web search is not supported"}})
+                continue
             if behavior == "research-duplicate-billing":
-                item = item.replace('"item":', '"authMode":"apikey","item":')
-            print(item, flush=True)
-            sys.exit(1)
-        if behavior == "research-malformed":
-            del claims[0]["passage"]
-        answer = json.dumps({"claims": claims, "notes": ""})
-    print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": answer}}))
-    print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 42,
-                     "cached_input_tokens": 12, "output_tokens": 6}}))
-    sys.exit(7 if behavior == "exit" else 0)
+                print('{"method":"account/updated","method":"item/started","params":{}}', flush=True)
+                continue
+            if behavior == "research-malformed":
+                del claims[0]["passage"]
+            answer = json.dumps({"claims": claims, "notes": ""})
+        event("item/completed", item={"type": "agentMessage", "phase": "final_answer", "text": answer})
+        if behavior != "missing-meter":
+            event("thread/tokenUsage/updated", tokenUsage={"total": {"inputTokens": 42,
+                  "cachedInputTokens": 12, "outputTokens": 0 if behavior == "zero-meter" else 6}})
+        event("turn/completed", turn={"id": "turn", "status": "completed"})
+        continue
+    send({"id": request["id"], "result": result})
 """
 
 
 @pytest.fixture
 def fake_codex(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     script = tmp_path / "fake_codex.py"
     script.write_text(FAKE, encoding="utf-8")
     trace = tmp_path / "trace.jsonl"
@@ -150,7 +170,7 @@ def run(tmp_path, timeout=5, prompt="fixture question"):
         model="gpt-6.2-sol",
         prompt=prompt,
         system_prompt="only use these excerpts",
-        schema={"type": "object"},
+        schema={"type": "object", "properties": {"answer": {"type": "integer"}}},
         cwd=tmp_path,
         timeout=timeout,
     )
@@ -162,47 +182,71 @@ def test_sign_in_and_paid_balance_refuse_to_start(tmp_path, fake_codex):
         route(behavior)
         with pytest.raises(provider_auth.IncludedUsageError):
             run(tmp_path)
-    assert all(json.loads(line)["args"][0] != "exec" for line in trace.read_text().splitlines())
+    assert all(json.loads(line)["args"][0] != "turn/start" for line in trace.read_text().splitlines())
 
 
 def test_structured_output_and_usage_with_isolated_credentials(tmp_path, fake_codex, monkeypatch):
     route, trace = fake_codex
     route("standard")
-    keys = {"OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "AZURE_OPENAI_API_KEY", "CODEX_HOME"}
+    keys = {"OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "AZURE_OPENAI_API_KEY"}
     for key in keys:
         monkeypatch.setenv(key, "fixture-secret")
+    monkeypatch.setenv("CODEX_HOME", "unrelated")
     result = run(tmp_path)
     assert result.ok and result.output == {"answer": 3} and result.included_usage
     assert result.tokens == {"input_tokens": 42, "cached_input_tokens": 12, "output_tokens": 6}
     rows = [json.loads(line) for line in trace.read_text().splitlines()]
-    assert [row["args"][0] for row in rows] == ["login", "app-server", "exec", "login", "app-server"]
+    assert [row["args"][0] for row in rows] == [
+        "app-server",
+        "initialize",
+        "initialized",
+        "account/read",
+        "account/rateLimits/read",
+        "model/list",
+        "thread/start",
+        "turn/start",
+        "account/read",
+        "account/rateLimits/read",
+    ]
+    assert rows[0]["home"] == str(tmp_path / "Metis Lite" / "codex")
+    assert 'cli_auth_credentials_store="keyring"' in rows[0]["args"]
     assert not any(keys & set(row["keys"]) for row in rows)
 
 
-@pytest.mark.parametrize("behavior", ["paid-stream", "paid-stderr"])
-def test_paid_route_during_generation_discards_response(tmp_path, fake_codex, behavior):
+@pytest.mark.parametrize("behavior", ["paid-stream", "paid-stderr", "limit-code", "rerouted"])
+def test_billing_or_model_change_during_generation_discards_response(tmp_path, fake_codex, behavior):
     route, _ = fake_codex
     route(behavior)
     result = run(tmp_path)
     assert result.policy_violation and not result.ok and result.output is None
 
 
-@pytest.mark.parametrize(("behavior", "error"), [("malformed", "structured"), ("exit", "7"), ("timeout", "timed out")])
-def test_failed_exec_returns_no_answer(tmp_path, fake_codex, behavior, error):
+@pytest.mark.parametrize(
+    ("behavior", "error"),
+    [
+        ("malformed", "stage schema"),
+        ("exit", "closed"),
+        ("timeout", "timed out"),
+        ("missing-meter", "metered"),
+        ("zero-meter", "metered"),
+    ],
+)
+def test_failed_turn_returns_no_answer(tmp_path, fake_codex, behavior, error):
     route, _ = fake_codex
     route(behavior)
     result = run(tmp_path, timeout=0.4 if behavior == "timeout" else 5)
     assert not result.ok and result.output is None and error in result.error
 
 
-def test_report_stages_validate_the_model_for_the_selected_provider():
+def test_report_stages_validate_the_model_for_the_selected_provider(tmp_path, fake_codex):
+    route, trace = fake_codex
+    route("standard")
     for stage in run_settings.STAGES:
-        plan = run_settings.defaults()
-        plan[stage]["provider"] = "codex"
-        with pytest.raises(ValueError, match=stage):
-            run_settings.validate(plan)
-        plan[stage]["model"] = "gpt-6.2-sol"
-        assert run_settings.validate(plan) == plan
+        with pytest.raises(ValueError, match="does not offer"):
+            agents.run_provider(
+                "codex", stage, "fixture", model=run_settings.OPUS, prompt="", system_prompt="", schema={}, cwd=tmp_path
+            )
+    assert all(json.loads(line)["args"] != ["turn/start"] for line in trace.read_text().splitlines())
 
 
 @pytest.fixture
@@ -280,7 +324,7 @@ def test_research_archives_web_results_for_the_existing_passage_checker(codex_re
     agents.require_history(run, resume=True)
 
 
-@pytest.mark.parametrize("behavior", ["research-no-search", "research-unavailable", "research-duplicate"])
+@pytest.mark.parametrize("behavior", ["research-no-search", "research-unavailable", "research-unavailable-rpc"])
 def test_research_reports_filing_only_when_search_is_unavailable(codex_report, monkeypatch, behavior):
     route, _, run, _, _ = codex_report
     route(behavior)
@@ -342,33 +386,33 @@ def test_research_accepts_and_meters_published_filing_tool(codex_report, monkeyp
     run_settings.write(usage, [result.to_json()])
     (row,) = json.loads(usage.read_bytes())
     assert row["tool_calls"] == {"mcp__metis__fetch_page": 2 if behavior.endswith("retry") else 1}
-    assert row["blocked_items"] == (["mcp_tool_call"] if behavior.endswith("retry") else [])
+    assert row["blocked_items"] == (["mcpToolCall"] if behavior.endswith("retry") else [])
     assert row["blocked_item_details"] == (
         [
             {
-                "type": "mcp_tool_call",
-                "event": "item.started",
+                "type": "mcpToolCall",
+                "event": "item/started",
                 "server": "other",
                 "tool": "fetch_page",
-                "status": "in_progress",
+                "status": "inProgress",
             }
         ]
         if behavior.endswith("retry")
         else []
     )
     for line in trace.read_text().splitlines():
-        args = json.loads(line)["args"]
-        if args[0] == "exec":
-            config = next(arg for arg in args if arg.startswith("mcp_servers="))
-            servers = tomllib.loads(config)["mcp_servers"]
+        row = json.loads(line)
+        if row["args"] == ["thread/start"]:
+            params = row["config"]
+            servers = params["config"]["mcp_servers"]
             assert servers.keys() == {"metis"}
             server = servers["metis"]
             assert server["args"] == ["-m", "metis_lite.web", str(run), str(run)]
             assert server["enabled_tools"] == ["fetch_page"]
             assert server["env_vars"] == ["EDGAR_CONTACT"]
             assert server["tools"] == {"fetch_page": {"approval_mode": "approve"}}
-            assert 'approval_policy="never"' in args
-            assert "project_root_markers=[]" in args
+            assert params["approvalPolicy"] == "never"
+            assert params["config"]["project_root_markers"] == []
 
 
 @pytest.mark.parametrize("behavior", [f"research-filing-mcp-{case}" for case in ("foreign", "unlisted", "changed")])
@@ -380,37 +424,19 @@ def test_research_blocks_mcp_outside_the_configured_tools(codex_report, behavior
     assert not (run / "agents/sector.json").exists()
 
 
-def test_codex_0172_failed_fetch_events_replay_through_the_policy():
-    # Codex 0.172.0 retains the MCP identity for both the live approval failure and offline server refusal.
-    start = json.loads(
-        '{"type":"item.started","item":{"id":"item_0","type":"mcp_tool_call",'
-        '"server":"metis","tool":"fetch_page","arguments":{"url":"https://finviz.com/quote.ashx?t=BJ"},'
-        '"result":null,"error":null,"status":"in_progress"}}'
-    )
-    completed = json.loads(
-        '{"type":"item.completed","item":{"id":"item_0","type":"mcp_tool_call",'
-        '"server":"metis","tool":"fetch_page","arguments":{"url":"https://finviz.com/quote.ashx?t=BJ"},'
-        '"result":null,"error":{"message":"MCP tool call requires approval, but approval policy is never"},'
-        '"status":"failed"}}'
-    )
-    refusal = json.loads(
-        '{"type":"item.completed","item":{"id":"item_1","type":"mcp_tool_call",'
-        '"server":"metis","tool":"fetch_page","arguments":{"url":"https://finviz.com/quote.ashx?t=BJ"},'
-        '"result":{"content":[{"type":"text","text":"This site repackages share-price data, stock opinion or press '
-        "releases and is not used as a source. Find the original: the company's filing, the official body, or "
-        'the publisher that reported the fact."}],"structured_content":null},"error":null,"status":"failed"}}'
-    )
-    calls = set()
-    for event in (start, completed, refusal):
-        assert codex_transport.violation(event, filing_ids=calls) == ""
-    assert calls == {"item_0", "item_1"}
-    foreign = deepcopy(refusal)
-    foreign["item"]["server"] = "foreign"
-    assert codex_transport.violation(foreign, filing_ids=calls) == codex_transport.TOOL_STOP
+def test_failed_filing_calls_are_counted_once_per_id():
+    result = codex_transport.Result("model")
+    item = {"id": "item_0", "type": "mcpToolCall", "server": "metis", "tool": "fetch_page"}
+    for event, status in (("item/started", "inProgress"), ("item/completed", "failed")):
+        codex_transport._item(result, event, dict(item, status=status), False, True)
+    codex_transport._item(result, "item/completed", dict(item, id="item_1", status="failed"), False, True)
+    assert result.tool_calls == {web.MCP_TOOL: 2}
+    with pytest.raises(provider_auth.IncludedUsageError, match="tool outside"):
+        codex_transport._item(result, "item/completed", dict(item, server="foreign"), False, True)
 
 
 @pytest.mark.parametrize("tool", ["list_mcp_resources", "list_mcp_resource_templates"])
-@pytest.mark.parametrize("kind", ["item.started", "item.completed"])
+@pytest.mark.parametrize("kind", ["item/started", "item/completed"])
 @pytest.mark.parametrize(
     ("server", "arguments", "allowed"),
     [
@@ -424,30 +450,28 @@ def test_codex_0172_failed_fetch_events_replay_through_the_policy():
     ],
 )
 def test_resource_listing_is_scoped_to_the_configured_metis_server(tool, kind, server, arguments, allowed):
-    # Codex 0.172.0 emits `codex` for {} and `metis` for {"server":"metis"} in the offline listing trace.
-    event = {
-        "type": kind,
-        "item": {"id": "item_0", "type": "mcp_tool_call", "server": server, "tool": tool, "arguments": arguments},
-    }
-    calls = set()
-    expected = "" if allowed else codex_transport.TOOL_STOP
-    assert codex_transport.violation(event, filing_ids=calls) == expected
-    assert not calls
-    assert codex_transport.violation(event) == codex_transport.TOOL_STOP
+    item = {"id": "item_0", "type": "mcpToolCall", "server": server, "tool": tool, "arguments": arguments}
+    result = codex_transport.Result("model")
+    if allowed:
+        codex_transport._item(result, kind, item, False, True)
+    else:
+        with pytest.raises(provider_auth.IncludedUsageError, match="tool outside"):
+            codex_transport._item(result, kind, item, False, True)
+    assert not result.tool_calls
+    with pytest.raises(provider_auth.IncludedUsageError, match="tool outside"):
+        codex_transport._item(result, kind, item, False, False)
 
 
 def test_resource_read_is_blocked_even_for_metis():
-    event = {
-        "type": "item.started",
-        "item": {
-            "type": "mcp_tool_call",
-            "id": "item_0",
-            "server": "metis",
-            "tool": "read_mcp_resource",
-            "arguments": {"server": "metis", "uri": "fixture://filing"},
-        },
+    item = {
+        "type": "mcpToolCall",
+        "id": "item_0",
+        "server": "metis",
+        "tool": "read_mcp_resource",
+        "arguments": {"server": "metis", "uri": "fixture://filing"},
     }
-    assert codex_transport.violation(event, filing_ids=set()) == codex_transport.TOOL_STOP
+    with pytest.raises(provider_auth.IncludedUsageError, match="tool outside"):
+        codex_transport._item(codex_transport.Result("model"), "item/started", item, False, True)
 
 
 @pytest.mark.parametrize("stage", ["research", "writing", "checking"])
@@ -461,24 +485,28 @@ def test_stages_without_the_configured_server_block_the_filing_tool(tmp_path, fa
         model="gpt-6.2-sol",
         prompt="fixture question",
         system_prompt="use the supplied evidence",
-        schema={"type": "object"},
+        schema={"type": "object", "properties": {"answer": {"type": "integer"}}},
         cwd=tmp_path,
         retry_tool=False,
         **({"mcp_cache": tmp_path} if stage != "research" else {}),
     )
     assert not result.ok and result.policy_violation == codex_transport.TOOL_STOP
-    assert result.blocked_items == ["mcp_tool_call"] and not result.tool_calls
+    assert result.blocked_items == ["mcpToolCall"] and not result.tool_calls
     assert result.to_json()["blocked_item_details"] == [
         {
-            "type": "mcp_tool_call",
-            "event": "item.started",
+            "type": "mcpToolCall",
+            "event": "item/started",
             "server": "metis",
             "tool": "fetch_page",
-            "status": "in_progress",
+            "status": "inProgress",
         }
     ]
     assert "metis_lite.web" not in trace.read_text()
-    assert "project_root_markers=[]" not in trace.read_text()
+    assert all(
+        not row["config"]["config"]["mcp_servers"]
+        for row in map(json.loads, trace.read_text().splitlines())
+        if row["args"] == ["thread/start"]
+    )
 
 
 def test_metis_mcp_server_rejects_unpublished_tool(tmp_path, monkeypatch, capsys):
@@ -497,11 +525,11 @@ def test_metis_mcp_server_rejects_unpublished_tool(tmp_path, monkeypatch, capsys
 @pytest.mark.parametrize(
     ("ticker", "behavior", "success", "blocked", "calls"),
     [
-        ("BJ", "research-tool-once", True, ["mcp_tool_call"], 2),
-        ("COST", "research-tool-twice", False, ["mcp_tool_call", "command_execution"], 2),
+        ("BJ", "research-tool-once", True, ["mcpToolCall"], 2),
+        ("COST", "research-tool-twice", False, ["mcpToolCall", "commandExecution"], 2),
         ("WTS", "research-tool-credential", False, [], 1),
-        ("TREX", "research-tool-account", False, ["mcp_tool_call"], 1),
-        ("ATRC", "research-tool-completed", False, ["mcp_tool_call"], 1),
+        ("TREX", "research-tool-account", False, ["mcpToolCall"], 1),
+        ("ATRC", "research-tool-completed", False, ["mcpToolCall"], 1),
     ],
 )
 def test_research_retry_records_tool_types_and_stops_on_billing(
@@ -520,15 +548,14 @@ def test_research_retry_records_tool_types_and_stops_on_billing(
     if success:
         assert research.run_all(run, run, company, specs=[spec], on_done=record)["sector"].ok
     else:
-        with pytest.raises(RuntimeError, match="tool outside|included Codex usage"):
+        with pytest.raises(RuntimeError, match="tool outside|included Codex usage|Included Codex usage"):
             research.run_all(run, run, company, specs=[spec], on_done=record)
         assert not (run / "agents/sector.json").exists()
     rows = json.loads(usage.read_bytes())
     assert rows[-1]["ok"] is success
     assert rows[-1]["blocked_items"] == blocked
     launches = [json.loads(line)["args"] for line in trace.read_text().splitlines()]
-    assert sum(args[0] == "exec" for args in launches) == calls
-    assert all("tools.update_plan.enabled=false" in args for args in launches if args[0] == "exec")
+    assert sum(args == ["turn/start"] for args in launches) == calls
 
 
 def test_saved_research_tool_stop_uses_only_its_remaining_attempt(codex_report):
@@ -550,7 +577,7 @@ def test_saved_research_tool_stop_uses_only_its_remaining_attempt(codex_report):
     with pytest.raises(RuntimeError, match="tool outside"):
         research.run_all(run, run, company, specs=[spec])
     commands = [json.loads(line)["args"][0] for line in trace.read_text().splitlines()]
-    assert commands.count("exec") == 1
+    assert commands.count("turn/start") == 1
 
 
 @pytest.mark.parametrize(
@@ -610,37 +637,30 @@ def test_app_resume_after_incomplete_chatgpt_attempt(
 
 
 def test_missing_cli_never_starts_a_login_executable(tmp_path, monkeypatch):
-    from metis_lite import codex_transport
-
-    def unexpected(*args, **kwargs):
-        pytest.fail("Unexpected subprocess launch without Codex.")
-
-    monkeypatch.setattr(codex_transport.subprocess, "run", unexpected)
-    with pytest.raises(provider_auth.IncludedUsageError, match="sign-in"):
-        codex_transport.sign_in([], {}, tmp_path)
+    monkeypatch.setattr(provider_auth, "command", lambda _: [])
+    monkeypatch.setattr(codex_auth.subprocess, "Popen", lambda *_args, **_kwargs: pytest.fail("Unexpected launch"))
+    with pytest.raises(provider_auth.IncludedUsageError, match="official Codex CLI"):
+        run(tmp_path)
 
 
-def test_settings_expose_only_a_proven_filing_pair(tmp_path, monkeypatch, fake_codex):
-    from metis_lite import app, codex_transport
-
+def test_all_codex_settings_offer_a_pair_only_with_two_eligible_models(tmp_path, fake_codex):
     route, _ = fake_codex
-    route("standard")
-    monkeypatch.setattr(provider_auth, "validation_auth", lambda *_: "fixture-max")
     settings = app.App(tmp_path, tmp_path / "settings.json")
-    monkeypatch.setitem(run_settings.FILING_MODELS, "both", None)
-    view = settings.settings_view()
-    assert view["sign_in"] == {"claude": "Signed in", "codex": "Signed in"}
-    assert view["filing_reader"]["policy"] is None
-    assert view["report"]["checking"]["model"] == run_settings.OPUS
-    monkeypatch.setitem(run_settings.FILING_MODELS, "both", (run_settings.OPUS, codex_transport.ASTRA))
-    assert settings.save_settings({"name": "Example", "email": "example@example.com"}) == ""
-    view = settings.settings_view()
-    assert view["filing_reader"]["policy"]["provider"] == "claude"
-    assert view["filing_reader"]["policy"]["checker_provider"] == "codex"
-    assert view["report"]["checking"]["model"] == codex_transport.ASTRA
-    run = tmp_path / "run"
-    run_settings.pin(run, settings.settings_file, tmp_path)
-    snapshot = run_settings.snapshot(run)
-    assert snapshot["filing_reader"] == view["filing_reader"]["policy"]
-    assert snapshot["billing"] == {"claude": "claude-subscription", "codex": "chatgpt"}
-    assert (run / ".report-codex-account.json").is_file()
+    run_settings.write(settings.settings_file, {"report": run_settings.defaults("codex"), "edgar_contact": "Example"})
+    for behavior, paired in (("single-model", False), ("standard", True)):
+        route(behavior)
+        view = settings.settings_view()
+        assert view["codex"]["state"] == "connected"
+        policy = view["filing_reader"]["policy"]
+        if paired:
+            assert policy["provider"] == "codex"
+            assert {policy[role]["model"] for role in ("reader", "checker")} == {
+                codex_transport.SOL,
+                codex_transport.ASTRA,
+            }
+            run = tmp_path / "report"
+            assert run_settings.pin(run, settings.settings_file, tmp_path)["filing_reader"] == policy
+            assert (run / ".report-codex-account.json").is_file()
+        else:
+            assert policy is None
+            assert "two models" in view["warning"]

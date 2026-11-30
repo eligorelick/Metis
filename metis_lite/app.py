@@ -1,8 +1,4 @@
-"""The interface: a small local web app served by this program. `python -m metis_lite.app` starts it and opens it
-in the browser. Only this PC can reach it (127.0.0.1).
-
-It starts the same pipeline as the command line (through metis_lite.runner) and reads the files each run
-already saves. It holds no research logic of its own."""
+"""Serve the loopback report library and launch the CLI pipeline through metis_lite.runner."""
 
 from __future__ import annotations
 
@@ -21,7 +17,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import agents, brand, pipeline, run_settings, runlock, runner
+from . import agents, brand, codex_auth, pipeline, run_settings, runlock, runner
+from .reader_provider import validate_policy
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = Path(__file__).resolve().parent / "web"
@@ -32,6 +29,7 @@ RUN_RE = re.compile(r"^[A-Z0-9.\-]{1,10}-\d{4}-\d{2}-\d{2}$")
 
 STATIC = {"index.html": "text/html; charset=utf-8", "app.css": "text/css; charset=utf-8",
           "app.js": "text/javascript; charset=utf-8", "icon.svg": "image/svg+xml"}  # fmt: skip
+STATIC.update({"fonts.css": "text/css", **{p.name: "font/woff2" for p in WEB.glob("*.woff2")}})
 
 AGENTS = [("business", "Business"), ("sector", "Sector"), ("leadership", "Leadership"),
           ("financials", "Financial results"), ("risks", "Risks"), ("peers", "Peers"),
@@ -50,21 +48,56 @@ STEPS = [  # (marker in the progress log, plain words, file that shows the step 
 
 def _attempt(status: dict[str, Any]) -> list[Any]:
     # Heartbeats leave the attempt unchanged. Process and terminal transitions invalidate old actions.
-    return [status.get(key) for key in ("state", "started", "pid", "ended")]
+    state, pid = status.get("state"), status.get("pid")
+    return [state if isinstance(state, str) else None, _seconds(status.get("started")),
+            pid if type(pid) is int else None, _seconds(status.get("ended"))]  # fmt: skip
 
 
-@lru_cache(maxsize=96)
-def _file_json(path: Path, modified: int, size: int) -> Any:
-    """Cache parsed report files by their current modification time and size."""
-    return json.loads(path.read_bytes())
+def _seconds(value: Any) -> float | None:
+    return float(value) if type(value) in (int, float) and 0 <= value <= sys.float_info.max else None
 
 
-def _json(path: Path, default: Any = None) -> Any:
+def _modified(path: Path) -> float:
     try:
-        stat = path.stat()
-        return _file_json(path, stat.st_mtime_ns, stat.st_size)
+        return path.stat().st_mtime
+    except FileNotFoundError:
+        return 0
+
+
+_decode_json = lru_cache(maxsize=32)(json.loads)
+
+
+def _json(path: Path, kind: type = dict) -> Any:
+    try:
+        data = _decode_json(path.read_bytes())
     except (OSError, ValueError):
-        return default
+        return None
+    if isinstance(data, kind) and (not isinstance(data, list) or all(isinstance(row, dict) for row in data)):
+        return data
+    return None
+
+
+def _label(value: Any, fallback: str) -> str:
+    return value if isinstance(value, str) and value.strip() else fallback
+
+
+def _issuer_error(directory: Path) -> str:
+    company = _json(directory / "company.json") or {}
+    ticker = _label(company.get("ticker"), "")
+    marker = _json(directory / pipeline.PUBLICATION) or {}
+    published = marker.get("state") in ("verified", "partial")
+    matches = ticker and ticker.replace(".", "-") == directory.name[:-11].replace(".", "-")
+    if matches and (not published or marker.get("file") == f"{ticker}-report.html"):
+        return ""
+    checkpoints = ("structured.json", "rivals.json", "claims.json", "writer.json", "writer_review.json")
+    if (
+        (directory / "company.json").exists()
+        or published
+        or any((directory / key).exists() for key in checkpoints)
+        or any((directory / "agents").glob("*.json"))
+    ):
+        return "The saved company does not match this report folder. Restore the original folder before resuming."
+    return ""
 
 
 class App:
@@ -75,22 +108,40 @@ class App:
         self.settings_file = settings_file
         self.python = python or console_python()
         self._start_lock = threading.RLock()
-        self._procs: dict[str, subprocess.Popen[bytes]] = {}
+        self._procs: dict[str, tuple[float, subprocess.Popen[bytes]]] = {}
 
-    # settings and setup ------------------------------------------------------------------------------------------
     def settings(self) -> dict[str, Any]:
         """Read the saved application settings from disk."""
-        return run_settings.read(self.settings_file)
+        return run_settings.read_defaults(self.settings_file)
 
     def save_settings(self, body: dict[str, Any]) -> str:
         """Validate and persist a settings request and return an error message or an empty string."""
         with self._start_lock:
-            data = self.settings()
             try:
+                data = self.settings()
                 if "report" in body:
-                    data["report"] = run_settings.validate(body["report"], partial=True)
+                    updates = run_settings.validate(body["report"], partial=True)
+                    if set(updates) == set(run_settings.STAGES):
+                        data["report"] = updates
+                    else:
+                        saved = run_settings.validate(data.get("report", {}), partial=True)
+                        data["report"] = {**saved, **updates}
+                if "filing_reader" in body:
+                    if body["filing_reader"] is None:
+                        data.pop("filing_reader", None)
+                    else:
+                        data["filing_reader"] = validate_policy(body["filing_reader"])
                 if "filing_reader_mode" in body:
                     data["filing_reader_mode"] = run_settings.reader_mode(body["filing_reader_mode"])
+                if {"report", "filing_reader", "filing_reader_mode"} & body.keys():
+                    report = {**run_settings.defaults(), **run_settings.validate(data.get("report", {}), partial=True)}
+                    policy = validate_policy(data["filing_reader"]) if "filing_reader" in data else {}
+                    codex = any(choice["provider"] == "codex" for choice in report.values()) or (
+                        data.get("filing_reader_mode", "automatic") == "automatic"
+                        and "codex" in (policy.get("provider"), policy.get("checker_provider"))
+                    )
+                    catalog = codex_auth.status()["models"] if codex else {}
+                    run_settings.validate_catalog(run_settings.initial(data, catalog), catalog)
             except ValueError as exc:
                 return str(exc)
             if "name" in body or "email" in body:
@@ -110,27 +161,65 @@ class App:
 
     def settings_view(self) -> dict[str, Any]:
         """Return the saved contact, selected stage settings and available choices for the settings form."""
-        data = self.settings()
+        try:
+            data = self.settings()
+            run_settings.market_source()
+        except ValueError as error:
+            return {"error": str(error)}
+        warnings = []
+        validators = {"report": lambda plan: run_settings.validate(plan, partial=True), "filing_reader_mode": run_settings.reader_mode,
+                      "filing_reader": validate_policy}  # fmt: skip
+        for key, validate in validators.items():
+            if key in data:
+                try:
+                    validate(data[key])
+                except ValueError as error:
+                    warnings.append(str(error))
+                    data.pop(key)
         name, _, email = str(data.get("edgar_contact", "")).rpartition(" ")
-        auth = run_settings.sign_in(ROOT)
-        case = run_settings.sign_in_case(auth)
-        settings = run_settings.initial(data, case)
-        return {"report": settings["report"], "defaults": run_settings.defaults(case), "models": run_settings.REPORT_MODELS,
+        codex = codex_auth.status()
+        try:
+            settings = run_settings.initial(data, codex["models"])
+        except ValueError as error:
+            warnings.append(str(error))
+            settings = run_settings.initial({**data, "filing_reader_mode": "disabled"})
+        auth = run_settings.sign_in(ROOT, codex_state=codex["state"])
+        alternatives = {}
+        for case in run_settings.FILING_MODELS:
+            policy = run_settings.reader_default(case)
+            if policy:
+                for role in ("reader", "checker"):
+                    provider = (
+                        policy.get("checker_provider", policy["provider"]) if role == "checker" else policy["provider"]
+                    )
+                    available = auth[provider] == "Signed in" and (
+                        provider == "claude" or "low" in codex["models"].get(policy[role]["model"], ())
+                    )
+                    if not available:
+                        policy = None
+                        break
+            checker = (
+                run_settings.defaults(case)["checking"]["model"] if policy else settings["report"]["checking"]["model"]
+            )
+            alternatives[case] = {"policy": policy, "checker": checker}
+        return {"report": settings["report"], "defaults": run_settings.defaults(),
+                "models": {"claude": run_settings.MODELS, "codex": list(codex["models"])},
+                "sign_in": auth, "sign_in_case": run_settings.sign_in_case(auth),
                 "efforts": run_settings.EFFORTS, "contact": {"name": name, "email": email},
                 "contact_configured": bool(settings["edgar_contact"]), "market_source": settings["market_source"],
-                "sign_in": auth, "sign_in_case": case,
+                "warning": " ".join(warnings), "codex": codex,
                 "filing_reader": {"mode": data.get("filing_reader_mode", "automatic"),
-                                  "policy": run_settings.reader_default(case),
-                                  "alternatives": {name: {"policy": run_settings.reader_default(name),
-                                                          "checker": run_settings.defaults(name)["checking"]["model"]}
-                                                   for name in run_settings.FILING_MODELS}}}  # fmt: skip
+                                  "custom": data.get("filing_reader"), "policy": settings.get("filing_reader"),
+                                  "default": run_settings.reader_default("claude"), "alternatives": alternatives,
+                                  "models": run_settings.MODELS}}  # fmt: skip
 
     def setup(self) -> list[dict[str, str]]:
         """Return the missing prerequisites for the currently selected report defaults."""
-        case = run_settings.sign_in_case(run_settings.sign_in(ROOT))
-        return run_settings.readiness(run_settings.initial(self.settings(), case), ROOT)[0]
+        try:
+            return run_settings.readiness(run_settings.configured(self.settings()), ROOT)[0]
+        except ValueError as error:
+            return [{"id": "settings", "title": "Report settings could not be loaded", "fix": str(error)}]
 
-    # finding a company ---------------------------------------------------------------------------------------------
     def resolve(self, query: str) -> dict[str, Any]:
         """Return SEC-listed companies matching the input ticker or name."""
         from .sec import SecClient
@@ -163,13 +252,10 @@ class App:
         scored.sort()
         return {"matches": [{"ticker": t, "name": nice_name(title)} for _, _, t, title in scored[:6]]}
 
-    # runs -------------------------------------------------------------------------------------------------------
     def run_dir(self, name: str) -> Path | None:
         """Resolve a run name to its directory, or return None if invalid or missing."""
-        if not RUN_RE.match(name):
-            return None
         path = self.runs_root / name
-        return path if path.is_dir() else None
+        return path if RUN_RE.fullmatch(name) and path.is_dir() else None
 
     def runs(self) -> list[dict[str, Any]]:
         """Return summaries for saved report runs in library order."""
@@ -178,23 +264,26 @@ class App:
         out = [self.summary(p) for p in self.runs_root.iterdir() if p.is_dir() and RUN_RE.match(p.name)]
         return sorted(out, key=lambda r: (r["state"] == "running", r["date"], r["updated"]), reverse=True)
 
-    def _running_pid(self, directory: Path, status: dict[str, Any]) -> int | None:
+    def _running_pid(self, directory: Path, status: dict[str, Any], *, own_lock: bool = False) -> int | None:
         """Return the app PID, zero for an external/reserved run, or None for a stopped run."""
-        proc = self._procs.get(directory.name)
+        reservation, proc = self._procs.get(directory.name, (None, None))
         starting = status.get("state") == "starting"
+        local_reservation = starting and reservation == status.get("started") and proc is not None
         local_pid = proc.pid if proc and proc.poll() is None else None
-        if not runlock.held(directory):
-            if not starting or time.time() - float(status.get("started", 0)) >= runner.STARTING_SECONDS:
+        if own_lock or not runlock.held(directory):
+            if not starting or time.time() - (_seconds(status.get("started")) or 0) >= runner.STARTING_SECONDS:
                 return None
-            if proc and local_pid is None:
+            if local_reservation and local_pid is None:
                 return None
-        if local_pid is not None and (starting or status.get("pid") == local_pid):
+        if local_pid is not None and (
+            local_reservation or status.get("state") == "running" and status.get("pid") == local_pid
+        ):
             return local_pid
-        if status.get("state") == "running" and time.time() - float(status.get("beat", 0)) < runner.STARTING_SECONDS:
-            return int(status.get("pid") or 0)
-        return 0
+        pid = status.get("pid")
+        fresh = time.time() - (_seconds(status.get("beat")) or 0) < runner.STARTING_SECONDS
+        return pid if fresh and status.get("state") == "running" and type(pid) is int and pid > 0 else 0
 
-    def _settle(self, d: Path, error: str, wait: float = 0) -> bool:
+    def _settle(self, d: Path, error: str, expected: list[Any], wait: float = 0) -> bool:
         """A run that ended without saying so (cancelled, killed, the PC shut down): record that it stopped and
         keep the time it had spent. Done while holding the folder's lock, so no live run is ever touched."""
         lock = runlock.RunLock(d)
@@ -204,12 +293,16 @@ class App:
             status = runner.read_status(d)
             if status.get("state") not in ("running", "starting"):
                 return True
-            started, beat = float(status.get("started", 0)), float(status.get("beat", 0))
-            if status.get("state") == "running" and beat > started:  # the pipeline never got to add this attempt
+            if _attempt(status) != expected:
+                return False
+            started, beat = _seconds(status.get("started")) or 0, _seconds(status.get("beat")) or 0
+            if status.get("state") == "running" and 0 < started < beat:
                 state = run_settings.read(d / "state.json")
-                state["wall_seconds"] = float(state.get("wall_seconds", 0)) + beat - started
-                state.setdefault("failures", {})
-                run_settings.write(d / "state.json", state)
+                wall = _seconds(state.get("wall_seconds", 0))
+                if wall is not None and state.get("accounted_app_start") != started:
+                    state.update(wall_seconds=wall + beat - started, accounted_app_start=started)
+                    state.setdefault("failures", {})
+                    run_settings.write(d / "state.json", state)
             status.update(state="stopped", error=error, ended=time.time())
             runner.write_status(d, status)
             return True
@@ -220,42 +313,55 @@ class App:
         """Return the run's public library entry."""
         return self._state(d)[0]
 
+    def viewer(self, d: Path) -> dict[str, Any]:
+        """Describe the reader shell. The document request verifies the report before serving it."""
+        company, marker = _json(d / "company.json") or {}, _json(d / pipeline.PUBLICATION) or {}
+        if (
+            marker.get("state") not in ("verified", "partial")
+            or not (ticker := company.get("ticker"))
+            or _issuer_error(d)
+        ):
+            return {"report": ""}
+        label = "Completed" if marker["state"] == "verified" else "Partial report"
+        return {"name": nice_name(_label(company.get("name"), ticker)), "ticker": ticker, "label": label,
+                "date": d.name[-10:], "report": f"/runs/{d.name}/{ticker}-report.html"}  # fmt: skip
+
     def _state(self, d: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         """Read one attempt, reconciling abandoned app processes before exposing controls."""
-        company = _json(d / "company.json", {}) or {}
+        company = _json(d / "company.json") or {}
         status = runner.read_status(d)
         pid = self._running_pid(d, status)
         if pid is None and status.get("state") in ("running", "starting"):
             with self._start_lock:  # not while a start or a cancel is half way
-                if self._running_pid(d, runner.read_status(d)) is None:
+                status = runner.read_status(d)
+                if self._running_pid(d, status) is None:
                     self._settle(
-                        d, "The program was closed while this report was being made. Press Resume to carry on."
+                        d,
+                        "The program was closed while this report was being made. Press Resume to carry on.",
+                        _attempt(status),
                     )
                 status = runner.read_status(d)
                 pid = self._running_pid(d, status)
         alive = pid is not None
         date, ticker = d.name[-10:], d.name[:-11]
-        claims = _json(d / "claims.json")
+        claims = _json(d / "claims.json", list)
         checked = claims is not None
         claims = claims or []
         kept = sum(c.get("status") == "kept" for c in claims)
-        integrity, report = pipeline.publication(d)
-        if not alive and not report:
-            marker = _json(d / pipeline.PUBLICATION, {}) or {}
-            if isinstance(marker, dict) and marker.get("state") in ("verified", "partial"):
-                integrity = "failed"
+        identity_error = _issuer_error(d)
+        if identity_error:
+            company, status = {}, {**status, "error": identity_error, "issuer_error": True}
+        integrity, report = ("failed", None) if identity_error else pipeline.publication(d)
+        if not alive and not report and (_json(d / pipeline.PUBLICATION) or {}).get("state") in ("verified", "partial"):
+            integrity = "failed"
         state = "running" if alive else "finished" if report else "stopped"
         cancelled = state == "stopped" and str(status.get("error", "")).startswith("Cancelled.")
         labels = {"verified": "Completed", "partial": "Partial report", "failed": "Integrity failed"}
         label = "In progress" if alive else labels.get(integrity, "Cancelled" if cancelled else "Stopped")
-        can_cancel = bool(pid)
-        updated = d.stat().st_mtime
-        for name in ("app_run.json", "usage.json", "acceptance.json"):
-            with contextlib.suppress(FileNotFoundError):
-                updated = max(updated, (d / name).stat().st_mtime)
-        return {"id": d.name, "ticker": company.get("ticker", ticker), "name": nice_name(company.get("name", ticker)),
+        updated = max(_modified(d / name) for name in ("", "app_run.json", "usage.json", "acceptance.json"))
+        return {"id": d.name, "ticker": _label(company.get("ticker"), ticker), "name": nice_name(_label(company.get("name"), ticker)),
                 "date": date, "state": state, "label": label, "claims": len(claims), "kept": kept, "checked": checked,
-                "can_cancel": can_cancel, "integrity": "pending" if alive else integrity,
+                "can_cancel": bool(pid), "integrity": "pending" if alive else integrity,
                 "report": f"/runs/{d.name}/{report.name}" if report and state == "finished" else "",
                 "updated": updated, "revision": [state, *_attempt(status)],
                 "cancelled": cancelled}, status  # fmt: skip
@@ -265,11 +371,12 @@ class App:
         base, status = self._state(d)
         running = base["state"] == "running"
         log = _current_log(d)
-        usage = _json(d / "usage.json", []) or []
-        state = _json(d / "state.json", {}) or {}
-        elapsed = float(state.get("wall_seconds", 0.0))
-        if running and status.get("state") in ("running", "starting"):  # this attempt is not in the saved total yet
-            elapsed += max(0.0, time.time() - float(status.get("started", time.time())))
+        usage = _json(d / "usage.json", list)
+        state = _json(d / "state.json") or {}
+        elapsed, started = _seconds(state.get("wall_seconds", 0)), _seconds(status.get("started"))
+        if (elapsed is not None and started and running and status.get("state") in ("running", "starting")
+                and state.get("accounted_app_start") != started):  # fmt: skip
+            elapsed += max(0.0, time.time() - started)
         reached = [i for i, (marker, _, _) in enumerate(STEPS) if any(line.startswith(marker) for line in log)]
         if base["state"] == "finished":
             current = len(STEPS)
@@ -282,33 +389,43 @@ class App:
             if i == current:
                 state_name = "active" if running else "stopped"
             steps.append({"label": label, "state": state_name})
-        attempts = {entry.get("name"): entry for entry in usage}
+        attempts = {entry["name"]: entry for entry in usage or [] if isinstance(entry.get("name"), str)}
+        latest_usage = _modified(d / "usage.json")
         research = []
         found = base["claims"]
         for name, label in AGENTS:
             saved = _json(d / "agents" / f"{name}.json") or {}
+            claims, figures = saved.get("claims"), saved.get("figures", [])
             if not base["checked"]:
-                found += len(saved.get("claims", [])) + len(saved.get("figures", []))
-            if saved.get("failed") or attempts.get(name, {}).get("ok") is False:
-                state_name = "failed"
-            elif saved:
-                state_name = "done"
+                found += sum(
+                    isinstance(row, dict) for rows in (claims, figures) if isinstance(rows, list) for row in rows
+                )
+            prompt_time = _modified(d / "agents" / "logs" / f"{name}.prompt.md") if running else 0
+            if saved:
+                state_name = (
+                    "done"
+                    if not saved.get("failed") and isinstance(claims, list) and isinstance(figures, list)
+                    else "failed"
+                )
+            elif prompt_time > latest_usage and prompt_time >= (started or 0):
+                state_name = "running"
             else:
-                started = (d / "agents" / "logs" / f"{name}.prompt.md").exists()
-                state_name = "running" if running and started else "waiting"
+                state_name = "failed" if attempts.get(name, {}).get("ok") is False else "waiting"
             research.append({"name": label, "state": state_name})
         if base["report"]:
             action = "open"
+        elif status.get("issuer_error") and not running:
+            action = ""
         elif running and status.get("state") == "starting":
             action = "starting"
         else:
             action = "resume" if not running else "cancel" if base["can_cancel"] else ""
         activity = [line.strip() for line in log if line.lstrip().startswith(("passage check:", "checker:", "sentences:", "SEC structured data:"))][-6:]  # fmt: skip
-        return {**base, "activity": activity, "action": action, "steps": steps, "agents": research, "found": found, "elapsed": round(elapsed),
-                "cost": agents.total_cost(usage), "error": "" if running else status.get("error", "")}  # fmt: skip
+        return {**base, "activity": activity, "action": action, "steps": steps, "agents": research, "found": found,
+                "elapsed": round(elapsed) if elapsed is not None else None, "cost": agents.total_cost(usage) if usage is not None else None,
+                "error": "" if running else _label(status.get("error"), "")}  # fmt: skip
 
-    # starting and stopping -----------------------------------------------------------------------------------------
-    def start(self, ticker: str, run_name: str | None = None) -> dict[str, Any]:
+    def start(self, ticker: str, run_name: str | None = None, *, expected: list[Any] | None = None) -> dict[str, Any]:
         """Start a ticker report using the optional saved run name and return its run ID or an error."""
         ticker = ticker.strip().upper()
         if not TICKER_RE.match(ticker):
@@ -316,6 +433,8 @@ class App:
         name = run_name or f"{ticker}-{time.strftime('%Y-%m-%d')}"
         d = self.runs_root / name
         with self._start_lock:  # one start at a time: two clicks or two tabs never start two runs
+            if problem := _issuer_error(d):
+                return {"error": problem}
             if self._running_pid(d, runner.read_status(d)) is not None:
                 return {"id": name}  # already running: just show it
             if d.exists() and (run_name is None or pipeline.publication(d)[1]):
@@ -325,30 +444,42 @@ class App:
                 initial = run_settings.pin(d, self.settings_file, ROOT)
             except RuntimeError as error:
                 return {"error": str(error)}
-            except (OSError, ValueError):
+            except ValueError as error:
+                return {"error": str(error)}
+            except OSError:
                 return {"error": "The report settings could not be loaded or saved."}
-            if self._running_pid(d, runner.read_status(d)) is not None:
+            lock = runlock.RunLock(d)
+            if not lock.acquire():
                 return {"id": name}
-            now = time.time()  # the reservation is written before the process exists; the process owns it after
-            runner.write_status(d, {"ticker": ticker, "started": now, "beat": now, "state": "starting"})
+            try:
+                status = runner.read_status(d)
+                if self._running_pid(d, status, own_lock=True) is not None:
+                    return {"id": name}
+                if expected is not None and _attempt(status) != expected:
+                    return {"error": "The run changed. Review its current status and try again."}
+                now = time.time()
+                reservation = {"ticker": ticker, "started": now, "beat": now, "state": "starting"}
+                runner.write_status(d, reservation)
+            finally:
+                lock.release()
             # Windows: no console window, and its own process group so Cancel can stop it and its agents
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
             try:
                 with (d / "app.stderr.log").open("ab") as err:
-                    self._procs[name] = subprocess.Popen(  # noqa: S603  (a fixed command; the ticker was checked above)
+                    proc = subprocess.Popen(  # noqa: S603  (a fixed command; the ticker was checked above)
                         [self.python, "-m", "metis_lite.runner", ticker, str(d)], cwd=ROOT, env=dict(os.environ, EDGAR_CONTACT=initial["edgar_contact"], PYTHONIOENCODING="utf-8"),
                         stdin=subprocess.DEVNULL, stdout=err, stderr=err, creationflags=flags,
                         start_new_session=os.name != "nt",
                     )  # fmt: skip
+                self._procs[name] = (now, proc)
             except OSError:
-                self._settle(d, "The report process could not start. Press Resume to try again.")
+                self._settle(d, "The report process could not start. Press Resume to try again.", _attempt(reservation))
         return {"id": name}
 
-    def resume(self, d: Path) -> dict[str, Any]:
+    def resume(self, d: Path, expected: list[Any] | None = None) -> dict[str, Any]:
         """Resume the report in the given directory and return its run ID or an error."""
-        company = _json(d / "company.json", {}) or {}
-        ticker = company.get("ticker") or d.name[:-11]
-        return self.start(ticker, d.name)
+        ticker = _label((_json(d / "company.json") or {}).get("ticker"), d.name[:-11])
+        return self.start(ticker, d.name, expected=expected)
 
     def cancel(self, d: Path, expected: list[Any] | None = None) -> dict[str, Any]:
         """Stop the matching report process in the given directory and return its run ID or an error."""
@@ -359,14 +490,15 @@ class App:
                 return {"error": "The run changed. Review its current status and try again."}
             pid = self._running_pid(d, status)
             if pid is None:
-                self._settle(d, cancelled)
-                return {"id": d.name}
+                if self._settle(d, cancelled, _attempt(status)):
+                    return {"id": d.name}
+                return {"error": "The run changed. Review its current status and try again."}
             if not pid:
                 return {"error": "This report was started outside this window, from the command line. Stop it there."}
             if _attempt(runner.read_status(d)) != _attempt(status):
                 return {"error": "The run changed. Review its current status and try again."}
             problem = kill_tree(pid)
-            if not self._settle(d, cancelled, wait=15):
+            if not self._settle(d, cancelled, _attempt(status), wait=15):
                 return {
                     "error": "The report could not be stopped" + (f" ({problem})" if problem else "") + ". Try again."
                 }
@@ -379,7 +511,7 @@ class App:
             if "revision" in body and body["revision"] != current["revision"]:
                 return {"error": "The run changed. Review its current status and try again."}
             if action == "resume":
-                return self.resume(d) if current["state"] == "stopped" else {"id": d.name}
+                return self.resume(d, current["revision"][1:]) if current["state"] == "stopped" else {"id": d.name}
             if not current["can_cancel"]:
                 return {"error": "This run is no longer available to cancel."}
             return self.cancel(d, current["revision"][1:])
@@ -443,7 +575,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "private, max-age=86400" if ctype == "font/woff2" else "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         if self.command != "HEAD":
@@ -474,13 +606,21 @@ class Handler(BaseHTTPRequestHandler):
         match post, url.path.split("/")[1:]:
             case False, ["" | "index.html"] | ["static", "index.html"]:
                 page = (WEB / "index.html").read_bytes().replace(b"<!-- brand lockup -->", brand.lockup_svg().encode())
-                return self._send(200, page, STATIC["index.html"])
+                return self._send(
+                    200, page.replace(b"/* shared palette */", brand.PALETTE.encode()), STATIC["index.html"]
+                )
             case False, ["static", name] if name in STATIC:
                 return self._send(200, (WEB / name).read_bytes(), STATIC[name])
             case False, ["api", "ping"]:
                 return self._json_out({"app": "metis-lite"})
+            case False, ["api", "runs", name, "viewer"] if directory := app.run_dir(name):
+                return self._json_out(app.viewer(directory))
             case False, ["api", "settings"]:
                 return self._json_out(app.settings_view())
+            case False, ["api", "connections", "codex"]:
+                return self._json_out(codex_auth.status())
+            case True, ["api", "connections", "codex", action]:
+                return self._json_out(codex_auth.connection(action))
             case False, ["api", "setup"]:
                 return self._json_out({"problems": app.setup()})
             case False, ["api", "runs"]:
@@ -498,12 +638,26 @@ class Handler(BaseHTTPRequestHandler):
                 if not directory:
                     return self._json_out({"error": "No such report."}, 404)
                 return self._json_out(app.run_action(directory, tail[0], body) if post else app.detail(directory))
-            case False, ["runs", name, filename] if directory := app.run_dir(name):
-                integrity, report = pipeline.publication(directory)
-                if report and report.name == filename:
+            case False, ["runs", name, filename] if (directory := app.run_dir(name)) and not _issuer_error(directory):
+                if report := next((p for p in directory.glob("*-report.html") if p.name == filename), None):
                     with contextlib.suppress(FileNotFoundError):
                         payload = report.read_bytes()
-                        if pipeline.publication(directory) == (integrity, report):
+                        if pipeline.publication(directory)[1] == report:
+                            if url.query == "viewer":
+                                head, end, body = payload.partition(b"</head>")
+                                head = re.sub(
+                                    rb'<link [^>]*href="https://fonts\.(?:googleapis|gstatic)\.com[^"]*"[^>]*>',
+                                    b"",
+                                    head,
+                                )
+                                payload = (
+                                    head
+                                    + b'<link rel="stylesheet" href="/static/fonts.css"><style>'
+                                    + brand.PALETTE.encode()
+                                    + b"</style>"
+                                    + end
+                                    + body
+                                )
                             return self._send(200, payload, "text/html; charset=utf-8")
         self._send(404, b"Not found", "text/plain")
 

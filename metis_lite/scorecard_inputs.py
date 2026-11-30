@@ -11,80 +11,24 @@ from pathlib import Path
 from typing import Any, TypeGuard
 
 from .figures import MAGNITUDES, FigureAuthority, filed_authority
-from .filing_types import row_authority
+from .filing_types import FILING_CONCEPTS, row_authority
 from .scorecard_evidence import own_sources
 from .xbrl_facts import fact_scope
 
 # Scope-specific concepts. Generic provisions and gross charge-offs are different measures.
-CREDIT_TAGS = {
-    "FinancingReceivableExcludingAccruedInterestAllowanceForCreditLossWriteoffAfterRecovery": (
-        "net_chargeoffs",
-        "Net charge-offs on loans excluding accrued interest",
-    ),
-    "FinancingReceivableExcludingAccruedInterestBeforeAllowanceForCreditLoss": (
-        "gross_loans",
-        "Loans excluding accrued interest before credit allowance",
-    ),
-    "FinancingReceivableAllowanceForCreditLossExcludingAccruedInterest": (
-        "loan_allowance",
-        "Loan allowance excluding accrued interest",
-    ),
-}
+CREDIT_TAGS = {key: (metric, label) for key, (metric, label) in FILING_CONCEPTS["credit_tags"].items()}
 DECLARED_DIVIDEND_TAGS = {
-    "DividendsCommonStockCash": ("common_cash_dividends_declared", "Common cash dividends declared"),
+    key: (metric, label) for key, (metric, label) in FILING_CONCEPTS["declared_dividend_tags"].items()
 }
-REVENUE_TAGS = {
-    "Revenues": ("revenue", "Reported revenue"),
-    "RevenueFromContractWithCustomerExcludingAssessedTax": ("revenue", "Revenue from contracts with customers"),
-    "ifrs-full:Revenue": ("revenue", "Reported revenue"),
-    "ifrs-full:RevenueFromContractsWithCustomers": ("revenue", "Revenue from contracts with customers"),
-}
+REVENUE_TAGS = {key: (metric, label) for key, (metric, label) in FILING_CONCEPTS["revenue_tags"].items()}
 REVENUE_TOTALS = ("Revenues", "RegulatedAndUnregulatedOperatingRevenue", "Revenue", "SalesRevenueNet")
-CAPEX_COMPONENTS = (
-    ("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireOtherPropertyPlantAndEquipment"),
-    ("PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",),
-    (
-        "PaymentsToAcquireOilAndGasPropertyAndEquipment",
-        "PaymentsToAcquireOilAndGasProperty",
-        "PaymentsToExploreAndDevelopOilAndGasProperties",
-    ),  # fmt: skip
-    ("PaymentsToDevelopSoftware", "PaymentsToAcquireSoftware", "PaymentsForCapitalizedSoftware"),
-    ("PaymentsToAcquireIntangibleAssets",),
-    ("PaymentsToAcquireEquipmentOnLease", "PaymentsToAcquireEquipmentLeasedToOthers"),
-)
+CAPEX_COMPONENTS = tuple(tuple(group) for group in FILING_CONCEPTS["capex_components"])
 CAPEX_TAGS = {
     tag: ("capital_expenditures", "Capital spending")
     for tag in ("PaymentsToAcquireProductiveAssets", *(tag for group in CAPEX_COMPONENTS for tag in group))
 }
-BORROWING_TAGS = {
-    "LongTermDebtAndCapitalLeaseObligations": ("long_term_debt", "Noncurrent debt and finance leases"),
-    "LongTermDebtAndCapitalLeaseObligationsCurrent": ("current_debt", "Current debt and finance leases"),
-    "LineOfCredit": ("line_of_credit", "Drawn line of credit"),
-    "LinesOfCreditCurrent": ("line_of_credit", "Current drawn lines of credit"),
-    "LinesOfCreditNoncurrent": ("noncurrent_line_of_credit", "Noncurrent drawn lines of credit"),
-    "CommercialPaper": ("commercial_paper", "Commercial paper"),
-    "NotesPayable": ("notes_payable", "Notes payable"),
-    "NotesPayableCurrent": ("notes_payable", "Current notes payable"),
-    "ShortTermBankLoansAndNotesPayable": ("short_borrowings", "Short-term bank loans and notes payable"),
-}
-CAPITAL_TAGS = {
-    "Assets": ("total_assets", "Total assets"),
-    "ifrs-full:Assets": ("total_assets", "Total assets"),
-    "Liabilities": ("total_liabilities", "Total liabilities"),
-    "ifrs-full:Liabilities": ("total_liabilities", "Total liabilities"),
-    "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest": (
-        "consolidated_equity",
-        "Consolidated equity including noncontrolling interests",
-    ),
-    "ifrs-full:Equity": ("consolidated_equity", "Consolidated equity"),
-    "CashAndCashEquivalentsAtCarryingValue": ("cash_and_equivalents", "Cash and cash equivalents"),
-    "ifrs-full:CashAndCashEquivalents": ("cash_and_equivalents", "Cash and cash equivalents"),
-    "LongTermDebt": ("long_term_debt_total", "Long-term debt including current maturities"),
-    "LongTermDebtNoncurrent": ("long_term_debt", "Noncurrent long-term debt"),
-    "LongTermDebtCurrent": ("current_debt", "Current maturities of long-term debt"),
-    "ShortTermBorrowings": ("short_borrowings", "Short-term borrowings"),
-    "DebtCurrent": ("current_borrowings", "Current borrowings"),
-}
+BORROWING_TAGS = {key: (metric, label) for key, (metric, label) in FILING_CONCEPTS["borrowing_tags"].items()}
+CAPITAL_TAGS = {key: (metric, label) for key, (metric, label) in FILING_CONCEPTS["capital_tags"].items()}
 EXTRA_TAGS = {
     **REVENUE_TAGS,
     **CREDIT_TAGS,

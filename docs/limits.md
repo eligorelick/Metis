@@ -44,7 +44,7 @@ The cash generation grade uses one scale across industries. The scorecard has no
 
 ## AI research and writing
 
-Research through the OpenAI sign-in is unsupported in v0.2. Use Claude for company research. Codex can check report claims against their sources. When both providers are signed in, Codex can also act as the second reader, checking figures Claude locates in filing tables and notes. The filing reader requires Claude.
+Research, writing, and checking can each use Claude Code Max or an included ChatGPT model available to the signed-in account. Codex research uses saved filing excerpts, web search, and the source archiver. Automatic filing checks on an all-Codex report require two distinct models that support low effort. Each proposed figure still needs independent agreement and source verification. The published blind-test results describe the model configuration used for that test.
 
 AI models write the reports. Métis checks reported figures and the filed inputs behind its calculations, but the checks can miss errors. Models can overlook disclosures or misread a table. The report links to its evidence and shows the assumptions behind its estimates.
 

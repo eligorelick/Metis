@@ -1,0 +1,1 @@
+the SEC full-text search finds other companies' filings that name this company: fetch_page on https://efts.sec.gov/LATEST/search-index?q=%22<company name>%22&forms=10-K&startdt=<date 18 months ago>&enddt=<today>; a hit's _id is <accession>:<file>, and the filing is at https://www.sec.gov/Archives/edgar/data/<cik>/<accession without dashes>/<file>

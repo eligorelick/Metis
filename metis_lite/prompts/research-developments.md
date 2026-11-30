@@ -1,0 +1,2 @@
+
+For material developments relevant to competitive position, leadership, risks or catalysts, use dated filings and, when available, dated official or established web sources. Identify the publisher, source date, and event status. Keep publication and event dates distinct. Use separate ordinary claims for supplemental web evidence. It cannot satisfy the filing checklist or supply an event magnitude that the source does not establish.

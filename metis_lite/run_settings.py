@@ -6,19 +6,23 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from tempfile import mkstemp
 from typing import Any
 
-from . import codex_transport, market_yahoo, provider_auth
+from . import codex_auth, codex_transport, market_yahoo, provider_auth
 
 OPUS = "claude-opus-5-5"
 FABLE = "claude-fable-5-2"
 STAGES = ("research", "writing", "checking")
-REPORT_MODELS = {"claude": (OPUS, FABLE), "codex": (codex_transport.ASTRA, codex_transport.SOL)}
+SONNET = "claude-sonnet-5-5"
+MODELS = (SONNET, OPUS, "claude-haiku-5-5", FABLE)
+REPORT_MODELS = {"claude": MODELS, "codex": (codex_transport.ASTRA, codex_transport.SOL)}
 BILLING = {**provider_auth.BILLING, "codex": provider_auth.CHATGPT_BILLING}
 EFFORTS = ("low", "medium", "high")
 SNAPSHOT = "run_settings.json"
+ACCOUNT_FILES = {"claude": ".report-account.json", "codex": ".report-codex-account.json"}
 VALIDATION_POLICY = "claude-max"
 READER_MODES = ("automatic", "disabled")
 FILING_MODELS = {"both": (OPUS, codex_transport.ASTRA), "claude": (OPUS, FABLE)}
@@ -66,18 +70,17 @@ def defaults(case: str = "claude") -> dict[str, dict[str, str]]:
             zip(STAGES, (research, writing, pair[1] if pair and pair[1] != FABLE else research), ("high", "medium", "high"), strict=True)}  # fmt: skip  # Fable never checks sentences at volume
 
 
-def sign_in(cwd: Path) -> dict[str, str]:
-    """Check local sign-ins without generating model output."""
-    auth = {}
-    env = provider_auth.environment()
-    for provider, check in (("claude", provider_auth.validation_auth), ("codex", codex_transport.sign_in)):
-        cli = provider_auth.command(provider)
-        try:
-            check(cli, env, cwd)
-            auth[provider] = "Signed in"
-        except provider_auth.IncludedUsageError:
-            auth[provider] = "Sign-in required" if cli else "CLI unavailable"
-    return auth
+def sign_in(cwd: Path, codex_state: str | None = None) -> dict[str, str]:
+    """Read subscription availability without making an inference request."""
+    try:
+        provider_auth.validation_auth(provider_auth.command("claude"), provider_auth.environment(), cwd)
+        claude = "Signed in"
+    except provider_auth.IncludedUsageError:
+        claude = "Sign-in required"
+    return {
+        "claude": claude,
+        "codex": "Signed in" if (codex_state or codex_auth.status()["state"]) == "connected" else "Sign-in required",
+    }
 
 
 def sign_in_case(auth: dict[str, str]) -> str:
@@ -90,25 +93,49 @@ def validate(data: Any, *, partial: bool = False) -> dict[str, dict[str, str]]:
     """Validate the supplied report plan and return its normalized stage settings."""
     if not isinstance(data, dict) or not data.keys() <= set(STAGES) or (not partial and data.keys() != set(STAGES)):
         raise ValueError("Choose settings for each report stage.")
-    plan = {}
-    for stage, choice in data.items():
-        provider = choice.get("provider", "claude") if isinstance(choice, dict) else None
-        if (
-            not isinstance(choice, dict)
-            or not isinstance(provider, str)
-            or choice.get("model") not in REPORT_MODELS.get(provider, ())
-            or choice.get("effort") not in EFFORTS
-        ):
-            raise ValueError(f"Choose valid {stage} settings.")
-        plan[stage] = {"provider": provider, "model": choice["model"], "effort": choice["effort"]}
-    return plan
+    return {stage: validate_choice(stage, choice) for stage, choice in data.items()}
+
+
+def validate_choice(role: str, choice: Any) -> dict[str, str]:
+    """Validate a role's selection structurally, including offline snapshots."""
+    if not isinstance(choice, dict):
+        raise ValueError(f"Choose valid {role} settings.")
+    provider, model, effort = choice.get("provider", "claude"), choice.get("model"), choice.get("effort")
+    if (
+        provider == "codex"
+        and isinstance(model, str)
+        and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}", model)
+        and isinstance(effort, str)
+        and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", effort)
+    ):
+        return {"provider": "codex", "model": model, "effort": effort}
+    if (
+        provider == "claude"
+        and isinstance(model, str)
+        and re.fullmatch(r"claude-[a-z0-9]+(?:-[a-z0-9]+)*(?:\[1m\])?", model.strip())
+        and effort in EFFORTS
+    ):
+        return {"provider": "claude", "model": model.strip(), "effort": effort}
+    raise ValueError(f"Choose valid {role} settings.")
+
+
+def choices(settings: dict[str, Any]) -> list[dict[str, str]]:
+    """Return every selected inference route, including both filing roles."""
+    result = list(settings["report"].values())
+    if policy := settings.get("filing_reader"):
+        from .reader_provider import role_provider
+
+        result.extend({**policy[role], "provider": role_provider(policy, role)} for role in ("reader", "checker"))
+    return result
 
 
 def snapshot(directory: Path) -> dict[str, Any] | None:
     """Read and validate the run directory's pinned settings, returning None if they are absent."""
     try:
         data = json.loads((directory / SNAPSHOT).read_text(encoding="utf-8"))
-    except FileNotFoundError:
+    except FileNotFoundError as error:
+        if any(read(directory / name).get("snapshot") == SNAPSHOT for name in ACCOUNT_FILES.values()):
+            raise ValueError("The pinned report settings are missing. Restore run_settings.json to resume.") from error
         return None
     try:
         data["report"] = validate(data["report"])
@@ -116,17 +143,30 @@ def snapshot(directory: Path) -> dict[str, Any] | None:
             raise ValueError
         if data.get("market_source", market_yahoo.SOURCE_ID) not in (market_yahoo.SOURCE_ID, market_yahoo.FILING_ONLY):
             raise ValueError
-        if data.get("validation_policy", VALIDATION_POLICY) != VALIDATION_POLICY:
+        if "validation_policy" in data and (
+            data["validation_policy"] != VALIDATION_POLICY
+            or any(
+                choice["provider"] != "claude" or choice["model"] not in (OPUS, FABLE)
+                for choice in data["report"].values()
+            )
+        ):
             raise ValueError
-        if "filing_reader" in data and data["filing_reader"] not in (reader_default("both"), reader_default("claude")):
-            raise ValueError
-        if data["billing"] != _billing(data) or (data.get("validation_policy") and "codex" in data["billing"]):
-            raise ValueError
+        if "filing_reader" in data:
+            from .reader_provider import validate_policy
+
+            validate_policy(data["filing_reader"])
         if "filing_reader_access" in data and (
             "filing_reader" not in data or data["filing_reader_access"] != reader_access(data["filing_reader"])
         ):
             raise ValueError
-        return {key: data[key] for key in ("report", "billing", "edgar_contact", "market_source", "validation_policy", "filing_reader", "filing_reader_access") if key in data}  # fmt: skip
+        if data["billing"] != _billing(data) or ("validation_policy" in data and "codex" in data["billing"]):
+            raise ValueError
+        if "accounts" in data and (
+            data["accounts"].keys() != data["billing"].keys()
+            or not all(re.fullmatch(r"[0-9a-f]{64}", digest) for digest in data["accounts"].values())
+        ):
+            raise ValueError
+        return {key: data[key] for key in ("report", "billing", "edgar_contact", "market_source", "validation_policy", "filing_reader", "filing_reader_access", "accounts") if key in data}  # fmt: skip
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise ValueError("The report settings snapshot is invalid.") from exc
 
@@ -156,6 +196,19 @@ def read(path: Path) -> dict[str, Any]:
         return {}
 
 
+def read_defaults(path: Path) -> dict[str, Any]:
+    """Use factory defaults only when no settings file has been saved yet."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as error:
+        raise ValueError("Saved settings could not be read. Restore settings.json before starting a report.") from error
+    if not isinstance(data, dict):
+        raise ValueError("Saved settings must be a JSON object. Restore settings.json before starting a report.")
+    return data
+
+
 def contact(data: dict[str, Any]) -> str:
     """Return the SEC contact in the supplied settings or from the local SEC configuration."""
     from .sec import edgar_contact
@@ -167,17 +220,26 @@ def contact(data: dict[str, Any]) -> str:
     return ""
 
 
-def initial(data: dict[str, Any], case: str = "claude") -> dict[str, Any]:
-    """Resolve the global defaults for a new report."""
-    report = defaults(case)
-    overrides = data.get("report")
-    if isinstance(overrides, dict):
-        for stage, choice in overrides.items():
-            with contextlib.suppress(ValueError):
-                report.update(validate({stage: choice}, partial=True))
-    result = {"report": report, "edgar_contact": contact(data), "market_source": market_source()}
-    if reader_mode(data.get("filing_reader_mode", "automatic")) == "automatic" and (policy := reader_default(case)):
-        result.update(filing_reader=policy, filing_reader_access=reader_access(policy))
+def initial(data: dict[str, Any], catalog: dict[str, list[str]] | str | None = None) -> dict[str, Any]:
+    """Merge saved stage overrides and resolve the optional independent filing pair."""
+    from .reader_provider import validate_policy
+
+    case = catalog if isinstance(catalog, str) else "claude"
+    report = {**defaults(case), **validate(data.get("report", {}), partial=True)}
+    result: dict[str, Any] = {"report": report, "edgar_contact": contact(data), "market_source": market_source()}
+    if reader_mode(data.get("filing_reader_mode", "automatic")) == "disabled":
+        return result
+    policy = data.get("filing_reader")
+    if policy is None and all(row["provider"] == "codex" for row in report.values()) and not isinstance(catalog, str):
+        eligible = [model for model, efforts in (catalog or {}).items() if "low" in efforts]
+        if len(eligible) < 2:
+            raise ValueError("Automatic Codex filing checks need two models supporting low effort.")
+        policy = {"provider": "codex", **{role: {"model": model, "effort": "low"} for role, model in
+                  zip(("reader", "checker"), eligible[:2], strict=True)}}  # fmt: skip
+    if policy is None:
+        policy = reader_default(case)
+    if policy is not None:
+        result.update(filing_reader=validate_policy(policy), filing_reader_access=reader_access(policy))
     return result
 
 
@@ -190,25 +252,23 @@ def market_source() -> str:
 
 
 def readiness(initial: dict[str, Any], cwd: Path) -> tuple[list[dict[str, str]], dict[str, str]]:
-    """Check local prerequisites and return the verified subscription accounts privately."""
+    """Verify the selected routes and return only the required local identities."""
     problems = []
     accounts = {}
-    providers = _billing(initial)
-    if "claude" in providers:
+    selected = choices(initial)
+    if any(choice["provider"] == "claude" for choice in selected):
         cli = provider_auth.command("claude")
         try:
             accounts["claude"] = provider_auth.validation_auth(cli, provider_auth.environment(), cwd)
         except provider_auth.IncludedUsageError:
             problems.append({"id": "claude", "title": "Claude Code is not installed" if not cli else provider_auth.MAX_REQUIRED,
                              "fix": "Sign in to Claude Code with your Max account and turn off extra usage."})  # fmt: skip
-    if "codex" in providers:
+    if any(choice["provider"] == "codex" for choice in selected):
         try:
-            accounts["codex"] = codex_transport.included_account(
-                provider_auth.command("codex"), provider_auth.environment(), cwd
-            )
-        except provider_auth.IncludedUsageError as exc:
-            problems.append({"id": "codex", "title": str(exc),
-                             "fix": "Sign in with ChatGPT using codex login and verify your included Codex allowance."})  # fmt: skip
+            accounts["codex"], catalog = codex_transport.account_catalog()
+            validate_catalog(initial, catalog)
+        except (ValueError, provider_auth.IncludedUsageError) as exc:
+            problems.append({"id": "codex", "title": str(exc), "fix": "Check the OpenAI Codex connection in Settings."})
     if not initial["edgar_contact"]:
         problems.append({"id": "contact", "title": "The SEC needs a contact name and email",
                          "fix": "The SEC asks every program that downloads filings to say who is asking. "
@@ -216,28 +276,74 @@ def readiness(initial: dict[str, Any], cwd: Path) -> tuple[list[dict[str, str]],
     return problems, accounts
 
 
-def pin_account(directory: Path, account: str, provider: str = "claude") -> None:
+def validate_catalog(settings: dict[str, Any], catalog: dict[str, list[str]]) -> None:
+    """Check selected Codex efforts against the connected account's live model list."""
+    for choice in choices(settings):
+        if choice["provider"] == "codex":
+            codex_transport.validate_model(choice["model"], choice["effort"], catalog)
+
+
+def configured(data: dict[str, Any]) -> dict[str, Any]:
+    """Resolve automatic filing checks using the configured stage providers."""
+    plan = {**defaults(), **validate(data.get("report", {}), partial=True)}
+    if (
+        not data.get("filing_reader")
+        and data.get("filing_reader_mode", "automatic") == "automatic"
+        and all(choice["provider"] == "codex" for choice in plan.values())
+    ):
+        return initial(data, codex_auth.status()["models"])
+    return initial(data)
+
+
+def account_key(directory: Path, account: str, provider: str) -> str:
+    """Use the original v0.2.1 account identifier only when its existing fingerprint matches."""
+    if provider == "codex" and (old := codex_transport.legacy_account(account)):
+        pin = read(directory / ACCOUNT_FILES[provider])
+        if pin == {"fingerprint": hashlib.sha256(old.encode()).hexdigest()}:
+            return old
+    return account
+
+
+def pin_account(directory: Path, account: str, provider: str = "claude", *, create: bool = True) -> None:
     """Bind each process and resumption of a report to the same verified account."""
-    identity = {"fingerprint": hashlib.sha256(account.encode()).hexdigest()}
-    path = directory / (".report-account.json" if provider == "claude" else ".report-codex-account.json")
-    if not path.exists():
+    bound = account_key(directory, account, provider)
+    digest = hashlib.sha256(bound.encode()).hexdigest()
+    path = directory / ACCOUNT_FILES[provider]
+    accounts = (snapshot(directory) or {}).get("accounts")
+    matches_snapshot = accounts is not None and accounts.get(provider) == digest
+    if not path.exists() and (matches_snapshot or (accounts is None and create)):
         with contextlib.suppress(FileExistsError):
-            write(path, identity, immutable=True)
-    if read(path) != identity:
+            write(path, {"fingerprint": digest, **({"snapshot": SNAPSHOT} if matches_snapshot else {})}, immutable=True)
+    if (accounts is not None and not matches_snapshot) or read(path).get("fingerprint") != digest:
         label = "Claude Max" if provider == "claude" else "ChatGPT"
         raise provider_auth.IncludedUsageError(f"{label} sign-in changed since the report was started.")
+    if bound != account:
+        # Older reports pinned the workspace alone. Bind its first verified user on upgrade.
+        subject = directory / ".report-codex-user.json"
+        fingerprint = {"fingerprint": hashlib.sha256(account.encode()).hexdigest()}
+        with contextlib.suppress(FileExistsError):
+            write(subject, fingerprint, immutable=True)
+        if read(subject) != fingerprint:
+            raise provider_auth.IncludedUsageError("ChatGPT sign-in changed since the report was started.")
 
 
 def pin(directory: Path, settings_file: Path, cwd: Path) -> dict[str, Any]:
     """Check sign-in, then freeze this report's account and settings before ordinary execution."""
     saved = snapshot(directory)
-    settings = saved or initial(read(settings_file), sign_in_case(sign_in(cwd)))
+    settings = saved or configured(read_defaults(settings_file))
     problems, accounts = readiness(settings, cwd)
     if problems:
         raise RuntimeError(problems[0]["title"] + ". " + problems[0]["fix"])
-    for provider, account in accounts.items():
-        pin_account(directory, account, provider)
     if not saved:
+        for provider, account in accounts.items():
+            if (directory / ACCOUNT_FILES[provider]).exists():
+                pin_account(directory, account, provider, create=False)
         settings["billing"] = _billing(settings)
+        settings["accounts"] = {
+            provider: hashlib.sha256(account_key(directory, account, provider).encode()).hexdigest()
+            for provider, account in accounts.items()
+        }
         write(directory / SNAPSHOT, settings, immutable=True)
+    for provider, account in accounts.items():
+        pin_account(directory, account, provider, create=provider == "claude")
     return settings

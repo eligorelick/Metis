@@ -183,7 +183,7 @@ def _first_claims(run, company, meta, end):
     return claims
 
 
-@pytest.mark.parametrize("case", ["both", "claude"])
+@pytest.mark.parametrize("case", ["both", "claude", "codex", "codex-claude"])
 def test_primary_binding_withholds_disagreement_and_reopens_archived_answers(tmp_path, monkeypatch, case):
     company = {"cik": 123, "as_of": "2026-03-01", "reporting_currency": "USD"}
     end = "2025-12-31"
@@ -202,9 +202,10 @@ def test_primary_binding_withholds_disagreement_and_reopens_archived_answers(tmp
     )
     calls = []
 
-    def run(provider, stage, role, *, model, prompt, pin, **_):
+    def run(provider, stage, role, *, model, prompt, pin, effort, **_):
+        assert effort == "low"
         pin("a" * 64 if provider == "claude" else "fixture-codex")
-        calls.append((model, prompt))
+        calls.append((provider, model, prompt))
         rows = []
         for q in json.loads(prompt)["requests"]:
             value, quote = {
@@ -225,12 +226,20 @@ def test_primary_binding_withholds_disagreement_and_reopens_archived_answers(tmp
         return reader_provider.agents.RunResult(role, model, True, 0, None, output={"answers": rows}, tokens=None)
 
     monkeypatch.setattr(reader_provider.agents, "run_provider", run)
-    policy = run_settings.reader_default(case)
+    if case.startswith("codex"):
+        catalog = {"codex-one": ["low"], "codex-two": ["low", "high"]}
+        policy = run_settings.initial({"report": run_settings.defaults("codex")}, catalog)["filing_reader"]
+        if case == "codex-claude":
+            policy.update(checker_provider="claude", checker={"model": run_settings.OPUS, "effort": "low"})
+    else:
+        policy = run_settings.reader_default(case)
     monkeypatch.setattr(run_settings, "snapshot", lambda _: {"filing_reader": policy})
     first = pipeline.own_figures(original)
     _, _, sources = pipeline._reader_figures(tmp_path, company, original, first, [], {}, {}, lambda _: None)
-    assert [model for model, _ in calls] == [policy[role]["model"] for role in ("reader", "checker")]
-    assert calls[0][1] == calls[1][1]
+    assert [(provider, model) for provider, model, _ in calls] == [
+        (reader_provider.role_provider(policy, role), policy[role]["model"]) for role in ("reader", "checker")
+    ]
+    assert calls[0][2] == calls[1][2]
     assert {row["id"] for row in original if row["id"].startswith("baseline.")} == {"baseline.total_assets"}
     [accepted] = [row for row in original if row.get("reader_verification")]
     assert accepted["number"] == 1_000_000_000

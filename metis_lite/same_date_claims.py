@@ -16,46 +16,17 @@ from typing import Any, TypeVar
 
 from . import figures, filing_inputs, meaning, reader_inventory, scorecard_inputs, xbrl_facts
 from .filing_inputs import cell_text as _text
-from .filing_types import FilingSource, filed_figure, row_authority
+from .filing_types import FILING_CONCEPTS, FilingSource, filed_figure, row_authority
 from .research import bank_method
 from .structured import _filled_figure
 from .text import parse_number
 
-BASES = {
-    "statement_cash": "primary balance sheet cash and current liquid investments",
-    "statement_marketable_equity": "primary balance sheet current marketable equity securities",
-    "statement_marketable_debt": "primary balance sheet noncurrent marketable debt securities",
-    "statement_debt": "primary balance sheet carrying borrowings",
-    **{
-        f"finance_lease_{term}": f"separately carried finance leases ({term})"
-        for term in ("total", "current", "noncurrent")
-    },
-    "statement_preferred": "primary balance sheet parent preferred carrying equity",
-    "statement_interest": "primary income statement interest expense",
-    "statement_consolidated_pretax": "consolidated net income plus consolidated income tax expense",
-    "redeemable_minority": "balance-sheet carrying amount of redeemable noncontrolling interests",
-}
+BASES = FILING_CONCEPTS["bases"]
 _T = TypeVar("_T")
 _CASH = "CashAndCashEquivalentsAtCarryingValue"
 NONCURRENT_MARKETABLE_DEBT_TAG = "AvailableForSaleSecuritiesDebtSecuritiesNoncurrent"
-_INVESTMENT_TAGS = {
-    "ShortTermInvestments",
-    "OtherShortTermInvestments",
-    "MarketableSecurities",
-    "MarketableSecuritiesCurrent",
-    "DebtSecuritiesCurrent",
-    "HeldToMaturitySecuritiesCurrent",
-    "DebtSecuritiesAvailableForSaleExcludingAccruedInterestCurrent",
-    "DebtSecuritiesHeldToMaturityAmortizedCostAfterAllowanceForCreditLossCurrent",
-    "AvailableForSaleSecuritiesDebtSecuritiesCurrent",
-}
-_PREFERRED_TAGS = {
-    "PreferredStockValue",
-    "PreferredStockValueOutstanding",
-    "PreferredStockIncludingAdditionalPaidInCapitalNetOfDiscount",
-    "PreferredStockIncludingAdditionalPaidInCapital",
-    "PreferredStockRedeemableAndNonRedeemableValue",
-}
+_INVESTMENT_TAGS = set(FILING_CONCEPTS["investment_tags"])
+_PREFERRED_TAGS = set(FILING_CONCEPTS["preferred_tags"])
 _PREFERRED_LINE = re.compile(
     r"^(?:(?:non)?redeemable )?(?:series \w+ )?(?:preferred|preference) (?:stock|shares|equity)\b", re.I
 )
@@ -75,30 +46,9 @@ class DatedFact:
     rounding: float = 0
 
 
-_CARRYING_COMPONENTS = {
-    _CASH: "cash",
-    "CashEquivalentsAtCarryingValue": "cash",
-    "ShortTermBankLoansAndNotesPayable": "short",
-    "ConvertibleDebtNoncurrent": "noncurrent",
-    "FinanceLeaseLiabilityCurrent": "lease_current",
-    "FinanceLeaseLiabilityNoncurrent": "lease_noncurrent",
-    "DebtCurrent": "current_total",
-    "LongTermDebtCurrent": "maturity",
-    "LongTermDebtAndCapitalLeaseObligationsCurrent": "maturity",
-    "LongTermDebtNoncurrent": "noncurrent",
-    "LongTermDebtAndCapitalLeaseObligations": "noncurrent",
-    "ShortTermBorrowings": "short",
-    "NotesAndLoansPayable": "short",
-    "CommercialPaper": "short",
-}
+_CARRYING_COMPONENTS = FILING_CONCEPTS["carrying_components"]
 _LABELLED_COMPONENTS = {
-    "EquitySecuritiesFvNi": ({"marketable equity securities"}, "marketable_equity"),
-    NONCURRENT_MARKETABLE_DEBT_TAG: ({"long-term marketable investments"}, "marketable_debt"),
-    "LongTermDebtAndFinanceLeasesNoncurrent": (
-        {"long-term borrowings", "long-term debt", "long-term debt and financing obligation"},
-        "noncurrent",
-    ),
-    "LongTermDebt": ({"debt", "long-term debt", "borrowings"}, "noncurrent"),
+    tag: (set(labels), component) for tag, (labels, component) in FILING_CONCEPTS["labelled_components"].items()
 }
 
 

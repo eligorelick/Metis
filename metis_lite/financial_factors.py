@@ -9,18 +9,15 @@ from typing import Any
 
 from . import captive_finance, figures, input_confidence, scorecard_inputs
 from .financial_history import BRIDGE_BALANCES, dated_balance, primary_revenue, revenue_pair
+from .reference_data import SCORECARD_RUBRIC
 from .scorecard_inputs import FULL_FISCAL_YEAR_DAYS, period_days
 from .scorecard_inputs import finite_number as _number
 from .scorecard_inputs import perimeter as _perimeter
 
 # January 2026 NYU Stern US cohorts, unadjusted operating margin.
 SECTOR_NORMS = {
-    "5331": ("Retail (General)", 23, 6.80),
-    "5411": ("Retail (Grocery and Food)", 15, 2.29),
-    "3674": ("Semiconductor", 66, 35.33),
-    "3531": ("Machinery", 105, 15.86),
-    "3711": ("Auto & Truck", 33, 2.32),
-    "7372": ("Software (System & Application)", 309, 32.98),
+    sic: (row["label"], row["count"], row["margin"])
+    for sic, row in SCORECARD_RUBRIC["operating_margin_cohorts"].items()
 }
 MARGIN_SOURCE = "https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/margin.html"
 ANNUAL_FORMS = {"10-K", "20-F", "40-F"}

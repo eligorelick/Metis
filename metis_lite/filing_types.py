@@ -1,10 +1,14 @@
 """Source records shared by filing writers and evidence readers."""
 
+import json
 import re
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any, TypedDict, cast
 
 from .figures import FigureAuthority, FiledFigure, filed_authority
+
+FILING_CONCEPTS = json.loads(Path(__file__).with_name("filing_concepts.json").read_bytes())
 
 
 def archive_cik(url: str) -> str:

@@ -23,10 +23,8 @@ def test_settings_and_cli_pin_reader_for_new_runs(tmp_path, monkeypatch):
     }
     assert settings.save_settings({"report": report, "name": "Example", "email": "test@example.test"}) == ""
     modes = {"claude": "claude-subscription"}
-    monkeypatch.setattr(run_settings, "sign_in", lambda _: {"claude": "Signed in", "codex": "Signed in"})
-    monkeypatch.setattr(
-        run_settings, "readiness", lambda *_: ([], {"claude": "fixture-account", "codex": "fixture-codex"})
-    )
+    monkeypatch.setattr(run_settings, "sign_in", lambda *_, **__: {"claude": "Signed in", "codex": "Signed in"})
+    monkeypatch.setattr(run_settings, "readiness", lambda *_: ([], {"claude": "fixture-account"}))
     monkeypatch.setattr(pipeline, "print_acceptance", lambda _: 0)
     monkeypatch.setattr(pipeline, "publication", lambda _: ("partial", None))
     snapshots = []
@@ -41,7 +39,7 @@ def test_settings_and_cli_pin_reader_for_new_runs(tmp_path, monkeypatch):
     view = app.App(tmp_path, settings.settings_file).settings_view()
     assert first["filing_reader"] == view["filing_reader"]["policy"]
     assert first["filing_reader"]["provider"] == "claude"
-    assert first["filing_reader_access"] == {"source": "sec-filings", "billing": modes["claude"] + " + chatgpt"}
+    assert first["filing_reader_access"] == {"source": "sec-filings", "billing": modes["claude"]}
     assert first["market_source"] == "filing-only"
     assert settings.save_settings({"filing_reader_mode": "disabled"}) == ""
     assert cli.main(["report", "EXM", str(tmp_path / "new")]) == 0
@@ -102,7 +100,7 @@ def test_launchers_reach_real_overlay_with_mocked_transport(tmp_path, monkeypatc
     monkeypatch.setenv("METIS_MARKET_SOURCE", "filing-only")
     monkeypatch.setattr(reader_provider.provider_auth, "command", lambda _: ["fake-executable"])
     monkeypatch.setattr(reader_provider.provider_auth, "validation_auth", lambda *_: "fixture-max")
-    monkeypatch.setattr(run_settings, "sign_in", lambda _: {"claude": "Signed in", "codex": "Signed in"})
+    monkeypatch.setattr(run_settings, "sign_in", lambda *_, **__: {"claude": "Signed in", "codex": "Signed in"})
     seen = []
     directories = []
     launch_args = []
@@ -110,12 +108,16 @@ def test_launchers_reach_real_overlay_with_mocked_transport(tmp_path, monkeypatc
     if launcher == "cli":
         report["research"] = report["checking"]
     settings = app.App(tmp_path, tmp_path / "settings.json")
-    assert settings.save_settings({"report": report}) == ""
-    modes = {"claude": "claude-subscription"}
-    monkeypatch.setattr(
-        run_settings, "readiness", lambda *_: ([], {"claude": "fixture-account", "codex": "fixture-codex"})
-    )
     policy = run_settings.reader_default("claude" if launcher == "release" else "both")
+    monkeypatch.setattr(app.codex_auth, "status", lambda: {"state": "connected", "models": {"gpt-6.2-astra": ["low"]}})
+    assert settings.save_settings({"report": report, "filing_reader": policy}) == ""
+    modes = {"claude": "claude-subscription"}
+
+    def ready(settings, _):
+        accounts = {"claude": "fixture-account", "codex": "fixture-codex"}
+        return [], {provider: accounts[provider] for provider in run_settings._billing(settings)}
+
+    monkeypatch.setattr(run_settings, "readiness", ready)
     expected = [] if launcher == "legacy" else ["reader", "checker"]
     company = {"cik": 123, "as_of": "2026-04-01", "playbook": None, "annual_form": "10-K"}
     date = "2025-12-31"
