@@ -39,26 +39,27 @@ const runLink = (r) => `#/${r.report ? "report" : "run"}/${encodeURIComponent(r.
 const disconnected = "Disconnected from Metis Lite. Reconnecting…";
 
 // ---------------------------------------------------------------------------------------------------- theme
-function applyTheme(mode) {
-  for (const root of [document.documentElement, document.getElementById("frame")?.contentDocument?.documentElement]) {
-    if (root) setTheme(root, mode);
-  }
-  document.getElementById("theme-label").textContent = { auto: "Auto", light: "Light", dark: "Dark" }[mode];
-  document.getElementById("theme").setAttribute("aria-label", `Colour theme: ${mode === "auto" ? "follows this device" : mode}. Press to change.`);
-  try { localStorage.setItem("metis-workspace-theme", mode); } catch (e) {}
+const theme = document.getElementById("theme");
+const deviceDark = matchMedia("(prefers-color-scheme: dark)");
+function applyTheme() {
+  const device = deviceDark.matches ? "dark" : "light";
+  theme.querySelector('[value="auto"]').textContent = `Auto (${device})`;
+  const palette = theme.value === "auto" ? device : theme.value;
+  document.documentElement.dataset.theme = palette;
+  const reader = document.getElementById("frame")?.contentDocument;
+  if (reader?.documentElement) reader.documentElement.dataset.theme = palette;
 }
-const titleCase = (value) => value[0].toUpperCase() + value.slice(1);
-function currentTheme() { return document.documentElement.dataset.theme || "auto"; }
-function setTheme(root, mode) {
-  if (mode === "auto") delete root.dataset.theme; else root.dataset.theme = mode;
-}
-document.getElementById("theme").addEventListener("click", () => {
-  const order = ["auto", "light", "dark"];
-  applyTheme(order[(order.indexOf(currentTheme()) + 1) % 3]);
+try {
+  const saved = localStorage.getItem("metis-workspace-theme");
+  if (["light", "dark", "auto"].includes(saved)) theme.value = saved;
+} catch {}
+theme.addEventListener("change", () => {
+  applyTheme();
+  try { localStorage.setItem("metis-workspace-theme", theme.value); } catch {}
 });
-let savedTheme;
-try { savedTheme = localStorage.getItem("metis-workspace-theme"); } catch (e) {}
-applyTheme(["dark", "light", "auto"].includes(savedTheme) ? savedTheme : "dark");
+deviceDark.addEventListener("change", applyTheme);
+applyTheme();
+const titleCase = (value) => value[0].toUpperCase() + value.slice(1);
 
 // ---------------------------------------------------------------------------------------------------- home
 async function home() {
@@ -563,7 +564,7 @@ async function report(id) {
     }
     frame.previousElementSibling.remove();
     pdf.disabled = false;
-    setTheme(doc.documentElement, currentTheme());
+    doc.documentElement.dataset.theme = document.documentElement.dataset.theme;
     const heads = [...doc.querySelectorAll("h2[id]")];
     const toc = document.getElementById("toc");
     toc.innerHTML = heads.map((h) => `<li><a href="#" data-id="${esc(h.id)}">${esc(h.textContent)}</a></li>`).join("");
