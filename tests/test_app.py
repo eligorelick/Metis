@@ -30,6 +30,19 @@ FILING = (
 )
 
 
+@pytest.fixture(autouse=True)
+def local_codex(monkeypatch):
+    monkeypatch.setattr(app_mod.codex_auth, "status", lambda: {"state": "disconnected", "models": {}})
+    monkeypatch.setattr(
+        app_mod.run_settings,
+        "sign_in",
+        lambda _cwd, codex_state=None: {
+            "claude": "Signed in",
+            "codex": "Signed in" if codex_state == "connected" else "Sign-in required",
+        },
+    )
+
+
 def finished_run(d: Path) -> None:
     """A small finished report, made by the real layout step from saved files."""
     (d / "sources" / "sec").mkdir(parents=True)
@@ -167,7 +180,7 @@ def test_home_lists_every_report_and_opens_one(app: app_mod.App, browser: Any) -
         assert "Exact passage confirmed" in panel.inner_text()
         assert "The company sells widgets to retailers in North America" in panel.inner_text()
 
-        inner = next(f for f in page.frames if f.url.endswith("-report.html"))
+        inner = page.locator("#frame").element_handle().content_frame()
         inner.evaluate("() => { window.__printed = false; window.print = () => { window.__printed = true } }")
         page.locator("#pdf").press("Enter")
         assert inner.evaluate("() => window.__printed") is True
@@ -574,7 +587,6 @@ def test_settings_restore_and_unknown_cost(
     browser: Any,
     monkeypatch: pytest.MonkeyPatch,
     fake_clis: Path,
-    claude_reader_pair: dict,
 ) -> None:
     from metis_lite import sec
 
@@ -598,17 +610,10 @@ def test_settings_restore_and_unknown_cost(
         assert "synthetic-fmp-key" not in page.request.get(base + "/api/settings").text()
         assert page.get_by_text("Contact configured outside Settings.").is_visible()
         reader_label = page.locator("#filing-reader-policy")
-        assert page.get_by_text("Claude Code requires Claude Max with extra usage off.", exact=False).is_visible()
-        for stage in app_mod.run_settings.STAGES:
-            provider = page.locator(f'[name="{stage}-provider"]')
-            assert provider.input_value() == "claude"
-            provider.select_option("codex")
-            assert page.locator(f'[name="{stage}-model"]').input_value() == "gpt-6.2-astra"
-            provider.select_option("claude")
-        page.locator('[name="research-model"]').select_option(app_mod.run_settings.FABLE)
-        sync_api.expect(reader_label).to_contain_text("Claude only")
-        pair = f"{claude_reader_pair['reader']['model']} reads and {claude_reader_pair['checker']['model']} checks."
-        assert page.get_by_text(pair, exact=False).is_visible()
+        assert page.get_by_text("Uses your local Claude Code sign-in with extra usage off.", exact=False).is_visible()
+        page.locator('[name="research-model"]').select_option(app_mod.run_settings.SONNET)
+        assert page.get_by_role("combobox", name="Provider", exact=True).count() == 3
+        sync_api.expect(reader_label).to_contain_text(f"{app_mod.run_settings.FABLE} checks")
         page.get_by_label("SEC filing gap checks").select_option("disabled")
         page.locator('[name="checking-model"]').select_option("claude-opus-5-5")
         page.locator('[name="checking-effort"]').select_option("low")
@@ -622,11 +627,11 @@ def test_settings_restore_and_unknown_cost(
         assert page.locator('[name="checking-model"]').input_value() == "claude-opus-5-5"
         assert page.locator('[name="checking-effort"]').input_value() == "low"
         assert app_mod.run_settings.contact(a.settings()) == "Jane Example jane@example.com"
-        assert page.locator('[name="research-model"]').input_value() == app_mod.run_settings.FABLE
+        assert page.locator('[name="research-model"]').input_value() == app_mod.run_settings.SONNET
         page.get_by_role("button", name="Save settings").click()
         page.get_by_text("Settings saved.").wait_for()
         fake_clis.unlink(missing_ok=True)
-        page.get_by_role("link", name="Home").click()
+        page.get_by_role("navigation", name="Main navigation").get_by_role("link", name="Reports").click()
         page.wait_for_function("() => document.querySelector('#setup') && !document.querySelector('.setup')")
         # Loading setup now checks only the selected Claude sign-in.
         deadline = time.monotonic() + 3
@@ -636,11 +641,314 @@ def test_settings_restore_and_unknown_cost(
         page.locator(".entry").first.click()
         page.get_by_text("Unknown", exact=True).wait_for()
         page.goto(base + "/#/settings")
-        page.get_by_label("SEC filing gap checks").select_option("automatic")
-        sync_api.expect(page.locator("#filing-reader-policy")).to_contain_text("Claude only")
         page.get_by_role("button", name="Restore report defaults").click()
-        assert page.locator('[name="research-provider"]').input_value() == "claude"
         page.get_by_role("button", name="Save settings").click()
         page.get_by_text("Settings saved.").wait_for()
-        assert a.settings()["report"] == {}
+        assert a.settings()["report"] == app_mod.run_settings.defaults()
         page.close()
+
+
+def test_settings_saves_claude_presets_and_custom_ids(tmp_path, browser):
+    instance = app_mod.App(tmp_path, tmp_path / "settings.json")
+    with serve(instance) as base:
+        page = local_page(browser)
+        try:
+            page.goto(base + "/#/settings")
+
+            def model(stage):
+                return page.locator(f'[name="{stage}-model"]')
+
+            model("research").select_option(label="Claude Haiku 5.5")
+            model("writing").select_option(label="Claude Fable 5.2")
+            model("checking").select_option(label="Custom model ID")
+            custom = page.get_by_role("textbox", name="Claude model ID", exact=True)
+            custom.fill("claude-sonnet-4-6[1m]")
+            save = page.get_by_role("button", name="Save settings")
+            save.click()
+            sync_api.expect(page.locator("#settings-status")).to_have_text("Settings saved.")
+            assert [choice["model"] for choice in instance.settings()["report"].values()] == [
+                "claude-haiku-5-5",
+                "claude-fable-5-2",
+                "claude-sonnet-4-6[1m]",
+            ]
+            page.reload()
+            sync_api.expect(model("research")).to_have_value("claude-haiku-5-5")
+            sync_api.expect(model("writing")).to_have_value("claude-fable-5-2")
+            sync_api.expect(custom).to_have_value("claude-sonnet-4-6[1m]")
+            page.get_by_role("button", name="Restore report defaults").click()
+            sync_api.expect(custom).to_have_count(0)
+            save.click()
+            sync_api.expect(page.locator("#settings-status")).to_have_text("Settings saved.")
+            assert instance.settings()["report"] == app_mod.run_settings.defaults()
+        finally:
+            page.close()
+
+
+def test_settings_screen_recovers_an_invalid_saved_reader_choice(tmp_path, browser):
+    settings = tmp_path / "settings.json"
+    report = app_mod.run_settings.defaults()
+    report["research"]["model"] = app_mod.run_settings.OPUS
+    original = {"report": report, "filing_reader_mode": "unknown", "edgar_contact": "Example test@example.com"}
+    app_mod.run_settings.write(settings, original)
+    with serve(app_mod.App(tmp_path, settings)) as base:
+        with urllib.request.urlopen(base + "/api/setup", timeout=5) as response:
+            assert json.load(response)["problems"][0]["id"] == "settings"
+        page = local_page(browser)
+        try:
+            page.goto(base + "/#/settings")
+            sync_api.expect(page.locator("#settings-status")).to_contain_text("Choose Automatic or Disabled")
+            assert app_mod.run_settings.read(settings) == original
+            assert page.locator('[name="research-model"]').input_value() == app_mod.run_settings.OPUS
+            page.get_by_label("SEC filing gap checks").select_option("disabled")
+            page.get_by_role("button", name="Save settings").click()
+            sync_api.expect(page.locator("#settings-status")).to_have_text("Settings saved.")
+            assert app_mod.run_settings.read(settings) == {**original, "filing_reader_mode": "disabled"}
+        finally:
+            page.close()
+
+
+def test_changing_writing_preserves_research_when_effort_becomes_unavailable(app, browser, monkeypatch):
+    plan = app_mod.run_settings.defaults()
+    plan["research"] = {"provider": "codex", "model": "test-model", "effort": "high"}
+    app_mod.run_settings.write(app.settings_file, {"report": plan})
+    monkeypatch.setattr(app_mod.codex_auth, "status", lambda: {"state": "connected", "models": {"test-model": ["low"]}})
+    with serve(app) as base:
+        page = local_page(browser)
+        try:
+            page.goto(base + "/#/settings")
+            effort = page.locator('[name="research-effort"]')
+            assert effort.input_value() == "high"
+            assert "unavailable" in effort.locator(":checked").inner_text()
+            page.locator('[name="writing-effort"]').select_option("low")
+            save = page.get_by_role("button", name="Save settings")
+            save.click()
+            page.get_by_text("Codex model test-model does not offer high effort for this account.").wait_for()
+            assert app.settings()["report"] == plan
+            effort.select_option("low")
+            save.click()
+            page.get_by_text("Settings saved.").wait_for()
+            assert app.settings()["report"] == {
+                **plan,
+                "writing": {**plan["writing"], "effort": "low"},
+                "research": {**plan["research"], "effort": "low"},
+            }
+        finally:
+            page.close()
+
+
+@pytest.mark.parametrize(("width", "direction"), [(1440, "row"), (390, "column")])
+def test_black_workspace_layout(app, browser, width, direction):
+    with serve(app) as base:
+        page = local_page(browser, viewport={"width": width, "height": 900}, color_scheme="light")
+        try:
+            page.goto(base)
+            page.get_by_role("heading", name="All reports").wait_for()
+            assert page.locator("body").evaluate("(node) => getComputedStyle(node).backgroundColor") == "rgb(0, 0, 0)"
+            assert page.locator("#q").bounding_box()["x"] < page.locator("#go").bounding_box()["x"]
+            assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+            page.goto(base + "/#/run/RUN-2026-11-17")
+            steps = page.locator(".steps")
+            steps.wait_for()
+            assert steps.locator("li").count() == 8
+            assert steps.evaluate("(node) => getComputedStyle(node).flexDirection") == direction
+            assert page.get_by_text("Step 2 of 8", exact=True).is_visible()
+            assert (
+                steps.locator("[aria-current=step]").evaluate("(node) => getComputedStyle(node).color")
+                == "rgb(121, 162, 255)"
+            )
+            page.get_by_text("Research coverage", exact=False).first.click()
+            assert page.locator("#research-coverage").get_attribute("open") is not None
+            page.goto(base + "/#/report/EXM-2026-11-17")
+            body = page.frame_locator("#frame").locator("body")
+            body.wait_for()
+            assert body.evaluate("(node) => getComputedStyle(node).backgroundColor") == "rgb(0, 0, 0)"
+            page.emulate_media(media="print")
+            assert body.evaluate("(node) => getComputedStyle(node).backgroundColor") == "rgb(255, 255, 255)"
+        finally:
+            page.close()
+
+
+def test_direct_reader_checks_the_document_once_and_uses_local_fonts(app, browser, monkeypatch):
+    calls = []
+    validate = pipeline.publication
+
+    def counted(directory):
+        calls.append(directory.name)
+        return validate(directory)
+
+    monkeypatch.setattr(pipeline, "publication", counted)
+    with serve(app) as base:
+        page = local_page(browser)
+        requested = []
+        page.on("request", lambda req: requested.append(req.url))
+        page.goto(base + "/#/report/EXM-2026-11-17")
+        page.locator("#toc a").first.wait_for()
+        assert calls == ["EXM-2026-11-17"]
+        frame = page.locator("#frame").element_handle().content_frame()
+        assert frame.locator('link[rel="stylesheet"]').get_attribute("href") == "/static/fonts.css"
+        assert all(url.startswith(base + "/") for url in requested)
+        sync_api.expect(page.locator("#pdf")).to_be_enabled()
+        page.close()
+
+
+def test_two_app_instances_share_one_start_reservation(tmp_path, monkeypatch):
+    settings = tmp_path / "settings.json"
+    first, second = (app_mod.App(tmp_path, settings) for _ in range(2))
+    directory = tmp_path / "RUN-2026-11-17"
+    partial_run(directory, "RUN", "stopped", time.time())
+    monkeypatch.setattr(app_mod.run_settings, "pin", lambda *_: {"edgar_contact": "Example test@example.com"})
+    launched = []
+    monkeypatch.setattr(app_mod.subprocess, "Popen", lambda *_a, **_kw: launched.append(True) or FakeProcess())
+    writing, release = threading.Event(), threading.Event()
+    write_status = runner.write_status
+
+    def pause_first_reservation(path, data):
+        if not writing.is_set():
+            writing.set()
+            assert release.wait(5)
+        write_status(path, data)
+
+    monkeypatch.setattr(runner, "write_status", pause_first_reservation)
+    worker = threading.Thread(target=first.resume, args=(directory,))
+    worker.start()
+    try:
+        assert writing.wait(5)
+        assert second.resume(directory) == {"id": directory.name}
+    finally:
+        release.set()
+        worker.join(timeout=5)
+    assert launched == [True]
+
+
+def test_agent_status_follows_the_resumed_attempt(tmp_path: Path) -> None:
+    app = app_mod.App(tmp_path, tmp_path / "settings.json")
+    run = tmp_path / "NVDA-2026-11-29"
+    partial_run(run, "NVDA", "running", time.time())
+    (run / "agents/business.json").unlink()
+    usage = run / "usage.json"
+    usage.write_text('[{"name":"business","ok":false}]')
+    prompt = run / "agents/logs/business.prompt.md"
+    prompt.parent.mkdir(exist_ok=True)
+    prompt.touch()
+    now = time.time()
+    os.utime(usage, (now - 500, now - 500))
+    os.utime(prompt, (now - 505, now - 505))
+    lock = runlock.RunLock(run)
+    assert lock.acquire()
+    try:
+
+        def business() -> str:
+            return next(agent["state"] for agent in app.detail(run)["agents"] if agent["name"] == "Business")
+
+        assert business() == "failed"
+        os.utime(prompt, (now - 1, now - 1))
+        assert business() == "running"
+        usage.touch()
+        assert business() == "failed"
+        (run / "agents/business.json").write_text('{"claims":[]}')
+        assert business() == "done"
+    finally:
+        lock.release()
+
+
+def test_folder_identity_accepts_punctuation_alias_and_distinguishes_share_classes(tmp_path):
+    d = tmp_path / "DEMO-B-2026-11-17"
+    d.mkdir()
+    for ticker, allowed in (("DEMO.B", True), ("DEMO-A", False), ("DEMO", False)):
+        app_mod.run_settings.write(d / "company.json", {"ticker": ticker})
+        os.utime(d / "company.json", (1_700_000_000, 1_700_000_000))  # same-size replacements on Windows
+        assert (app_mod._issuer_error(d) == "") is allowed
+
+
+def test_missing_company_can_restart_only_before_research_is_saved(tmp_path):
+    d = tmp_path / "DEMO-2026-11-17"
+    app_mod.run_settings.write(d / pipeline.PUBLICATION, {"state": "pending"})
+    assert not app_mod._issuer_error(d)
+    saved = {"claims": [], "notes": "completed for the original issuer"}
+    app_mod.run_settings.write(d / "agents/sector.json", saved)
+    assert app_mod._issuer_error(d)
+    app = app_mod.App(tmp_path, tmp_path / "settings.json")
+    assert "Restore the original folder" in app.resume(d)["error"]
+    assert app_mod.run_settings.read(d / "agents/sector.json") == saved
+
+
+@pytest.mark.parametrize(
+    ("path", "malformed", "field", "expected"),
+    [
+        ("claims.json", {"status": "kept"}, "checked", False),
+        ("usage.json", [None], "cost", None),
+        ("company.json", {"name": 42, "ticker": None}, "ticker", "RUN"),
+        ("agents/sector.json", {"claims": None, "figures": 5}, "found", 2),
+        ("state.json", {"wall_seconds": "NaN"}, "elapsed", None),
+        ("app_run.json", {"state": "running", "started": "unknown", "beat": 0}, "state", "stopped"),
+    ],
+)
+def test_malformed_progress_checkpoint_keeps_report_available(tmp_path, path, malformed, field, expected):
+    instance = app_mod.App(tmp_path, tmp_path / "settings.json")
+    d = tmp_path / "RUN-2026-11-17"
+    partial_run(d, "RUN", "stopped", time.time())
+    app_mod.run_settings.write(d / path, malformed)
+    with serve(instance) as base:
+        with urllib.request.urlopen(base + "/api/runs", timeout=5) as response:
+            assert json.load(response)["runs"][0]["id"] == d.name
+        with urllib.request.urlopen(base + f"/api/runs/{d.name}", timeout=5) as response:
+            progress = json.load(response)
+            assert progress[field] == expected
+            if path.startswith("agents/"):
+                assert next(agent["state"] for agent in progress["agents"] if agent["name"] == "Sector") == "failed"
+
+
+def test_copied_report_cannot_be_opened_or_resumed_as_another_ticker(tmp_path):
+    d = tmp_path / "OTHER-2026-11-17"
+    finished_run(d)  # the files and their publication hashes all belong to EXM
+    a = app_mod.App(tmp_path, tmp_path / "settings.json")
+    with serve(a) as base:
+        url = base + "/api/runs/" + d.name
+        detail = json.load(urllib.request.urlopen(url))
+        assert (detail["ticker"], detail["integrity"], detail["report"], detail["action"]) == (
+            "OTHER",
+            "failed",
+            "",
+            "",
+        )
+        req = urllib.request.Request(url + "/resume", data=b"{}", headers={"X-Metis": "1"})
+        assert "does not match" in json.load(urllib.request.urlopen(req))["error"]
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(base + "/runs/" + d.name + "/EXM-report.html")
+        assert exc.value.code == 404
+    assert not a._procs
+
+
+def test_settings_persists_mixed_stage_and_filing_routes(app, browser, monkeypatch):
+    catalog = {"first-codex": ["low", "high"], "second-codex": ["low"], "high-only": ["high"]}
+    monkeypatch.setattr(app_mod.codex_auth, "status", lambda: {"state": "connected", "models": catalog})
+    with serve(app) as base:
+        page = local_page(browser)
+        try:
+            config = page.request.get(base + "/api/settings").json()
+            assert config["models"]["codex"] == list(catalog)
+            assert config["sign_in_case"] == "both"
+            assert config["filing_reader"]["alternatives"]["both"]["policy"] is None
+            assert config["filing_reader"]["alternatives"]["claude"]["policy"] == config["filing_reader"]["default"]
+            page.goto(base + "/#/settings")
+            page.locator('[name="writing-provider"]').select_option("codex")
+            page.locator('[name="writing-model"]').select_option("high-only")
+            page.get_by_label("SEC filing gap checks").select_option("custom")
+            page.locator('[name="reader-provider"]').select_option("codex")
+            reader = page.locator('[name="reader-model"]')
+            assert reader.locator("option").all_text_contents() == ["first-codex", "second-codex"]
+            reader.select_option("second-codex")
+            page.locator('[name="checker-model"]').select_option(app_mod.run_settings.FABLE)
+            page.get_by_role("button", name="Save settings").click()
+            sync_api.expect(page.locator("#settings-status")).to_have_text("Settings saved.")
+            saved = app.settings()
+            assert saved["report"]["writing"] == {"provider": "codex", "model": "high-only", "effort": "high"}
+            assert saved["filing_reader"]["provider"] == "codex"
+            assert saved["filing_reader"]["checker_provider"] == "claude"
+            assert saved["filing_reader"]["reader"] == {"model": "second-codex", "effort": "low"}
+            assert saved["filing_reader"]["checker"] == {"model": app_mod.run_settings.FABLE, "effort": "low"}
+            page.reload()
+            sync_api.expect(reader).to_have_value("second-codex")
+            assert page.locator('[name="writing-model"]').input_value() == "high-only"
+        finally:
+            page.close()

@@ -16,17 +16,11 @@ from . import filing_inputs, meaning, scorecard_inputs, sec, share_reconciliatio
 from .figures import METRICS, SCALES
 from .filing_inputs import cell_text as _text
 from .filing_types import FilingSource, filed_figure, row_authority
+from .reference_data import FILING_REFERENCE
 from .research import bank_method
 
 TABLE_PREFIX = "sources/sec/dated-table-"
-REPORT_BASES = {
-    "capital_expenditures": "Purchases of property and equipment in investing cash flows",
-    "net_interest_income": "us-gaap:InterestIncomeExpenseNet",
-    "managed_net_interest_income": "Net interest income, managed basis",
-    "common_income": "us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic",
-    "ffo": "FFO available to common stockholders",
-    "normalized_ffo": "Normalized FFO available to common stockholders",
-}
+REPORT_BASES: dict[str, str] = FILING_REFERENCE["report_bases"]
 
 
 SOURCE_FIELDS = ("url", "accession", "filed")
@@ -37,11 +31,7 @@ TAGGED_INCOME = {
     ("us-gaap:InterestIncomeExpenseNet", "net interest income"): "net_interest_income",
     (COMMON_INCOME, COMMON_INCOME_LABEL): "common_income",
 }
-ANNUAL_CAPTIONS = {
-    "managed_net_interest_income": (r"net interest income\W+managed basis", "millions"),
-    "ffo": (r"ffo available to common stockholders", "thousands"),
-    "normalized_ffo": (r"normalized ffo available to common stockholders", "thousands"),
-}
+ANNUAL_CAPTIONS = {metric: (pattern, scale) for metric, (pattern, scale) in FILING_REFERENCE["annual_captions"].items()}
 
 
 def _provenance(source: Mapping[str, Any]) -> dict[str, Any]:
@@ -224,14 +214,7 @@ _EXCISE_TAG = re.compile(
     r"^(?!.*(?:exclud|except|otherthan).*excise).*(?:excise.*(?:tax|dut)|(?:tax|dut).*excise)", re.I
 )
 _EXCISE_ROW = re.compile(r"^(?:less[: ]+)?(?:sales and )?excise (?:tax\w*|dut\w*)\b", re.I)
-_AFTER_SALES = {
-    "CostOfRevenue",
-    "CostOfGoodsAndServicesSold",
-    "CostOfGoodsSold",
-    "OperatingExpenses",
-    "GrossProfit",
-    "OperatingIncomeLoss",
-}
+_AFTER_SALES = set(FILING_REFERENCE["tags_after_sales"])
 
 
 def _net_sales(

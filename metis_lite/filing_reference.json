@@ -1,0 +1,254 @@
+{
+  "item_names_10k": {
+    "1": "Business",
+    "1A": "Risk Factors",
+    "1B": "Unresolved Staff Comments",
+    "1C": "Cybersecurity",
+    "2": "Properties",
+    "3": "Legal Proceedings",
+    "4": "Mine Safety Disclosures",
+    "5": "Market for Common Equity",
+    "6": "Reserved",
+    "7": "Management's Discussion and Analysis",
+    "7A": "Market Risk",
+    "8": "Financial Statements and Notes",
+    "9": "Changes in Accountants",
+    "9A": "Controls and Procedures",
+    "9B": "Other Information",
+    "9C": "Foreign Jurisdictions",
+    "10": "Directors and Officers",
+    "11": "Executive Compensation",
+    "12": "Security Ownership",
+    "13": "Relationships and Related Transactions",
+    "14": "Accountant Fees",
+    "15": "Exhibits",
+    "16": "Form 10-K Summary"
+  },
+  "item_names_10q": {
+    "I-1": "Financial Statements and Notes",
+    "I-2": "Management's Discussion and Analysis",
+    "I-3": "Market Risk",
+    "I-4": "Controls and Procedures",
+    "II-1": "Legal Proceedings",
+    "II-1A": "Risk Factors",
+    "II-2": "Unregistered Sales and Repurchases",
+    "II-3": "Defaults",
+    "II-4": "Mine Safety",
+    "II-5": "Other Information",
+    "II-6": "Exhibits"
+  },
+  "quarter_heading_parts": [
+    [
+      "financial statements",
+      "I"
+    ],
+    [
+      "discussion and analysis",
+      "I"
+    ],
+    [
+      "market risk",
+      "I"
+    ],
+    [
+      "controls and procedures",
+      "I"
+    ],
+    [
+      "legal proceedings",
+      "II"
+    ],
+    [
+      "risk factors",
+      "II"
+    ],
+    [
+      "unregistered sales",
+      "II"
+    ],
+    [
+      "defaults",
+      "II"
+    ],
+    [
+      "mine safety",
+      "II"
+    ],
+    [
+      "other information",
+      "II"
+    ],
+    [
+      "exhibits",
+      "II"
+    ]
+  ],
+  "form_titles": {
+    "10-K": "Annual report (10-K)",
+    "10-Q": "Quarterly report (10-Q)",
+    "DEF 14A": "Proxy statement (DEF 14A)",
+    "8-K": "Current report (8-K)",
+    "8-K/A": "Amended current report (8-K/A)"
+  },
+  "listing_mics": {
+    "NASDAQ": "XNAS",
+    "NYSE": "XNYS",
+    "NYSE AMERICAN": "XASE",
+    "NYSE ARCA": "ARCX",
+    "CBOE BZX": "BATS",
+    "TEXAS STOCK EXCHANGE": "TXSE",
+    "TXSE": "TXSE",
+    "NEW YORK STOCK EXCHANGE": "XNYS",
+    "NASDAQ STOCK MARKET": "XNAS",
+    "NASDAQ GLOBAL SELECT MARKET": "XNAS",
+    "NASDAQ GLOBAL MARKET": "XNAS",
+    "NASDAQ CAPITAL MARKET": "XNAS"
+  },
+  "currency_names": {
+    "new taiwan dollars": "TWD",
+    "danish kroner": "DKK",
+    "euros": "EUR",
+    "pounds sterling": "GBP",
+    "canadian dollars": "CAD",
+    "japanese yen": "JPY",
+    "chinese yuan": "CNY",
+    "swiss francs": "CHF"
+  },
+  "split_number_words": [
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve"
+  ],
+  "report_bases": {
+    "capital_expenditures": "Purchases of property and equipment in investing cash flows",
+    "net_interest_income": "us-gaap:InterestIncomeExpenseNet",
+    "managed_net_interest_income": "Net interest income, managed basis",
+    "common_income": "us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic",
+    "ffo": "FFO available to common stockholders",
+    "normalized_ffo": "Normalized FFO available to common stockholders"
+  },
+  "annual_captions": {
+    "managed_net_interest_income": [
+      "net interest income\\W+managed basis",
+      "millions"
+    ],
+    "ffo": [
+      "ffo available to common stockholders",
+      "thousands"
+    ],
+    "normalized_ffo": [
+      "normalized ffo available to common stockholders",
+      "thousands"
+    ]
+  },
+  "tags_after_sales": [
+    "CostOfGoodsAndServicesSold",
+    "CostOfGoodsSold",
+    "CostOfRevenue",
+    "GrossProfit",
+    "OperatingExpenses",
+    "OperatingIncomeLoss"
+  ],
+  "balance_identity_roles": {
+    "Assets": "assets",
+    "Liabilities": "liabilities",
+    "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest": "equity",
+    "Equity": "equity",
+    "StockholdersEquity": "parent equity",
+    "EquityAttributableToOwnersOfParent": "parent equity",
+    "MinorityInterest": "minority equity",
+    "NonredeemableNoncontrollingInterest": "minority equity"
+  },
+  "bridge_balances": [
+    {
+      "metric": "cash",
+      "label": "cash and current liquid investments",
+      "sign": 1
+    },
+    {
+      "metric": "debt",
+      "label": "carrying borrowings",
+      "sign": -1
+    },
+    {
+      "metric": "finance_lease_total",
+      "label": "finance leases",
+      "sign": -1
+    },
+    {
+      "metric": "preferred",
+      "label": "preferred equity",
+      "sign": -1
+    },
+    {
+      "metric": "minority_interest",
+      "label": "noncontrolling equity",
+      "sign": -1
+    },
+    {
+      "metric": "redeemable_minority",
+      "label": "redeemable minority equity",
+      "sign": -1
+    },
+    {
+      "metric": "statement_marketable_equity",
+      "label": "current marketable equity securities outside cash",
+      "sign": 1
+    },
+    {
+      "metric": "statement_marketable_debt",
+      "label": "noncurrent marketable debt securities",
+      "sign": 1
+    }
+  ],
+  "period_labels": {
+    "fiscal_year": "fiscal year ended",
+    "quarter": "quarter ended",
+    "year_to_date": "year to date ended",
+    "balance_sheet_date": "as of"
+  },
+  "form_facts": {
+    "20-F": "annual report (Form 20-F) for the fiscal year ended {period}",
+    "6-K": "foreign issuer current report (Form 6-K) for {period}",
+    "6-K/A": "amended foreign issuer current report (Form 6-K/A) for {period}",
+    "10-K": "annual report (Form 10-K) for the fiscal year ended {period}",
+    "10-Q": "quarterly report (Form 10-Q) for the quarter ended {period}",
+    "8-K": "current report (Form 8-K) on events of {period}",
+    "8-K/A": "amended current report (Form 8-K/A) on events of {period}",
+    "DEF 14A": "proxy statement (Form DEF 14A) for the annual meeting"
+  },
+  "reader_basis": {
+    "common_cash_dividends_declared": "us-gaap:DividendsCommonStockCash",
+    "share_repurchases": "us-gaap:PaymentsForRepurchaseOfCommonStock"
+  },
+  "reader_confidence_fields": [
+    "confidence",
+    "confidence_reason",
+    "basis",
+    "cross_checks",
+    "confidence_blocker",
+    "share_split_dates"
+  ],
+  "operating_income_methods": {
+    "gross profit less operating expenses": [
+      "OperatingExpenses"
+    ],
+    "gross profit less selling, general and administrative expense": [
+      "SellingGeneralAndAdministrativeExpense"
+    ],
+    "gross profit less selling, general and administrative expense and research and development expense": [
+      "SellingGeneralAndAdministrativeExpense",
+      "ResearchAndDevelopmentExpense"
+    ]
+  }
+}

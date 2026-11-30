@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from . import figures, reader_inventory, xbrl_facts
+from .filing_types import FILING_CONCEPTS
 from .scorecard_inputs import period_days
 
 Row = dict[str, Any]
@@ -30,29 +31,8 @@ DISPOSALS = "asset_disposal_proceeds"
 CASH_FLOW = {
     "operating_cash_flow", "capital_expenditures", "dividends_paid", "share_repurchases", "statement_cash_interest", DISPOSALS,
 }  # fmt: skip
-COMPONENTS = {
-    "capital_expenditures": "Each investing cash-flow row purchasing or adding productive assets, including PP&E, "
-    "revenue equipment, rental fleet and capitalized software. Use gross purchases whenever shown. Use a filed net "
-    "purchase line only when the filing provides no separate purchase and disposal lines for those assets.",
-    DISPOSALS: "Each investing cash-flow row for proceeds from productive-asset sales or dispositions.",
-}
-LABELS = {
-    **figures.METRICS,
-    "total_liabilities": "Total liabilities, excluding equity",
-    "consolidated_equity": "Consolidated total equity including noncontrolling equity",
-    "total_equity": "Total stockholders' equity attributable to the parent",
-    "current_borrowings": "All current carrying borrowings including current maturities",
-    "long_term_debt": "Noncurrent carrying borrowings excluding current maturities",
-    "net_chargeoffs": "Net loan charge-offs",
-    "common_cash_dividends_declared": "Common cash dividends declared",
-    "gross_loans": "Total loans before allowance for credit losses",
-    "cet1_ratio": "Binding CET1 capital ratio",
-    "cet1_minimum": "Binding minimum CET1 ratio, including all buffers",
-    "net_income": "Net income attributable to the parent",
-    "operating_expenses": "Total operating expenses below gross profit",
-    "interest_expense": "Gross interest expense on borrowings before interest income. Use the gross note row if net on the face.",
-    DISPOSALS: "Proceeds from disposals of productive assets",
-}
+COMPONENTS = FILING_CONCEPTS["components"]
+LABELS = {**figures.METRICS, **FILING_CONCEPTS["labels"]}
 _STATEMENT = re.compile(
     r"^(?:(?:unaudited|condensed|consolidated|combined|interim|comparative|the)\s+)*"
     r"(?:balance sheets?|statements? of (?:financial position|operations|income|earnings|cash flows?|"

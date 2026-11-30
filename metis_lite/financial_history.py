@@ -28,6 +28,7 @@ from .figures import (
     trailing_parts,
 )
 from .input_confidence import SUPERSEDED, standard_balance
+from .reference_data import FILING_REFERENCE
 from .same_date_claims import claim_bound, finance_lease_bound, finance_lease_scope, presentation_evidence
 from .xbrl_facts import fiscal_year_to_date
 
@@ -223,16 +224,7 @@ def debt_and_leases(
     return leases, adjusted
 
 
-BRIDGE_BALANCES = (
-    ("cash", "cash and current liquid investments", 1),
-    ("debt", "carrying borrowings", -1),
-    ("finance_lease_total", "finance leases", -1),
-    ("preferred", "preferred equity", -1),
-    ("minority_interest", "noncontrolling equity", -1),
-    ("redeemable_minority", "redeemable minority equity", -1),
-    ("statement_marketable_equity", "current marketable equity securities outside cash", 1),
-    ("statement_marketable_debt", "noncurrent marketable debt securities", 1),
-)
+BRIDGE_BALANCES = tuple((row["metric"], row["label"], row["sign"]) for row in FILING_REFERENCE["bridge_balances"])
 
 
 def dated_balance(

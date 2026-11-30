@@ -31,7 +31,7 @@ function toast(text) {
   toast.t = setTimeout(() => t.classList.remove("show"), 2600);
 }
 
-const minutes = (s) => (s < 60 ? `${s} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`);
+const minutes = (s) => (s == null ? "Unknown" : s < 60 ? `${s} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`);
 const dates = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 const niceDate = (d) => dates.format(new Date(d + "T00:00:00Z"));
 const allReports = `<a class="back" href="#/">${icon.back}All reports</a>`;
@@ -45,7 +45,7 @@ function applyTheme(mode) {
   }
   document.getElementById("theme-label").textContent = { auto: "Auto", light: "Light", dark: "Dark" }[mode];
   document.getElementById("theme").setAttribute("aria-label", `Colour theme: ${mode === "auto" ? "follows this device" : mode}. Press to change.`);
-  try { localStorage.setItem("metis-theme", mode); } catch (e) {}
+  try { localStorage.setItem("metis-workspace-theme", mode); } catch (e) {}
 }
 const titleCase = (value) => value[0].toUpperCase() + value.slice(1);
 function currentTheme() { return document.documentElement.dataset.theme || "auto"; }
@@ -56,34 +56,27 @@ document.getElementById("theme").addEventListener("click", () => {
   const order = ["auto", "light", "dark"];
   applyTheme(order[(order.indexOf(currentTheme()) + 1) % 3]);
 });
-applyTheme(currentTheme());
+let savedTheme;
+try { savedTheme = localStorage.getItem("metis-workspace-theme"); } catch (e) {}
+applyTheme(["dark", "light", "auto"].includes(savedTheme) ? savedTheme : "dark");
 
 // ---------------------------------------------------------------------------------------------------- home
 async function home() {
   document.title = "Metis Lite";
-  main.innerHTML = `<div class="page">
-    <p class="settings-link"><a class="btn quiet" href="#/settings">Settings</a></p>
-    <section id="setup"></section>
-    <section class="ask" aria-labelledby="ask-title">
-      <h1 id="ask-title">Which company?</h1>
-      <p class="lede">Research a US-listed company through its business scorecard, scenario analysis and evidence from SEC filings. A new report can take about half an hour.</p>
-      <form id="ask" autocomplete="off" novalidate>
-        <div class="field">
-          <label for="q" class="sr">Ticker or company name</label>
-          <input id="q" name="q" placeholder="Ticker or name, such as Costco" spellcheck="false"
-                 list="suggest" aria-describedby="hint">
-          <datalist id="suggest"></datalist>
-        </div>
-        <button class="btn primary" id="go" type="submit">Write the report</button>
-        <p class="hint" id="hint" role="status"></p>
-      </form>
-    </section>
-    <section class="reports" aria-labelledby="rep-title">
-      <div class="section-head"><h2 id="rep-title">Your reports</h2><span id="rep-count"></span></div>
+  main.innerHTML = `<div class="page"><div class="home-head">
+    <div><h1>All reports</h1><p class="lede">Research US-listed companies using SEC filings, business scorecards, and valuation scenarios.</p></div>
+    <form id="ask" autocomplete="off" novalidate>
+      <div class="field"><label for="q">Company name or ticker</label><input id="q" name="q" placeholder="e.g. Costco or COST" spellcheck="false" list="suggest" aria-describedby="hint"><datalist id="suggest"></datalist></div>
+      <button class="btn primary" id="go" type="submit">Start report</button>
+      <p class="hint" id="hint" role="status"></p>
+    </form></div><section id="setup"></section>
+    <section class="reports" aria-label="Saved reports">
       <p class="hint" id="list-status" role="status"></p>
-      <ul class="list" id="list"></ul>
-    </section>
-  </div>`;
+      <div class="list-head columns" aria-hidden="true"><span>Company</span><span>Ticker</span><span>Started</span><span>Status</span><span></span></div>
+      <ul class="list" id="list"></ul><p id="rep-count"></p></section></div>`;
+  document.getElementById("list").addEventListener("toggle", (event) => {
+    if (event.target.open) updateSummary(event.target);
+  }, true);
   setupForm();
   renderSetup();
   const refresh = () => { renderList(); if (!document.getElementById("contact")) renderSetup(); };
@@ -141,46 +134,45 @@ async function loadView(path, error) {
 
 async function settings() {
   document.title = "Settings | Metis Lite";
-  main.innerHTML = '<div class="page"><a class="btn quiet" href="#/">Home</a><h1>Settings</h1><p role="status">Loading settings…</p></div>';
+  main.innerHTML = '<div class="page"><h1>Settings</h1><p role="status">Loading settings…</p></div>';
   const config = await loadView("/api/settings", "Settings are unavailable. Check your connection and try again.");
   if (!config) return;
-  const stages = Object.keys(config.report);
+  if (config.error) { showRetry(config.error); return; }
+  const stages = Object.keys(config.report), roles = ["reader", "checker"];
   const options = (values, selected, label = (v) => v) => values.map((value) =>
     `<option value="${esc(value)}"${value === selected ? " selected" : ""}>${esc(label(value))}</option>`).join("");
-  const providers = {claude: "Claude Code", codex: "ChatGPT"};
-  const cases = {both: "Both signed in", claude: "Claude only", codex: "ChatGPT only"};
-  const chatgpt = config.sign_in_case === "codex";
-  const reasons = {
-    research: "ChatGPT research is unsupported in v0.2. Use Claude for company research.",
-    writing: chatgpt ? "Sol handles the two writing calls on ChatGPT sign-in." : "Fable handles the two writing calls per report.",
-    checking: config.filing_reader.policy ? "The sentence checker follows the calibrated filing checker." : "The research model also checks sentences while filing reading is off.",
-  };
+  const names = {claude: "Claude Code Max", codex: "OpenAI Codex"};
+  const fieldset = (role, title) => `<fieldset class="stage-settings" data-role="${role}">
+    <legend>${title}</legend>
+    <label>Provider<select name="${role}-provider">${options(Object.keys(names), "claude", (p) => names[p])}</select></label>
+    <label>Model<select name="${role}-model"></select></label>
+    <label hidden>Claude model ID<input name="${role}-custom" spellcheck="false" required disabled></label>
+    <label>Effort<select name="${role}-effort"></select></label>
+  </fieldset>`;
   main.innerHTML = `<div class="page">
-    <a class="btn quiet" href="#/">Home</a><h1>Settings</h1>
+    <h1>Settings</h1>
+    <section class="settings-form" aria-labelledby="connections-title">
+      <h2 id="connections-title">Connections</h2>
+      <p><strong>Claude Code Max</strong> · ${esc(config.sign_in.claude)}. Uses your local Claude Code sign-in with extra usage off.</p>
+      <p><strong>OpenAI Codex</strong> · <span id="codex-state" role="status"></span></p>
+      <p>Signing in checks your ChatGPT connection with one short model request using included usage.</p>
+      <div class="settings-actions">
+        <button class="btn quiet" id="codex-connect" type="button">Continue with ChatGPT</button>
+        <a class="btn primary" id="codex-link" hidden target="_blank" rel="noopener noreferrer">Open ChatGPT sign-in</a>
+        <button class="btn quiet" id="codex-refresh" type="button" hidden>Refresh session</button>
+        <button class="btn danger" id="codex-disconnect" type="button" hidden>Disconnect</button>
+      </div>
+    </section>
     <form class="settings-form" id="report-settings">
       <h2>Report defaults</h2>
-      <p>Claude Code requires Claude Max with extra usage off. Codex requires included ChatGPT usage.</p>
-      <ul>${Object.entries(providers).map(([key, name]) => `<li>${name} ${esc(config.sign_in[key].toLowerCase())}.</li>`).join("")}</ul>
-      ${stages.map((stage) => `<fieldset class="stage-settings" data-stage="${stage}">
-        <legend>${titleCase(stage)}</legend>
-        <label>Provider<select name="${stage}-provider" data-default="${config.defaults[stage].provider}">
-          ${options(Object.keys(providers), config.report[stage].provider, (p) => providers[p])}
-        </select></label>
-        <label>Model<select name="${stage}-model" data-default="${esc(config.defaults[stage].model)}">${options(config.models[config.report[stage].provider], config.report[stage].model)}</select></label>
-        <label>Effort<select name="${stage}-effort" data-default="${esc(config.defaults[stage].effort)}">${options(config.efforts, config.report[stage].effort, titleCase)}</select></label>
-        <p class="hint">${esc(reasons[stage])}</p>
-      </fieldset>`).join("")}
-      <fieldset class="stage-settings">
-        <legend>Filing reader</legend>
-        <label>SEC filing gap checks<select name="filing-reader-mode" data-default="automatic">
-          ${options(["automatic", "disabled"], config.filing_reader.mode, titleCase)}
-        </select></label>
-        <p id="filing-reader-policy"></p>
-        <ul>${Object.entries(config.filing_reader.alternatives).map(([name, {policy, checker}]) =>
-          `<li><strong>${cases[name]}</strong> · ${policy
-            ? `${esc(policy.reader.model)} reads and ${esc(policy.checker.model)} checks. It used the fewest tokens among passing pairs for these sign-ins.`
-            : "Filing reader off because no pair qualified."} Sentence checker ${esc(checker)}.</li>`).join("")}</ul>
-      </fieldset>
+      ${stages.map((role) => fieldset(role, titleCase(role))).join("")}
+      <h2>SEC filing checks</h2>
+      <label>SEC filing gap checks<select name="filing-reader-mode">
+        ${options(["automatic", "custom", "disabled"], config.filing_reader.mode === "disabled" ? "disabled" :
+          config.filing_reader.custom ? "custom" : "automatic", titleCase)}
+      </select></label>
+      <p id="filing-reader-policy"></p>
+      ${fieldset("reader", "Filing reader")}${fieldset("checker", "Independent filing checker")}
       <h2>SEC contact</h2>
       <p>${config.contact.name ? "Saved contact takes precedence." : config.contact_configured ? "Contact configured outside Settings." : "Contact required before starting a report."}</p>
       <div class="stage-settings">
@@ -189,7 +181,7 @@ async function settings() {
       </div>
       <h2>Data access</h2>
       <p>Market data source for new reports: ${esc(({yahoo: "Yahoo Finance", "filing-only": "Filing only"})[config.market_source] || "Yahoo Finance")}.</p>
-      <p>Yahoo Finance requires no key. To change sources, set <code>METIS_MARKET_SOURCE</code> before starting Metis Lite. Existing runs keep their saved source.</p>
+      <p>To change sources, set <code>METIS_MARKET_SOURCE</code> before starting Metis Lite.</p>
       <div class="settings-actions">
         <button class="btn primary" type="submit">Save settings</button>
         <button class="btn quiet" id="restore-defaults" type="button">Restore report defaults</button>
@@ -197,38 +189,127 @@ async function settings() {
       <p class="hint" id="settings-status" role="status"></p>
     </form></div>`;
   const form = document.getElementById("report-settings");
+  const status = document.getElementById("settings-status"), connection = document.getElementById("codex-state");
+  const connect = document.getElementById("codex-connect"), loginLink = document.getElementById("codex-link");
+  const refresh = document.getElementById("codex-refresh"), disconnect = document.getElementById("codex-disconnect");
   const field = (name) => form.elements.namedItem(name);
-  const readerMode = field("filing-reader-mode");
-  const status = document.getElementById("settings-status");
-  function updateStageModels(stage) {
-    const model = field(`${stage}-model`);
-    const models = config.models[field(`${stage}-provider`).value];
-    const selected = [model.value, config.defaults[stage].model].find((value) => models.includes(value));
-    model.innerHTML = options(models, selected || models[0]);
+  const mode = field("filing-reader-mode");
+  const details = document.getElementById("filing-reader-policy");
+  const filing = config.filing_reader.custom || config.filing_reader.policy ||
+    {provider: "claude", reader: {model: config.models.claude[0], effort: "low"}, checker: {model: config.models.claude[1], effort: "low"}};
+  const selection = (role) => ({
+    provider: field(`${role}-provider`).value,
+    model: field(`${role}-model`).value === "custom" ? field(`${role}-custom`).value : field(`${role}-model`).value,
+    effort: field(`${role}-effort`).value,
+  });
+  function update(role, selected = selection(role), preserveEffort = true) {
+    const provider = field(`${role}-provider`), model = field(`${role}-model`);
+    const effort = field(`${role}-effort`), custom = field(`${role}-custom`);
+    const isFiling = roles.includes(role);
+    provider.value = selected.provider;
+    const catalog = config.codex.models;
+    const ids = provider.value === "codex"
+      ? Object.keys(catalog).filter((id) => !isFiling || catalog[id].includes("low"))
+      : isFiling ? config.filing_reader.models : [...config.models.claude, "custom"];
+    const value = selected.model === "custom" ? "custom" : ids.includes(selected.model) ? selected.model
+      : provider.value === "claude" && selected.model && !isFiling ? "custom" : selected.model || ids[0];
+    const modelLabel = (id) => {
+      if (id === "custom") return "Custom model ID";
+      if (!ids.includes(id)) return `${id} (unavailable)`;
+      if (provider.value !== "claude") return id;
+      const [, family, major, minor] = id.split("-");
+      return `Claude ${titleCase(family)} ${major}.${minor}`;
+    };
+    model.innerHTML = options(ids.includes(value) || !value ? ids : [value, ...ids], value, modelLabel);
+    if (!ids.length && !value) model.innerHTML = '<option value="">No models available</option>';
+    custom.parentElement.hidden = custom.disabled = value !== "custom";
+    custom.value = value === "custom" && selected.model !== "custom" ? selected.model : "";
+    const efforts = isFiling ? ["low"] : provider.value === "codex" ? catalog[value] || [] : config.efforts;
+    const stale = preserveEffort && selected.effort && !efforts.includes(selected.effort);
+    effort.innerHTML = options(stale ? [selected.effort, ...efforts] : efforts, selected.effort,
+      (level) => efforts.includes(level) ? titleCase(level) : titleCase(level) + " (unavailable)");
   }
-  for (const stage of stages) field(`${stage}-provider`).onchange = () => updateStageModels(stage);
-  function updateFilingReader() {
-    document.getElementById("filing-reader-policy").textContent = readerMode.value === "disabled"
-      ? "Filing reader off in Settings."
-      : config.filing_reader.policy ? cases[config.sign_in_case]
-      : config.sign_in_case === "none" ? "Filing reader off until you sign in."
-      : "Filing reader off because no pair qualified for the current sign-ins.";
+  for (const role of [...stages, ...roles]) {
+    update(role, config.report[role] || {...filing[role], provider: (role === "checker" && filing.checker_provider) || filing.provider});
+    field(`${role}-provider`).onchange = () => {
+      update(role, {provider: field(`${role}-provider`).value});
+      updateFiling();
+    };
+    field(`${role}-model`).onchange = () => update(role, {
+      ...selection(role), model: field(`${role}-model`).value,
+    }, false);
   }
-  readerMode.onchange = updateFilingReader;
-  updateFilingReader();
+  function updateFiling() {
+    for (const role of roles) {
+      const group = form.querySelector(`[data-role="${role}"]`);
+      group.hidden = group.disabled = mode.value !== "custom";
+    }
+    if (mode.value !== "automatic") {
+      details.textContent = mode.value === "custom" ? "Choose two distinct models. Both use low effort." : "";
+      return;
+    }
+    const allCodex = stages.every((role) => selection(role).provider === "codex");
+    const pair = allCodex
+      ? Object.keys(config.codex.models).filter((id) => config.codex.models[id].includes("low")).slice(0, 2)
+      : [config.filing_reader.default.reader.model, config.filing_reader.default.checker.model];
+    details.textContent = pair.length === 2
+      ? `${pair[0]} reads and ${pair[1]} checks. Both use low effort.`
+      : "Automatic filing checks require two connected Codex models that support low effort.";
+  }
+  mode.onchange = updateFiling;
+  updateFiling();
+  say(status, config.warning || "");
   document.getElementById("restore-defaults").onclick = () => {
-    for (const select of form.querySelectorAll("select[data-default]")) select.value = select.dataset.default;
-    stages.forEach(updateStageModels);
-    updateFilingReader();
+    for (const role of stages) update(role, config.defaults[role]);
+    mode.value = "automatic";
+    updateFiling();
     say(status, "Report defaults restored. Save to apply.");
   };
-  saveSettings(form, () => ({
-    report: Object.fromEntries(stages.map((stage) => [stage, {
-      provider: field(`${stage}-provider`).value,
-      model: field(`${stage}-model`).value, effort: field(`${stage}-effort`).value,
-    }]).filter(([stage, choice]) => Object.keys(choice).some((key) => choice[key] !== config.defaults[stage][key]))),
-    filing_reader_mode: readerMode.value,
-  }), () => say(status, "Settings saved."), status);
+  let poll;
+  cleanup = () => clearTimeout(poll);
+  function showConnection(data) {
+    if (!form.isConnected) return;
+    const connected = data.state === "connected", pending = data.state === "pending";
+    say(connection, data.error || (connected ? "Connected" : pending ? "Waiting for ChatGPT sign-in…" : "Disconnected"));
+    connect.disabled = pending;
+    connect.textContent = connected ? "Reconnect with ChatGPT" : "Continue with ChatGPT";
+    refresh.hidden = disconnect.hidden = !connected;
+    if (!pending) loginLink.hidden = true;
+    config.codex = data;
+    for (const role of [...stages, ...roles]) if (selection(role).provider === "codex") update(role);
+    updateFiling();
+    if (pending) poll = setTimeout(readConnection, 1500);
+  }
+  async function readConnection() {
+    const result = await api("/api/connections/codex").catch(() => null);
+    if (result) showConnection(result);
+    else if (form.isConnected) say(connection, "The connection status is unavailable.");
+  }
+  async function changeConnection(action) {
+    connect.disabled = refresh.disabled = disconnect.disabled = true;
+    const result = await api(`/api/connections/codex/${action}`, {}).catch(() => ({error: "The connection request failed."}));
+    refresh.disabled = disconnect.disabled = false;
+    if (!form.isConnected) return;
+    if (result.error) { connect.disabled = false; say(connection, result.error); return; }
+    if (result.url) {
+      loginLink.href = result.url;
+      loginLink.hidden = false;
+      loginLink.focus();
+    }
+    await readConnection();
+  }
+  connect.onclick = () => changeConnection("connect");
+  refresh.onclick = () => changeConnection("refresh");
+  disconnect.onclick = () => changeConnection("disconnect");
+  showConnection(config.codex);
+  saveSettings(form, () => {
+    const {provider, ...reader} = selection("reader"), {provider: checker_provider, ...checker} = selection("checker");
+    return {
+      report: Object.fromEntries(stages.map((role) => [role, selection(role)])),
+      filing_reader_mode: mode.value === "disabled" ? "disabled" : "automatic",
+      filing_reader: mode.value === "custom" ? {provider, checker_provider, reader, checker} : null,
+    };
+  }, () => say(status, "Settings saved."), status);
 }
 
 async function renderList() {
@@ -244,20 +325,42 @@ async function renderList() {
   const { runs } = result;
   document.getElementById("rep-count").textContent = runs.length ? `${runs.length} report${runs.length === 1 ? "" : "s"}` : "";
   const html = runs.length ? runs.map((r) => {
-    const pct = r.claims ? Math.round((100 * r.kept) / r.claims) : 0;
-    const claims = r.claims ? `${r.kept} of ${r.claims} claims kept` : "";
-    return `<li><a class="entry" data-state="${r.state}" data-run="${esc(r.id)}" href="${runLink(r)}" aria-label="${esc(r.name)}, ${r.label}">
-      <span class="tick">${esc(r.ticker)}</span>
-      <span class="state ${r.state}" data-integrity="${esc(r.integrity)}"><i></i>${r.label}</span>
-      <span class="co">${esc(r.name)}</span>
-      <span class="facts"><span>${niceDate(r.date)}</span><span>${claims}</span></span>
-      <span class="keptbar" aria-hidden="true"><span style="width:${pct}%"></span></span></a></li>`;
-  }).join("") : '<li class="empty">No reports yet. Type a company above to write the first one.</li>';
-  if (ul.dataset.rendered === html) return;
-  const focused = ul.contains(document.activeElement) && document.activeElement.dataset.run;
-  ul.innerHTML = html;
-  ul.dataset.rendered = html;
-  if (focused) (ul.querySelector(`[data-run="${CSS.escape(focused)}"]`) || main).focus({ preventScroll: true });
+    const claims = r.checked ? `${r.kept} of ${r.claims} claims kept` : "";
+    return `<li class="record"><a class="entry columns" aria-label="${esc(r.name)}, ${esc(r.label)}" data-state="${esc(r.state)}" data-run="${esc(r.id)}" href="${runLink(r)}">
+      <span class="company">${esc(r.name)}<small>${claims}</small></span><span class="ticker">${esc(r.ticker)}</span>
+      <span class="date">${niceDate(r.date)}</span><span class="state" data-state="${esc(r.state)}"><i></i>${esc(r.label)}</span>
+      <span class="row-action">${r.report ? "Open report" : "View run"} ${icon.back}</span></a>
+      <details class="row-details" name="run-preview" data-id="${esc(r.id)}"><summary aria-label="Run details for ${esc(r.name)}">${icon.back}</summary><div class="row-preview">Loading run details…</div></details></li>`;
+  }).join("") : '<li class="empty"><strong>No reports yet.</strong> Enter a company name or ticker to start your first report.</li>';
+  if (ul.dataset.rendered !== html) {
+    const opened = ul.querySelector("details[open]")?.dataset.id || (!ul.dataset.rendered && runs.find((r) => r.state === "running")?.id);
+    const focus = ul.contains(document.activeElement) ? document.activeElement.closest("[data-run], [data-id]") : null;
+    ul.innerHTML = html;
+    ul.dataset.rendered = html;
+    if (opened) ul.querySelector(`details[data-id="${CSS.escape(opened)}"]`)?.setAttribute("open", "");
+    if (focus) {
+      const selector = focus.dataset.run ? `[data-run="${CSS.escape(focus.dataset.run)}"]` : `[data-id="${CSS.escape(focus.dataset.id)}"] summary`;
+      (ul.querySelector(selector) || main).focus({preventScroll: true});
+    }
+  }
+  const open = ul.querySelector("details[open]");
+  if (open) updateSummary(open);
+}
+
+async function updateSummary(details) {
+  if (details.dataset.loading) return;
+  details.dataset.loading = "true";
+  const run = await api(`/api/runs/${encodeURIComponent(details.dataset.id)}`).catch(() => null);
+  delete details.dataset.loading;
+  if (!details.open || !details.isConnected) return;
+  const index = run?.steps?.findIndex((s) => s.state === "active" || s.state === "stopped") ?? -1;
+  const panel = details.querySelector(".row-preview");
+  if (!run?.id) { say(panel, "Run details are unavailable."); return; }
+  const fact = (label, value) => `<div><small>${esc(label)}</small><strong>${esc(value)}</strong></div>`;
+  const phase = index < 0 ? fact("Run status", run.label) : fact(`Step ${index + 1} of ${run.steps.length}`, run.steps[index].label);
+  const latest = run.activity?.at(-1);
+  const html = phase + fact("Elapsed", minutes(run.elapsed)) + (latest ? fact("Latest update", activityText(latest)) : "");
+  if (panel.dataset.rendered !== html) { panel.innerHTML = html; panel.dataset.rendered = html; }
 }
 
 function setupForm() {
@@ -304,7 +407,7 @@ function setupForm() {
       if (result.error) { say(hint, result.error); renderSetup(); }
       else location.hash = `#/run/${encodeURIComponent(result.id)}`;
     } catch {
-      say(hint, "Connection lost before confirming the start. Check Your reports or submit again to open this company's run.");
+      say(hint, "Connection lost before confirming the start. Check All reports or submit again to open this company's run.");
     } finally {
       go.disabled = false;
     }
@@ -314,9 +417,9 @@ function setupForm() {
 // ---------------------------------------------------------------------------------------------------- progress
 function progress(id) {
   main.innerHTML = `<div class="page">${allReports}
-    <p id="run-status" class="hint" role="status">Loading run…</p>
     <div class="run-head"><div><h1></h1><p class="sub"></p></div><div class="run-actions">
-      <button type="button" hidden></button><a class="btn primary" hidden>Open the report</a></div></div><div id="run"></div></div>`;
+      <button type="button" hidden></button><a class="btn primary" hidden>Open the report</a></div></div><p id="run-status" class="hint" role="status">Loading run…</p>
+    <div id="run"></div></div>`;
   const status = document.getElementById("run-status"), box = document.getElementById("run");
   const button = main.querySelector(".run-actions button"), link = main.querySelector(".run-actions a");
   const heading = main.querySelector("h1"), subtitle = main.querySelector(".sub");
@@ -354,18 +457,25 @@ function progress(id) {
       say(heading, r.name);
       say(subtitle, `${r.ticker} · Started ${niceDate(r.date)}`);
       const html = renderRun(r);
-      if (html !== last) { box.innerHTML = html; last = html; }
+      if (html !== last) {
+        const open = [...box.querySelectorAll("details[open]")].map((d) => d.id);
+        const focused = box.contains(document.activeElement) && document.activeElement.closest("details")?.id;
+        box.innerHTML = html;
+        last = html;
+        for (const id of open) box.querySelector(`#${id}`)?.setAttribute("open", "");
+        if (focused) (box.querySelector(`#${focused} summary`) || main).focus({preventScroll: true});
+      }
       const focused = document.activeElement === button;
       button.hidden = !["resume", "cancel", "starting"].includes(r.action);
       link.hidden = r.action !== "open";
       button.id = r.action || "control";
       button.className = r.action === "cancel" ? "btn danger" : "btn primary";
-      say(button, { cancel: "Cancel", resume: "Resume", starting: "Starting…" }[r.action] || "");
+      say(button, { cancel: "Cancel run", resume: "Resume run", starting: "Starting…" }[r.action] || "");
       if (!link.hidden) link.href = runLink(r);
       if (focused && button.hidden) (link.hidden ? main : link).focus();
-      const step = r.steps.find((s) => s.state === "active");
+
       if (lost) { message = "Reconnected. " + message; lost = false; }
-      say(status, [message, r.label + ".", step?.label].filter(Boolean).join(" "));
+      say(status, [message, r.label].filter(Boolean).join(" "));
     } catch {
       if (box.isConnected && read === serial) offline();
     } finally {
@@ -391,28 +501,38 @@ function progress(id) {
   refresh();
 }
 
+const stageLabels = {
+  "Downloading the company's filings from the SEC": "SEC filings", "Researching the company": "Company research",
+  "Reading rivals' annual reports": "Peer filings", "Checking every claim against its source": "Claim checks",
+  "Calculating growth, margins and the value range": "Financials", "Writing the report": "Writing",
+  "Reading every sentence against its sources": "Source review", "Laying out the finished report": "Layout",
+};
+
+// Keep the event's figure count and source when translating the structured-data log for readers.
+const activityText = (line) => line.replace(/^SEC structured data: ([\d,]+) filed figures added$/, "$1 figures added from SEC filings");
+
 function renderRun(r) {
-  const kept = r.checked ? r.kept : "—";
-  const stats = `<dl class="stats">
-    <div><dt>Claims found</dt><dd>${r.found}</dd></div>
-    <div><dt>Claims kept</dt><dd>${kept}${r.checked ? "" : " <small>after checking</small>"}</dd></div>
-    <div><dt>Time so far</dt><dd>${minutes(r.elapsed)}</dd></div>
-    <div><dt>Cost so far</dt><dd>${r.cost === null ? "Unknown" : `$${r.cost.toFixed(2)} <small>list price</small>`}</dd></div></dl>`;
-  const steps = `<ol class="steps">${r.steps.map((s) => `<li data-state="${s.state}"><span>${esc(s.label)}</span></li>`).join("")}</ol>`;
-  const agents = `<ul class="agents">${r.agents.map((a) => `<li data-state="${a.state}">${esc(a.name)}<em>${titleCase(a.state)}</em></li>`).join("")}</ul>`;
-  const activity = r.activity?.length ? `<h2>Latest</h2><ul class="activity">${r.activity.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` : "";
-  const err = r.state === "stopped" && r.error ? `<div class="note-box"><b>Why it stopped</b><p>${esc(r.error)}</p></div>` : "";
-  const notice = r.integrity === "failed" ? "The report failed its integrity checks and cannot be opened. Resume to retry."
-    : r.state === "stopped" ? "Resume continues with this run’s saved settings and finished work." : "";
-  return `${notice ? `<p class="hint">${notice}</p>` : ""}${stats}
-    <div class="run-body"><section aria-label="Steps"><h2>Steps</h2>${steps}${err}</section>
-    <section aria-label="Research agents"><h2>Research agents</h2>${agents}${activity}</section></div>`;
+  const index = r.steps.findIndex((s) => ["active", "stopped"].includes(s.state));
+  const phase = index < 0 ? r.label : r.steps[index].label;
+  const count = index < 0 ? `${r.steps.filter((s) => s.state === "done").length} of ${r.steps.length} steps complete` : `Step ${index + 1} of ${r.steps.length}`;
+  const steps = r.steps.map((s) => `<li data-state="${esc(s.state)}"${s.state === "active" ? ' aria-current="step"' : ""}>
+    <span class="station" aria-hidden="true">${s.state === "done" ? "✓" : s.state === "stopped" ? "!" : ""}</span>
+    <span>${esc(stageLabels[s.label] || s.label)}<span class="sr">, ${esc(s.state)}</span></span></li>`).join("");
+  const events = (r.activity || []).slice().reverse();
+  const agents = r.agents.map((a) => `<li>${esc(a.name)}<span data-state="${esc(a.state)}">${esc(titleCase(a.state))}</span></li>`).join("");
+  const notice = r.integrity === "failed" ? "The report failed its integrity checks and cannot be opened. Resume to retry." : "Resume continues with this run’s saved settings and finished work.";
+  return `<div class="stage-heading"><h2>${esc(phase)}</h2><span>${count}</span></div><ol class="steps" aria-label="Report stages">${steps}</ol>
+    ${r.state === "stopped" ? `<div class="note-box"><strong>Why it stopped</strong><p>${esc(r.error || r.label)}</p><p>${notice}</p></div>` : ""}
+    <div class="run-body"><section class="run-evidence"><h3>Latest update</h3><p class="latest">${esc(events.length ? activityText(events[0]) : "No activity recorded yet.")}</p>
+      ${events.length > 1 ? `<details id="recent-activity"><summary>Earlier activity</summary><ul class="activity">${events.slice(1).map((a) => `<li>${esc(activityText(a))}</li>`).join("")}</ul></details>` : ""}
+      <details id="research-coverage"><summary>Research coverage<span>${r.agents.filter((a) => a.state === "done").length} of ${r.agents.length} complete</span></summary><ul class="agents">${agents}</ul></details></section>
+      <section><h3>Run details</h3><dl class="stats"><div><dt>Claims found</dt><dd>${r.found}</dd></div><div><dt>Claims kept</dt><dd>${r.checked ? r.kept : "Awaiting checks"}</dd></div>
+      <div><dt>Elapsed</dt><dd>${minutes(r.elapsed)}</dd></div><div><dt>Cost</dt><dd${r.cost == null ? ' class="unavailable"' : ""}>${r.cost == null ? "Unknown" : `$${r.cost.toFixed(2)} <small>list price</small>`}</dd></div></dl></section></div>`;
 }
 
-// ---------------------------------------------------------------------------------------------------- report
 async function report(id) {
   main.innerHTML = `<div class="page">${allReports}<p role="status">Loading report…</p></div>`;
-  const r = await loadView(`/api/runs/${encodeURIComponent(id)}`, "Report unavailable. Check your connection and try again.");
+  const r = await loadView(`/api/runs/${encodeURIComponent(id)}/viewer`, "Report unavailable. Check your connection and try again.");
   if (!r) return;
   if (!r.report) { location.replace(`#/run/${encodeURIComponent(id)}`); return; }
   document.title = `${r.name} | Metis Lite`;
@@ -425,7 +545,7 @@ async function report(id) {
       <p class="pdf-hint">In the print window, choose Save as PDF.</p>
       <nav aria-label="Report contents"><ul class="toc" id="toc"></ul></nav>
     </aside>
-    <div class="frame-wrap"><iframe id="frame" title="${esc(r.name)} research report" src="${esc(r.report)}"></iframe></div>
+    <div class="frame-wrap"><p class="page" role="status">Opening saved report…</p><iframe id="frame" title="${esc(r.name)} research report"></iframe></div>
   </div>`;
   const frame = document.getElementById("frame");
   const pdf = document.getElementById("pdf");
@@ -438,9 +558,10 @@ async function report(id) {
     if (!frame.isConnected) return;
     const doc = frame.contentDocument;
     if (!doc?.querySelector("h1")) {
-      showRetry("The report could not be opened. Try again to check its current status.");
+      location.replace(`#/run/${encodeURIComponent(id)}`);
       return;
     }
+    frame.previousElementSibling.remove();
     pdf.disabled = false;
     setTheme(doc.documentElement, currentTheme());
     const heads = [...doc.querySelectorAll("h2[id]")];
@@ -467,7 +588,8 @@ async function report(id) {
     };
     frame.contentWindow.addEventListener("scroll", spy, { passive: true });
     spy();
-  });
+  }, { once: true });
+  frame.src = r.report + "?viewer";
 }
 
 function showRetry(message) {
@@ -483,6 +605,8 @@ async function route() {
   if (cleanup) { cleanup(); cleanup = null; }
   const [, screen, id] = (location.hash || "#/").match(/^#\/?([^/]*)\/?(.*)$/) || [];
   const run = decodeURIComponent(id || "");
+  document.getElementById("nav-settings").setAttribute("aria-current", screen === "settings" ? "page" : "false");
+  document.getElementById("nav-reports").setAttribute("aria-current", screen !== "settings" ? "page" : "false");
   if (screen === "settings") await settings();
   else if (screen === "run" && run) progress(run);
   else if (screen === "report" && run) await report(run);

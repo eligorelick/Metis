@@ -1,5 +1,8 @@
 """Synthetic provider status, launch and accounting cases."""
 
+import hashlib
+import json
+
 import pytest
 
 from metis_lite import agents, provider_auth, run_settings
@@ -48,18 +51,19 @@ def test_automatic_routes_follow_sign_in_and_calibration(case, checker, enabled,
     assert "filing_reader" not in run_settings.initial({"filing_reader_mode": "disabled"}, case)
 
 
-def test_retired_saved_choice_falls_back_without_losing_other_overrides():
-    plan = run_settings.initial(
-        {
-            "report": {
-                "research": {"model": "retired-model", "effort": "medium"},
-                "checking": {"model": run_settings.FABLE, "effort": "low"},
-            }
-        },
-        "claude",
-    )["report"]
-    assert plan["research"] == run_settings.defaults("claude")["research"]
-    assert plan["checking"] == {"provider": "claude", "model": run_settings.FABLE, "effort": "low"}
+def test_retired_saved_choice_cannot_silently_replace_a_provider():
+    settings = {
+        "report": {
+            "research": {"model": "retired-model", "effort": "medium"},
+            "checking": {"model": run_settings.FABLE, "effort": "low"},
+        }
+    }
+    with pytest.raises(ValueError, match="research"):
+        run_settings.initial(settings)
+    del settings["report"]["research"]
+    report = run_settings.initial(settings)["report"]
+    assert report["research"] == run_settings.defaults()["research"]
+    assert report["checking"] == {"provider": "claude", "model": run_settings.FABLE, "effort": "low"}
 
 
 def test_cost_is_unknown_when_any_meter_is_missing():
@@ -296,3 +300,16 @@ def test_fable_checks_filing_figures_but_never_every_sentence(monkeypatch):
     assert plan["filing_reader"]["checker"]["model"] == run_settings.FABLE
     assert plan["report"]["checking"]["model"] == run_settings.OPUS
     assert plan["report"]["writing"]["model"] == run_settings.FABLE
+
+
+def test_legacy_codex_resume_binds_the_workspace_user(tmp_path):
+    workspace = "legacy-workspace"
+    first = json.dumps([workspace, "first-user"])
+    account_file = tmp_path / run_settings.ACCOUNT_FILES["codex"]
+    run_settings.write(account_file, {"fingerprint": hashlib.sha256(workspace.encode()).hexdigest()})
+    run_settings.pin_account(tmp_path, first, "codex", create=False)
+    assert run_settings.account_key(tmp_path, first, "codex") == workspace
+    run_settings.pin_account(tmp_path, first, "codex", create=False)
+    for other in ([workspace, "other-user"], ["other-workspace", "first-user"]):
+        with pytest.raises(provider_auth.IncludedUsageError, match="sign-in changed"):
+            run_settings.pin_account(tmp_path, json.dumps(other), "codex", create=False)

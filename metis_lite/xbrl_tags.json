@@ -1,0 +1,359 @@
+{
+  "tags": {
+    "revenue": [
+      "Revenues",
+      "RegulatedAndUnregulatedOperatingRevenue",
+      "RevenueFromContractWithCustomerExcludingAssessedTax",
+      "RevenueFromContractWithCustomerIncludingAssessedTax",
+      "SalesRevenueNet"
+    ],
+    "gross_profit": [
+      "GrossProfit"
+    ],
+    "operating_income": [
+      "OperatingIncomeLoss"
+    ],
+    "pretax_income": [
+      "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+      "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"
+    ],
+    "income_tax_expense": [
+      "IncomeTaxExpenseBenefit"
+    ],
+    "net_income": [
+      "NetIncomeLoss",
+      "ProfitLoss"
+    ],
+    "diluted_eps": [
+      "EarningsPerShareDiluted"
+    ],
+    "diluted_shares": [
+      "WeightedAverageNumberOfDilutedSharesOutstanding"
+    ],
+    "depreciation_amortization": [
+      "DepreciationDepletionAndAmortization",
+      "DepreciationAndAmortization",
+      "DepreciationAmortizationAndAccretionNet",
+      "Depreciation"
+    ],
+    "operating_cash_flow": [
+      "NetCashProvidedByUsedInOperatingActivities",
+      "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"
+    ],
+    "capital_expenditures": [
+      "PaymentsToAcquirePropertyPlantAndEquipment",
+      "PaymentsToAcquireProductiveAssets"
+    ],
+    "cash_and_equivalents": [
+      "CashAndCashEquivalentsAtCarryingValue"
+    ],
+    "short_term_investments": [
+      "ShortTermInvestments",
+      "MarketableSecuritiesCurrent",
+      "AvailableForSaleSecuritiesDebtSecuritiesCurrent",
+      "DebtSecuritiesCurrent"
+    ],
+    "long_term_debt_total": [
+      "LongTermDebt"
+    ],
+    "current_borrowings": [
+      "DebtCurrent"
+    ],
+    "common_shares_outstanding": [
+      "CommonStockSharesOutstanding",
+      "dei:EntityCommonStockSharesOutstanding"
+    ],
+    "long_term_debt": [
+      "LongTermDebtNoncurrent"
+    ],
+    "current_debt": [
+      "LongTermDebtCurrent"
+    ],
+    "total_equity": [
+      "StockholdersEquity"
+    ],
+    "preferred_equity": [
+      "PreferredStockIncludingAdditionalPaidInCapitalNetOfDiscount",
+      "PreferredStockValue",
+      "PreferredStockValueOutstanding"
+    ],
+    "cash_taxes": [
+      "IncomeTaxesPaidNet"
+    ],
+    "working_capital_investment": [
+      "IncreaseDecreaseInOperatingCapital"
+    ],
+    "common_income": [
+      "NetIncomeLossAvailableToCommonStockholdersBasic"
+    ],
+    "diluted_common_income": [
+      "NetIncomeLossAvailableToCommonStockholdersDiluted"
+    ],
+    "net_interest_income": [
+      "InterestIncomeExpenseNet"
+    ],
+    "noninterest_income": [
+      "NoninterestIncome"
+    ],
+    "noninterest_expense": [
+      "NoninterestExpense"
+    ],
+    "provision_for_credit_losses": [
+      "ProvisionForLoanLeaseAndOtherLosses",
+      "ProvisionForCreditLosses",
+      "ProvisionForLoanAndLeaseLosses"
+    ],
+    "total_loans": [
+      "LoansAndLeasesReceivableNetOfDeferredIncome",
+      "LoansAndLeasesReceivableGrossCarryingAmount",
+      "FinancingReceivableExcludingAccruedInterestBeforeAllowanceForCreditLoss"
+    ],
+    "total_deposits": [
+      "Deposits"
+    ],
+    "total_assets": [
+      "Assets",
+      "ifrs-full:Assets"
+    ],
+    "interest_expense": [
+      "InterestExpenseNonoperating",
+      "InterestExpense",
+      "InterestExpenseDebt"
+    ],
+    "statement_cash_interest": [
+      "InterestPaidNet"
+    ],
+    "stock_based_compensation": [
+      "ShareBasedCompensation",
+      "AllocatedShareBasedCompensationExpense"
+    ],
+    "dividends_paid": [
+      "PaymentsOfDividendsCommonStock",
+      "PaymentsOfDividends",
+      "PaymentsOfOrdinaryDividends"
+    ],
+    "share_repurchases": [
+      "PaymentsForRepurchaseOfCommonStock"
+    ],
+    "common_stock_issuance": [
+      "ProceedsFromIssuanceOfCommonStock"
+    ],
+    "consolidated_profit": [
+      "ProfitLoss",
+      "ifrs-full:ProfitLoss"
+    ],
+    "cash_investments_total": [
+      "CashCashEquivalentsAndShortTermInvestments"
+    ],
+    "finance_lease_total": [
+      "FinanceLeaseLiability"
+    ],
+    "operating_lease_total": [
+      "OperatingLeaseLiability"
+    ],
+    "short_borrowings": [
+      "ShortTermBorrowings"
+    ],
+    "minority_interest": [
+      "MinorityInterest",
+      "NonredeemableNoncontrollingInterest"
+    ],
+    "long_term_investments": [
+      "LongTermInvestments",
+      "EquityMethodInvestments"
+    ],
+    "convertible_debt": [
+      "ConvertibleDebt",
+      "ConvertibleDebtCurrent",
+      "ConvertibleDebtNoncurrent"
+    ],
+    "pension_claim": [
+      "DefinedBenefitPlanNoncurrentLiabilities"
+    ],
+    "redeemable_minority": [
+      "TemporaryEquityCarryingAmount"
+    ],
+    "property_sale_gains": [
+      "GainLossOnSaleOfProperties"
+    ],
+    "property_impairment": [
+      "ImpairmentOfRealEstate"
+    ],
+    "finance_lease_current": [
+      "FinanceLeaseLiabilityCurrent"
+    ],
+    "finance_lease_noncurrent": [
+      "FinanceLeaseLiabilityNoncurrent"
+    ],
+    "operating_lease_current": [
+      "OperatingLeaseLiabilityCurrent"
+    ],
+    "operating_lease_noncurrent": [
+      "OperatingLeaseLiabilityNoncurrent"
+    ]
+  },
+  "ifrs": {
+    "revenue": [
+      "Revenue",
+      "RevenueFromContractsWithCustomers"
+    ],
+    "net_income": [
+      "ProfitLossAttributableToOwnersOfParent",
+      "ProfitLoss"
+    ],
+    "gross_profit": [
+      "GrossProfit"
+    ],
+    "operating_income": [
+      "ProfitLossFromOperatingActivities"
+    ],
+    "pretax_income": [
+      "ProfitLossBeforeTax"
+    ],
+    "income_tax_expense": [
+      "IncomeTaxExpenseContinuingOperations"
+    ],
+    "diluted_eps": [
+      "DilutedEarningsLossPerShare"
+    ],
+    "diluted_shares": [
+      "AdjustedWeightedAverageShares"
+    ],
+    "operating_cash_flow": [
+      "CashFlowsFromUsedInOperatingActivities"
+    ],
+    "capital_expenditures": [
+      "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"
+    ],
+    "cash_and_equivalents": [
+      "CashAndCashEquivalents"
+    ],
+    "total_equity": [
+      "EquityAttributableToOwnersOfParent"
+    ],
+    "depreciation_amortization": [
+      "DepreciationAndAmortisationExpense"
+    ]
+  },
+  "helpers": {
+    "PreferredStockSharesOutstanding": "Preferred shares outstanding",
+    "Liabilities": "Total liabilities",
+    "AccountsPayableCurrent": "Trade accounts payable",
+    "EmployeeRelatedLiabilitiesCurrent": "Current employee liabilities",
+    "ContractWithCustomerLiabilityCurrent": "Current deferred customer revenue",
+    "DeferredCompensationLiabilityClassifiedNoncurrent": "Noncurrent deferred compensation",
+    "DeferredIncomeTaxLiabilitiesNet": "Net deferred tax liabilities",
+    "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest": "Consolidated equity",
+    "ifrs-full:Equity": "Consolidated equity",
+    "ifrs-full:Liabilities": "Total liabilities",
+    "OperatingExpenses": "Operating expenses",
+    "SellingGeneralAndAdministrativeExpense": "Selling, general and administrative expense",
+    "ResearchAndDevelopmentExpense": "Research and development expense",
+    "NonoperatingIncomeExpense": "Non-operating income (expense)",
+    "InterestIncomeExpenseNonoperatingNet": "Interest income (expense), net",
+    "InvestmentIncomeInterest": "Interest income",
+    "OtherNonoperatingIncomeExpense": "Other non-operating income (expense)"
+  },
+  "operating_capital_components": {
+    "inventory_cash_flow_change": [
+      "IncreaseDecreaseInInventories",
+      "Merchandise inventories",
+      -1
+    ],
+    "payables_cash_flow_change": [
+      "IncreaseDecreaseInAccountsPayable",
+      "Accounts payable",
+      1
+    ],
+    "other_operating_capital_change": [
+      "IncreaseDecreaseInOtherOperatingCapitalNet",
+      "Other operating assets and liabilities, net",
+      -1
+    ]
+  },
+  "flow_periods": {
+    "annual": [
+      "diluted_common_income",
+      "revenue",
+      "gross_profit",
+      "operating_income",
+      "pretax_income",
+      "income_tax_expense",
+      "net_income",
+      "diluted_eps",
+      "diluted_shares",
+      "depreciation_amortization",
+      "operating_cash_flow",
+      "capital_expenditures",
+      "interest_expense",
+      "stock_based_compensation",
+      "dividends_paid",
+      "share_repurchases"
+    ],
+    "bank_annual": [
+      "common_income",
+      "net_interest_income",
+      "noninterest_income",
+      "noninterest_expense",
+      "provision_for_credit_losses",
+      "pretax_income",
+      "income_tax_expense",
+      "net_income",
+      "diluted_eps",
+      "diluted_shares",
+      "stock_based_compensation",
+      "dividends_paid",
+      "share_repurchases",
+      "common_stock_issuance"
+    ],
+    "part_year": [
+      "interest_expense",
+      "pretax_income",
+      "income_tax_expense",
+      "revenue",
+      "operating_income",
+      "net_income",
+      "diluted_eps",
+      "depreciation_amortization",
+      "operating_cash_flow",
+      "capital_expenditures"
+    ],
+    "bank_part_year": [
+      "net_interest_income",
+      "noninterest_income",
+      "net_income",
+      "diluted_eps"
+    ]
+  },
+  "paired_statement_overrides": {
+    "net_income": [
+      "NetIncomeLoss",
+      "ifrs-full:ProfitLossAttributableToOwnersOfParent"
+    ],
+    "consolidated_profit": [
+      "ProfitLoss",
+      "ifrs-full:ProfitLoss"
+    ],
+    "operating_expenses": [
+      "OperatingExpenses"
+    ],
+    "consolidated_equity": [
+      "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+      "ifrs-full:Equity"
+    ],
+    "total_liabilities": [
+      "Liabilities",
+      "ifrs-full:Liabilities"
+    ],
+    "gross_loans": [
+      "FinancingReceivableExcludingAccruedInterestBeforeAllowanceForCreditLoss",
+      "LoansAndLeasesReceivableGrossCarryingAmount"
+    ],
+    "net_chargeoffs": [
+      "FinancingReceivableExcludingAccruedInterestAllowanceForCreditLossWriteoffAfterRecovery"
+    ],
+    "common_cash_dividends_declared": [
+      "DividendsCommonStockCash"
+    ]
+  }
+}

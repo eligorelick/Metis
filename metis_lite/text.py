@@ -9,13 +9,12 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import TYPE_CHECKING
 
+from .reference_data import SOURCE_REFERENCE
+
 if TYPE_CHECKING:
     from .reader_ixbrl import Mark
 
-BLOCK_TAGS = {
-    "p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6",
-    "table", "section", "article", "header", "footer", "ul", "ol", "dt", "dd", "pre", "blockquote",
-}  # fmt: skip
+BLOCK_TAGS = set(SOURCE_REFERENCE["html_block_tags"])
 SKIP_TAGS = {"script", "style", "noscript", "head", "ix:header", "svg", "template", "iframe"}
 CELL_TAGS = {"td", "th"}
 VOID_TAGS = {"br", "hr", "img", "meta", "link", "input", "wbr", "col", "area", "base", "source"}
@@ -234,15 +233,7 @@ def html_to_text(raw: str) -> str:
     return html.unescape(parser.finish())
 
 
-_TRANS = str.maketrans(
-    {
-        "‘": "'", "’": "'", "‚": "'", "‛": "'", "′": "'",
-        "“": '"', "”": '"', "„": '"', "″": '"',
-        "‐": "-", "‑": "-", "‒": "-", "–": "-", "—": "-", "−": "-",
-        " ": " ", " ": " ", " ": " ", "|": " ", "•": " ", "·": " ",
-        "\u200b": "", "\u2060": "", "\ufeff": "",  # zero-width characters some filings put in cells
-    }
-)  # fmt: skip
+_TRANS = str.maketrans(SOURCE_REFERENCE["text_translations"])
 
 
 def normalize(s: str) -> str:

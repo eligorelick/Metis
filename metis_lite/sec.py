@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .filing_types import FilingDetails, FilingSource
+from .reference_data import FILING_REFERENCE
 from .text import html_to_text
 
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env"  # optional settings file in the program folder
@@ -34,22 +35,8 @@ FORM_10Q = ("10-Q",)
 FORM_PROXY = ("DEF 14A",)
 FORM_8K = ("8-K", "8-K/A")
 
-ITEM_NAMES_10K = {
-    "1": "Business", "1A": "Risk Factors", "1B": "Unresolved Staff Comments", "1C": "Cybersecurity",
-    "2": "Properties", "3": "Legal Proceedings", "4": "Mine Safety Disclosures",
-    "5": "Market for Common Equity", "6": "Reserved", "7": "Management's Discussion and Analysis",
-    "7A": "Market Risk", "8": "Financial Statements and Notes", "9": "Changes in Accountants",
-    "9A": "Controls and Procedures", "9B": "Other Information", "9C": "Foreign Jurisdictions",
-    "10": "Directors and Officers", "11": "Executive Compensation", "12": "Security Ownership",
-    "13": "Relationships and Related Transactions", "14": "Accountant Fees", "15": "Exhibits",
-    "16": "Form 10-K Summary",
-}  # fmt: skip
-ITEM_NAMES_10Q = {
-    "I-1": "Financial Statements and Notes", "I-2": "Management's Discussion and Analysis",
-    "I-3": "Market Risk", "I-4": "Controls and Procedures", "II-1": "Legal Proceedings",
-    "II-1A": "Risk Factors", "II-2": "Unregistered Sales and Repurchases", "II-3": "Defaults",
-    "II-4": "Mine Safety", "II-5": "Other Information", "II-6": "Exhibits",
-}  # fmt: skip
+ITEM_NAMES_10K: dict[str, str] = FILING_REFERENCE["item_names_10k"]
+ITEM_NAMES_10Q: dict[str, str] = FILING_REFERENCE["item_names_10q"]
 
 
 class SecRefused(RuntimeError):
@@ -310,10 +297,7 @@ PART_RE = re.compile(r"^\s*PART\s+(I{1,3}|IV)\b", re.I)
 PAGE_REFERENCE = re.compile(r"\bon pages?\s+\d+(?:\s*[-–—]\s*\d+)?\s+of (?:this|the) form\s+\S+\s+for\b", re.I)
 
 
-Q_WORDS = [("financial statements", "I"), ("discussion and analysis", "I"), ("market risk", "I"),
-           ("controls and procedures", "I"), ("legal proceedings", "II"), ("risk factors", "II"),
-           ("unregistered sales", "II"), ("defaults", "II"), ("mine safety", "II"), ("other information", "II"),
-           ("exhibits", "II")]  # fmt: skip
+Q_WORDS = [(word, part) for word, part in FILING_REFERENCE["quarter_heading_parts"]]
 
 
 def _q_part(heading: str, item: str) -> str:
@@ -360,9 +344,7 @@ def split_sections(text: str, form: str) -> list[tuple[str, str, str]]:
     return out
 
 
-FORM_TITLES = {"10-K": "Annual report (10-K)", "10-Q": "Quarterly report (10-Q)",
-               "DEF 14A": "Proxy statement (DEF 14A)", "8-K": "Current report (8-K)",
-               "8-K/A": "Amended current report (8-K/A)"}  # fmt: skip
+FORM_TITLES: dict[str, str] = FILING_REFERENCE["form_titles"]
 
 
 def _save_filing(client: SecClient, f: Filing, cik: int, run_dir: Path, index: list[FilingSource],

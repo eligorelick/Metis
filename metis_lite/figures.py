@@ -3,84 +3,24 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from operator import itemgetter
+from pathlib import Path
 from typing import Any, NotRequired, TypedDict, Unpack
 
 from .share_reconciliation import CommonListing
 
 SCALES = {"units": 1.0, "thousands": 1e3, "millions": 1e6, "billions": 1e9}
-GENERAL_METRICS = {
-    "revenue": "Revenue", "gross_profit": "Gross profit", "operating_income": "Operating income",
-    "net_income": "Net income", "diluted_eps": "Diluted earnings per share",
-    "pretax_income": "Income before income taxes", "income_tax_expense": "Provision for income taxes",
-    "convertible_debt": "Convertible debt",
-    "pension_claim": "Defined benefit liabilities",
-    "redeemable_minority": "Temporary equity",
-    "cash_taxes": "Cash income taxes paid",
-    "working_capital_investment": "Increase in noncash operating working capital",
-    "depreciation_amortization": "Depreciation and amortization",
-    "operating_cash_flow": "Cash from operations", "capital_expenditures": "Capital spending",
-    "cash_and_equivalents": "Cash and cash equivalents", "short_term_investments": "Short-term investments",
-    "long_term_debt": "Long-term debt", "current_debt": "Current portion of debt",
-    "line_of_credit": "Drawn line of credit", "noncurrent_line_of_credit": "Noncurrent drawn line of credit",
-    "commercial_paper": "Commercial paper", "notes_payable": "Notes payable",
-    "total_equity": "Shareholders' equity", "preferred_equity": "Preferred stock",
-    "diluted_shares": "Diluted shares (used for earnings per share)",
-}  # fmt: skip
-BANK_METRICS = {
-    "net_interest_income": "Net interest income (reported)", "noninterest_income": "Noninterest income",
-    "noninterest_expense": "Noninterest expense", "provision_for_credit_losses": "Provision for credit losses",
-    "total_loans": "Total loans", "total_deposits": "Total deposits", "total_assets": "Total assets",
-}  # fmt: skip
-AGENT_METRICS = {**GENERAL_METRICS, **BANK_METRICS}  # quoted from the filings by the research agents
-EXTRA_METRICS = {  # read by code from the SEC's structured data only
-    "interest_expense": "Interest expense", "stock_based_compensation": "Stock-based compensation",
-    "dividends_paid": "Dividends paid", "share_repurchases": "Share repurchases",
-    "common_stock_issuance": "Proceeds from issuing common shares",
-}  # fmt: skip
-METRICS = {
-    **AGENT_METRICS,
-    **EXTRA_METRICS,
-    "consolidated_profit": "Consolidated profit including noncontrolling interests",
-    "statement_consolidated_pretax": "Consolidated income before income taxes",
-    "cash_investments_total": "Filed cash and short-term investments",
-    "statement_cash": "Cash and current liquid investments from the balance sheet",
-    "statement_marketable_equity": "Current marketable equity securities outside cash and debt securities",
-    "statement_marketable_debt": "Noncurrent marketable debt securities",
-    "diluted_common_income": "Diluted earnings attributable to common stockholders",
-    "statement_debt": "Carrying borrowings from the balance sheet",
-    "statement_preferred": "Preferred carrying equity from the balance sheet",
-    "statement_interest": "Interest expense from the income statement",
-    "statement_cash_interest": "Cash paid for interest, net of capitalized interest",
-    "finance_lease_total": "Finance lease liabilities",
-    "operating_lease_total": "Operating lease liabilities",
-    "finance_lease_current": "Current finance lease liabilities",
-    "finance_lease_noncurrent": "Noncurrent finance lease liabilities",
-    "operating_lease_current": "Current operating lease liabilities",
-    "operating_lease_noncurrent": "Noncurrent operating lease liabilities",
-    "short_borrowings": "Short-term borrowings",
-    "current_borrowings": "Total current borrowings",
-    "minority_interest": "Noncontrolling interest",
-    "long_term_investments": "Filed long-term investments",
-    "property_sale_gains": "Gains on sale of properties",
-    "property_impairment": "Real estate impairment",
-    "long_term_debt_total": "Long-term debt including current maturities",
-    "common_shares_outstanding": "Common shares outstanding",
-    "economic_common_shares": "Common shares outstanding after treasury shares",
-    "common_income": "Net income available to common shareholders",
-    "managed_net_interest_income": "Net interest income (managed)",
-    "ffo": "Funds from operations (FFO) available to common shareholders",
-    "normalized_ffo": "Normalized FFO available to common shareholders",
-    "reported_roe": "Reported return on average common equity",
-    "cash_taxes_paid": "Cash income taxes paid (filed paid tag)",
-    "inventory_cash_flow_change": "Inventory increase in operating cash flow",
-    "payables_cash_flow_change": "Payables increase in operating cash flow",
-    "other_operating_capital_change": "Other operating capital increase in operating cash flow",
-}
+_LABELS: dict[str, dict[str, str]] = json.loads(Path(__file__).with_name("filing_metrics.json").read_bytes())
+GENERAL_METRICS = _LABELS["general"]
+BANK_METRICS = _LABELS["bank"]
+AGENT_METRICS = {**GENERAL_METRICS, **BANK_METRICS}  # quoted from filings by research agents
+EXTRA_METRICS = _LABELS["extra"]  # read by code from the SEC's structured data only
+METRICS = {**AGENT_METRICS, **EXTRA_METRICS, **_LABELS["derived"]}
 CASH_METRICS = {"cash_and_equivalents", "short_term_investments", "cash_investments_total"}
 DEBT_METRICS = {"short_borrowings", "current_borrowings", "long_term_debt", "current_debt", "long_term_debt_total"}
 BRIDGE_METRICS = CASH_METRICS | DEBT_METRICS | {"common_shares_outstanding", "preferred_equity", "total_equity"}

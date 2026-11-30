@@ -29,16 +29,32 @@ Role = Literal["reader", "checker"]
 Provider = Literal["claude", "codex"]
 
 
-def role_provider(policy: dict[str, Any], role: Role) -> Provider:
-    """Return the subscription that runs the requested role."""
+def role_provider(policy: Mapping[str, Any], role: str) -> Provider:
+    """Resolve each filing role while accepting legacy one-provider policies."""
     provider = policy.get("checker_provider", policy["provider"]) if role == "checker" else policy["provider"]
+    if provider not in ("claude", "codex"):
+        raise ValueError("Choose a supported subscription for each filing role.")
     return cast(Provider, provider)
 
 
 def validate_policy(policy: Any) -> dict[str, Any]:
-    """Use the same supported independent pairs as the report settings."""
-    if policy not in (run_settings.reader_default("both"), run_settings.reader_default("claude")):
-        raise ValueError("Filing reading requires a supported subscription policy.")
+    """Validate independent, distinct filing models at low effort."""
+    if (
+        not isinstance(policy, dict)
+        or set(policy) - {"provider", "checker_provider", *ROLES}
+        or not {"provider", *ROLES} <= set(policy)
+    ):
+        raise ValueError("Choose providers and models for both filing roles.")
+    for role in ROLES:
+        provider = role_provider(policy, role)
+        choice = policy[role]
+        if not isinstance(choice, dict) or choice.keys() != {"model", "effort"} or choice["effort"] != "low":
+            raise ValueError("Filing roles require a model at low effort.")
+        run_settings.validate_choice(role, {**choice, "provider": provider})
+        if provider == "claude" and choice["model"] not in run_settings.MODELS:
+            raise ValueError("Choose a supported Claude filing model.")
+    if policy["reader"]["model"] == policy["checker"]["model"]:
+        raise ValueError("Reader and checker require distinct models.")
     return policy
 
 
@@ -238,7 +254,7 @@ class _Batch:
                 output = _read_json(fenced[1] if fenced else output)
         except (ValueError, TypeError):
             return []
-        if not codex_transport.matches_schema(output, SCHEMA):
+        if not output_schema.matches(output, SCHEMA):
             return []
         results = {}
         for row in output["answers"]:
@@ -299,7 +315,7 @@ def _generate(run: Path, state: Path, batch: _Batch, role: Role) -> dict[str, An
         nonlocal account
         if provider == "codex":
             run_settings.pin_account(run, identity, "codex")
-            identity = _digest(identity)
+            identity = _digest(run_settings.account_key(run, identity, "codex"))
         if not _ACCOUNT_DIGEST.fullmatch(identity):
             raise SubscriptionStop("The subscription account was not verified.")
         if guard := _ACCOUNT_GUARD.get():
@@ -309,7 +325,7 @@ def _generate(run: Path, state: Path, batch: _Batch, role: Role) -> dict[str, An
 
     result = agents.run_provider(
         provider, "filing_reader", role, model=batch.policy[role]["model"], prompt=batch.prompt,
-        system_prompt=SYSTEM, schema=SCHEMA, cwd=state, timeout=TIMEOUT,
+        system_prompt=SYSTEM, schema=SCHEMA, cwd=state, timeout=TIMEOUT, effort=batch.policy[role]["effort"],
         pin=check,
     )  # fmt: skip
     if result.policy_violation and result.policy_violation not in {

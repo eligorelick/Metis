@@ -10,6 +10,7 @@ from datetime import date
 from typing import Any
 
 from . import figures as financial
+from .reference_data import FILING_REFERENCE
 from .same_date_claims import presentation_evidence
 from .scorecard_inputs import perimeter
 from .share_reconciliation import class_name, listed_classes, with_treasury_treatment
@@ -289,16 +290,7 @@ def _period_checks(rows: list[Row], structured: Row) -> None:
 
 def _balance_identity(rows: list[Row], structured: Row) -> None:
     name = "assets = liabilities + consolidated equity"
-    names = {
-        "Assets": "assets",
-        "Liabilities": "liabilities",
-        "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest": "equity",
-        "Equity": "equity",
-        "StockholdersEquity": "parent equity",
-        "EquityAttributableToOwnersOfParent": "parent equity",
-        "MinorityInterest": "minority equity",
-        "NonredeemableNoncontrollingInterest": "minority equity",
-    }
+    names: dict[str, str] = FILING_REFERENCE["balance_identity_roles"]
     columns: dict[tuple[str, str, str], dict[str, set[float]]] = defaultdict(lambda: defaultdict(set))
     for f in structured.get("rows", []):
         tag = str(f["tag"]).split(":")[-1]

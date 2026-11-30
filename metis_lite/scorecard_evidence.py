@@ -8,6 +8,7 @@ import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import date
 from functools import cache
+from pathlib import Path
 from typing import Any, cast
 
 from .figures import METRICS
@@ -17,50 +18,14 @@ from .scorecard_types import QualitativeSlot
 from .sec import FORM_PROXY, proxy_floor
 from .text import WRAP, normalize, parse_number
 
-SLOTS = {
-    "retention": ("moat", ("1", "1A", "7", "8")),
-    "pricing": ("moat", ("1A", "7", "8")),
-    "cost_distribution": ("moat", ("1", "1A", "7")),
-    "controls_audit": ("leadership", ("8", "9", "9A")),
-    "rights_related": ("leadership", ("5", "10", "12", "13")),
-    "delivery": ("leadership", ("3", "7", "8")),
-}
+_FACTORS = json.loads(Path(__file__).with_name("qualitative_factors.json").read_bytes())
+SLOTS = {key: (row["family"], tuple(row["annual"])) for key, row in _FACTORS.items()}
 UPDATES = ("8-K", "8-K/A", "10-Q", "10-Q/A", "10-K/A", "20-F/A", "6-K", "6-K/A")
 
 
 # Each trigger combines an exposure with an observed event or an active structural restriction.
 # No broad one-word triggers (e.g. target, auditor, price, distribution, default).
-TRIGGERS = {
-    "retention": dict(
-        retention_deterioration=r"(?:renewal|retention) rates? (?:declined|decreased|fell|dropped|deteriorated)|(?:higher|increased) (?:customer|member) churn",
-        material_customer_concentration=r"(?:one|single|largest|major|top (?:three|five|ten)) customers?.{0,95}(?:accounted for|represented|comprised|generated).{0,45}(?:[1-9]\d|100)\s*%",
-        customer_loss=r"(?:lost|loss of|termination by|failed to renew with) (?:an? |our )?(?:largest |major |significant |material |key )?(?:customers?|accounts?)\b|customer churn (?:increased|caused|rose)",
-        deposit_attrition=r"\b(?:sustained|significant|material) deposit outflows?\b|\bdeposit outflows? (?:increased|accelerated|led to)\b",
-    ),
-    "pricing": dict(
-        pricing_pressure=r"(?:price reductions|lower selling prices|discounting|price concessions|pricing pressure).{0,75}(?:reduced|led to|drove|adversely affected|were required)|(?:due to|driven by|resulted from) (?:higher deposit costs|price reductions|discounting|price concessions)",
-        deposit_funding_pressure=r"(?:higher (?:deposit|funding) costs|deposit margin compression).{0,65}(?:reduced|drove|pressured|resulted in)|net interest margin (?:decreased|declined).{0,65}(?:deposit|funding) costs",
-    ),
-    "cost_distribution": dict(
-        supplier_dependency=r"\b(?:depend|rely|reliant)\w* on (?:a |one |our )?(?:single|sole|limited number of) (?:supplier|manufacturer|distributor)\w*",
-        distribution_disruption=r"(?:facility|warehouse|distribution center|sole supplier).{0,75}(?:closed|shut down|ceased operations|was disrupted).{0,45}(?:due to|result|following)|(?:lost|terminated) (?:our|its) (?:exclusive|sole) distribution",
-    ),
-    "controls_audit": dict(
-        material_weakness=r"(?:identified|reported|disclosed|remediated|constituted) (?:[a-z]+ ){0,4}material weakness|material weakness(?:es)? (?:exist|were identified|was identified|remain|was remediated)|internal control over financial reporting was not effective",
-        auditor_change=r"(?:dismissed|terminated|resigned as|declined to stand for re-appointment as) (?:our |the |its )?(?:independent |registered public )?(?:auditor|accounting firm|accountant)|(?:auditor|accountant|accounting firm) (?:was dismissed|resigned|declined to stand)|disagreements? (?:with|between).{0,32}(?:auditor|accountant|accounting firm)",
-        restatement=r"(?:we|the company) (?:have |has )?restated (?:our |its |the )?(?:historical |previously issued |consolidated )?financial statements|(?:financial statements|financial reports).{0,32}(?:should no longer be relied|were restated)|non-reliance on previously issued financial statements",
-        audit_exception=r"(?:adverse|qualified|disclaimer of) opinion (?:on|regarding) (?:the |our )?(?:consolidated financial statements|internal control)",
-    ),
-    "rights_related": dict(
-        related_party_transaction=r"(?:entered into|purchased|sold|leased|paid|borrowed|loaned|made payments).{0,95}(?:related part(?:y|ies)|spouse|family member|a director-owned)|(?:related party|director-owned|family member).{0,85}(?:was paid|received \$|entered into|leased|loaned|was a party)|(?:loans|lines of credit) for directors.{0,175}(?:immediate family members|and/or)",
-        restricted_shareholder_rights=r"\b(?:dual.class (?:stock|capital|share)|non-voting common stock|shares? of nonvoting common stock|(?:stockholders?|shareholders?) (?:are not permitted to|cannot|may not) (?:call (?:a )?special meeting|act by written consent)|classified board of directors|supermajority voting requirement)\b|class [a-z] (?:common stock|shares?) (?:are entitled to|has|have) (?:[2-9]|\d{2,}) votes per share",
-    ),
-    "delivery": dict(
-        missed_commitment=r"(?:failed to meet|fell short of|did not achieve|missed) (?:our |the |its )?(?:previously (?:announced|stated) )?(?:operating|capital|financial|production|cost reduction|delivery) (?:commitment|target|goal|milestone)",
-        solvency=r"(?:substantial doubt|material uncertainty).{0,90}(?:continue as a going concern)|(?:we|the company) (?:were |was |are |is )?in default under|(?:breached|failed to comply with).{0,40}(?:debt|financial|liquidity) covenant|(?:we|the company) (?:do|does|did) not have sufficient liquidity",
-        regulatory_order=r"(?:entered into|issued|imposed|terminated|lifted|remains subject to) (?:an? |the |our )?(?:[a-z]+ ){0,4}(?:consent order|cease.and.desist order|enforcement action|supervisory order|order fining)|(?:subject to|under) (?:an? |the )?(?:existing |outstanding |active )?(?:consent order|enforcement action)|(?:required|prohibited) by (?:the |our )?(?:regulator|federal reserve|office of the comptroller|fdic) to (?:suspend|restrict|reduce|raise|maintain).{0,45}(?:dividends|repurchases|capital|distributions)|(?:civil money penalt(?:y|ies)|regulatory fines?) of \$[\d,]|pleaded guilty to (?:a |an |a single )?(?:count|violation)|court.{0,50}(?:imposed|re.impose).{0,25}(?:penalty|fine)",
-    ),
-}
+TRIGGERS: dict[str, dict[str, str]] = {key: row["triggers"] for key, row in _FACTORS.items()}
 # A localized hypothetical or negation prevents a general warning from becoming a filed adverse event.
 HYPOTHETICAL = re.compile(
     r"(?:\b(?:if|whether) (?:we|the company|our auditor|a regulator) (?:were to|were unable to|would)|\b(?:could|may|might|would) (?:be|have|identify|result in|constitute|lead to)|\b(?:no|not) (?:such |any |a )?(?:material weaknesses?|disagreements?|related party transactions?))",
@@ -159,11 +124,7 @@ def _continuation(source: dict[str, Any]) -> dict[str, tuple[int, int]]:
     return {"7": (mda, statements), "8": (statements, len(lines))} if 0 <= mda < statements else {}
 
 
-QUARTER_ITEMS = {
-    "controls_audit": ("I-1", "I-4"),
-    "rights_related": ("I-1", "II-2"),
-    "delivery": ("I-2", "II-1", "II-1A", "II-3"),
-}
+QUARTER_ITEMS = {key: tuple(row["quarter"]) for key, row in _FACTORS.items() if "quarter" in row}
 PROXY_REFERENCE = re.compile(
     r"incorporat\w+(?: herein)? by reference.{0,250}proxy|proxy statement.{0,250}incorporat\w+(?: herein)? by reference",
     re.I | re.S,
