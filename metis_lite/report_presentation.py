@@ -683,9 +683,6 @@ def _modeled_cases(val: ScenarioResult, ev: dict[str, Row]) -> str:
                 f"<li>{label(row.get('confidence', 'Standard'))}{cite(row['inputs'], esc(component), ev)} as of {esc(row.get('period_end', bridge.get('period_end', '')))}.{basis}</li>"
             )
         out.append("</ul>" + items(list(bridge.get("treatments", {}).values())) + "</details>")
-    span = list(val.get("range", {}).values())
-    if span != sorted(span):
-        out.append("<p>The calculated case values fall out of bear-to-bull order.</p>")
     out.append("<div class='cards cases'>")
     base = base_case["per_share"] if (base_case := val["scenarios"].get("base")) else 0
     for case in SCENARIOS:

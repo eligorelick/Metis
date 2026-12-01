@@ -340,10 +340,14 @@ def _company_cases(name: str, obs: list[DriverObservation]) -> tuple[tuple[float
         sample = [min(max(value, -REVENUE_GROWTH_CAP), REVENUE_GROWTH_CAP) for value in sample]
     low, middle, high = sample[0], median(sample), sample[-1]
     worse = name == "tax_rate"  # a higher rate lowers the value, so the bear case takes the highest
-    years = _listed([o["end"] for o in obs])
+    span = f"{len(obs)} year{'s' if len(obs) > 1 else ''} (ended {_listed([o['end'] for o in obs])})"
+    if any(o.get("trailing") for o in obs):  # the trailing twelve months stand in for the fiscal year they overlap
+        fiscal = [o["end"] for o in obs if not o.get("trailing")]
+        named = [f"the year{'s' if len(fiscal) > 1 else ''} ended {_listed(fiscal)}"] if fiscal else []
+        named += [f"the twelve months ended {o['end']}" for o in obs if o.get("trailing")]
+        span = f"{len(obs)} period{'s' if len(obs) > 1 else ''} ({' and '.join(named)})"
     rule = (f"The bear, base and bull cases take the {'highest' if worse else 'lowest'}, median and "
-            f"{'lowest' if worse else 'highest'} of the latest {len(obs)} year{'s' if len(obs) > 1 else ''} "
-            f"(ended {years}) of {obs[-1]['formula']}")  # fmt: skip
+            f"{'lowest' if worse else 'highest'} of the latest {span} of {obs[-1]['formula']}")  # fmt: skip
     if any("per week" in o["formula"] for o in obs):
         rule += ", comparing 52- and 53-week years per week"
     rule += "." + (f" {USES[name]}." if name in USES else "")
@@ -400,14 +404,21 @@ def _reinvestment(selected: dict[str, ScenarioAssumption], history: History, as_
     pairs = [(growth[o["end"]], o) for o in history.get("reinvestment_rate", []) if o["end"] in growth][-3:]
     if not pairs:
         return
-    added = sum(sales.get("amount", 0.0) for sales, _ in pairs)
     years = _listed([o["end"] for _, o in pairs])
     inputs = list(dict.fromkeys(i for pair in pairs for o in pair for i in o["inputs"]))
-    value = 100 * sum(o.get("amount", 0.0) for _, o in pairs) / added if added > 0 else None
+    # Only years in which sales grew measure the capital growth needs: a year of falling sales would shrink the
+    # added sales toward zero and inflate the ratio, and shrinking sales release no capital in the forecast.
+    grew = [(sales, o) for sales, o in pairs if sales.get("amount", 0.0) > 0]
+    added = sum(sales["amount"] for sales, _ in grew)
+    value = 100 * sum(o.get("amount", 0.0) for _, o in grew) / added if grew else None
     if value is not None:
-        evidence = [DriverEvidence(inputs=inputs, value=value, end=pairs[-1][1]["end"])]
+        used = list(dict.fromkeys(i for pair in grew for o in pair for i in o["inputs"]))
+        evidence = [DriverEvidence(inputs=used, value=value, end=grew[-1][1]["end"])]
+        fell = [o["end"] for sales, o in pairs if sales.get("amount", 0.0) <= 0]
+        skipped = f" (sales did not grow in the year{'s' * (len(fell) > 1)} ended {_listed(fell)})" if fell else ""
         rule = (f"Net new capital (capital spending less depreciation plus the increase in working capital) per dollar "
-                f"of added sales over the years ended {years}: the company's own record, used through year ten.")  # fmt: skip
+                f"of added sales over the years in which sales grew, ended {_listed([o['end'] for _, o in grew])}"
+                f"{skipped}: the company's own record, used through year ten.")  # fmt: skip
         selected[REINVESTMENT] = parameter(REINVESTMENT, (value,) * 3, "company", rule, as_of, evidence)
     if not all(name in selected for name in ("operating_margin", "tax_rate", "discount_rate")):
         return

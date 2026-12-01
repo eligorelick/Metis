@@ -122,6 +122,15 @@ def test_layout_from_saved_files(tmp_path: Path) -> None:
     assert pipeline._read(run / "writer_checked.json")["dropped"][0]["text"] == "It earns 99 percent margins."
 
 
+def test_layout_refuses_a_run_saved_by_an_earlier_method_in_plain_words(tmp_path: Path) -> None:
+    run = make_run(tmp_path)
+    (run / "company.json").write_text(json.dumps({"ticker": "EXM", "as_of": "2026-11-17"}), encoding="utf-8")
+    (run / "valuation.json").write_text(json.dumps({"schema_version": "m3-3"}), encoding="utf-8")
+    (run / "scorecard.json").write_text(json.dumps({"status": "calculated", "rubric_version": "0.8"}), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="earlier valuation method. Use a new directory for a fresh report"):
+        pipeline.layout(run)
+
+
 def test_context_for_table_row_gives_headings() -> None:
     text = "Statement of income\n(In millions)\nYears ended | 2025 | 2024\nRevenue | 10 | 9\nCost | 4 | 3\n"
     ctx = verify.context_for("Cost | 4 | 3", text)

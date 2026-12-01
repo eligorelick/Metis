@@ -198,10 +198,15 @@ def _check_research(
     return items
 
 
-def run_held(ticker: str, run_dir: Path, log: Any = print) -> Path:
-    """The run itself. The caller holds the run folder's lock."""
+def _require_current_method(run_dir: Path) -> None:
+    """Refuse a run saved by an earlier valuation method, whose saved files this version cannot read."""
     if _read(run_dir / "valuation.json", {}).get("schema_version") not in (None, scenario_parameters.POLICY_VERSION):
         raise RuntimeError("This report uses an earlier valuation method. Use a new directory for a fresh report.")
+
+
+def run_held(ticker: str, run_dir: Path, log: Any = print) -> Path:
+    """The run itself. The caller holds the run folder's lock."""
+    _require_current_method(run_dir)
     start = time.monotonic()
     today = dt.date.today().isoformat()
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -608,6 +613,7 @@ def layout(run_dir: Path, *, locked: bool = False, publish: bool = True) -> Path
 
 
 def _layout_held(run_dir: Path, *, publish: bool) -> Path:
+    _require_current_method(run_dir)
     company = _read(run_dir / "company.json")
     items = _read(run_dir / "claims.json", [])
     kept = _read(run_dir / "claims_for_writer.json", [])

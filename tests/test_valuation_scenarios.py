@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from metis_lite import agents, pipeline, scenario_drivers, scenario_model, xbrl_facts
+from metis_lite import agents, pipeline, scenario_drivers, scenario_model, scorecard, xbrl_facts
 from metis_lite.assumptions import DRIVERS, LONG_RUN, REINVESTMENT, SCENARIOS, parameter
 from metis_lite.financial_history import dated_balance
 from metis_lite.scenario_records import DriverEvidence
@@ -166,14 +166,22 @@ def reinvestment_history(added, invested):
         pytest.param((1.0, 1.2, 1.4), (0.0, 0.0, 0.0), (0.0,) * 3, (80, 0, 0), "company", id="capital-light"),
         # A record below the cost of capital: the bear case keeps it, base and bull earn the cost of capital.
         pytest.param((1.0, 1.0, 1.0), (3.0, 3.0, 3.0), (300.0,) * 3, (300, 96, 112), "company", id="low return"),
-        # Sales fell, so capital per added sales cannot be measured: new capital earns the cost of capital.
-        pytest.param((-8.4, 6.2, -1.2), (0.0, 0.0, 1.6), (80, 96, 112), (80, 96, 112), "market", id="cyclical"),
+        # Only the year sales grew measures the capital growth needs; the years they fell are left out.
+        pytest.param((-8.4, 6.2, -1.2), (0.0, 0.0, 1.6), (0.0,) * 3, (80, 0, 0), "company", id="cyclical"),
+        # Net added sales of 1 over three years would make 75 of capital 7,500% of them: the growth years give 108%.
+        pytest.param((-50, 28.5, 22.5), (20, 30, 25), (107.84,) * 3, (107.84, 96, 107.84), "company", id="dip"),
+        # Sales fell every year, so capital per added sales cannot be measured: new capital earns the cost of capital.
+        pytest.param((-8.4, -6.2, -1.2), (0.0, 0.0, 1.6), (80, 96, 112), (80, 96, 112), "market", id="shrinking"),
     ],
 )
 def test_reinvestment_is_capital_per_added_sales_from_the_company_record(added, invested, ten_years, long_run, source):
     history = reinvestment_history(added, invested)
     assumptions = scenario_drivers.scenario_assumptions(history, False, "2027-01-01", RATE)
     record, later = assumptions[REINVESTMENT], assumptions[LONG_RUN]
+    if source == "company":
+        grew = [f"{2023 + i}-12-31" for i, sales in enumerate(added) if sales > 0]
+        assert f"over the years in which sales grew, ended {scenario_drivers._listed(grew)}" in record["reason"]
+        assert ("sales did not grow in the year" in record["reason"]) is (len(grew) < len(added))
     assert [record[case] for case in SCENARIOS] == pytest.approx(ten_years, abs=0.01)
     assert [later[case] for case in SCENARIOS] == pytest.approx(long_run, abs=0.01)
     assert record["cases"]["base"]["source_type"] == source
@@ -263,6 +271,63 @@ def test_end_to_end_valuation_matches_a_hand_computed_forecast(monkeypatch):
                 "upper": by_hand(10, 12, 20, 11000 / 260)}  # fmt: skip
     assert result["range"] == pytest.approx(expected)
     assert expected["lower"] < expected["base"] < expected["upper"]
+
+
+def opening_model(ends, revenue=1000.0, margin=0.12):
+    periods, fraction = scenario_model.fiscal_periods(ends[-1], ends[-1], [])
+    start = dict(revenue=revenue, margin=margin, inputs=["sales"], period="fiscal", start="2025-01-01", end=ends[-1])
+    shares = dict(value=10.0, inputs=["shares"], period_end=ends[-1])
+    header = dict(ticker="EX", valuation_date=ends[-1], knowledge_cutoff=ends[-1], problems=[], shares=shares)
+    bridge = dict(value=50.0, inputs=[], treatments={})
+    return scenario_model.ModelBasis([], header, scenario_model.OpeningModel(False, periods, fraction, shares, start,
+                                                                             bridge))  # fmt: skip
+
+
+def test_cases_out_of_bear_to_bull_order_leave_the_valuation_unavailable(monkeypatch):
+    # Capital of 180% of added sales against a 10% margin and a 9% rate: each faster-growing case is worth less.
+    ends = ("2023-12-31", "2024-12-31", "2025-12-31")
+    history = {
+        "revenue_growth": [year(g, end, added) for g, end, added in zip((3.0, 8.0, 15.0), ends, (30, 80, 162), strict=True)],
+        "operating_margin": [year(m, end) for m, end in zip((9.0, 10.0, 11.0), ends, strict=True)],
+        "tax_rate": [year(21.0, end) for end in ends],
+        "reinvestment_rate": [year(0.0, end, capital) for end, capital in zip(ends, (54, 144, 291.6), strict=True)],
+    }  # fmt: skip
+    monkeypatch.setattr(scenario_model.drivers, "observations", lambda *args: history)
+    rate = dict(RATE, base=9.0, risk_free=dict(rate=4.5, date="2025-12-30"))
+    result = scenario_model.build(opening_model(ends, 1242.0, 0.11), {"ticker": "EX", "as_of": ends[-1]}, rate)
+    assert result["problems"] == [scenario_model.OUT_OF_ORDER]
+    # No case value reaches the letter, the report or the writer.
+    assert not result["scenarios"] and "range" not in result and not result["calcs"]
+    graded = scorecard._market_score({"as_of": ends[-1], "ticker": "EX"}, result, {"price": 60.0}, [], "general", set())
+    assert graded["valuation"]["letter"] is None
+    assert scenario_model.OUT_OF_ORDER in graded["valuation"]["unavailable"]
+
+
+def test_a_discount_rate_within_one_point_of_long_run_growth_has_no_stable_value():
+    inputs = {**OTHER_DRIVERS, "discount_rate": 5.0}
+    assert enterprise_value(1000, 0.10, {**inputs, "terminal_growth": 4.0}) > 0  # exactly one point is enough
+    for growth in (4.2, 4.9):  # a few tenths of a point would make the perpetuity hundreds of years of cash flow
+        with pytest.raises(ValueError, match="within one point of long-run growth, so no stable value exists"):
+            dcf_rows(1000, 0.10, {**inputs, "terminal_growth": growth})
+    bank = dict(return_on_equity=10.0, payout_rate=60.0, cost_of_equity=5.0, long_term_growth=4.5)
+    with pytest.raises(ValueError, match="within one point of long-run growth"):
+        bank_rows(100, bank)
+    assert bank_value(100, {**bank, "long_term_growth": 4.0}) > 0
+
+
+def test_the_trailing_year_replaces_the_fiscal_year_it_overlaps():
+    # Ollie's: fiscal years ended 2024-02-03, 2025-02-01 and 2026-01-31, and the twelve months ended 2026-08-01.
+    ends = ("2023-01-28", "2024-02-03", "2025-02-01", "2026-01-31")
+    history = {"operating_margin": [year(m, end) for m, end in zip((9.0, 10.0, 11.0, 12.0), ends, strict=True)]}
+    model = opening_model([*ends, "2026-08-01"], margin=0.123).opening
+    assert model is not None
+    model.start["start"] = "2025-08-03"
+    margins = scenario_model._with_trailing_margin(history, model)["operating_margin"]
+    assert [o["end"] for o in margins] == [*ends[:3], "2026-08-01"]  # the fiscal year ended 2026-01-31 is replaced
+    margin = scenario_drivers.scenario_assumptions({"operating_margin": margins}, False, "2026-09-01", None)
+    assert [margin["operating_margin"][case] for case in SCENARIOS] == pytest.approx([10.0, 11.0, 12.3])
+    assert ("latest 3 periods (the years ended 2024-02-03 and 2025-02-01 and the twelve months ended 2026-08-01)"
+            in margin["operating_margin"]["reason"])  # fmt: skip
 
 
 def test_thin_tax_evidence_prefers_the_basis_with_more_years_then_the_filed_effective_rate():
@@ -470,8 +535,8 @@ def test_bank_sensitivity_leaves_invalid_rate_growth_cell_unavailable() -> None:
 
     a = dict(return_on_equity=10.0, terminal_roe=10.0, cost_of_equity=3.0, long_term_growth=2.0, payout_rate=60.0)
     grid = sensitivity(lambda vals: bank_value(100.0, vals), a, "cost_of_equity", "long_term_growth", 10.0)
-    assert grid["per_share"][0][1] is None
-    assert grid["per_share"][0][0] > 0
+    assert grid["per_share"][0][0] is grid["per_share"][0][1] is None  # within one point of long-run growth
+    assert grid["per_share"][4][0] > 0
     assert grid["per_share"][2][1] == pytest.approx(bank_value(100.0, a) / 10.0)
 
 

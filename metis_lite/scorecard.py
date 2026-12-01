@@ -246,9 +246,12 @@ def _market_score(
         card.update({"status": "graded", "letter": "F", "reason": reason, "negative": [reason], "unavailable": []})
     elif usable_base and comparable and rate.get("status") == "derived" and rate_usable and cap_check != "fail":
         days = abs((_date(quote_date) - _date(anchor)).days)
-        # A bear case with no positive value is worth nothing; a missing bull case gives no room above the base.
+        # A missing bear case counts as worthless; a missing bull case gives no room above the base. The model
+        # publishes no cases out of bear-to-bull order, so the letter reads them as a range.
         bear, bull = (valuation["scenarios"].get(c, {}).get("per_share") for c in ("lower", "upper"))
-        bear, bull, reason = bear or 0.0, bull or base["per_share"], VALUATION_RULE
+        bear = 0.0 if bear is None else bear
+        bull = base["per_share"] if bull is None else bull
+        reason = VALUATION_RULE
         letter = price_position(price["price"], bear, base["per_share"], bull)
         card.update({
             "status": "graded", "letter": letter, "coverage": 100, "value": price["price"] / base["per_share"],

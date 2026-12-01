@@ -462,7 +462,7 @@ def test_infeasible_terminal_margin_keeps_other_cases_only_beside_a_base_case(mo
     monkeypatch.setattr(scenario_model.drivers, "scenario_assumptions", lambda *args, **kwargs: vals)
     periods, fraction = scenario_model.fiscal_periods(DATE, DATE, [])
     header = dict(ticker="EX", valuation_date=DATE, knowledge_cutoff=DATE, problems=[])
-    start = dict(revenue=100.0, margin=0.1, inputs=["sales"], period=DATE, end=DATE)
+    start = dict(revenue=100.0, margin=0.1, inputs=["sales"], period=DATE, start=DATE, end=DATE)
     shares = dict(value=10.0, inputs=["shares"], period_end=DATE)
     opening = scenario_model.OpeningModel(
         False, periods, fraction, shares, start, dict(value=0, inputs=[], treatments={})

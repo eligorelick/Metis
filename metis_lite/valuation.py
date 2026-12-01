@@ -8,6 +8,9 @@ from .assumptions import LONG_RUN, REINVESTMENT
 from .figures import _series, rounded
 
 CASE_NAMES = {"lower": "Bear", "base": "Base", "upper": "Bull"}
+# The perpetuity divides by the discount rate less long-run growth, so a gap under one point makes the value a
+# multiple of hundreds that tiny input changes swing (less a rounding allowance, so exactly one point passes).
+MIN_SPREAD = 0.01 - 1e-12
 
 
 def solve(f: Callable[[float], float], lo: float, hi: float) -> float | None:
@@ -87,7 +90,8 @@ def dcf_rows(
         (revenue > 0, "Opening revenue must be positive."),
         (growth > -1, "Revenue growth must exceed -100%."),
         (g > -1, "Terminal revenue growth must exceed -100%."),
-        (r > max(0, g), "The discount rate must be positive and exceed terminal growth."),
+        (r > 0, "The discount rate must be positive."),
+        (r - g >= MIN_SPREAD, "The discount rate is within one point of long-run growth, so no stable value exists."),
         (0 <= tax < 1, "The tax rate must be at least 0% and below 100%."),
         (min(capital, later) >= 0, "Reinvestment per added sales must be at least 0%."),
         (
@@ -147,7 +151,7 @@ def bank_rows(
     bounds = (
         (book > 0, "Opening common equity must be positive."),
         (g >= 0, "Terminal growth must be at least 0%."),
-        (k > g, "The cost of common equity must exceed terminal growth."),
+        (k - g >= MIN_SPREAD, "The cost of equity is within one point of long-run growth, so no stable value exists."),
         (0 <= payout <= 1, "The payout rate must be between 0% and 100%."),
     )
     _check(fraction, {"opening_common_equity": book, **a}, bounds)

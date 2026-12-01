@@ -24,6 +24,7 @@ from .scorecard_inputs import finite_number
 from .valuation import CASE_NAMES, bank_rows, dcf_rows, fiscal_anchor, present_value, sensitivity, solve
 
 Row = dict[str, Any]
+OUT_OF_ORDER = "At this company's record, faster growth lowers value, so the three cases do not form a range."
 
 
 @dataclass
@@ -251,13 +252,14 @@ def _dated_opening(
 
 
 def _with_trailing_margin(history: drivers.History, model: OpeningModel | None) -> drivers.History:
-    """Count the trailing year the forecast starts from as the latest year of operating margin."""
+    """Count the trailing year the forecast starts from in place of the fiscal year it overlaps."""
     start = model.start if model else {}
-    if "margin" not in start or any(o["end"] >= start["end"] for o in history.get("operating_margin", [])):
+    margins = history.get("operating_margin", [])
+    if "margin" not in start or any(o["end"] >= start["end"] for o in margins):
         return history
     trailing = DriverObservation(value=100 * start["margin"], inputs=start["inputs"], end=start["end"],
-                                 start=start.get("start", ""), formula="operating profit / revenue")  # fmt: skip
-    return {**history, "operating_margin": [*history.get("operating_margin", []), trailing]}
+                                 start=start["start"], formula="operating profit / revenue", trailing=True)  # fmt: skip
+    return {**history, "operating_margin": [*(o for o in margins if o["end"] < start["start"]), trailing]}
 
 
 def _run_case(
@@ -421,8 +423,11 @@ def build(basis: ModelBasis, company: Row, rate: Row | None) -> ScenarioResult:
         except (ValueError, ArithmeticError) as exc:
             reason = str(exc) if isinstance(exc, ValueError) else "The forecast exceeded the model's numeric limits."
             result.setdefault("case_problems", {})[case] = f"{CASE_NAMES[case]} case unavailable. {reason}"
+    values = [outcome["per_share"] for outcome in resolved.values()]
     if "base" not in resolved:  # the price is compared with the base case, so without it there is no valuation
         result["problems"].append(result["case_problems"].pop("base"))
+    elif values != sorted(values):  # the letter reads the cases as a range, so they must run from bear to bull
+        result["problems"].append(OUT_OF_ORDER)
     else:
         _publish_cases(result, model, resolved, rate)
     return result
