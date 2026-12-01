@@ -373,7 +373,7 @@ def _sources(sources: SourceIndex, inventory: dict[str, Row], claims: list[Row],
 
 def _error(run: Path, error: BaseException) -> ReaderOverlayError:
     path = run / ".reader-stop.json"
-    if not path.exists():
+    if not path.exists() and not isinstance(error, OSError):  # a file error may pass: fail this attempt only
         failure = {
             "fatal": str(error),
             "provider_stop": isinstance(error, reader_provider.ReaderProviderError),
