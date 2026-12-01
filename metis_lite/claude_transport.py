@@ -228,8 +228,8 @@ def launch(
                 if provider_auth.validation_auth(cli, auth_env, cwd) != account:
                     result.policy = changed
             except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
-                if reader or str(error) != provider_auth.SIGNED_OUT:
+                if reader or str(error) not in (provider_auth.SIGNED_OUT, provider_auth.UNCHECKED):
                     result.policy = changed
                 else:  # The stage fails and its output is unused; a resumed run verifies the pinned account again.
-                    result.error = provider_auth.SIGNED_OUT
+                    result.error = str(error)
     return result
