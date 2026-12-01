@@ -177,6 +177,7 @@ def check_heading(text: str) -> str:
     if BANNED.search(text):
         return "banned wording in a table heading"
     rest = re.sub(r"\b(?:(?:10-K|10-Q|8-K)(?:/A)?|(?:Q[1-4] )?(?:19|20)\d\d)\b", "", DATE_TOKEN.sub("", text))
+    rest = re.sub(rf"\b(?:{MONTH})\.? \d{{1,2}}\b", "", rest, flags=re.I)  # "fiscal years ended December 31"
     return "a number in a table heading" if re.search(r"\d", rest) else ""
 
 
@@ -214,8 +215,7 @@ def _check_judgment(text: str, cited: list[dict[str, Any]]) -> str:
     return ""
 
 
-MONTHS = {name.lower(): i for names in (month_name, month_abbr) for i, name in enumerate(names) if i}
-MONTHS["sept"] = 9
+MONTHS = {name.lower(): i for names in (month_name, month_abbr) for i, name in enumerate(names) if i} | {"sept": 9}
 MONTH = "|".join(sorted(MONTHS, key=len, reverse=True))
 DATE_TOKEN = re.compile(
     rf"(?<![\w$./-])(?:(?P<iso>(?:19|20)\d{{2}}-\d{{2}}-\d{{2}})|"
