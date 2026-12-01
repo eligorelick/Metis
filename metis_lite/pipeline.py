@@ -612,7 +612,6 @@ def layout(run_dir: Path, *, locked: bool = False, publish: bool = True) -> Path
 
 
 def _layout_held(run_dir: Path, *, publish: bool) -> Path:
-    invalidate_publication(run_dir)
     company = _read(run_dir / "company.json")
     items = _read(run_dir / "claims.json", [])
     kept = _read(run_dir / "claims_for_writer.json", [])
@@ -627,7 +626,9 @@ def _layout_held(run_dir: Path, *, publish: bool) -> Path:
             {"state": "failed", "failed": ["the saved evidence differs from the reviewed evidence"]},
         )
         raise RuntimeError("The saved evidence differs from the reviewed evidence. Resume to check it again.")
+    draft = _read(run_dir / "writer.json", {})  # the review read the saved model and scorecard, before any check
     review_inputs = review_context(company, kept, calcs + val.get("calcs", []), val, sources, rivals)
+    review_inputs = _judgment_review_context(review_inputs, draft, writer.draft_judgments(draft, run_dir, company, val))
     facts = binding.authorities(items, sources, company)
     rows = [f for f in own_figures(items) if f["id"] in facts and (f["id"] in kept_ids or f.get("confidence_blocker"))]
     annotated = input_confidence.assess(
@@ -643,29 +644,19 @@ def _layout_held(run_dir: Path, *, publish: bool) -> Path:
             facts.pop(row["id"], None)
     writer_facts = {cid: fact for cid, fact in facts.items() if cid in kept_ids}
     historical = binding.calc_authorities(calcs, writer_facts)
-    inputs = report_inputs.Inputs(
-        run_dir,
-        company,
-        annotated,
-        [k for k in calcs if "calc:" + k["id"] in historical],
-        kept,
-        sources,
-    )
+    own_calcs = [k for k in calcs if "calc:" + k["id"] in historical]
+    inputs = report_inputs.Inputs(run_dir, company, annotated, own_calcs, kept, sources)
     limitation = offered_method_limit(company)
-    model_matches = True
-    if publish and not limitation:
-        model_matches = inputs.model_matches(val)
-        if not model_matches:
-            val = {
-                "calcs": [],
-                "assumptions": {},
-                "problems": ["the saved model could not be bound to this run's evidence"],
-            }
-    draft = _read(run_dir / "writer.json", {})
+    model_matches = not publish or bool(limitation) or inputs.model_matches(val)
+    if not model_matches:
+        val = {
+            "calcs": [],
+            "assumptions": {},
+            "problems": ["the saved model could not be bound to this run's evidence"],
+        }
     calcs, val = _bind_layout_evidence(company, calcs, val, facts, historical, limitation)
     saved_score: Mapping[str, Any] = inputs.score(val)
     judgments = writer.draft_judgments(draft, run_dir, company, val, score=dict(saved_score))
-    review_inputs = _judgment_review_context(review_inputs, draft, judgments)
     ev = writer.evidence(
         kept,
         calcs + val.get("calcs", []),
@@ -677,6 +668,7 @@ def _layout_held(run_dir: Path, *, publish: bool) -> Path:
         facts=writer_facts,
     )
     clean, dropped, review_ = _check_saved_draft(run_dir, company, ev, review_inputs)
+    invalidate_publication(run_dir)  # only now: a refused layout keeps the report the reader already has
     if not publish:
         return run_dir / "writer_checked.json"
     ev.update(market_metrics.market_authorities(val, company))
@@ -710,10 +702,10 @@ def _check_saved_draft(
     review_inputs: tuple[Any, ...],
 ) -> tuple[dict[str, Any], list[dict[str, str]], dict[str, Any] | None]:
     names = _names(company)
-    draft = _read(run_dir / "writer.json")
+    draft = _read(run_dir / "writer.json", {})
     rv = _read(run_dir / "writer_review.json", {})
     review_ = rv if review_matches(rv, draft, *review_inputs) else None
-    if review_ is None and draft.get("sections"):
+    if review_ is None and (draft.get("sections") or not draft):
         raise RuntimeError("The checker has not read every written sentence of this draft yet. "
                            "Run the same command again (python -m metis_lite report TICKER RUN_DIR) to finish.")  # fmt: skip
     checked_draft = review_.get("repaired_draft", draft) if review_ else draft

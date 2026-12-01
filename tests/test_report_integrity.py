@@ -334,8 +334,41 @@ def test_reports_progress_from_partial_to_verified(tmp_path: Path) -> None:
         f.write("\nAmended filing.")
     with pytest.raises(RuntimeError, match="has not read"):
         pipeline.layout(run)
-    assert pipeline.publication(run) == ("pending", None)
-    assert not out.exists()
+    assert pipeline.publication(run) == ("verified", out)  # a refused layout keeps the report already published
+
+
+def test_a_saved_model_that_no_longer_matches_lays_out_as_partial(tmp_path, monkeypatch):
+    run = saved_run(tmp_path)
+    company = pipeline._read(run / "company.json")
+    pipeline._write(run / "valuation.json", {"ticker": "EXM", "scenarios": {"base": {"per_share": 10.0}}})
+    draft = {
+        "input_sha": "same-input",
+        "judgment_version": writer.JUDGMENT_VERSION,
+        "sections": [
+            {
+                "key": "summary",
+                "paragraphs": [{"sentences": [{"text": "A.", "cites": ["scenario:base"]}]}],
+                "tables": [],
+            }
+        ],
+    }
+    pipeline._write(run / "writer.json", draft)
+    monkeypatch.setattr(writer.scorecard, "load", lambda run_dir: {})  # no saved grades in this fixture
+    val = pipeline._read(run / "valuation.json")
+    inputs = pipeline.review_context(company, [], val.get("calcs", []), val, verify.load_sources(run), [])
+    inputs = pipeline._judgment_review_context(inputs, draft, writer.draft_judgments(draft, run, company, val))
+    assert "scenario:base" in inputs[-2]
+    rv = {"complete": True, "version": pipeline.REVIEW_VERSION, "draft_sha": pipeline.review_digest(draft, *inputs)}
+    pipeline._write(run / "writer_review.json", {**rv, "rewrites": {}, "verdicts": {}})
+    monkeypatch.setattr(pipeline.report_inputs.Inputs, "model_matches", lambda self, val: False)
+    out = pipeline.layout(run)
+    assert pipeline.publication(run) == ("partial", out)
+    assert pipeline._read(run / "acceptance.json")["saved model matches report evidence"] is False
+    # Removing the draft afterwards is refused without touching the published report.
+    (run / "writer.json").unlink()
+    with pytest.raises(RuntimeError, match="has not read"):
+        pipeline.layout(run)
+    assert pipeline.publication(run) == ("partial", out)
 
 
 def test_empty_narrative_still_lays_out_financials_and_research_only_limit(tmp_path: Path) -> None:
