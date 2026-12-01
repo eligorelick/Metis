@@ -318,6 +318,12 @@ def test_row_labels_and_empty_cells() -> None:
     cells = checked_row["cells"]
     assert [c["text"] for c in cells] == ["GAAP EPS", "Increased", writer.MISSING] and dropped == []
     assert cells[0]["cites"] == ["a.c1"]
+    # The writer is told to use these words for an unavailable value, and it may capitalize them in a cell.
+    row["cells"][2] = {"text": "Not found in the sources", "cites": []}
+    clean, dropped = writer.check_report(draft, ev)
+    cells = clean["sections"][0]["tables"][0]["rows"][0]["cells"]
+    assert cells[2] == {"text": writer.MISSING, "cites": []} and dropped == []
+    assert [kind for kind, *_ in writer._units(clean["sections"][0])].count("cell") == 2
     checks = writer.bound_review_jobs(clean, ev, {}, "review", "rules")
     assert len(checks) == 2 and any('"GAAP EPS"' in check["block"] for check in checks)
     result = {"verdict": "supported"}
