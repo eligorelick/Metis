@@ -14,7 +14,7 @@ from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from metis_lite import agents, market_yahoo, pipeline, provider_auth, run_settings, runlock
+from metis_lite import agents, market_yahoo, pipeline, provider_auth, run_settings, runlock, treasury
 
 ROOT = Path(__file__).resolve().parent.parent
 SLOTS = ("general", "bank", "sample")
@@ -25,7 +25,6 @@ RELEASE_COST = "general-release"
 ACCOUNT = ".claude-max-account.json"
 YAHOO_OUTPUTS = ("market_snapshot.json", "market_history.json", "yahoo-beta.json")
 TREASURY_OUTPUT = "treasury-ten-year-*.json"
-TREASURY_FEED = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml"
 MARKET_INPUTS = (
     "price.json",
     "rates.json",
@@ -46,7 +45,7 @@ def _treasury_output(path: Path, model_date: str | None) -> bool:
         rate = row["rate"]
     except (KeyError, TypeError, ValueError):
         return False
-    source = f"{TREASURY_FEED}?data=daily_treasury_yield_curve&field_tdr_date_value={day.year}"
+    sources = (treasury._url(str(day.year)), treasury.FED.format(model - dt.timedelta(days=14), model))
     return (
         path.name == f"treasury-ten-year-{model}.json"
         and (model_date is None or model.isoformat() == model_date)
@@ -54,7 +53,7 @@ def _treasury_output(path: Path, model_date: str | None) -> bool:
         and isinstance(rate, (float, int))
         and not isinstance(rate, bool)
         and math.isfinite(rate)
-        and row.get("source") == source
+        and row.get("source") in sources
     )
 
 

@@ -41,6 +41,54 @@ def test_treasury_selects_nominal_observation_at_or_before_model_date(tmp_path, 
     assert treasury.model_yield(tmp_path, "2026-01-01") == selected
 
 
+def test_treasury_falls_back_to_the_federal_reserve_copy_when_the_treasury_is_down(tmp_path, monkeypatch):
+    from urllib.error import HTTPError
+
+    from metis_lite import treasury
+    from tools import release_validation
+
+    fetched = []
+
+    def down(request, timeout=None):
+        fetched.append(getattr(request, "full_url", request))
+        raise HTTPError(fetched[-1], 404, "Not Found", None, None)
+
+    header = '"Series Description","1-month","10-year"\n' * 5 + '"Time Period","RIFLGFCM01_N.B","RIFLGFCY10_N.B"\n'
+    csv_text = header + "2026-09-29,4.04,5.26\n2026-09-30,ND,ND\n2026-10-01,4.00,5.31\n"
+
+    class Response:
+        def __init__(self, request, timeout):
+            fetched.append(request.full_url)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, limit):
+            return csv_text.encode()
+
+    monkeypatch.setattr(treasury, "_year", down)
+    monkeypatch.setattr(treasury.urllib.request, "urlopen", Response)
+    selected = treasury.model_yield(tmp_path, "2026-09-30")
+    assert (selected["date"], selected["rate"]) == ("2026-09-29", 5.26)
+    assert fetched[0] == "2026" and selected["source"] == fetched[1]
+    assert selected["source"].startswith("https://www.federalreserve.gov/datadownload/Output.aspx?rel=H15&")
+    assert "from=09/16/2026&to=09/30/2026" in selected["source"]
+    path = tmp_path / "treasury-ten-year-2026-09-30.json"
+    assert release_validation._treasury_output(path, "2026-09-30")
+    monkeypatch.setattr(treasury.urllib.request, "urlopen", down)
+    assert treasury.model_yield(tmp_path, "2026-09-30", cached_only=True) == selected
+    assert treasury.model_yield(tmp_path, "2026-09-30") == selected
+    assert treasury.model_yield(tmp_path, "2026-10-01")["error"].endswith("could not be loaded (HTTPError).")
+    assert fetched[2:] == ["2026", fetched[1].replace("09/16/2026&to=09/30/2026", "09/17/2026&to=10/01/2026")]
+    pipeline._write(path, {**selected, "source": "https://example.com/yields.csv"})
+    assert not release_validation._treasury_output(path, "2026-09-30")
+    assert "error" in treasury.model_yield(tmp_path, "2026-09-30", cached_only=True)
+    assert "error" in treasury.model_yield(tmp_path, "2026-09-30")
+
+
 def test_estimate_records_missing_auto_market_rate_at_valuation_date(tmp_path, monkeypatch):
     company = {"ticker": "X", "cik": 1, "as_of": "2026-03-01", "market_source": "yahoo"}
     observed = []
