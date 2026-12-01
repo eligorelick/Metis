@@ -9,6 +9,8 @@
   },
   "financial_labels": {
     "Sector-normalized operating margin": "Operating margin",
+    "Three-year revenue CAGR": "Three-year annualized revenue growth",
+    "Three-year annualized economic share dilution": "Yearly change in share count over three years",
     "Three-year free cash flow margin": "Three-year free cash flow as a share of revenue",
     "Three-year (operating cash flow - cash capex) / common earnings": "Three-year free cash flow as a share of common earnings"
   },

@@ -19,6 +19,7 @@ from .narrative_checks import style_amounts
 from .scenario_model import comparable_model_quote
 from .scenario_records import ScenarioResult
 from .scorecard_types import CalculatedScorecard, Factor, Grade, MarketGrade, ScorecardView, UnboundMarketGrade
+from .text import company_name
 from .valuation import CASE_NAMES
 
 _LABELS = json.loads(Path(__file__).with_name("report_labels.json").read_bytes())
@@ -339,6 +340,7 @@ def factor_block(factor: Factor, sources: dict[str, Row], ev: dict[str, Row]) ->
 def measure_name(factor: Mapping[str, Any]) -> str:
     """Derive the reader label from the saved rubric's measurement wording."""
     name = factor["label"].removesuffix(" (general anchors)")
+    name = re.sub(r"Annualized diluted weighted-average share change \((\d+) annual intervals\)", r"Yearly change in diluted share count over \1 years", name)  # fmt: skip
     return FINANCIAL_LABELS.get(name, name.replace(" CAGR", " growth, annualized").replace(" / ", " as a share of "))
 
 
@@ -354,7 +356,9 @@ def explain(score: CalculatedScorecard, company: Row, sources: dict[str, Row], e
     economic = ""
     if measured:
         best, weakest = max(measured, key=lambda f: f["score"]), min(measured, key=lambda f: f["score"])
-        text = f"For {company['name']}, the strongest measured factor was {factor_name(cast(Factor, best)).lower()}."
+        text = (
+            f"For {company_name(company)}, the strongest measured factor was {factor_name(cast(Factor, best)).lower()}."
+        )
         text += f" {plain_measure(best)}." if observation(best) else ""
         if best is not weakest:
             text += f" {factor_name(cast(Factor, weakest))} was the weakest."
