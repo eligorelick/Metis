@@ -219,7 +219,7 @@ MONTHS["sept"] = 9
 MONTH = "|".join(sorted(MONTHS, key=len, reverse=True))
 DATE_TOKEN = re.compile(
     rf"(?<![\w$./-])(?:(?P<iso>(?:19|20)\d{{2}}-\d{{2}}-\d{{2}})|"
-    rf"(?P<month>{MONTH})\.?\s+(?:(?P<day>\d{{1,2}}),?\s+)?(?P<year>(?:19|20)\d{{2}})|"
+    rf"(?:(?P<lead>\d{{1,2}})\s+)?(?P<month>{MONTH})\.?\s+(?:(?P<day>\d{{1,2}}),?\s+)?(?P<year>(?:19|20)\d{{2}})|"
     r"(?:(?P<quarter>Q[1-4])\s+)?(?:FY\s*|fiscal\s+(?:year\s+)?)(?P<fiscal>(?:19|20)\d{2}))(?![\w/-])",
     re.I,
 )
@@ -229,22 +229,22 @@ def _date_window(token: re.Match[str]) -> tuple[str, str] | None:
     """Canonicalize calendar intervals and preserve issuer fiscal-year and quarter precision."""
     if token["fiscal"]:
         return token["fiscal"], (token["quarter"] or "FY").upper()
-    value = token["iso"] or f"{token['year']}-{MONTHS[token['month'].lower()]:02d}-{int(token['day'] or 1):02d}"
+    day = token["lead"] or token["day"]  # "30 September 2026" or "September 30, 2026"
+    value = token["iso"] or f"{token['year']}-{MONTHS[token['month'].lower()]:02d}-{int(day or 1):02d}"
     try:
         start = date.fromisoformat(value)
     except ValueError:
         return None
-    end = start if token["iso"] or token["day"] else start.replace(day=monthrange(start.year, start.month)[1])
+    end = start if token["iso"] or day else start.replace(day=monthrange(start.year, start.month)[1])
     return start.isoformat(), end.isoformat()
 
 
 def _without_bound_dates(text: str, cited: list[dict[str, Any]]) -> str:
     dates = {(day, day) for item in cited if (day := item.get("publication_date"))}
     for item in cited:
-        quote = item.get("filed_passage") or (
-            item.get("claim", {}).get("passage", "") if item.get("dated_passage") else ""
-        )
-        quote = re.sub(r"(\bfiscal \d{4} and )(?=\d{4}\b)", r"\1fiscal ", quote, flags=re.I)
+        quote = item.get("filed_passage") or (item["claim"]["passage"] if item.get("dated_passage") else "")
+        # The checked statement names the period that its passage's column heading or bare year only implies.
+        quote = re.sub(r"(\bfiscal \d{4} and )(?=\d{4}\b)", r"\1fiscal ", f"{item.get('text', '')} {quote}", flags=re.I)
         dates.update(window for m in DATE_TOKEN.finditer(quote) if (window := _date_window(m)))
     return DATE_TOKEN.sub(lambda m: "" if _date_window(m) in dates else m[0], text)
 
@@ -302,9 +302,9 @@ def _check_bound_numbers(
         return ""
     if DATE_TOKEN.search(remaining):
         return "date has no matching window in its cited evidence"
-    # A number quoted from the issuer's own code-matched filing passage passes; years are dates, not amounts.
-    # The independent checker still binds each such number to its period, unit and subject.
-    filed = {n for item in evidence if item.get("filed_passage") for n in numbers_in(item["filed_passage"])}
+    # A number from the issuer's own code-matched filing passage, or from the checked statement of it, passes; years
+    # are dates, not amounts. The independent checker still binds each such number to its period, unit and subject.
+    filed = {n for i in evidence if i.get("filed_passage") for n in numbers_in(i["filed_passage"] + " " + i["text"])}
     if filed and {n for n in numbers_in(remaining) if not re.fullmatch(r"(19|20)\d\d", n)} <= filed:
         return ""
     return "numeric occurrence has no matching typed fact in its issuer, metric, period and unit scope"

@@ -179,6 +179,11 @@ def test_cross_citation_cannot_swap_figures(tmp_path: Path) -> None:
     assert not writer.check_sentence(cell, ev, scope=("Example Co", "Revenue", "fiscal year ended 2025-12-31"))
     assert writer.check_sentence(cell, ev, scope=("Example Co", "Operating income", "fiscal year ended 2025-12-31"))
     assert writer.check_sentence(cell, ev, scope=("Example Co", "Revenue", "fiscal year ended 2024-12-31"))
+    # AMZN, EXP and ADBE drafts: a title that names its subject, and a note after the exact row or column wording.
+    noted = ("Example Co annual results", "Revenue (as filed)", "Fiscal year ended 2025-12-31 (52 weeks)")
+    assert not writer.check_sentence(cell, ev, scope=noted)
+    for i, wording in enumerate(("Annual results", "Revenue growth", "Change from fiscal year ended 2025-12-31")):
+        assert writer.check_sentence(cell, ev, scope=(*noted[:i], wording, *noted[i + 1 :]))
     sentence = {
         "text": revenue.replace("$1.20 billion", "$300.0 million")
         + "; "
