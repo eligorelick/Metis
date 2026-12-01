@@ -92,8 +92,7 @@ def _factor(factor_id: str, status: str, slots: list[dict] | None = None, **fiel
         "status": status,
         "letter": "B",
         "coverage": 100.0,
-        "lower": 0.0,
-        "upper": 100.0,
+        "score": 50.0,
         "observed_weight": 1,
         "weight": 1,
     }
@@ -105,11 +104,36 @@ def _factor(factor_id: str, status: str, slots: list[dict] | None = None, **fiel
 def test_qualitative_factors_explain_their_slots_without_internal_wording() -> None:
     worst = "Worst applicable anchor from the dated findings."
     slots = [_slot("retention", 0, worst), _slot("pricing", None, "No substantiated economic finding.")]
-    html = report_presentation.factor_block(_factor("moat", "conflict", slots), {}, {})
-    assert "The filings support opposite readings of the same event." in html
+    html = report_presentation.factor_block(_factor("moat", "graded", slots), {}, {})
+    assert '<b data-grade="moat">B</b> · Graded on 1 of 2 evidence areas</p>' in html
     assert "missing or could not be verified" not in html and worst not in html
     assert "<h4>Customer retention and switching costs</h4><p>Scored on the weakest finding below.</p>" in html
-    assert "</h4><p>The filings provide too little confirmed evidence for this grade.</p>" in html
+    assert "</h4><p>The research found too little checked evidence for this grade.</p>" in html
+
+
+def test_business_note_says_in_one_sentence_what_could_not_be_graded() -> None:
+    none, hit = "No substantiated economic finding.", "One or more adverse checklist candidates remain unclassified."
+    moat = [_slot("retention", None, none), _slot("pricing", None, hit), _slot("cost_distribution", 100, "")]
+    lead = [_slot(slot, None, none) for slot in ("controls_audit", "rights_related", "delivery")]
+    acquisition = "Material acquisition affects comparability; comparable organic revenue is unavailable."
+    factors = [
+        _factor("growth", "withheld", score=None, unavailable=[acquisition]),
+        *(
+            _factor(key, "graded", score=60.0)
+            for key in ("profitability", "cash_generation", "balance_sheet", "capital_allocation")
+        ),
+        _factor("moat", "graded", moat, score=100.0, label="Moat"),
+        _factor("leadership", "withheld", lead, score=None, label="Leadership and governance"),
+    ]
+    card = {"business": {"status": "graded", "letter": "B", "reason": ""}, "factors": factors}
+    assert report_presentation.business_note(card) == (  # type: ignore[arg-type]
+        "Graded on 5 of 7 factors; growth could not be graded because sales figures are missing or cover different "
+        "parts of the company across years; customer retention and switching costs and leadership and governance "
+        "could not be graded because the research found too little checked evidence for this grade; pricing "
+        "durability could not be graded because a filing passage that may show a weakness has not been reviewed."
+    )
+    withheld = {"status": "withheld", "letter": None, "reason": "Only 3 of the 5 financial factors could be measured."}
+    assert report_presentation.business_note({**card, "business": withheld}) == withheld["reason"]  # type: ignore[arg-type]
 
 
 def test_summary_names_a_qualitative_factor_once_and_labels_its_finding() -> None:
@@ -203,7 +227,7 @@ def test_layout_withholds_swapped_scorecard(tmp_path: Path, changed: str) -> Non
     before = path.read_bytes()
     page = pipeline.layout(run).read_text(encoding="utf8")
     assert 'id="business-grade"' in page
-    assert "0.0% weighted coverage" in page
+    assert "Only 0 of the 5 financial factors could be measured" in page and "weighted coverage" not in page
     assert path.read_bytes() == before
     score = scorecard.load(run)
     if changed == "issuer":
@@ -211,7 +235,7 @@ def test_layout_withholds_swapped_scorecard(tmp_path: Path, changed: str) -> Non
     elif changed == "cutoff":
         score["cutoff"] = "2027-01-01"
     else:
-        score["business"].update(letter="A", status="graded", band_range=["A", "A"])
+        score["business"].update(letter="A", status="graded")
     pipeline._write(path, score)
     output = pipeline.layout(run)
     assert "Saved scorecard could not be bound" in output.read_text(encoding="utf8")

@@ -25,7 +25,6 @@ _LABELS = json.loads(Path(__file__).with_name("report_labels.json").read_bytes()
 SLOT_NAMES = _LABELS["slot_names"]
 Row = dict[str, Any]
 FINANCIAL_LABELS = _LABELS["financial_labels"]
-FILING_ITEMS = _LABELS["filing_items"]
 BODY_NUMBER = re.compile(
     r"(?<![\w.+-])(?P<dollar>-?\$)?(?P<number>-?\d(?:[\d,]*\d)?(?:\.\d+)?(?:e[+-]?\d+)?)"
     r"(?P<unit>%| (?:USD(?:/shares?)?|shares)(?![\w/])|(?(dollar)(?![.,]?\d)|(?!)))",
@@ -149,18 +148,36 @@ def _withheld(row: Mapping[str, Any], ev: dict[str, Row], ref: str, *, grade: bo
     return f"<p>{WITHHELD_MARK if mark else ''}{esc(_plain_reason(reasons, grade=grade))} {evidence}</p>"
 
 
-def grade_coverage(grade: Grade) -> str:
-    """Describe how much of the weighted grade has supporting evidence."""
-    return f"{amount(grade['coverage'], 'percent')} weighted coverage"
+def graded_on(parts: Sequence[Mapping[str, Any]], noun: str) -> str:
+    """Count the parts of a grade that could be scored."""
+    return f"Graded on {sum(part['score'] is not None for part in parts)} of {len(parts)} {noun}"
 
 
 def grade_text(grade: Grade) -> str:
-    """Return the display label for a grade and its evidence range."""
-    if grade["status"] != "graded":
-        return "Grade withheld"
-    if grade["letter"]:
-        return str(grade["letter"])
-    return " to ".join(cast(list[str], grade["band_range"]))
+    """Return the display label for a grade: one letter, or withheld."""
+    return str(grade["letter"]) if grade["status"] == "graded" else "Grade withheld"
+
+
+def business_note(score: CalculatedScorecard) -> str:
+    """Say in one sentence what the business grade rests on and which parts could not be graded, and why."""
+    business = score["business"]
+    if business["status"] != "graded":
+        return business["reason"]
+    gaps: dict[str, list[str]] = {}
+    for factor in cast(list[Mapping[str, Any]], score["factors"]):
+        parts = {}
+        for part in (p for p in factor.get("slots", [factor]) if p["score"] is None):
+            why = _plain_reason(part.get("unavailable") or [part["reason"]], grade=False).rstrip(".")
+            parts[SLOT_NAMES.get(part["id"]) or factor_name(cast(Factor, factor))] = why[:1].lower() + why[1:]
+        if factor["score"] is None and len(set(parts.values())) == 1:  # a whole family missing for one reason
+            parts = {factor_name(cast(Factor, factor)): next(iter(parts.values()))}
+        for name, why in parts.items():
+            gaps.setdefault(why, []).append(name.lower())
+    missing = "".join(
+        f"; {', '.join(names[:-1])}{' and ' if len(names) > 1 else ''}{names[-1]} could not be graded because {why}"
+        for why, names in gaps.items()
+    )
+    return graded_on(score["factors"], "factors") + missing + "."
 
 
 WITHHELD_MARK = '<span class="withheld-mark" aria-hidden="true"></span>'
@@ -182,11 +199,11 @@ def grades_present(score: ScorecardView, html: str) -> bool:
 
 
 def grade_stats(grade: Grade) -> str:
-    """Format a grade's coverage and score bounds."""
+    """Format a grade's score and the weight it was scored on."""
     return (
         (f"{grade['confidence']} confidence · " if grade.get("confidence") else "")
-        + f"{grade['lower']!r} to {grade['upper']!r} points out of 100 · "
-        f"{grade['coverage']:g}% coverage ({grade['observed_weight']:g} of {grade['weight']:g} weight)"
+        + (f"{grade['score']!r} points out of 100 · " if grade["score"] is not None else "")
+        + f"scored on {grade['observed_weight']:g} of {grade['weight']:g} weight"
     )
 
 
@@ -218,10 +235,12 @@ def filing(record: Mapping[str, Any], sources: dict[str, Row]) -> str:
 def finding(record: Row, sources: dict[str, Row], ev: dict[str, Row]) -> str:
     """Render a qualitative finding with its filing reference and excerpt."""
     inputs = record.get("inputs", [])
-    excerpt = detail(ev, "report:finding:" + record["fingerprint"], "Filed passage", record["passage"], inputs)
+    excerpt = detail(ev, "report:finding:" + record["fingerprint"], "Quoted passage", record["passage"], inputs)
     reason = esc(readable_text(record["reason"]))
     kind = "Calculated" if inputs else "AI judgment"
-    return f"<li>{label(kind)}{esc(record.get('stance', 'context').capitalize())} · {reason} ({filing(record, sources)} · {excerpt})</li>"
+    page = sources.get(record.get("source", ""), {})
+    where = link(record["url"], f"{page['host']}, published {record['filed']}") if page.get("kind") == "web" else ""
+    return f"<li>{label(kind)}{esc(record.get('stance', 'context').capitalize())} · {reason} ({where or filing(record, sources)} · {excerpt})</li>"
 
 
 def items(values: list[str], heading: str = "") -> str:
@@ -251,7 +270,8 @@ def factor_block(factor: Factor, sources: dict[str, Row], ev: dict[str, Row]) ->
     grade, value = factor["grade"], observation(details)
     result = [
         f"<article class='card'><h3>{esc(factor_name(factor))}</h3>",
-        f"<p>{_grade_label(details['id'], grade_text(grade))} · {grade_coverage(grade)}</p>",
+        f"<p>{_grade_label(details['id'], grade_text(grade))}"
+        + (f" · {graded_on(details['slots'], 'evidence areas')}</p>" if "slots" in details else "</p>"),
     ]
     details_link = detail(
         ev,
@@ -272,9 +292,7 @@ def factor_block(factor: Factor, sources: dict[str, Row], ev: dict[str, Row]) ->
         [*details.get("calculation_ids", []), *(i["id"] for i in details.get("inputs", []))],
     )
     result.append(f"<p class='note'>{details_link}</p>")
-    if grade["status"] == "conflict":
-        result.append("<p>The filings support opposite readings of the same event. The grade is withheld to avoid guessing.</p>")  # fmt: skip
-    elif grade["status"] != "graded":
+    if grade["status"] != "graded":
         result.append(f"<p>{esc(_plain_reason(details.get('unavailable') or [details['reason']]))}</p>")
     if value:
         result.append(f"<p>{cite(details['calculation_ids'], esc(plain_measure(details)), ev)}</p>")
@@ -289,8 +307,7 @@ def factor_block(factor: Factor, sources: dict[str, Row], ev: dict[str, Row]) ->
             }
             if findings:
                 result.append("<ul>" + "".join(finding(f, sources, ev) for f in findings.values()) + "</ul>")
-            gaps = [FILING_ITEMS.get(gap, gap) for gap in slot["inventory_gaps"]]
-            result.append(items(gaps, "Missing filing evidence"))
+            result.append(items(slot["inventory_gaps"], "Evidence problems"))
             for source in slot["searches"]:
                 if sources.get(source["source"], {}).get("form") == "DEF 14A":
                     result.append(f"<p>{filing(source, sources)}</p>")
@@ -369,25 +386,15 @@ def scorecard_block(score: ScorecardView, company: Row, sources: dict[str, Row],
         return "".join(out) + "</section>"
     business = score["business"]
     grade = _grade_label("business", grade_text(business))
-    out.append(
-        f"<div class='grade'>{label('Calculated')}<span>{grade}</span><span class='coverage'>{esc(grade_coverage(business))}</span></div>"
-    )
-    if business["status"] != "graded":
-        out.append(_withheld(business, ev, "report:business"))
-    elif not business["letter"]:
-        out.append(
-            "<p>Missing evidence leaves more than one possible grade band. "
-            "The range shows the lowest and highest attainable scores.</p>"
-        )
+    out.append(f"<div class='grade'>{label('Calculated')}<span>{grade}</span></div>")
+    out.append(f"<p class='coverage'>{esc(business_note(score))}</p>")
     out.append(explain(score, company, sources, ev))
     g = score["fundamentals"]
     out.append(
         f"<h2 id='fundamentals'>Fundamentals and factors</h2><p>{label('Calculated')}Fundamentals {_grade_label('fundamentals', grade_text(g))}"
-        f" · {grade_coverage(g)}</p>"
+        f" · {graded_on([f for f in score['factors'] if 'slots' not in f], 'factors')}</p>"
     )
-    if g["status"] == "conflict":
-        out.append("<p>Conflicting financial figures prevent a reliable grade.</p>")
-    elif g["status"] == "withheld":
+    if g["status"] == "withheld":
         out.append("<p>At least four financial factors need verified figures to give a grade.</p>")
     out.append("<div class='cards'>")
     out.extend(factor_block(f, sources, ev) for f in score["factors"])

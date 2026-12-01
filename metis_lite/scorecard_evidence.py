@@ -1,4 +1,4 @@
-"""Closed filing searches and dated, checked qualitative findings."""
+"""Adverse filing searches and dated, checked qualitative findings from filings and the web."""
 
 from __future__ import annotations
 
@@ -15,12 +15,11 @@ from .figures import METRICS
 from .figures import cik as normalize_cik
 from .filing_types import archive_cik
 from .scorecard_types import QualitativeSlot
-from .sec import FORM_PROXY, proxy_floor
 from .text import WRAP, normalize, parse_number
 
 _FACTORS = json.loads(Path(__file__).with_name("qualitative_factors.json").read_bytes())
-SLOTS = {key: (row["family"], tuple(row["annual"])) for key, row in _FACTORS.items()}
-UPDATES = ("8-K", "8-K/A", "10-Q", "10-Q/A", "10-K/A", "20-F/A", "6-K", "6-K/A")
+SLOTS = {key: row["family"] for key, row in _FACTORS.items()}
+GUIDES = {key: row["evidence"] for key, row in _FACTORS.items()}
 
 
 # Each trigger combines an exposure with an observed event or an active structural restriction.
@@ -34,6 +33,7 @@ HYPOTHETICAL = re.compile(
 ANCHORS = {"adverse": 0, "mixed": 50, "favorable": 100}
 ACTIVE_ADVERSE = "A previously checked adverse finding remains active."
 WORST_ANCHOR = "Worst applicable anchor from the dated findings."
+CONFLICT = "Checked findings read the same event both ways, so the slot takes the adverse reading."
 
 
 def assess(
@@ -59,8 +59,13 @@ def assess(
     stances = {f["stance"] for f in [*current, *adverse]}
     # Opposite readings of one economic event conflict; separate events are graded at the worst anchor.
     events = {s: {f.get("event", key(f)) for f in [*current, *adverse] if f["stance"] == s} for s in ANCHORS}
-    if ongoing := bool(carried and adverse):
+    # An adverse finding is the lowest anchor, so missing or unreviewed evidence cannot lower the slot further.
+    if conflict := bool(events["adverse"] & events["favorable"]):
+        reason = CONFLICT
+    elif carried and adverse:
         reason = ACTIVE_ADVERSE
+    elif adverse:
+        reason = WORST_ANCHOR
     elif missing:
         reason = "Previously checked findings are missing or revised without dated resolution."
     elif not complete:
@@ -70,12 +75,11 @@ def assess(
     else:
         reason = WORST_ANCHOR
     return {
-        "score": min(ANCHORS[s] for s in stances) if complete and stances and (ongoing or not missing) else None,
+        "score": min(ANCHORS[s] for s in stances) if reason in (CONFLICT, ACTIVE_ADVERSE, WORST_ANCHOR) else None,
         "adverse": adverse,
-        "conflict": bool(events["adverse"] & events["favorable"]),
+        "conflict": conflict,
         "reason": reason,
         "retained_findings": list(retained.values()),
-        **({"upper_score": 0} if any(f.get("checked_adverse") for f in adverse) else {}),
     }
 
 
@@ -105,6 +109,19 @@ def own_sources(company: dict[str, Any], sources: dict[str, Any], *, annual: boo
     }
 
 
+def evidence_sources(company: dict[str, Any], sources: dict[str, Any]) -> dict[str, Any]:
+    """Add web pages that name their publisher and carry a publication date within the cutoff to own filings."""
+    web = {}
+    for sid, s in sources.items():
+        try:
+            day = date.fromisoformat(s.get("published") or "").isoformat()
+        except ValueError:
+            continue
+        if s.get("kind") == "web" and s.get("host") and day == s["published"] <= _cutoff(company):
+            web[sid] = s
+    return own_sources(company, sources) | web
+
+
 def latest_fiscal_year(company: dict[str, Any], sources: dict[str, Any], figures: list[dict[str, Any]]) -> str:
     """Use owned annual filings first and verified annual figures as a fallback."""
     periods = (row["period"] for row in own_sources(company, sources, annual=True).values())
@@ -113,119 +130,21 @@ def latest_fiscal_year(company: dict[str, Any], sources: dict[str, Any], figures
     )
 
 
-def _continuation(source: dict[str, Any]) -> dict[str, tuple[int, int]]:
-    """Locate substantive MD&A and statements after the exhibits index in a saved annual filing."""
-    lines = source["content"].splitlines()
-    mda, statements = (
-        next((i for i, line in enumerate(lines) if re.fullmatch(heading, line.strip(), re.I)), -1)
-        for heading in (
-            r"management.s discussion and analysis",
-            r"report of independent registered public accounting firm",
-        )
-    )
-    return {"7": (mda, statements), "8": (statements, len(lines))} if 0 <= mda < statements else {}
-
-
-QUARTER_ITEMS = {key: tuple(row["quarter"]) for key, row in _FACTORS.items() if "quarter" in row}
-PROXY_REFERENCE = re.compile(
-    r"incorporat\w+(?: herein)? by reference.{0,250}proxy|proxy statement.{0,250}incorporat\w+(?: herein)? by reference",
-    re.I | re.S,
-)
-ANNUAL_MEETING = re.compile(r"\bannual meeting of (?:shareowners|shareholders|stockholders)\b", re.I)
-PAGE_POINTER = re.compile(r"\bappear(?:s)? on pages \d+\s*[-\u2013\u2014]\s*\d+", re.I)
-
-
-def _inventory(company: dict[str, Any], sources: dict[str, Any]) -> dict[str, Any]:
+def _scanned(company: dict[str, Any], filed: dict[str, Any]) -> dict[str, Any]:
+    """Search the latest annual report and every filing after it, in full."""
     annual = company.get("annual_form", "10-K")
-    annuals = sorted({(s["filed"], s["accession"]) for s in sources.values() if s.get("form") == annual})
-    if not annuals:
-        return {slot: (["latest annual filing"], ["latest annual filing"], {}) for slot in SLOTS}
-    day, latest = annuals[-1]
-    previous = annuals[-2][1] if len(annuals) > 1 else None
-    domestic = annual.startswith("10-K")
-    updates: set[str] = set()
-    pointers: set[tuple[str, str]] = set()
-    bodies: dict[str, dict[str, tuple[int, int]]] = {}
-    incorporated = False
-    current, filed, proxy = max(
-        (
-            (p["filed"] >= day and bool(ANNUAL_MEETING.search(p["content"])), p["filed"], p["accession"])
-            for p in sources.values()
-            if p.get("form") in FORM_PROXY and p["content"].strip()
-        ),
-        default=(False, "", ""),
-    )
-    proxy_requirement = "current incorporated proxy" if current else "Proxy filed within 15 months of the cutoff"
-    present = {proxy_requirement} if current or filed >= proxy_floor(_cutoff(company)) else set()
-    checked: dict[str, dict[str, tuple[tuple[int, int], ...] | None]] = {slot: {} for slot in SLOTS}
-    for sid, src in sources.items():
-        aid, form = src["accession"], src.get("form", "")
-        item = section[1] if (section := re.search(r"_item-([\w-]+)\.txt$", sid)) else ""
-        update = src["filed"] >= day and form in UPDATES
-        if update:
-            updates.add(aid)
-        content = src.get("content", "")
-        if not content.strip():
-            continue
-        if item == "15":
-            bodies[sid] = _continuation(src)
-        if item in ("7", "8") and PAGE_POINTER.search(content) and len(content.split()) < 200:
-            pointers.add((aid, item))
-        if aid == latest:
-            present.add(item if domestic or item else annual)
-            incorporated |= item in ("10", "12", "13", "") and bool(PROXY_REFERENCE.search(content))
-        if aid == previous and item in ("", "7"):
-            present.add("prior annual commitment")
-        for slot, (_, sections) in SLOTS.items():
-            if sid in bodies and (aid == latest or (aid == previous and slot == "delivery")):
-                continue  # Resolve the exhibit after all short item references have been read.
-            if aid == latest:
-                use = not item or item in sections or (item == "1A" and slot in ("delivery", "controls_audit"))
-            elif form in FORM_PROXY:
-                use = slot == "rights_related" and aid == proxy and proxy_requirement in present
-            elif aid == previous and slot == "delivery":
-                use = item in ("", "7")
-            else:
-                use = update and (
-                    not item or not form.startswith("10-Q") or item in QUARTER_ITEMS.get(slot, ("I-1", "I-2", "II-1A"))
-                )
-            if use:
-                checked[slot][sid] = None
-
-    output = {}
-    for slot, (_, sections) in SLOTS.items():
-        required = list(sections) if domestic else [annual]
-        references = {(latest, item) for item in sections}
-        if slot == "delivery":
-            required.append("prior annual commitment")
-            if previous:
-                references.add((previous, "7"))
-        if slot == "rights_related" and incorporated:
-            required.append(proxy_requirement)
-        needed = pointers & references
-        followed = set()
-        for sid, bounds in bodies.items():
-            aid = sources[sid]["accession"]
-            covered = {(aid, item) for item in bounds} & needed
-            if covered or sid in checked[slot]:
-                followed.update(covered)
-                items = ("7",) if sources[sid]["filed"] < day else sections
-                checked[slot][sid] = tuple(span for item, span in bounds.items() if item in items)
-        unread = updates - {sources[sid]["accession"] for sid in checked[slot]}
-        gaps = [*sorted(set(required) - present), *sorted(unread)]
-        gaps.extend(f"Unresolved Item {item} body in {aid}" for aid, item in sorted(needed - followed))
-        output[slot] = ([*required, *sorted(updates)], gaps, dict(sorted(checked[slot].items())))
-    return output
+    day = max((s["filed"] for s in filed.values() if s.get("form") == annual), default="")
+    return {sid: s for sid, s in filed.items() if s["filed"] >= day}
 
 
 SENTENCE_BOUNDARY = re.compile(r"(?<!\b[A-Z]\.)(?<=[.!?])\s+(?=[A-Z])")
 ORDER_ID = re.compile(r"\b(?:order|docket|case) (?:no\. ?|number )([a-z0-9]+(?:[-:/][a-z0-9]+)+)", re.I)
 
 
-def _passages(lines: list[str], first: int, stop: int) -> list[tuple[int, str]]:
+def _passages(lines: list[str]) -> list[tuple[int, str]]:
     blocks: list[tuple[int, str]] = []
-    for i in range(first, stop):
-        line = lines[i].strip()
+    for i, raw in enumerate(lines):
+        line = raw.strip()
         if (
             blocks
             and len(lines[i - 1].strip()) >= WRAP - 40
@@ -251,37 +170,35 @@ def _excerpt(text: str, start: int, stop: int) -> str:
 
 
 def checklist(company: dict[str, Any], sources: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Build the exact inventory used by both research and grading, with all sightings retained."""
+    """Build the adverse filing search used by both research and grading, with all sightings retained."""
     return _checklist(company, own_sources(company, sources))
 
 
 def _checklist(company: dict[str, Any], filed: dict[str, Any]) -> dict[str, dict[str, Any]]:
     @cache
-    def sentences(sid: str, ranges: tuple[tuple[int, int], ...] | None) -> tuple[int, list[tuple[int, str]]]:
-        """Return the excluded-heading count and numbered sentences for the requested filing sections."""
-        lines = filed[sid]["content"].splitlines()
-        spans = ((0, len(lines)),) if ranges is None else ranges
+    def sentences(sid: str) -> tuple[int, list[tuple[int, str]]]:
+        """Return the excluded-heading count and numbered sentences of a saved filing."""
         excluded = 0
         blocks: list[tuple[int, str]] = []
-        for start, stop in spans:
-            for number, line in _passages(lines, start, stop):
-                if re.match(r"^(?:item\s+\d+[a-z]?\b|changes in and disagreements with accountants\b)", line, re.I):
-                    excluded += 1
-                else:
-                    blocks.extend((number, sentence) for sentence in SENTENCE_BOUNDARY.split(line))
+        for number, line in _passages(filed[sid]["content"].splitlines()):
+            if re.match(r"^(?:item\s+\d+[a-z]?\b|changes in and disagreements with accountants\b)", line, re.I):
+                excluded += 1
+            else:
+                blocks.extend((number, sentence) for sentence in SENTENCE_BOUNDARY.split(line))
         return excluded, blocks
 
-    digests = {sid: _hash(src.get("content", "")) for sid, src in filed.items()}
+    scanned = _scanned(company, filed)
     output = {}
-    for slot, (required, gaps, checked) in _inventory(company, filed).items():
+    for slot in SLOTS:
         searches = []
         events: dict[str, dict[str, Any]] = {}
         patterns = [(rule, re.compile(pattern, re.I)) for rule, pattern in TRIGGERS[slot].items()]
-        for sid, ranges in checked.items():
-            src = filed[sid]
+        for sid, src in sorted(scanned.items()):
+            if not src.get("content", "").strip():
+                continue
             ref = {"source": sid, "accession": src["accession"], "filed": src["filed"]}
             matches = []
-            excluded, blocks = sentences(sid, ranges)
+            excluded, blocks = sentences(sid)
             for line_number, sentence in blocks:
                 for rule, pattern in patterns:
                     for match in pattern.finditer(sentence):
@@ -304,25 +221,16 @@ def _checklist(company: dict[str, Any], filed: dict[str, Any]) -> dict[str, dict
                         event = events[identifier]
                         if sighting not in event["sightings"]:
                             event["sightings"].append(sighting)
+            digest = _hash(src["content"])
             searches.append(
-                {
-                    **ref,
-                    "sha256": digests[sid],
-                    "hit_count": len(matches),
-                    "matches": matches,
-                    "generic_exclusions": excluded,
-                }
+                {**ref, "sha256": digest, "hit_count": len(matches), "matches": matches, "generic_exclusions": excluded}
             )
-        output[slot] = {
-            "required_inventory": required,
-            "inventory_gaps": gaps,
-            "searches": searches,
-            "candidates": list(events.values()),
-        }
+        output[slot] = {"inventory_gaps": [], "searches": searches, "candidates": list(events.values())}
     return output
 
 
 QUESTION = re.compile(r"scorecard\.([a-z_]+)\.(adverse|mixed|favorable|resolution|screened)")
+INELIGIBLE = "the source is neither this company's filing nor a web page with a named publisher and a publication date by the cutoff"
 
 
 def _matching_sightings(claim: dict[str, Any], candidate: dict[str, Any]) -> list[dict[str, Any]]:
@@ -373,7 +281,7 @@ def bind_claims(
     history: dict[str, Any],
 ) -> None:
     """Attach code-derived evidence to the exact classification the checker will judge."""
-    filed = own_sources(company, sources)
+    filed, eligible = own_sources(company, sources), evidence_sources(company, sources)
     inventory = None
     for claim in items:
         claim.pop("scorecard_binding", None)
@@ -383,13 +291,8 @@ def bind_claims(
             continue
         slot, stance = match.groups()
         sid = claim.get("source")
-        if inventory is None:
-            inventory = _checklist(company, filed)
-        state = inventory[slot]
-        eligible = [r["source"] for r in state["searches"]]
         if claim.get("status") == "passage ok" and sid not in eligible:
-            reason = "the filing is outside the scorecard slot. Eligible sources: " + ", ".join(eligible)
-            claim.update(status="dropped", reason=reason, scorecard_binding={"eligible_sources": eligible})
+            claim.update(status="dropped", reason=INELIGIBLE)
             continue
         if not (candidate_id := claim.get("score_candidate")) or sid not in filed:
             continue
@@ -399,7 +302,9 @@ def bind_claims(
             ):
                 claim["scorecard_binding"] = {"target": target}
             continue
-        _, sightings = _matched_candidate(claim, state["candidates"])
+        if inventory is None:
+            inventory = _checklist(company, filed)
+        _, sightings = _matched_candidate(claim, inventory[slot]["candidates"])
         if sightings:
             claim["scorecard_binding"] = {"sightings": sightings}
 
@@ -409,7 +314,7 @@ def verdict_digest(claim: dict[str, Any], source: Mapping[str, Any]) -> str:
     fields = ("id", "question", "source", "passage", "text", "score_event", "score_candidate", "scorecard_binding")
     evidence = {
         "claim": {key: claim.get(key) for key in fields},
-        "filing": {key: source.get(key) for key in ("url", "accession", "filed")},
+        "filing": {key: source.get(key) for key in ("url", "accession", "filed", "published")},
         "source_sha256": _hash(source["content"]),
     }
     return _hash(json.dumps(evidence, sort_keys=True))
@@ -425,7 +330,8 @@ def _checked_source(claim: dict[str, Any], filed: dict[str, Any]) -> dict[str, A
 
 def _filed_finding(claim: dict[str, Any], source: dict[str, Any]) -> dict[str, Any]:
     record = {key: claim[key] for key in ("id", "source", "passage")}
-    return dict(record, accession=source["accession"], filed=source["filed"], reason=claim["text"])
+    filed = source.get("filed") or source["published"]
+    return dict(record, accession=source.get("accession", ""), filed=filed, reason=claim["text"])
 
 
 def fingerprint_feature(record: dict[str, Any]) -> dict[str, Any]:
@@ -515,8 +421,7 @@ def _classify_claims(
             if event := finding.get("event"):
                 assigned.setdefault(event, slot)
     candidates: dict[str, list[dict[str, Any]]] = {slot: [] for slot in SLOTS}
-    delivery_sources = {r["source"]: filed[r["source"]] for r in inventory["delivery"]["searches"]}
-    for claim in sorted([*claims, *_paired_delivery(claims, delivery_sources)], key=lambda c: c["id"]):
+    for claim in sorted([*claims, *_paired_delivery(claims, filed)], key=lambda c: c["id"]):
         match = QUESTION.fullmatch(claim.get("question", ""))
         if not match or match[1] not in SLOTS or not (source := _checked_source(claim, filed)):
             continue
@@ -551,7 +456,9 @@ def _classify_claims(
                 "reason": reason,
                 "event": event,
                 "candidate": candidate_id,
-                "fingerprint": _hash(source["accession"], passage, reason, stance, event, *binding.get("pair", [])),
+                "fingerprint": _hash(
+                    source.get("accession") or source["url"], passage, reason, stance, event, *binding.get("pair", [])
+                ),
                 "resolution_id": candidate_id if sightings else _hash(slot, normalize(passage)),
                 "url": source["url"],
                 "source_sha256": _hash(source["content"]),
@@ -598,13 +505,12 @@ def _assess_slot(
         actual = checked.get(sid) or (_hash(filed[sid]["content"]) if sid in filed else None)
         if actual != digest:
             gaps.append(f"Previously checked source missing or changed: {sid}")
-    classified = [f for f in candidates if f["source"] in checked]
     unresolved = [key for key, claims in state["candidate_dispositions"].items() if not claims]
-    findings = {f["fingerprint"]: f for f in classified if f["stance"] not in ("resolution", "screened")}
+    findings = {f["fingerprint"]: f for f in candidates if f["stance"] not in ("resolution", "screened")}
     prior = old.get("retained_findings", [])
     resolutions = [
         r
-        for r in classified
+        for r in candidates
         if r["stance"] == "resolution"
         and r["resolution_target"]
         and r["resolution_target"] == _resolution_target(carried, r["candidate"], r["filed"])
@@ -624,11 +530,11 @@ def _assess_slot(
             for k, f in findings.items()
             if f["stance"] == "adverse"
             or f.get("inputs")
-            or any(p["event"] == f["event"] and p["filed"] < f["filed"] for p in classified)
+            or any(p["event"] == f["event"] and p["filed"] < f["filed"] for p in candidates)
         }
     current = [f for k, f in findings.items() if k not in resolved]
     reason = (
-        "Required saved filing inventory is incomplete."
+        "Previously checked findings or sources changed, or one event was classified in two slots."
         if gaps
         else "One or more adverse checklist candidates remain unclassified."
     )
@@ -644,7 +550,7 @@ def _assess_slot(
         "weight": 5,
         "anchors": ANCHORS,
         **state,
-        "checklist_version": 2,
+        "checklist_version": 3,
         "search_pattern": "|".join(TRIGGERS[slot].values()),
         "trigger_rules": list(TRIGGERS[slot]),
         "event_groups": event_groups,
@@ -652,7 +558,7 @@ def _assess_slot(
         "inventory_gaps": gaps,
         "unresolved_hits": unresolved,
         "findings": current,
-        "dispositions": [f for f in classified if f["stance"] in ("screened", "resolution")],
+        "dispositions": [f for f in candidates if f["stance"] in ("screened", "resolution")],
         "resolved_findings": sorted(resolved),
         "checked_resolutions": resolutions,
         "checked_adverse": [f for f in findings.values() if f["checked_adverse"]],
@@ -667,9 +573,9 @@ def qualitative(
     previous: Mapping[str, Any],
     history: dict[str, Any] | None = None,
 ) -> dict[str, QualitativeSlot]:
-    """Grade each qualitative slot from filed evidence, checked claims and prior findings."""
-    filed = own_sources(company, sources)
-    inventory = _checklist(company, filed)
+    """Grade each qualitative slot from checked filing and web findings, the filing search and prior findings."""
+    filed = evidence_sources(company, sources)
+    inventory = checklist(company, sources)
     previous_slots = {s["id"]: s for f in previous.get("factors", []) for s in f.get("slots", [])}
     candidates, blocked = _classify_claims(company, claims, filed, inventory, previous_slots, history)
     slots = {}

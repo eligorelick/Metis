@@ -31,9 +31,7 @@ def old_margin(facts: scorecard.Facts) -> str:
 
 
 def label(grade: dict) -> str:
-    if bands := grade.get("band_range"):
-        return grade.get("letter") or "–".join(bands)
-    return grade.get("letter") or ("Conflict" if grade.get("status") == "conflict" else "W")
+    return grade.get("letter") or "W"
 
 
 def main() -> None:
@@ -69,15 +67,15 @@ def main() -> None:
 
     print(
         "\n| Issuer | Fundamentals | Growth | Profit | Cash / credit | Balance sheet | Allocation | Moat | "
-        "Leadership | Valuation | Technicals | Composite | Observed | Bounds |"
+        "Leadership | Valuation | Technicals | Composite | Observed | Score |"
     )
     print("| --- " + "| --- " * 12 + "|")
     for ticker, card in cards.items():
         business = card["business"]
         grades = [label(card["fundamentals"]), *(label(f["grade"]) for f in card["factors"])]
         grades += [label(card["market"][key]) for key in ("valuation", "technicals")]
-        bounds = f"{business['lower']:.3f}–{business['upper']:.3f}" if business["band_range"] else business["reason"]
-        print("| " + " | ".join([ticker, *grades, label(business), f"{business['coverage']:g}%", bounds]) + " |")
+        score = f"{business['score']:.3f}" if business["letter"] else business["reason"]
+        print("| " + " | ".join([ticker, *grades, label(business), f"{business['coverage']:g}%", score]) + " |")
 
     for method, samples in observations.items():
         scores = [score for score, _ in samples]

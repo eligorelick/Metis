@@ -85,7 +85,7 @@ def schema_for(spec: Spec) -> dict[str, Any]:
     """Return the structured output schema for the research spec."""
     props = {"claims": array(_claim_schema(spec.name == "financials")), "notes": STRING}
     if family := SCORECARD_FAMILIES.get(spec.name):
-        slots = [slot for slot, (group, _) in scorecard_evidence.SLOTS.items() if group == family]
+        slots = [slot for slot, group in scorecard_evidence.SLOTS.items() if group == family]
         stances = (*scorecard_evidence.ANCHORS, "resolution", "screened")
         tags = [f"scorecard.{slot}.{stance}" for slot in slots for stance in stances]
         props["scorecard_findings"] = array(_claim_schema(True, choice(tags)))
@@ -129,13 +129,10 @@ def task_prompt(spec: Spec, company: dict[str, Any], playbook: str | None, sourc
     if family := SCORECARD_FAMILIES.get(spec.name):
         lines.append(stage_instructions("research-scorecard"))
         for slot, state in (scorecard_inventory or {}).items():
-            if scorecard_evidence.SLOTS[slot][0] != family:
+            if scorecard_evidence.SLOTS[slot] != family:
                 continue
-            lines.append(
-                f"Scorecard {slot} | required: {', '.join(state['required_inventory'])} | "
-                f"gaps: {', '.join(state['inventory_gaps']) or 'none'} | candidates: {len(state['candidates'])}\n"
-                f"Eligible sources: {', '.join(r['source'] for r in state['searches']) or 'none'}"
-            )
+            guide = scorecard_evidence.GUIDES[slot]
+            lines.append(f"Scorecard {slot}: {guide} Filing candidates: {len(state['candidates'])}")
             for event in state["candidates"]:
                 first, *duplicates = event["sightings"]
                 lines.append(
@@ -145,7 +142,7 @@ def task_prompt(spec: Spec, company: dict[str, Any], playbook: str | None, sourc
                 if duplicates:
                     lines.append("  Repeated at " + ", ".join(f"{d['source']}:{d['line']}" for d in duplicates))
         for slot, findings in (scorecard_history or {}).get("adverse", {}).items():
-            if scorecard_evidence.SLOTS[slot][0] != family or not findings:
+            if scorecard_evidence.SLOTS[slot] != family or not findings:
                 continue
             lines.append(
                 f"Prior adverse findings for {slot}. To propose a resolution, use the listed ID as score_candidate "
@@ -218,7 +215,7 @@ def _filing_packet(run_dir: Path, sources: list[dict[str, Any]]) -> str:
 
 def _archive_codex_claims(res: agents.RunResult, run_dir: Path, cache_dir: Path, log: Any) -> None:
     urls: dict[str, str] = {}
-    for claim in res.output["claims"]:
+    for claim in (*res.output["claims"], *res.output.get("scorecard_findings", [])):
         source = claim["source"]
         if source.startswith("https://") and res.tool_calls.get("WebSearch"):
             if source not in urls:
@@ -294,10 +291,8 @@ def repair(run_dir: Path, company: dict[str, Any], agent: str, failed: list[dict
     prompt, rules = "\n".join(lines) + "\n", REPAIR_RULES
     if codex:
         sources = verify.load_sources(run_dir)
-        cited = {
-            s for it in failed for s in (it.get("scorecard_binding") or {}).get("eligible_sources", [it["source"]])
-        }
-        prompt += _filing_packet(run_dir, [dict(sources[sid]) for sid in sorted(cited) if sid in sources])
+        cited = sorted({it["source"] for it in failed})
+        prompt += _filing_packet(run_dir, [dict(sources[sid]) for sid in cited if sid in sources])
         rules = rules.replace("(Read and Grep them)", "(supplied in the prompt)")
     res = agents.run_stage(run_dir, "research", name, prompt=prompt, system_prompt=rules,
                             schema=schema, cwd=run_dir, log_dir=run_dir / "agents" / "logs",

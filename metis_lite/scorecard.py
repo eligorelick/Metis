@@ -35,7 +35,7 @@ from .scorecard_types import (
 
 FILENAME = "scorecard.json"
 HISTORY_FILENAME = ".scorecard-evidence.sqlite3"
-VERSION = "0.8"
+VERSION = "0.9"
 VALUATION_REFERENCE = json.loads(Path(__file__).with_name("valuation_reference.json").read_bytes())
 LEGACY_VALUATION_REFERENCE = json.loads(Path(__file__).with_name("valuation_reference_legacy.json").read_bytes())
 REFERENCE_RATIOS = tuple(VALUATION_REFERENCE["ratios"])
@@ -86,15 +86,13 @@ def valuation_percentile(ratio: float, ratios: Sequence[float] = REFERENCE_RATIO
     return 100 * sum(other >= ratio for other in ratios) / len(ratios)
 
 
-def _summary(slots: Sequence[WeightedScore], *, minimum: float = 0, allowed: bool = True) -> Grade:
+def _summary(slots: Sequence[WeightedScore], *, allowed: bool = True) -> Grade:
+    """Score the observed evidence over the weight it covers; unobserved parts are left out, not guessed."""
     weight = sum(slot["weight"] for slot in slots)
     observed = [slot for slot in slots if slot["score"] is not None]
     covered = sum(slot["weight"] for slot in observed)
-    points = sum(cast(float, slot["score"]) * slot["weight"] / 100 for slot in observed)
-    unknown_max = sum(slot["weight"] * slot.get("upper_score", 100) / 100 for slot in slots if slot["score"] is None)
-    lower, upper = points / weight * 100, (points + unknown_max) / weight * 100
-    labels = [_band(lower), _band(upper)]
-    certified = allowed and covered > 0 and covered / weight >= minimum and not any(s.get("conflict") for s in slots)
+    score = sum(cast(float, slot["score"]) * slot["weight"] for slot in observed) / covered if covered else None
+    graded = allowed and score is not None
     return {
         "weight": weight,
         "confidence": input_confidence.weakest(s.get("confidence") or "Standard" for s in observed)
@@ -102,12 +100,9 @@ def _summary(slots: Sequence[WeightedScore], *, minimum: float = 0, allowed: boo
         else None,
         "observed_weight": covered,
         "coverage": 100 * covered / weight,
-        "observed_points": points,
-        "lower": lower,
-        "upper": upper,
-        "band_range": labels if certified else None,
-        "letter": labels[0] if certified and labels[0] == labels[1] else None,
-        "status": "conflict" if any(s.get("conflict") for s in slots) else "graded" if certified else "withheld",
+        "score": score,
+        "letter": _band(cast(float, score)) if graded else None,
+        "status": "graded" if graded else "withheld",
     }
 
 
@@ -311,7 +306,7 @@ def _market_score(
         confidence = "Estimated" if key == "valuation" else "Standard"
         summary = _summary([{"score": grade["score"], "weight": 100, "confidence": confidence}])
         if grade["letter"] == "F" and grade["score"] is None:
-            summary.update({"letter": "F", "status": "graded", "band_range": ["F", "F"]})
+            summary.update({"letter": "F", "status": "graded"})
         graded[key] = MarketGrade(**grade, grade=summary)
     return graded
 
@@ -420,14 +415,14 @@ def _financial_factor(
 def _qualitative_families(qual: dict[str, QualitativeSlot]) -> list[QualitativeFamily]:
     factors: list[QualitativeFamily] = []
     for family in ("moat", "leadership"):
-        slots = [qual[s] for s, (f, _) in scorecard_evidence.SLOTS.items() if f == family]
-        grade = _summary(slots, minimum=1)
+        slots = [qual[s] for s, f in scorecard_evidence.SLOTS.items() if f == family]
+        grade = _summary(slots)
         factors.append(
             {
                 "id": family,
                 "label": "Leadership and governance" if family == "leadership" else "Moat",
                 "weight": 15,
-                "score": grade["lower"] if grade["status"] == "graded" else None,
+                "score": grade["score"],
                 "grade": grade,
                 "slots": slots,
                 "reason": "Three five-point evidence slots.",
@@ -479,14 +474,12 @@ def build(
     factors: list[FinancialFactor | QualitativeFamily] = [*financial, *families]
     all_slots: list[WeightedScore] = [*financial, *(slot for family in families for slot in family["slots"])]
     observed_fundamentals = sum(f["score"] is not None for f in financial)
-    aggregate = _summary(all_slots, allowed=route_name != "research_only")
-    reason = {
-        "conflict": "Conflicting evidence prevents a business grade.",
-        "withheld": "No eligible observations for the applicable business rubric.",
-        "graded": "Bounds include all weighted factors and the still-possible contribution of unobserved evidence.",
-    }[aggregate["status"]]
+    aggregate = _summary(all_slots, allowed=route_name != "research_only" and observed_fundamentals >= 4)
+    reason = "Scored on the factors and evidence areas that could be graded, over the weight they cover."
     if route_name == "research_only":
-        reason = "This issuer requires a separate business rubric."
+        reason = "This type of company needs a different grading method."
+    elif observed_fundamentals < 4:
+        reason = f"Only {observed_fundamentals} of the 5 financial factors could be measured, and a business grade needs at least 4."
     business = BusinessGrade(**aggregate, reason=reason)
     annual = facts.annual[-1] if facts.annual else None
     starts = {
@@ -528,7 +521,7 @@ def build(
         ),
         "rubric": {
             "bands": BANDS,
-            "business_bounds": "Any observed weight permits bounds when the route is applicable and evidence agrees.",
+            "business_basis": "Observed points over observed weight, given at least four financial factors.",
             "minimum_observed_fundamentals": 4,
             "reuse": {
                 "revenue": "Sales denominator for margins; independent endpoint changes for growth.",
