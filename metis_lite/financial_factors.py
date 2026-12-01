@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from contextlib import suppress
 from datetime import date
 from math import prod
@@ -21,6 +22,8 @@ SECTOR_NORMS = {
 }
 MARGIN_SOURCE = "https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/margin.html"
 ANNUAL_FORMS = {"10-K", "20-F", "40-F"}
+ACQUIRED_AMOUNT = re.compile(r"\$\s*(\d[\d,]*(?:\.\d+)?)\s+(thousand|million|billion)\b", re.I)
+ACQUISITION_MATERIALITY = 5.0  # Percent of the latest fiscal year's revenue, as for valuation inputs.
 
 
 class Unavailable(ValueError):
@@ -456,6 +459,20 @@ def _ratio(numerator: float, denominator: float) -> float:
     return 100 * numerator / denominator
 
 
+def _material_acquisition(f: Facts, findings: list[dict[str, Any]]) -> bool:
+    """Compare the largest dollar amount in each checked acquisition passage with the latest annual revenue."""
+    end, acquired = f.dates(1)[0], 0.0
+    for finding in findings:
+        if not (amounts := ACQUIRED_AMOUNT.findall(finding["passage"])):
+            return True  # An unquantified effect cannot be shown to be small.
+        acquired += max(float(n.replace(",", "")) * figures.SCALES[unit.lower() + "s"] for n, unit in amounts)
+    share = _ratio(acquired, f.comparable_revenue([end])[0]["value"])
+    if share < ACQUISITION_MATERIALITY:
+        f.notes.append(f"Growth uses reported revenue. The filed acquisition amounts are {share:.1f}% of revenue for "
+                       f"the fiscal year ended {end}, below the {ACQUISITION_MATERIALITY:g}% materiality threshold.")  # fmt: skip
+    return share >= ACQUISITION_MATERIALITY
+
+
 def _operating_profitability(
     company: dict[str, Any], facts: Facts
 ) -> tuple[float, str, tuple[float, ...], dict[str, Any]]:
@@ -496,13 +513,8 @@ def _measure(
             if min(income) <= 0:
                 raise Unavailable("CAGR requires a positive, comparable series.")
             return _annual_change(income[0], income[-1], f.elapsed(ends)), cap
-        if features.get("acquisition"):
-            ends = f.dates(4)
-            if not all(f.consolidated("organic_revenue", end) for end in ends):
-                raise Unavailable(
-                    "Material acquisition affects comparability; comparable organic revenue is unavailable."
-                )
-            return f.revenue_cagr(f.series_rows("organic_revenue", ends)), cap
+        if features.get("acquisition") and _material_acquisition(f, features["acquisition"]):
+            raise Unavailable("Material acquisition affects comparability; comparable organic revenue is unavailable.")
         return f.revenue_growth(), cap
     if key == "profitability":
         latest = f.dates(1)

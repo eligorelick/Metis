@@ -20,6 +20,10 @@ The report names the missing or uncertain input and explains why it could not us
 
 A blank can also result from an unconfirmed claim such as preferred stock or a guarantee. Missing or incompatible market data can block a grade too. That includes the share price, its currency, the price history or the Treasury yield. Yahoo Finance prices can be missing or incomplete. A historical comparison can use filings that became public after the price date. The report shows both dates.
 
+The model uses a year’s reinvestment only when it is at most 100% of after-tax operating profit. A company that invests more than it earns in most years can have fewer than three usable years, which leaves the valuation letter blank.
+
+Each empty five-point moat or leadership evidence slot widens the range of possible business scores. The report shows a range such as C to B when that range crosses a grade boundary. Evidence that a company delivered on a dated plan is the slot most often empty.
+
 Métis withholds a combined share count when the filing gives different diluted earnings per share for the classes or lacks a separate matching figure for each class. This can affect companies such as Meta, Nike, Brown-Forman and HEICO, as well as Alphabet’s Class C listing. Hormel’s price-to-earnings ratio is blank because the filing shows zero shares in a second class.
 
 Métis withholds the price-trend grade when Yahoo Finance’s exchange differs from the SEC listing and the app cannot verify a move. This check also protects the closing price and the market data used to measure how the share price moves with the market.

@@ -116,10 +116,10 @@ def verify_recovered(ticker, run, company, figures, sources, valuation):
 
     verify_costco_growth(run, company, figures, sources, valuation, authorities)
 
-    # With only three complete columns, either a missing term or a conflicting start must restore the default.
+    # A missing term or a conflicting start must remove that fiscal year from the reinvestment history.
     name = "reinvestment_rate"
     eligible = scenario_drivers.eligible(figures, company, sources)
-    affected = next(row for row in eligible if row["metric"] == "inventory_cash_flow_change")
+    affected = next(row for row in eligible if row["metric"] == "operating_capital_change")
     later_start = dt.date.fromisoformat(affected["authority"]["start"]) + dt.timedelta(days=1)
     conflict = {
         **affected,
@@ -127,8 +127,8 @@ def verify_recovered(ticker, run, company, figures, sources, valuation):
         "authority": {**affected["authority"], "start": later_start.isoformat()},
     }
     for rows in ([row for row in eligible if row is not affected], [*eligible, conflict]):
-        selected = scenario_drivers.select(rows, valuation["fiscal_anchor"], False, company["as_of"], None)
-        if not is_default(selected[name]):
+        history = scenario_drivers.observations(rows, valuation["fiscal_anchor"], False, company)
+        if any(obs["end"] == affected["period_end"] for obs in history.get(name, [])):
             raise RuntimeError(f"{ticker} {name}: accepted an incomplete or conflicting cash-flow period")
 
 

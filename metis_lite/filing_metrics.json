@@ -76,8 +76,6 @@
     "normalized_ffo": "Normalized FFO available to common shareholders",
     "reported_roe": "Reported return on average common equity",
     "cash_taxes_paid": "Cash income taxes paid (filed paid tag)",
-    "inventory_cash_flow_change": "Inventory increase in operating cash flow",
-    "payables_cash_flow_change": "Payables increase in operating cash flow",
-    "other_operating_capital_change": "Other operating capital increase in operating cash flow"
+    "operating_capital_change": "Increase in a filed operating asset or liability"
   }
 }

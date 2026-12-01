@@ -1,7 +1,7 @@
 import pytest
 
 from metis_lite import scenario_drivers as drivers
-from metis_lite import structured
+from metis_lite import scenario_model, structured
 
 
 def annual(metric, value, year, *, start=None, basis=None):
@@ -46,43 +46,137 @@ def test_effective_tax_proxy_rejects_a_conflicting_period():
 
 
 CASH_FLOW = """CONSOLIDATED STATEMENTS OF CASH FLOWS
-(amounts in millions)
-52 Weeks Ended
+(In millions)
+Year Ended
 December 31, 2025 | December 31, 2024 | December 31, 2023
-CASH FLOWS FROM OPERATING ACTIVITIES
-Net income | 500 | 450 | 400
+Operating Activities:
+Net income from continuing operations | $ 500 | $ 450 | $ 400
 Adjustments to reconcile net income to net cash provided by operating activities:
 Depreciation and amortization | 50 | 50 | 50
-Changes in operating assets and liabilities:
-Merchandise inventories | (30) | (30) | (30)
-Accounts payable | 15 | 15 | 15
-Other operating assets and liabilities, net | (5) | (5) | (5)
-Net cash provided by operating activities | 530 | 480 | 430
-CASH FLOWS FROM INVESTING ACTIVITIES
+Changes in assets and liabilities:
+Accounts receivable, net | 20 | (10) | —
+Inventories | (30) | (30) | (30)
+Trade accounts payable | 15 | 15 | 15
+Net cash used by operating activities from discontinued operations | — | — | (5)
+Net cash provided by operating activities | 555 | 475 | 430
+Investing Activities:
 """
+ACCESSION = "0000000001-26-000001"
+CHANGES = {
+    "IncreaseDecreaseInAccountsReceivable": -20e6,
+    "IncreaseDecreaseInInventories": 30e6,
+    "IncreaseDecreaseInAccountsPayableTrade": 15e6,
+}
 
 
-def test_working_capital_section_is_complete_and_reconciles():
-    sections = structured.operating_capital_columns(CASH_FLOW)
-    assert sections["2025-12-31"] == (30_000_000, 15_000_000, 5_000_000)
-    reordered = CASH_FLOW.replace(
-        "Merchandise inventories | (30) | (30) | (30)\nAccounts payable | 15 | 15 | 15",
-        "Accounts payable | 15 | 15 | 15\nMerchandise inventories | (30) | (30) | (30)",
-    )
-    assert structured.operating_capital_columns(reordered.replace("millions", "thousands"))["2025-12-31"] == (
-        30_000,
-        15_000,
-        5_000,
-    )
+def test_operating_capital_columns_foot_to_the_printed_operating_cash_flow():
+    columns = structured.operating_capital_columns(CASH_FLOW)
+    assert columns == [(555, (20, -30, 15)), (475, (-10, -30, 15)), (430, (0, -30, 15))]
+    years = CASH_FLOW.replace("December 31, 2025 | December 31, 2024 | December 31, 2023", "2025 | 2024 | 2023")
+    assert structured.operating_capital_columns(years.replace("Operating Activities:\n", "")) == columns
     for broken in (
-        CASH_FLOW.replace("Accounts payable | 15 | 15 | 15\n", ""),
-        CASH_FLOW.replace(
-            "Net cash provided by operating activities |",
-            "Income taxes payable | 5 | 5 | 5\nNet cash provided by operating activities |",
-        ),
-        CASH_FLOW.replace("530", "540"),
+        CASH_FLOW.replace("555", "565"),
+        CASH_FLOW.replace("Inventories | (30) | (30) | (30)", "Inventories | (30) | (30)"),
+        CASH_FLOW.replace("Changes in assets and liabilities:\n", ""),
     ):
-        assert "2025-12-31" not in structured.operating_capital_columns(broken)
+        assert structured.operating_capital_columns(broken) == []
+
+
+def _cash_flow_run(tmp_path, changes, **extra):
+    source = "sources/sec/10-K_2026-02-01_item-8.txt"
+    (tmp_path / source).parent.mkdir(parents=True)
+    (tmp_path / source).write_text(CASH_FLOW, encoding="utf-8")
+    index = [{"id": source, "form": "10-K", "accession": ACCESSION}]
+    (tmp_path / "sources/sec_index.json").write_text(structured.json.dumps(index), encoding="utf-8")
+    facts = {"NetCashProvidedByUsedInOperatingActivities": 555e6, **changes, **extra}
+    rows = [
+        dict(tag=tag, kind="fiscal_year", start="2025-01-01", end="2025-12-31", days=364, val=val, unit="USD",
+             accession=ACCESSION, filed="2026-02-01")
+        for tag, val in facts.items()
+    ]  # fmt: skip
+    return structured._operating_capital_rows(tmp_path, structured._Rows({"rows": rows}), ["2025-12-31"])
+
+
+def test_working_capital_uses_every_tagged_line_of_the_footed_statement(tmp_path):
+    selected = _cash_flow_run(tmp_path, CHANGES)
+    assert {(metric, kind) for metric, kind, _ in selected} == {("operating_capital_change", "fiscal_year")}
+    assert {row["tag"]: (row["val"], row["components"]) for _, _, row in selected} == {
+        tag: (val, 3) for tag, val in CHANGES.items()
+    }
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {k: v for k, v in CHANGES.items() if "Inventories" not in k},
+        {**CHANGES, "IncreaseDecreaseInInventories": -30e6},
+        {**CHANGES, "IncreaseDecreaseInOtherOperatingLiabilities": 4e6},
+        {**CHANGES, "IncreaseDecreaseInOperatingCapital": 5e6},
+    ],
+    ids=["untagged-line", "wrong-direction", "line-absent-from-statement", "filed-subtotal"],
+)
+def test_working_capital_is_left_out_unless_tags_and_statement_agree(tmp_path, changes):
+    assert _cash_flow_run(tmp_path, changes) == []
+
+
+def test_working_capital_requires_the_statement_total_to_be_the_filed_cash_flow(tmp_path):
+    assert _cash_flow_run(tmp_path, CHANGES, NetCashProvidedByUsedInOperatingActivities=475e6) == []
+
+
+def _reinvestment(changes, components=3, *, derived=False):
+    figures = []
+    for year in (2023, 2024, 2025):
+        flows = dict(revenue=1000, operating_income=200, capital_expenditures=80, depreciation_amortization=50,
+                     pretax_income=190, income_tax_expense=38)  # fmt: skip
+        figures += [annual(metric, value, year) for metric, value in flows.items()]
+        if derived:  # Operating income worked out by code has a derivation in place of a filed authority.
+            income = next(row for row in figures[::-1] if row["metric"] == "operating_income")
+            income.update(period_start=income.pop("authority")["start"], unit="USD")
+        figures += [
+            {**annual("operating_capital_change", value / 1e6, year, basis=f"us-gaap:{tag}"), "id": f"{tag}-{year}",
+             "components": components}
+            for tag, value in changes.items()
+        ]  # fmt: skip
+    return drivers.observations(figures, "2025-12-31", False).get("reinvestment_rate", [])
+
+
+def test_reinvestment_counts_asset_increases_less_liability_increases():
+    observed = _reinvestment(CHANGES)
+    # Receivables fell 20 and payables rose 15, both releasing cash; inventories absorbed 30.
+    assert [row["value"] for row in observed] == [pytest.approx(100 * (80 - 50 - 20 + 30 - 15) / (200 * 0.8))] * 3
+    assert "IncreaseDecreaseInInventories-2025" in observed[-1]["inputs"]
+    assert "increases in operating assets less increases in operating liabilities" in observed[-1]["formula"]
+    assert [row["value"] for row in _reinvestment(CHANGES, derived=True)] == [row["value"] for row in observed]
+
+
+def test_a_year_of_net_capital_release_counts_as_no_reinvestment():
+    # Depreciation of 50 and 65 of released operating capital exceed capital spending of 80.
+    observed = _reinvestment({**CHANGES, "IncreaseDecreaseInAccountsReceivable": -80e6})
+    assert [row["value"] for row in observed] == [0.0] * 3
+    assert "not below zero" in observed[-1]["formula"]
+    chosen = drivers.scenario_assumptions({"reinvestment_rate": observed}, False, "2025-12-31", None)
+    assert chosen["reinvestment_rate"]["cases"]["base"]["source_type"] == "company"
+    assert chosen["reinvestment_rate"]["base"] == 0
+
+
+def test_valuation_opens_from_operating_income_worked_out_by_code():
+    sales, profit = annual("revenue", 1000, 2025), annual("operating_income", 200, 2025)
+    assert scenario_model._start_general([sales, profit], "2025-12-31", "2025-12-31")["margin"] == 0.2
+    profit.update(period_start=profit.pop("authority")["start"], unit="USD")
+    start = scenario_model._start_general([sales, profit], "2025-12-31", "2025-12-31")
+    assert start["margin"] == 0.2 and start["inputs"] == ["revenue-2025", "operating_income-2025"]
+    profit["period_start"] = "2025-01-02"
+    assert scenario_model._start_general([sales, profit], "2025-12-31", "2025-12-31") is None
+
+
+def test_reinvestment_is_unobserved_when_a_working_capital_line_is_missing_or_unknown():
+    assert _reinvestment(CHANGES, components=4) == []
+    assert _reinvestment({**CHANGES, "IncreaseDecreaseInUnrecognizedThing": 1}, components=4) == []
+    assert _reinvestment({}) == []
+    unfiled = annual("operating_capital_change", 1, 2025)
+    assert (
+        drivers._operating_capital({"operating_capital_change": [{**unfiled, "authority": None}]}, "2025-01-01") == []
+    )
 
 
 def test_costco_style_tax_conflicting_fiscal_starts_are_not_silently_ranked():

@@ -1184,7 +1184,18 @@ def test_defect_8_withdrawal_of_adverse_evidence_cannot_award_favorable_points()
     result = assess([favorable], [adverse, favorable], True)
     assert result["score"] is None
     assert result["adverse"] == [adverse]
-    assert result["conflict"]
+    assert not result["conflict"]
+
+
+def test_only_one_event_judged_both_ways_is_conflicting_evidence():
+    adverse = {"id": "risk", "stance": "adverse", "event": "modem supply to one customer"}
+    favorable = {"id": "strength", "stance": "favorable", "event": "licence renewals"}
+    separate = assess([adverse, favorable], [], True)
+    assert separate["score"] == 0 and not separate["conflict"]
+    same = assess([adverse, {**favorable, "event": adverse["event"]}], [], True)
+    assert same["score"] == 0 and same["conflict"]
+    grades = scorecard._summary([{"score": separate["score"], "weight": 5}, {"score": 100, "weight": 95}])
+    assert grades["status"] == "graded" and grades["letter"] == "A"
 
 
 @pytest.mark.parametrize("rubric", [GENERAL, BANK])
@@ -1442,7 +1453,7 @@ def test_filing_inventory_removal_and_future_resolution():
     _attach_candidate_ids(COMPANY, sources, claims, "retention")
     old = build(COMPANY, [], [], sources=sources, claims=claims)
     slot = factors(old)["moat"]["slots"][0]
-    assert slot["score"] == 0 and slot["conflict"]
+    assert slot["score"] == 0 and not slot["conflict"]
     revised = build(COMPANY, [], [], sources=sources, claims=claims[:1], previous=old)
     revised_slot = factors(revised)["moat"]["slots"][0]
     assert revised_slot["score"] is None and revised_slot["adverse"][0]["id"] == "1"
@@ -1978,6 +1989,41 @@ def test_filed_factor_modifier_requires_an_exact_second_issuer_passage(ticker, f
     [accepted] = scorecard_evidence.checked_features(company, {sid: filing}, [claim])[feature]
     assert accepted["passage"] == passage
     assert not scorecard_evidence.checked_features(company, {sid: filing}, [{**claim, "passage": "Different wording."}])
+
+
+@pytest.mark.parametrize(
+    ("passage", "share"),
+    [
+        ("The acquired plants contributed $3.0 million of Revenue during fiscal 2025.", 2.3),
+        ("Revenue rose $1.5 million from one acquisition and $2,500 thousand from another.", 1.9),
+        ("The acquired plants contributed $30 million of Revenue during fiscal 2025.", None),
+        ("The acquired plants contributed $6.5 million of Revenue during fiscal 2025.", None),
+        ("Our acquisition of the plants increased Revenue during fiscal 2025.", None),
+    ],
+    ids=["immaterial", "largest-amount", "material", "at-threshold", "unquantified"],
+)
+def test_an_acquisition_withholds_growth_only_when_its_filed_revenue_is_material(passage, share):
+    sid = "_item-7.txt"
+    claim = {
+        "id": "acquisition",
+        "source": sid,
+        "status": "kept",
+        "passage": passage,
+        "text": "An acquisition affects fiscal 2025 revenue comparability.",
+        "question": "scorecard.feature.acquisition",
+    }
+    rows = [fig("revenue", y, v * 1e6) for y, v in zip(YEARS, (100, 109, 118, 130), strict=True)]
+    growth = factors(build(COMPANY, rows, [], sources={sid: source(sid, passage)}, claims=[claim]))["growth"]
+    assert [record["passage"] for record in growth["evidence"]] == [passage]
+    if share is None:
+        assert growth["score"] is None
+        assert growth["unavailable"] == [
+            "Material acquisition affects comparability; comparable organic revenue is unavailable."
+        ]
+    else:
+        assert growth["value"] == pytest.approx(100 * (1.3 ** (1 / 3) - 1))
+        assert growth["grade"]["status"] == "graded"
+        assert f"{share}% of revenue" in " ".join(growth["notes"])
 
 
 @pytest.mark.parametrize(
