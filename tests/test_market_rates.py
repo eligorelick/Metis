@@ -1,6 +1,8 @@
 import datetime as dt
 
 from metis_lite import pipeline
+from metis_lite.assumptions import DRIVERS, parameter
+from metis_lite.scenario_records import DriverEvidence
 
 
 def test_beta_requires_recent_returns_from_distinct_adjacent_weeks():
@@ -274,21 +276,20 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
     monkeypatch.setattr(treasury, "model_yield", treasury_fixture)
     monkeypatch.setattr(pipeline.writer, "write", lambda *args: None)
     monkeypatch.setattr(pipeline, "review", lambda *args: True)
-    gated = tmp_path / "GATED"  # one filed year leaves every company driver on its illustrative default
+    gated = tmp_path / "GATED"  # one filed year supports no revenue growth, so there is no valuation to show
     gated.mkdir()
     pipeline._write(gated / "company.json", company)
     pipeline._write(gated / "writer.json", {"sections": []})
     assert pipeline.finish(gated, company, claims, [], print, None)
     gated_val = json.loads((gated / "valuation.json").read_bytes())
-    assert gated_val["problems"][0].startswith("Fewer than three years") and len(gated_val["scenarios"]) == 3
+    growth = "No evidence supports the revenue growth, which needs two consecutive years of comparable filed revenue."
+    assert growth in gated_val["problems"] and not gated_val["scenarios"] and "range" not in gated_val
     assert pipeline.scorecard.load(gated)["market"]["valuation"]["status"] != "graded"
     page = pipeline.layout(gated).read_text(encoding="utf-8")
-    assert all(f'data-c="calc:value_per_share_{case}"' in page for case in ("lower", "base", "upper"))
-    assert "Illustrative value per common share, without a valuation letter" in page
-    assert "Estimated value per common share" not in page
-    assert "the valuation letter (fewer than three years" in page and "defaults.)." not in page
+    assert "calc:value_per_share_" not in page and "value per common share" not in page
+    assert "Valuation not available." in page and growth in page
     prompt = pipeline.writer.task(company, [], [], gated_val, {}, [])
-    assert "The valuation letter is withheld; present the case values only as illustrations" in prompt
+    assert "Valuation not available, so state no value per share: " + growth in prompt
     down = tmp_path / "DOWN"  # AMZN, December 2026: the Treasury feed was down, and no later step can repeat its error
     down.mkdir()
     pipeline._write(down / "company.json", company)
@@ -298,14 +299,18 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
     page = pipeline.layout(down).read_text(encoding="utf-8")
     assert "The Treasury feed is down." in page and "The saved model does not match the verified inputs." not in page
     monkeypatch.setattr(treasury, "model_yield", treasury_fixture)
-    starting = pipeline.scenario_model._starting_assumptions
+    chosen = pipeline.scenario_model.drivers.scenario_assumptions
+    evidence = [DriverEvidence(inputs=[rows[0]["id"]], value=1000.0, end=model_date)]
+    fixed = dict(revenue_growth=(-2.0, 3.0, 8.0), operating_margin=(4.0, 8.0, 12.0), tax_rate=(25.0,) * 3,
+                 reinvestment_rate=(40.0, 30.0, 20.0), return_on_equity=(8.0, 11.0, 14.0), payout_rate=(50.0,) * 3)  # fmt: skip
 
-    def one_filed_year(result, *args, **kwargs):
-        """Set aside the default-driver gate, which has its own test, to grade this one-year fixture."""
-        starting(result, *args, **kwargs)
-        result["problems"] = [p for p in result["problems"] if not p.startswith("Fewer than three years")]
+    def one_filed_year(history, bank, as_of, rate):
+        """Give the company drivers fixed evidence: one filed year is thin, and the thin rules have their own tests."""
+        found = chosen(history, bank, as_of, rate)
+        return {n: parameter(n, fixed[n], "company", "fixture", as_of, evidence) if n in fixed else found[n]
+                for n in DRIVERS[bank]}  # fmt: skip
 
-    monkeypatch.setattr(pipeline.scenario_model, "_starting_assumptions", one_filed_year)
+    monkeypatch.setattr(pipeline.scenario_model.drivers, "scenario_assumptions", one_filed_year)
 
     for ticker, slope in (("LOW", 0.7), ("HIGH", 1.5)):
         run = tmp_path / ticker

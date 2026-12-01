@@ -41,8 +41,8 @@ def test_effective_tax_proxy_rejects_a_conflicting_period():
     figures.append(annual("income_tax_expense", 21, 2025, start="2025-01-02"))
     history = drivers.observations(figures, "2025-12-31", False)
     rate = drivers.scenario_assumptions(history, False, "2026-01-20", None)["tax_rate"]
-    assert rate["cases"]["base"]["source_type"] == "default"
-    assert [row["end"] for row in rate["candidate_observations"]["accrual"]] == ["2023-12-31", "2024-12-31"]
+    assert rate["cases"]["base"]["source_type"] == "company" and rate["base"] == 21  # the two clean years only
+    assert "Only the filed years ended 2023-12-31 and 2024-12-31 support this driver" in rate["reason"]
 
 
 CASH_FLOW = """CONSOLIDATED STATEMENTS OF CASH FLOWS
@@ -197,6 +197,17 @@ def test_costco_style_tax_conflicting_fiscal_starts_are_not_silently_ranked():
         for start, days in (("2024-09-02", 363), ("2024-09-03", 362))
     ]
     assert structured._Rows({"rows": rows}).one([tag], "fiscal_year", "2025-08-31") is None
+
+
+def test_amazon_style_rounded_repeat_of_a_tax_fact_keeps_the_exact_amount():
+    # Amazon's 2025 10-K tags cash taxes of $11,179 million in the statement and "$11.2 billion" in the text.
+    exact = dict(tag="IncomeTaxesPaidNet", kind="fiscal_year", start="2023-01-01", end="2023-12-31", days=364,
+                 val=11_179e6, decimals="-6", filed="2026-02-06")  # fmt: skip
+    rounded = dict(exact, val=11_200e6, decimals="-8")
+    rows = structured._Rows({"rows": [rounded, exact]})
+    assert rows.one([exact["tag"]], "fiscal_year", exact["end"]) == exact
+    other = dict(exact, val=11_500e6)  # beyond the stated precision, so the filing conflicts with itself
+    assert structured._Rows({"rows": [rounded, exact, other]}).one([exact["tag"]], "fiscal_year", "2023-12-31") is None
 
 
 def test_deere_style_same_period_segment_amount_does_not_replace_total():

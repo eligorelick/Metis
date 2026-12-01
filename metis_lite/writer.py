@@ -431,7 +431,7 @@ def task(company: dict[str, Any], claims: list[dict[str, Any]], calcs: list[dict
             + val["research_only"]
         )
     if val.get("problems"):
-        lines.append(("The valuation letter is withheld; present the case values only as illustrations: " if val.get("scenarios") else "The valuation could not be computed: ") + "; ".join(val["problems"]))  # fmt: skip
+        lines.append("Valuation not available, so state no value per share: " + "; ".join(val["problems"]))
     return "\n".join(lines) + "\n"
 
 

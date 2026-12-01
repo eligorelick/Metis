@@ -16,6 +16,7 @@ from .figures import (
     SCALES,
     DerivationInput,
     FiledFigure,
+    _precision,
 )
 from .filing_inputs import cache_path, include_filed_statements
 from .filing_types import FilingSource, row_authority
@@ -152,11 +153,10 @@ class _Rows:
                 if len({fact_scope(r) for r in same_period}) > 1 and len({r["val"] for r in same_period}) > 1:
                     return None
                 last = max(same_period, key=lambda r: r.get("filed", ""))
-                return (
-                    last
-                    if all(r["val"] == last["val"] for r in same_period if r.get("filed") == last.get("filed"))
-                    else None
-                )
+                latest = [r for r in same_period if r.get("filed") == last.get("filed")]
+                if any(r["val"] != last["val"] for r in latest):  # a rounded repeat, e.g. "$11.2 billion", agrees
+                    last = min(latest, key=_precision)  # within its stated precision with the exact figure
+                return last if all(abs(r["val"] - last["val"]) <= _precision(r) for r in latest) else None
         return None
 
 

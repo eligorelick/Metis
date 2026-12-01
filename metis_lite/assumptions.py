@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Literal
 
-from .reference_data import VALUATION_DEFAULTS
 from .scenario_records import AssumptionCoverage, CaseAssumption, DriverEvidence, ScenarioAssumption
 
 SCENARIOS: tuple[Literal["lower"], Literal["base"], Literal["upper"]] = ("lower", "base", "upper")
@@ -17,14 +16,21 @@ HIGHER_IS_WORSE = {"tax_rate", "reinvestment_rate", "discount_rate", "cost_of_eq
 REVENUE_GROWTH_CAP = 20.0
 LEGACY_POLICY_VERSION = "m3-2"
 POLICY_VERSION = "m3-3"
-
-
-def _defaults(group: str) -> dict[str, tuple[tuple[float, float, float], str]]:
-    return {key: (tuple(row["values"]), row["reason"]) for key, row in VALUATION_DEFAULTS[group].items()}
-
-
-GENERAL_DEFAULTS = _defaults("general")
-BANK_DEFAULTS = _defaults("bank")
+# Every driver of each method, in model order. Each must come from company or market evidence, except the long-run
+# policies, which are the same for every company because finite filings cannot establish them.
+DRIVERS = {
+    False: ("revenue_growth", "operating_margin", "tax_rate", "reinvestment_rate", "discount_rate", "terminal_growth",
+            "terminal_ronic"),
+    True: ("return_on_equity", "terminal_roe", "cost_of_equity", "long_term_growth", "payout_rate"),
+}  # fmt: skip
+_PERPETUAL = "Finite-period filings cannot establish a sustainable perpetual nominal growth rate."
+_MATURE = "Finite-period filings cannot establish a mature incremental return."
+POLICIES = {
+    "terminal_growth": (2.0, "Mature nominal growth policy", _PERPETUAL),
+    "terminal_ronic": (12.0, "Independent mature return on incremental invested capital", _MATURE),
+    "terminal_roe": (10.0, "Mature return on opening common book", _MATURE),
+    "long_term_growth": (2.0, "Mature nominal book growth financed by retention", _PERPETUAL),
+}
 
 
 def parameter(

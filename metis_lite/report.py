@@ -255,7 +255,7 @@ def model_rate_block(val: dict[str, Any], ev: dict[str, Any]) -> str:
         return ""
     if record["status"] == "unavailable":
         evidence = presentation.detail(ev, "report:discount_rate", "Rate evidence", record["reason"], [])
-        return f"<p class='note'>The model uses a 10% illustrative rate. {evidence}</p>"
+        return f"<p class='note'>No discount rate, so no case values. {evidence}</p>"
 
     names = {
         "model_market_equity": "Market value of common equity",
@@ -464,7 +464,7 @@ def _panel_evidence(
     for name, a in (val.get("assumptions") or {}).items():
         how = "derived" if a.get("derived") else "convention" if a.get("convention") else ""
         defaults = sorted({spec["default"] for spec in a.get("cases", {}).values() if spec.get("default")})
-        reason = a["reason"] + (" Model defaults: " + ", ".join(defaults) + "." if defaults else "")
+        reason = a["reason"] + (" Long-run policy: " + ", ".join(defaults) + "." if defaults else "")
         ev["assumption:" + name] = {"t": "assumption", "label": name.replace("_", " "), "reason": reason, "how": how,
                                     "values": f"bear {a['lower']!r}%, base {a['base']!r}%, bull {a['upper']!r}%",
                                     "inputs": [e for e in a.get("evidence", []) if e in ev]}  # fmt: skip
@@ -515,6 +515,8 @@ def _assessment(run: dict[str, Any], ev: dict[str, Any]) -> str:
     score: ScorecardView = run["scorecard"]
     lead = presentation.scorecard_block(score, c, sources, ev)
     valuation_grade: Mapping[str, Any] = (score.get("market") or {}).get("valuation", {})
+    if val.get("scenarios") and valuation_grade.get("status") != "graded":  # values never stand beside a withheld grade
+        val = {**val, "scenarios": {}, "sensitivity": {}, "problems": list(valuation_grade.get("unavailable", []))}
     cases = presentation.case_block(val, ev, valuation_reasons=valuation_grade.get("unavailable", ()))
     if val.get("schema_version"):
         implied_note = f"<p>{esc(val['implied_note'])}</p>" if val.get("implied_note") else ""
@@ -650,7 +652,7 @@ def _grading_method(score: ScorecardView, ev: dict[str, Any]) -> str:
     return f"<p class='note'>{meta}{year} · Reports in {esc(score['currency'])}</p>"
 
 
-def _cover_data(score: ScorecardView, val: dict[str, Any], calcs: list[dict[str, Any]]) -> str:
+def _cover_data(score: ScorecardView, val: dict[str, Any]) -> str:
     """Repeat the displayed grades, scenario values and comparable closing price."""
     market: Mapping[str, Any] = score.get("market") or {}
     business = presentation.grade_text(score["business"]) if score["status"] == "calculated" else "Grade withheld"
@@ -661,18 +663,14 @@ def _cover_data(score: ScorecardView, val: dict[str, Any], calcs: list[dict[str,
         badge = (f'<span class="badge">{esc(grade)}</span>' if grade and grade != "Grade withheld"
                  else presentation.WITHHELD_MARK + "<small>Grade withheld</small>")  # fmt: skip
         cells.append(f"<div><dt>{title}</dt><dd>{badge}</dd></div>")
-    cases = val.get("scenarios", {}) if not val.get("research_only") else {}
+    comparison = market.get("valuation", {})
+    cases = val.get("scenarios", {}) if comparison.get("status") == "graded" else {}  # never beside a withheld grade
     for case in presentation.SCENARIOS:
         value = presentation.amount(row["per_share"], "usd_per_share") if (row := cases.get(case)) else "—"
         cells.append(f"<div><dt>{presentation.CASE_NAMES[case]}</dt><dd>{esc(value)}</dd></div>")
-    comparison = market.get("valuation", {})
     price = date = None
-    if cases and comparison.get("status") == "graded" and comparison.get("value") is not None:
+    if cases and comparison.get("value") is not None:
         price, date = presentation.amount((quote := comparison["inputs"][0]["price"])["price"], "usd_per_share"), quote.get("date")  # fmt: skip
-    elif cases and val.get("schema_version"):
-        price = next((presentation.amount(row["value"], row["unit"]) for row in reversed([*calcs, *val.get("calcs", [])])
-                      if row["id"] == "fiscal_close_price"), None)  # fmt: skip
-        date = (val.get("market_relative") or val.get("market_rate", {}).get("quote") or {}).get("date")
     cells.append(f"<div><dt>Closing price</dt><dd>{esc(price or '—')}{f'<small> on {esc(date)}</small>' if price and date else ''}</dd></div>")  # fmt: skip
     return ('<div class="cover-data"><dl class="cover-grades">' + "".join(cells[:3])
             + '</dl><dl class="cover-values">' + "".join(cells[3:]) + "</dl></div>")  # fmt: skip
@@ -724,7 +722,7 @@ def build(run: dict[str, Any]) -> str:
 <span class="meta">Research report, {esc(c["as_of"])}</span></div><h1>{esc(name)}</h1>
 <p class="meta">{esc(c["ticker"])}{"&nbsp;· " + esc(exch) if exch else ""}&nbsp;· {esc(fy)}</p>
 <p class="meta"><b>For information only. Not investment advice.</b></p>
-{_cover_data(run["scorecard"], run["valuation"], run["calcs"])}</header>
+{_cover_data(run["scorecard"], run["valuation"])}</header>
 <div class="narrative">
 <p class="notice">{narrative_notice} Forecasts and the valuation range depend on assumptions.</p>
 {'<p class="note">This report is Partial: some required evidence or checks are missing, as listed under Limits of this report.</p>' if run.get("integrity") == "partial" else ""}

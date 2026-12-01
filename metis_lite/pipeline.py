@@ -385,7 +385,6 @@ def estimate(
     sources: dict[str, Any],
     *,
     materialize: bool = True,
-    legacy: bool = False,
 ) -> dict[str, Any]:
     """Build and return the run's valuation, including the source of any missing inputs."""
     bank = research.bank_method(company)
@@ -439,20 +438,16 @@ def estimate(
             if basis.header.get("shares"):
                 if not materialize or first_date != basis.header["valuation_date"]:
                     price = get_price(run_dir, company, basis.header)
-                record = estimate_market_rate(
-                    run_dir, company, eligible, hist, basis.header, price, materialize, legacy
-                )
+                record = estimate_market_rate(run_dir, company, eligible, hist, basis.header, price, materialize)
         if not record:
             record = {"status": "unavailable", "reason": "The model-date share basis is unavailable."}
-    val: dict[str, Any] = dict(scenario_model.build(basis, company, record.get("rate"), legacy=legacy))
-    if auto:
+    if note := market.split_note(run_dir, basis.header):  # values per share would predate the split
+        basis.header["problems"].append(note)
+    val: dict[str, Any] = dict(scenario_model.build(basis, company, record.get("rate")))
+    if auto:  # without market data there is no discount rate, so no case values to cross-check
         if record.get("rate"):
             scenario_model.add_market_cross_checks(val, price, record["calculations"])
         val["market_rate"] = record
-    elif val.get("scenarios") and val["measurement_date"]:
-        scenario_model.add_market_cross_checks(val, get_price(run_dir, company, val))
-    if note := market.split_note(run_dir, val):
-        val["problems"].append(note)
     contexts.trace([*calcs, *val["calcs"]], eligible, scenario_model.bridge_authorities(val))
     if materialize:
         saved = {"schema_version": val["schema_version"], "assumptions": list(val["assumptions"].values())}
@@ -468,7 +463,6 @@ def estimate_market_rate(
     basis: dict[str, Any],
     price: dict[str, Any],
     materialize: bool,
-    legacy: bool = False,
 ) -> dict[str, Any]:
     """Price the model's share and debt basis from a comparable quote and dated financing inputs."""
     date = basis["valuation_date"]
@@ -481,7 +475,7 @@ def estimate_market_rate(
     get_beta = market.model_beta if materialize else report_inputs.cached_beta
     get_yield = treasury.model_yield if materialize else report_inputs.cached_yield
     beta = get_beta(run_dir, company, date)
-    if not legacy and "raw" in beta and beta.get("estimator_version") != market.BETA_VERSION:
+    if "raw" in beta and beta.get("estimator_version") != market.BETA_VERSION:
         beta = {"error": "The current estimator requires newly captured beta evidence in a new report directory."}
     rates = get_yield(run_dir, date) if not (price.get("error") or beta.get("error")) else {}
     return market_metrics.model_capital(figs, hist, basis, price, rates, beta, research.bank_method(company))

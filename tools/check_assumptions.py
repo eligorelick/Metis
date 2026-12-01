@@ -173,15 +173,16 @@ def replay(checkout: Path, output: Path) -> dict:
             verify.write_json(run / "company.json", company)
             fields = BANK if ticker == "CFR" else DCF
             results[ticker] = {
-                "drivers": {name: valuation["assumptions"][name] for name in fields},
+                "drivers": {name: valuation["assumptions"].get(name) for name in fields},
                 "per_share": {case: row["per_share"] for case, row in valuation["scenarios"].items()},
                 "valuation_problems": valuation["problems"],
             }
     return results
 
 
-def is_default(driver: dict) -> bool:
-    return any(row["source_type"] == "default" for row in driver["cases"].values())
+def is_default(driver: dict | None) -> bool:
+    """A driver without evidence, or one set by long-run policy."""
+    return driver is None or any(row["source_type"] == "default" for row in driver["cases"].values())
 
 
 def main() -> int:
