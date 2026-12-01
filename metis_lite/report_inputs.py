@@ -106,7 +106,7 @@ class Inputs:
             )
             business = {k: v for k, v in expected.items() if k not in ("market", "qualitative_history")}
             saved_business: Mapping[str, Any] = saved
-            market_rows = _matched_market_rows(saved, expected, history)
+            market_rows = _matched_market_rows(saved, expected)
             if any(canonical(saved_business.get(k)) != canonical(v) for k, v in business.items()):
                 return {
                     "status": "unbound",
@@ -122,27 +122,6 @@ class Inputs:
             }
 
 
-def _matched_market_rows(
-    saved: Scorecard,
-    expected: Scorecard,
-    history: list[Row],
-) -> dict[str, MarketGrade | UnboundMarketGrade]:
-    market_rows: dict[str, MarketGrade | UnboundMarketGrade] = {}
-    for key, row in expected["market"].items():
-        old = saved["market"][key]
-        if canonical(row) != canonical(old):
-            market_rows[key] = {
-                "status": "unavailable",
-                "reason": "Saved market evidence differs from this run.",
-                "unbound": True,
-            }
-            continue
-        if key == "technicals" and history and old["status"] == "graded":
-            summary = old["inputs"][0]
-            fields = ("source", "adjustment_basis", "currency")
-            endpoint = next(
-                h for h in history if h["date"] == summary["end"] and all(h[k] == summary[k] for k in fields)
-            )
-            old = {**old, "source_url": endpoint.get("source_url"), "instrument": endpoint.get("instrument")}
-        market_rows[key] = old
-    return market_rows
+def _matched_market_rows(saved: Scorecard, expected: Scorecard) -> dict[str, MarketGrade | UnboundMarketGrade]:
+    differs: UnboundMarketGrade = {"status": "unavailable", "reason": "Saved market evidence differs from this run.", "unbound": True}  # fmt: skip
+    return {key: old if canonical(row) == canonical(old := saved["market"][key]) else {**differs} for key, row in expected["market"].items()}  # fmt: skip

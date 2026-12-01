@@ -19,6 +19,7 @@ Model values are judgment. Cite each assumption for its value and its underlying
 long-run growth rates are common to the cases. Quote market measures with their trading date and earnings or
 cash-flow period. Distinguish the latest close from the close used at the model balance sheet date. Give no
 model-to-price gap, rating, target, advice, investment recommendation, cheapness claim or prediction of price movement.
+Report price levels, averages, ranges, returns and P/E ratios as dated facts, never as trading signals.
 
 Follow this section order, covering each topic as far as the evidence permits.
 - Summary: up to 450 words in short unheaded paragraphs. Open with the investment case in two or three sentences:

@@ -41,6 +41,12 @@ When the usable middle case leaves zero or negative value for common shareholder
 
 The price-trend grade uses the past 12 months of share-price changes, adjusted for stock splits. It excludes dividends.
 
+## Price and trading measures
+
+Code calculates a factual price block from the daily closes saved with the report, each with its dates and source. It shows the latest close; the 52-week closing high and low and how far the latest close sits below the high; the average close over the last 50 and 200 sessions; the price return over the year and the return of SPY, an S&P 500 fund, over the same dates; the largest fall from an earlier closing high during the year; the market value (latest close times the filed common share count); the average daily traded value over 50 sessions (close times shares traded); and the trailing twelve-month dividend yield (dividends per share with ex-dates in the year divided by the latest close, including any special dividend). A chart shows month-end closes. Closes and dividends are adjusted for stock splits; returns exclude dividends. The measures describe the past and are not trading signals. A measure whose data Yahoo Finance did not return is left out with the reason.
+
+For the company and each named rival, P/E is the last close on or before the report cutoff divided by diluted earnings per share for the latest fiscal year filed. The rival table shows a dash when the price or earnings figure is missing, earnings are negative, the figure is not in U.S. dollars, two share-class figures differ, or a stock split followed that fiscal year.
+
 ## What the audit found
 
 The original round 5 audit recorded two material errors in its main sample of 60 figures. The figures were diluted earnings per share at Brown-Forman and Heartland Express. A later review confirmed both against the filings. The automated check had missed the per-share unit in the row heading, so both figures stayed as printed. The additional review recorded one material error, for Bel Fuse’s debt, and flagged 15 forecast assumptions. Source review confirmed nine of those assumptions and identified six to correct. [Full list of findings](results.md#audit)

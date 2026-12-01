@@ -26,7 +26,7 @@ BANNED = re.compile(
     r"\b(buy|sell|hold|outperform|underperform|overweight|underweight)\s+(rating|recommendation)\b|price target|"
     r"\bundervalued\b|\bovervalued\b|\brecommend|\bshould\b|\binvestors (should|may want|could)\b|\bwe\b|\bour\b|"
     r"\byou\b|\byour\b|\bupside\b|\bdownside\b|\bfair value (of|per) (the )?(stock|shares?)\b|\bintrinsic value\b|"
-    r"\bcheap\b",
+    r"\bcheap\b|\bexpensive\b|\bover(?:sold|bought)\b|\bbreak ?outs?\b|\b(?:golden|death) cross|\b(?:support|resistance) (?:level|line|zone)",
     re.I,
 )
 

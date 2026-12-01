@@ -581,9 +581,10 @@ def finish(
     kept = [row for row in kept if not row.get("confidence_blocker") or input_confidence.revenue_comparative(row)]
     _write(run_dir / "claims.json", items)
     contexts.trace(calcs + val["calcs"], figs + rival_figs, scenario_model.bridge_authorities(val))
+    price = market.scorecard_price(run_dir, company, val)
+    calcs += market_metrics.price_calcs(market.accepted_snapshot(run_dir), price, val, own_figures(items) + own_figures(items, rival=True), company, rivals)  # fmt: skip
     _write(run_dir / "calcs.json", calcs)
     _write(run_dir / "valuation.json", val)
-    price = market.scorecard_price(run_dir, company, val)
     scorecard.save(run_dir, company, figs, calcs, kept, sources, val, price, history_root=scorecard_history_root)
 
     return _write_and_review(run_dir, company, kept, calcs, val, sources, rivals, log, record)
@@ -612,6 +613,8 @@ def _layout_held(run_dir: Path, *, publish: bool) -> Path:
     calcs, val = _read(run_dir / "calcs.json", []), _read(run_dir / "valuation.json", {})
     sources = reader.publication_sources(run_dir, company, items, verify.load_sources(run_dir))
     rivals = _read(run_dir / "rivals.json", [])
+    rebuilt = market_metrics.price_calcs(market.accepted_snapshot(run_dir), report_inputs.cached_price(run_dir, company, val), val, own_figures(items) + own_figures(items, rival=True), company, rivals)  # fmt: skip
+    calcs = [k for k in calcs if not (k["id"].startswith("price_") or "market" in k) or k in rebuilt]  # rebuilt exactly
     item_by_id = {it["id"]: it for it in items}
     kept_ids = {k["id"] for k in kept}
     if len(kept_ids) != len(kept) or any(item_by_id.get(k["id"]) != k for k in kept):
@@ -665,7 +668,7 @@ def _layout_held(run_dir: Path, *, publish: bool) -> Path:
     invalidate_publication(run_dir)  # only now: a refused layout keeps the report the reader already has
     if not publish:
         return run_dir / "writer_checked.json"
-    ev.update(market_metrics.market_authorities(val, company))
+    ev.update(market_metrics.market_authorities(val, company) | {i: leaf for k in calcs for i, leaf in k.get("market", {}).items()})  # fmt: skip
     ev.update(scenario_model.bridge_authorities(val))
     table = rival_table(company, rivals, kept, calcs, figs)
     missing, has_key_metrics = _layout_coverage(run_dir, company, sources, figs, val, len(table))

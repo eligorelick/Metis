@@ -75,7 +75,7 @@ def test_named_peer_uses_only_its_saved_annual_accession(tmp_path: Path, monkeyp
     assert row["basis"]["text"] == rival["basis"]
     assert row["revenue"]["text"] == "CAD 120 (not comparable with USD revenue: reported in CAD)"
     assert row["margin"]["text"] == "25.0%"
-    assert not row["growth"]["text"] and not row["pe"]["text"]
+    assert not row["growth"]["text"] and row["pe"] == {"text": "—", "cites": []}
     assert set(binding.calc_authorities(calcs, authorities)) == set(row["revenue"]["cites"] + row["margin"]["cites"])
     fig = peers[0]
     assert not binding.authorities([{**fig, "company": "OTHER"}], sources, company)

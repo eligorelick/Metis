@@ -449,16 +449,23 @@ def _market_grade_block(market: Mapping[str, MarketGrade | UnboundMarketGrade], 
                             f"{info['balance_to_close_days']} days {timing} the close on {esc(row['price_date'])}.</p>"
                         )
             else:
-                series = link(row.get("source_url") or info["source"], "Price source")
-                unit = info["currency"] + "/shares"
-                out.append(
-                    f"{grade}<p>Split-adjusted price return before dividends. "
-                    f"{amount(info['opening'], unit)} to {amount(info['closing'], unit)} from "
-                    f"{esc(info['start'])} to {esc(info['end'])} · {series}</p>"
-                )
+                out.append(grade)
             out.extend(f"<p>{esc(reason)}</p>" for reason in row["unavailable"])
+        out.append(_price_block(ev) if key == "technicals" else "")
         out.append("</article>")
     return "".join(out) + "</div>"
+
+
+def _price_block(ev: dict[str, Row]) -> str:
+    from .report import _bars  # the report module imports this one
+
+    history = ev.get("market:history") or {"points": [], "omitted": []}
+    rows = [f"<tr><th scope='row'>{esc(k['label'])}</th><td class='n'>{cite([ref], esc(k['display']), ev)}</td></tr>"
+            for ref, k in ev.items() if ref.startswith("calc:price_") and "to_earnings" not in ref]  # fmt: skip
+    points = [(long_date(d)[:3], v - 0.95 * min(p[1] for p in history["points"]), f"{v:,.0f}") for d, v in history["points"]]  # fmt: skip
+    notes = "".join(f"<p class='note'>{esc(reason)}</p>" for reason in history["omitted"])
+    return (_bars(points, "Month-end closes, split-adjusted (US dollars)", line=True) + f"<div class='wrap'><table><tbody>{''.join(rows)}</tbody></table></div>"
+            + notes + f"<p>{link(history['url'], 'Price source')}</p>") if rows else ""  # fmt: skip
 
 
 def _calculated_cell(

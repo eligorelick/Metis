@@ -50,8 +50,7 @@ def test_new_technicals_selects_the_anniversary_or_the_preceding_close(
     assert summary["observations"] == sum(opening <= day <= end for day in prices)
     assert grade["value"] == pytest.approx(100 * (prices[end] / prices[opening] - 1))
     evidence = {}
-    html = report_presentation._market_grade_block({"technicals": grade}, evidence)
-    assert f"from {opening} to {end}" in html
+    report_presentation._market_grade_block({"technicals": grade}, evidence)
     assert repr(anniversary) in evidence["report:market:technicals"]["text"]
 
 
