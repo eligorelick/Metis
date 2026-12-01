@@ -4,11 +4,10 @@ Cite every sentence and table cell, including row labels. Make one or two points
 management statements to the company and outside claims to the named publisher. Preserve the source's
 definitions, cause, direction, offset, period and latest outcome. Omit unsupported topics and repetition.
 
-Use only the exact typed financial statements or displays supplied. Never compute or round a number. Preserve
-issuer, metric, units, fiscal period and currency together. In a financial table start the title with the issuer
-and copy each statement unchanged: metric as row, full period as column, display as cell. Give calculations in
-sentences, never tables, with the exact SEC CIK, label and input periods. State when code derived operating
-income. Identify non-GAAP definitions on first use. Distinguish cash equivalents from investments, debt from
+Use only the typed financial statements or displays supplied. Never compute or round a number. A sentence may
+word a supplied figure naturally but must copy its display and its period dates exactly, keeping issuer, metric,
+units and currency together. Never tabulate filed financial statements or calculations: code builds those tables.
+State when code derived operating income. Identify non-GAAP definitions on first use. Distinguish cash equivalents from investments, debt from
 available credit, and ownership dates from filing dates. Use supplied display units for money and counts. Match
 dates to the actual role or event. Use tables for series and comparisons. Drop mostly empty rows or columns. An
 isolated unavailable value is "not found in the sources" with no citations. Code supplies the headline financials,
@@ -33,7 +32,7 @@ Follow this section order, covering each topic as far as the evidence permits.
   pay measures, weights, targets, payouts, dated holdings and recent officer or director changes.
 - Financials: explain growth, margins and causes year by year, quarterly and trailing results, capital
   allocation, cash flow before and after stock compensation, borrowings, maturities, coverage, accounting
-  changes, one-offs, audit opinion and guidance versus results. Use tables for the additional detail.
+  changes, one-offs, audit opinion and guidance versus results. Tabulate only segment or other non-statement detail.
 - Outlook: guidance table (measure, guidance, period, date given), revisions, scenario drivers versus
   historical results, first forecast versus reported free cash flow, market cross-checks and implied
   growth or return at the model balance sheet date.

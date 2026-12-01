@@ -10,7 +10,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from . import agents, binding, scorecard, verify
+from . import agents, scorecard, verify
 from .narrative_checks import (
     BLANK_CELL,
     SECTIONS,
@@ -22,6 +22,7 @@ from .narrative_checks import (
     check_sentence,
     evidence,
     style_amounts,
+    typed_statement,
     unit_key,
 )
 from .narrative_checks import MISSING as MISSING
@@ -191,7 +192,7 @@ def _evidence_text(cid: str, item: dict[str, Any], sources: SourceIndex, *, chec
         )
     if kind == "calc":
         k = item["atom"]
-        statement = f"{cid}: {binding.calc_phrase(k)}"
+        statement = f"{cid}: {typed_statement(item)}"
         if checking:
             statement += f"; formula: {k['formula']}; filed input IDs: {', '.join(k['lineage']['leaves'])}"
         return statement
@@ -202,7 +203,7 @@ def _evidence_text(cid: str, item: dict[str, Any], sources: SourceIndex, *, chec
         origin = f"{source.get('title', '')}, filed {source.get('filed') or 'date unavailable'}"
     else:
         origin = f"Web publisher: {source.get('host', '')}. Published: {source.get('published') or 'date unavailable'}"
-    statement = binding.figure_phrase(item["atom"], item["issuer"]) if "atom" in item else claim["text"]
+    statement = typed_statement(item) or claim["text"]
     display = f" [display: {claim['display']}]" if "atom" not in item and claim.get("display") else ""
     parts = [f"{cid} | {claim.get('agent', '')} | {origin} | {statement}{display}"]
     if checking:

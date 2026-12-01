@@ -115,6 +115,42 @@ def test_empty_figure_cell_only_describes_what_the_table_shows(metric):
     assert "Not shown" in report.figures_table(figs, [])
 
 
+def test_key_figures_cover_five_years_and_the_latest_interim_periods():
+    def fig(fid, kind, end, metric="revenue", value=10e9, start=""):
+        return {"id": fid, "period_type": kind, "period_end": end, "period_start": start, "metric": metric,
+                "value": value, "unit": "USD"}  # fmt: skip
+
+    years = [fig(f"fy{y}", "fiscal_year", f"{y}-12-31") for y in range(2019, 2026)]
+    # AMZN: six working-capital components share each period, so one cell would show only the first.
+    parts = [fig(f"wc{i}", "fiscal_year", "2025-12-31", "operating_capital_change", i * 1e9) for i in (8, 3)]
+    interim = [fig("q25", "quarter", "2025-09-30", start="2025-07-01"),
+               fig("q26", "quarter", "2026-09-30", start="2026-07-01"),
+               fig("ytd25", "year_to_date", "2025-09-30", start="2025-01-01"),
+               fig("ytd26", "year_to_date", "2026-09-30", start="2026-01-01")]  # fmt: skip
+    # AMZN: the 2026-09-30 balance sheet is filed, its 2025-09-30 comparative is not.
+    cash = fig("cash26", "balance_sheet_date", "2026-09-30", "cash_and_equivalents", 55.78e9)
+    table = report.figures_table(years + parts + interim + [cash], [])
+    assert "fy2019" not in table and "fy2020" not in table
+    assert all(f'data-c="fy{y}"' in table for y in range(2021, 2026))
+    assert "wc8" not in table and "Increase in a filed operating asset" not in table
+    annual, latest = table.split("Latest quarter and year to date")
+    assert "cash26" not in annual
+    heads = re.findall(r"<th class='n'>([^<]+)</th>", latest)
+    assert heads == ["Quarter ended 2025-09-30", "Quarter ended 2026-09-30",
+                     "Year to date ended 2025-09-30", "Year to date ended 2026-09-30"]  # fmt: skip
+    assert all(f'data-c="{f["id"]}"' in latest for f in [*interim, cash])
+    balance = re.search(r"<tr><th>Cash and cash equivalents.*?</tr>", latest)[0]
+    assert "(as of date shown)" in balance and "$55.78 billion" in balance
+    assert re.findall(r"<td class='n note'>([^<]+)</td>", balance) == ["Not shown", "-", "-"]
+    # A first-quarter 10-Q: the year to date is the quarter itself, so one pair of columns is shown.
+    first = [fig(f"{k}{y}", kind, f"{y}-03-31", start=f"{y}-01-01") for k, kind in (("q", "quarter"), ("y", "year_to_date"))
+             for y in (2025, 2026)]  # fmt: skip
+    heads = re.findall(r"<th class='n'>([^<]+)</th>", report.figures_table(years + first, []).split("Latest")[1])
+    assert heads == ["Quarter ended 2025-03-31", "Quarter ended 2026-03-31"]
+    # COST: the latest 10-Q predates the latest 10-K, so no interim table is shown.
+    assert "Latest quarter" not in report.figures_table(years + [fig("q", "quarter", "2025-06-30")], [])
+
+
 def test_print_styles_fit_wide_tables_and_include_closed_source_list():
     assert re.search(r"\.wrap[^{}]*\{[^{}]*overflow:visible", report.CSS)
     assert "overflow-wrap:anywhere" in report.CSS.split("@media print")[-1]

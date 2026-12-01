@@ -3,7 +3,7 @@ For each sentence you get the items it cites: verified claims (with their passag
 code, and valuation assumptions (analyst judgment, with their values). Decide whether the sentence says
 only what its cited items say.
 - "supported": every fact, number, name, date, period and direction in the sentence is in the cited items.
-  For calculated numbers check the SEC CIK, all named input periods, unit and value together.
+  Check that each figure or calculation is given to its own issuer, metric, period, unit and value.
   Plain rewording, attribution ("the company says") and summary are fine. A "What this means" sentence may
   draw a plain conclusion that the cited facts directly show, without adding facts.
 - "unsupported": it adds a fact, a number, a cause or a comparison the items do not give, overstates them,
