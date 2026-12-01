@@ -45,10 +45,12 @@ if args[:2] == ["auth", "status"]:
     method = "oauth_token" if token else "claude.ai"
     if os.environ.get("METIS_FAKE_KEY_MODE") == provider:
         method = "api_key"
+    signed_out = os.path.exists(os.environ.get("METIS_FAKE_SIGN_OUT", ""))
     print(json.dumps(dict(
-        loggedIn=True, authMethod=method, apiProvider=os.environ.get("METIS_FAKE_API_PROVIDER", "firstParty"),
+        loggedIn=not signed_out, authMethod=method, apiProvider=os.environ.get("METIS_FAKE_API_PROVIDER", "firstParty"),
         subscriptionType=os.environ.get("METIS_FAKE_TIER", "max"), email=os.environ.get("METIS_FAKE_ACCOUNT_EMAIL"),
     )))
+    sys.exit(signed_out)
 elif args == ["--version"]:
     print("synthetic version")
 else:
@@ -105,6 +107,8 @@ else:
     cost = {} if os.environ.get("METIS_FAKE_NO_COST") == provider else {"total_cost_usd": 0.12}
     model_usage = {args[args.index("--model") + 1]: usage}
     print(json.dumps(dict(type="result", structured_output=answer, modelUsage=model_usage, usage=usage, **cost)))
+    if os.environ.get("METIS_FAKE_SIGN_OUT"):
+        Path(os.environ["METIS_FAKE_SIGN_OUT"]).touch()
     if os.environ.get("METIS_FAKE_EXIT") == provider:
         sys.exit(7)
 """

@@ -17,6 +17,7 @@ OAUTH_TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
 BILLING = {"claude": "claude-subscription"}
 CHATGPT_BILLING = "chatgpt"
 MAX_REQUIRED = "Claude Max sign-in could not be verified with extra usage disabled."
+SIGNED_OUT = "Claude Code is signed out. Sign in again, then run the same command to resume."
 
 
 def environment() -> dict[str, str]:
@@ -178,20 +179,14 @@ def validation_auth(cli: list[str], env: dict[str, str], cwd: Path) -> str:
     if not isinstance(account, dict) or account.get("hasExtraUsageEnabled") is not False:
         raise IncludedUsageError(MAX_REQUIRED)
     try:
-        status = json.loads(
-            subprocess.run(
-                cli + ["auth", "status", "--json"],
-                cwd=cwd,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                timeout=10,
-                check=True,
-            ).stdout
-        )
+        check = subprocess.run(cli + ["auth", "status", "--json"], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                               capture_output=True, timeout=10)  # fmt: skip
+        status = json.loads(check.stdout)
     except (OSError, subprocess.SubprocessError, ValueError):
         raise IncludedUsageError(MAX_REQUIRED) from None
-    if not isinstance(status, dict) or not max_account_matches(status, account):
+    if isinstance(status, dict) and status.get("loggedIn") is False:
+        raise IncludedUsageError(SIGNED_OUT)
+    if check.returncode or not isinstance(status, dict) or not max_account_matches(status, account):
         raise IncludedUsageError(MAX_REQUIRED)
     identity = str(status["email"]).strip().casefold()
     if pin := _report_pin.get():
