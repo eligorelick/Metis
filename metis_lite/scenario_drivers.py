@@ -149,18 +149,36 @@ def _annual_revenue_growth(earlier: Row, later: Row) -> DriverObservation | None
     return observation
 
 
+def period_start(row: Row) -> str:
+    """Return the opening date from the filed authority or, for a figure worked out by code, from its row."""
+    return (row.get("authority") or {}).get("start") or row.get("period_start") or ""
+
+
 def _compatible(flow: dict[str, list[Row]], *metrics: str) -> list[Row]:
     selected, starts = [], set()
     for row in (_same_period(flow.get(metric, [])) for metric in metrics):
         if not row:
             return []
         authority = row.get("authority") or {}
-        start = authority.get("start", row.get("period_start"))
+        start = period_start(row)
         if not start or authority.get("unit", row.get("unit")) != "USD" or authority.get("dimensions"):
             return []
         starts.add(start)
         selected.append(row)
     return selected if len(starts) == 1 else []
+
+
+def _capital_effect(row: Row) -> float:
+    """Return the cash effect of a filed operating-capital increase, or zero for a concept outside the catalog."""
+    tag = (row.get("authority") or {}).get("basis", "").split(":")[-1]
+    return OPERATING_CAPITAL_COMPONENTS.get(tag, 0) * row["value"]
+
+
+def _operating_capital(flow: dict[str, list[Row]], start: str) -> list[Row]:
+    """Return a year's statement-checked operating-capital changes only when the whole set is usable."""
+    rows = flow.get("operating_capital_change", [])
+    usable = [r for r in rows if _compatible({"": [r]}, "") and period_start(r) == start and _capital_effect(r)]
+    return usable if rows and len(usable) == len(rows) == rows[0].get("components") else []
 
 
 def _add(out: History, end: str, name: str, value: float, rows: list[Row], formula: str) -> None:
@@ -177,7 +195,7 @@ def _tax_and_reinvestment(
     legacy: bool,
 ) -> None:
     direct_wc = "working_capital_investment" in flow
-    wc_terms = ("working_capital_investment",) if direct_wc else tuple(OPERATING_CAPITAL_COMPONENTS)
+    wc_terms = ("working_capital_investment",) if direct_wc else ()
     invest_terms = ("operating_income", "capital_expenditures", "depreciation_amortization", *wc_terms)
     total = "statement_consolidated_pretax"
     scope = _compatible(flow, "pretax_income", "income_tax_expense", "consolidated_profit")
@@ -207,24 +225,20 @@ def _tax_and_reinvestment(
         if not investment or investment[0]["value"] <= 0 or rate >= 1:
             continue
         ebit, capex, depreciation = [f["value"] for f in investment[:3]]
-        wc_rows = investment[3:-2]
-        wc = wc_rows[0]["value"]
-        wc_formula = "filed noncash operating capital investment"
-        if not direct_wc:
-            inventory, payables, other = [f["value"] for f in wc_rows]
-            wc = inventory - payables + other
-            wc_formula = (
-                "reconciled cash-flow inventory increase - payables increase + other operating capital increase"
-            )
-        numerator = abs(capex) - abs(depreciation) + wc
-        investment_by_tax.setdefault(basis, []).append(
-            _observation(
-                100 * numerator / (ebit * (1 - rate)),
-                investment,
-                f"(cash capex - depreciation + {wc_formula}) / NOPAT using {formula}",
-                end,
-            )
-        )
+        wc_rows = investment[3:-2] or _operating_capital(flow, period_start(investment[0]))
+        if not wc_rows:
+            continue
+        wc, wc_formula = wc_rows[0]["value"], "filed noncash operating capital investment"
+        if not direct_wc:  # An asset increase uses cash and a liability increase supplies it.
+            wc = -sum(map(_capital_effect, wc_rows))
+            wc_formula = "filed increases in operating assets less increases in operating liabilities"
+            investment = [*investment[:3], *wc_rows, *investment[3:]]
+        net = abs(capex) - abs(depreciation) + wc
+        if not legacy:  # Capital released in one year is no recurring source of cash, so it counts as none.
+            net, wc_formula = max(net, 0.0), wc_formula + ", not below zero"
+        share = 100 * net / (ebit * (1 - rate))
+        text = f"(cash capex - depreciation + {wc_formula}) / NOPAT using {formula}"
+        investment_by_tax.setdefault(basis, []).append(_observation(share, investment, text, end))
 
 
 def observations(

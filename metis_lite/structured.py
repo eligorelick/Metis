@@ -161,90 +161,67 @@ class _Rows:
         return None
 
 
-def operating_capital_columns(content: str) -> dict[str, tuple[float, ...]]:
-    """Bind every operating-capital component to a complete, reconciled cash-flow column."""
+_CAPITAL_HEADING = re.compile(r"changes in (?:operating )?assets and liabilities\b")
+_SECTION_START = re.compile(r"(?:cash flows? (?:from|provided by) )?operating activities:?")
+
+
+def _amounts(line: list[str], width: int) -> list[float] | None:
+    cells = [0.0 if cell in {"—", "–", "-"} else parse_number(cell) for cell in line[1:]]
+    labelled = bool(cells) and len(cells) == (width or len(cells)) and parse_number(line[0]) is None
+    return [cell for cell in cells if cell is not None] if labelled and None not in cells else None
+
+
+def operating_capital_columns(content: str) -> list[tuple[float, tuple[float, ...]]]:
+    """Return the printed total and operating-capital changes of each footed operating cash-flow column."""
     lines = [line.strip().split(" | ") for line in content.splitlines() if line.strip()]
-    labels = [line[0].casefold() for line in lines]
-    components = {label.casefold(): sign for _, label, sign in OPERATING_CAPITAL_COMPONENTS.values()}
-    found: dict[str, set[tuple[float, ...]]] = {}
-    for index, label in enumerate(labels):
-        if label != "changes in operating assets and liabilities:":
+    found: list[tuple[float, tuple[float, ...]]] = []
+    for index, line in enumerate(lines):
+        if len(line) != 1 or not _CAPITAL_HEADING.match(line[0].casefold()):
             continue
-        total = index + 1 + len(components)
-        component_labels = labels[index + 1 : total]
-        if len(component_labels) != len(components) or set(component_labels) != components.keys():
-            continue
-        if labels[total : total + 1] != ["net cash provided by operating activities"]:
-            continue
-        header = next(
-            (
-                i
-                for i in range(index - 1, max(3, index - 25) - 1, -1)
-                if labels[i] == "cash flows from operating activities"
-            ),
-            None,
-        )
-        if header is None or not (
-            scale := re.fullmatch(r"\(amounts in (thousands|millions|billions)\)", labels[header - 3])
-        ):
-            continue
-        try:
-            ends = [dt.datetime.strptime(cell, "%B %d, %Y").date().isoformat() for cell in lines[header - 1]]
-        except ValueError:
-            continue
-        if len(set(ends)) != len(ends) or ends != sorted(ends, reverse=True):
-            continue
-        if labels[header + 1 : header + 2] != ["net income"]:
-            continue
-        values = [
-            [parse_number(cell) for cell in line[1:]]
-            for line in lines[header + 1 : total + 1]
-            if len(line) > 1 or not line[0].endswith(":")
-        ]
-        if any(len(row) != len(ends) or None in row for row in values):
-            continue
-        for end, column in zip(ends, zip(*values, strict=True), strict=True):
-            numbers = [value for value in column if value is not None]
-            if sum(numbers[:-1]) != numbers[-1]:
-                continue
-            amounts = dict(zip(component_labels, numbers[-len(components) - 1 : -1], strict=True))
-            signed = tuple(amounts[name] * sign * SCALES[scale[1]] for name, sign in components.items())
-            found.setdefault(end, set()).add(signed)
-    return {end: next(iter(values)) for end, values in found.items() if len(values) == 1}
+        above: list[list[float]] = []
+        for prior in reversed(lines[max(0, index - 60) : index]):
+            if parse_number(prior[0]) is not None or len(prior) == 1 and _SECTION_START.fullmatch(prior[0].casefold()):
+                break
+            if len(prior) > 1:
+                if (row := _amounts(prior, len(above[0]) if above else 0)) is None:
+                    break
+                above.append(row)
+        # Lines after the first later subtotal count toward the footing, not toward operating capital.
+        block: list[list[float]] = []
+        other: list[list[float]] = []
+        for later in lines[index + 1 : index + 40]:
+            current = _amounts(later, len(above[0])) if above else None
+            if current is None:
+                break
+            columns = zip(*above, *block, *other, current, strict=True)
+            if block and all(abs(sum(column) - total) < 1e-6 for *column, total in columns):
+                found.extend(zip(current, zip(*block, strict=True), strict=True))
+                break
+            (other if other or later[0].casefold().startswith("net cash") else block).append(current)
+    return found
 
 
 def _operating_capital_rows(run_dir: Path, rows: _Rows, years: list[str]) -> list[tuple[str, str, dict[str, Any]]]:
-    statements = [
-        (source["accession"], operating_capital_columns(path.read_text(encoding="utf-8")))
-        for source in _read_index(run_dir)
-        if source.get("form") == "10-K"
-        and source.get("accession")
-        and not source.get("rival")
-        and (path := run_dir / source["id"]).is_file()
-    ]
+    """Select a year's tagged operating-capital changes when they are every such line of its filed statement."""
+    statements: dict[str, list[tuple[float, tuple[float, ...]]]] = {}
+    for source in _read_index(run_dir):
+        path = run_dir / source["id"]
+        if source.get("form") == "10-K" and source.get("accession") and not source.get("rival") and path.is_file():
+            statements.setdefault(source["accession"], []).extend(operating_capital_columns(path.read_text("utf-8")))
     selected: list[tuple[str, str, dict[str, Any]]] = []
-    kind = "fiscal_year"
+    metric, kind = "operating_capital_change", "fiscal_year"
     for end in years:
-        if rows.all("working_capital_investment", kind, end):
+        cash = rows.one(TAGS["operating_cash_flow"], kind, end)
+        if not cash or cash["unit"] != "USD" or rows.all("working_capital_investment", kind, end):
             continue
-        candidates = [rows.all(metric, kind, end) for metric in OPERATING_CAPITAL_COMPONENTS]
-        if any(
-            not facts or len({(fact["start"], fact["unit"], fact["val"]) for fact in facts}) != 1
-            for facts in candidates
-        ):
-            continue
-        group = [facts[-1] for facts in candidates]
-        if len({(fact["start"], fact["unit"]) for fact in group}) != 1 or group[0]["unit"] != "USD":
-            continue
-        filed_values = tuple(fact["val"] for fact in group)
-        if any(
-            statement.get(end) == filed_values
-            and all(any(fact["accession"] == accession for fact in facts) for facts in candidates)
-            for accession, statement in statements
-        ):
-            selected.extend(
-                (metric, kind, fact) for metric, fact in zip(OPERATING_CAPITAL_COMPONENTS, group, strict=True)
-            )
+        same = ("accession", "start", "unit")
+        group = [f for f in rows.all(metric, kind, end) if f["val"] and all(f[k] == cash[k] for k in same)]
+        effects = sorted(round(OPERATING_CAPITAL_COMPONENTS[f["tag"]] * f["val"]) for f in group)
+        for total, block in statements.get(cash["accession"], []):
+            scale = cash["val"] / total if total else 0
+            if group and scale in SCALES.values() and sorted(round(v * scale) for v in block if v) == effects:
+                selected.extend((metric, kind, {**f, "components": len(group)}) for f in group)
+                break
     return selected
 
 
@@ -412,12 +389,7 @@ def _filled_figure(
             inputs.append({"id": leaf["row_id"], "authority": leaf_authority})
     if inputs and len(inputs) == len(derivation_rows):
         it["derivation"] = {"formula": row["formula"], "inputs": [leaf["id"] for leaf in inputs], "figures": inputs}
-    optional = (
-        "decimals",
-        "share_classes",
-        "common_listings",
-        "consolidated_treasury",
-    )
+    optional = ("decimals", "share_classes", "common_listings", "consolidated_treasury", "components")
     cast(dict[str, Any], it).update({key: row[key] for key in optional if row.get(key)})
     what = METRICS[metric] + (f", worked out by code as {row['derived']} (the income statement prints no "
                               "operating income line)," if row.get("derived") else "")  # fmt: skip

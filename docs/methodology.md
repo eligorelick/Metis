@@ -17,13 +17,19 @@ Cash generation uses free cash flow: operating cash flow minus capital spending.
 - **Net sales.** When the filed amounts show that sales less excise taxes equals net sales, Métis uses net sales.
 - **Share classes.** Métis adds share counts one for one only when every outstanding class has equal, nonzero filed diluted earnings per share for the same period. Otherwise it withholds the combined count.
 - **Interest cover.** Métis divides operating profit by net interest expense. It leaves the figure blank when interest income exceeds interest expense.
+- **Acquisitions.** Growth uses reported sales when the acquired sales a filing quantifies are under 5% of the year’s sales. A larger acquisition, or one the filing does not quantify, leaves the growth grade blank.
+- **Operating profit.** When the income statement prints no operating profit, Métis works it out from gross profit and the filed operating lines. It keeps the result only when it reconciles to profit before tax through the filed interest and other non-operating lines.
 - **Display precision.** Métis adds decimal places as needed to keep the displayed figure within 2% of its underlying value. Very small nonzero percentages can exceed that tolerance. [Precision limit](limits.md#why-a-grade-can-be-blank)
 
 Each factor contributes to the business grade. When evidence is missing, the report may show a range of grades or leave the grade blank. Valuation and price trend have their own grades.
 
+Moat and leadership evidence is graded in five-point slots. A slot takes the lowest reading among its checked findings, so one adverse finding outweighs a favorable finding about something else. Only opposite readings of the same event count as conflicting evidence, which leaves the business grade blank.
+
 ## The valuation model
 
 Métis estimates what a share could be worth under a weak, middle and strong case. For most companies, it projects future cash flows and estimates what they are worth today. It adds eligible cash and investments and deducts debts and other claims before estimating value for common shareholders. For deposit-taking banks, it starts with book value for common shareholders and adds the estimated value of future earnings above the shareholders’ required return.
+
+Reinvestment is capital spending less depreciation plus the increase in operating working capital, as a share of after-tax operating profit. Métis takes that increase from the filed subtotal. Without one, it adds every line under the changes in operating assets and liabilities, once the statement column adds up to the filed operating cash flow and each line carries a recognized tag. A year in which depreciation and released working capital exceed capital spending counts as no reinvestment. The model does not forecast released capital as a recurring source of cash.
 
 A valuation letter requires a supported basis for each input. It usually requires a usable middle case and a closing price for the same kind of share. The model can accept an estimate, such as a borrowing cost, if its uncertainty could move the middle value per share by at most 5%. The report labels those inputs **Estimated** and explains their basis. If uncertainty exceeds that limit or the evidence is missing, the report explains why it left the letter blank. It can still show an illustrative estimate.
 

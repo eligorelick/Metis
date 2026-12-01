@@ -625,7 +625,7 @@ def _report_limits(run: dict[str, Any]) -> list[str]:
         limits.append("Structured filing data was not read for this report.")
     if checks.get("derived_operating_income"):
         limits.append("The company's income statement prints no operating income line. Code worked operating income "
-                      "out as gross profit less operating expenses, and kept it only because it reconciles to income "
+                      "out from gross profit and the filed operating lines, and kept it only because it reconciles to income "
                       "before income taxes through the non-operating lines the company filed.")  # fmt: skip
     if checks.get("tax_signs_fixed"):
         limits.append("Income tax shown in brackets was treated as an expense where it reconciles to filed net income.")

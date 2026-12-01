@@ -227,6 +227,30 @@ def period(**tags: float) -> dict[str, dict[str, Any]]:
     return {tag: {"val": val} for tag, val in tags.items()}
 
 
+def test_operating_income_is_worked_out_from_the_filed_operating_lines_without_an_expense_total() -> None:
+    # Eagle Materials, fiscal 2026: no operating income line and no total of operating expenses.
+    def rows(**changed: float) -> list[dict[str, Any]]:
+        tags = {"GrossProfit": 652_543e3, "IncomeLossFromEquityMethodInvestments": 19_989e3,
+                "GeneralAndAdministrativeExpense": 89_182e3, "OtherNonoperatingIncomeExpense": 5_108e3,
+                "InterestExpense": 46_482e3, "InvestmentIncomeInterest": 6_156e3,  # the statement line is net
+                "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest": 541_976e3,
+                **changed}  # fmt: skip
+        return [{"tag": t, "start": "2025-04-01", "end": "2026-03-31", "days": 364, "kind": "fiscal_year", "val": v,
+                 "unit": "USD"} for t, v in tags.items()]  # fmt: skip
+
+    [found] = xbrl_facts._operating_income(rows())
+    assert found["val"] == 583_350e3 and found["tag"] == xbrl_facts.DERIVED
+    assert found["formula"] == "gross profit plus equity-method income less general and administrative expense"
+    assert found["formula"] in found["line"] and "583,350 | US dollars, in thousands" in found["line"]
+    # An operating line the method does not name breaks the reconciliation, so nothing is worked out.
+    assert xbrl_facts._operating_income(rows(GeneralAndAdministrativeExpense=80_000e3)) == []
+    # Equity income reported after income taxes is not part of pretax operating income.
+    pretax_before_equity = 541_976e3 - 19_989e3
+    assert xbrl_facts._operating_income(rows(
+        IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest=pretax_before_equity
+    )) == []  # fmt: skip
+
+
 def test_operating_income_is_worked_out_only_when_it_reconciles() -> None:
     def rows(sga: float, other: float) -> list[dict[str, Any]]:
         tags = {"GrossProfit": 19_911 * M, "OperatingExpenses": sga,
@@ -245,7 +269,7 @@ def test_operating_income_is_worked_out_only_when_it_reconciles() -> None:
                                          "days": 364, "kind": "fiscal_year", "val": 1.0, "unit": "USD"}]  # fmt: skip
     assert xbrl_facts._operating_income(filed) == []  # the company files its own
     assert xbrl_facts._below_operating(period(NonoperatingIncomeExpense=7.0))[:2] == [7.0, -7.0]
-    assert xbrl_facts._below_operating(period(InvestmentIncomeInterest=5.0, InterestExpense=8.0)) == [-3.0]
+    assert xbrl_facts._below_operating(period(InvestmentIncomeInterest=5.0, InterestExpense=8.0)) == [-3.0, -8.0]
     assert xbrl_facts._below_operating(period()) == [0.0]
 
 

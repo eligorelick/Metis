@@ -249,6 +249,13 @@
     "gross profit less selling, general and administrative expense and research and development expense": [
       "SellingGeneralAndAdministrativeExpense",
       "ResearchAndDevelopmentExpense"
+    ],
+    "gross profit plus equity-method income less general and administrative expense": [
+      "IncomeLossFromEquityMethodInvestments",
+      "GeneralAndAdministrativeExpense"
     ]
-  }
+  },
+  "operating_income_additions": [
+    "IncomeLossFromEquityMethodInvestments"
+  ]
 }
