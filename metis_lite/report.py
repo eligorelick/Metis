@@ -6,6 +6,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Mapping
+from datetime import date
 from itertools import count
 from typing import Any
 
@@ -129,24 +130,24 @@ HISTORICAL_CALCS = {
 
 
 def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ticker: str = "") -> str:
-    """Render filing figures and their historical calculations in a table."""
-    figs = [f for f in figs if not f.get("confidence_blocker")]
-    years = sorted({f["period_end"] for f in figs if f["period_type"] == "fiscal_year"})[-3:]
+    """Render filing figures and their historical calculations in an annual table and a latest interim table."""
+    # Several filed components share the working-capital metric in one period, so no single cell can show it.
+    figs = [f for f in figs if not f.get("confidence_blocker") and f["metric"] != "operating_capital_change"]
+    years = sorted({f["period_end"] for f in figs if f["period_type"] == "fiscal_year"})[-5:]
     if not years:
         return "<p class='note'>No headline figures passed the checks.</p>"
-    head = "".join(f"<th class='n'>{esc(y)}</th>" for y in years)
     listings = [entry for f in figs for entry in f.get("common_listings", [])]
     listed = listed_classes(ticker.upper().replace(".", "-"), listings)
     multi = any(len(f.get("share_classes", [])) > 1 for f in figs)
-    by_period: dict[tuple[str, str], dict[str, Any]] = {}
+    by_period: dict[tuple[str, str, str], dict[str, Any]] = {}
     for figure in figs:
-        if figure["period_type"] in ("fiscal_year", "balance_sheet_date"):
-            key = figure["metric"], figure["period_end"]
-            previous = by_period.setdefault(key, figure)
-            if key[0] == "diluted_eps" and figure is not previous:
-                security, prior = ((f.get("authority") or {}).get("security_class") for f in (figure, previous))
-                if (listed == {security} and security != prior) or (security and not prior):
-                    by_period[key] = figure
+        kind = figure["period_type"].replace("balance_sheet_date", "fiscal_year")  # a year-end balance in its year
+        key = figure["metric"], kind, figure["period_end"]
+        previous = by_period.setdefault(key, figure)
+        if key[0] == "diluted_eps" and figure is not previous:
+            security, prior = ((f.get("authority") or {}).get("security_class") for f in (figure, previous))
+            if (listed == {security} and security != prior) or (security and not prior):
+                by_period[key] = figure
     by_calc = {k["id"]: k for k in calcs}
     levels = {f["id"]: f.get("confidence", "Standard") for f in figs}
 
@@ -157,42 +158,51 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
     def _cell(ref: str, origin: str, amount: str) -> str:
         return f'<td class="n"><button type="button" class="s" data-c="{esc(ref)}">{presentation.label(origin)}{esc(amount)}</button></td>'
 
-    def row(title: str, cells: dict[str, str], missing: str) -> str:
-        """Place the dated observations in year order and label missing cells."""
-        values = "".join(cells.get(y, f"<td class='n note'>{missing}</td>") for y in years)
-        return f"<tr><th>{title}</th>{values}</tr>" if cells else ""
+    def grid(columns: list[tuple[str, str]]) -> str:
+        """One row per figure with a cell per (period type, period end) column, labelling missing cells."""
+        annual = columns[0][0] == "fiscal_year"
 
-    rows = []
-    for metric, label in METRICS.items():
-        cells = {}
-        point = metric == "common_shares_outstanding"
-        for year in years:
-            if metric == "common_shares_outstanding":
-                if shares := common_shares(figs, year):
-                    amount = fmt(shares["value"], "shares")
-                    cells[year] = _cell(" ".join(shares["ids"]), level(shares["ids"]), amount)
-            elif f := by_period.get((metric, year)):
-                point = f["period_type"] == "balance_sheet_date"
-                origin = levels[f["id"]] + (" · " + reader.LABEL if f.get("reader_verification") else "")
-                amount = presentation.amount(f["value"], f["unit"])
-                if metric == "diluted_eps":
-                    security = (f.get("authority") or {}).get("security_class")
-                    if security and security != "common" and listed != {security}:
-                        equivalent = " equivalent" if f.get("eps_equivalent") else ""
-                        amount += f" per Class {security}{equivalent} share"
-                    elif multi and not security:
-                        amount += " (filed share class unspecified)"
-                cells[year] = _cell(f["id"], origin, amount)
-        basis = "as of date shown" if point else "year ended"
-        rows.append(row(f"{esc(label)} <span class='small'>({basis})</span>", cells, "Not shown"))
-    for prefix, label in HISTORICAL_CALCS.items():
-        cells = {
-            y: _cell("calc:" + k["id"], level(k.get("figure_inputs", [])), presentation.amount(k["value"], k["unit"]))
-            for y in years
-            if (k := by_calc.get(f"{prefix}_{y}"))
-        }
-        rows.append(row(label, cells, "-"))
-    table = f"<div class='wrap'><table><thead><tr><th>Figure</th>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
+        def _row(title: str, cells: dict[tuple[str, str], str], missing: str) -> str:
+            values = "".join(cells.get(col, f"<td class='n note'>{missing}</td>") for col in columns)
+            return f"<tr><th>{title}</th>{values}</tr>" if cells else ""
+
+        rows = []
+        for metric, label in METRICS.items():
+            cells = {}
+            point = metric == "common_shares_outstanding"
+            for col in columns:
+                if metric == "common_shares_outstanding":
+                    if col[0] == "fiscal_year" and (shares := common_shares(figs, col[1])):
+                        amount = fmt(shares["value"], "shares")
+                        cells[col] = _cell(" ".join(shares["ids"]), level(shares["ids"]), amount)
+                elif f := by_period.get((metric, *col)):
+                    point = f["period_type"] == "balance_sheet_date"
+                    origin = levels[f["id"]] + (" · " + reader.LABEL if f.get("reader_verification") else "")
+                    amount = presentation.amount(f["value"], f["unit"])
+                    if metric == "diluted_eps":
+                        security = (f.get("authority") or {}).get("security_class")
+                        if security and security != "common" and listed != {security}:
+                            equivalent = " equivalent" if f.get("eps_equivalent") else ""
+                            amount += f" per Class {security}{equivalent} share"
+                        elif multi and not security:
+                            amount += " (filed share class unspecified)"
+                    cells[col] = _cell(f["id"], origin, amount)
+            basis = f" <span class='small'>({'as of date shown' if point else 'year ended'})</span>"
+            rows.append(_row(esc(label) + (basis if annual else ""), cells, "Not shown"))
+        for prefix, label in (HISTORICAL_CALCS if annual else {}).items():
+            cells = {}
+            for col in columns:
+                if k := by_calc.get(f"{prefix}_{col[1]}"):
+                    amount = presentation.amount(k["value"], k["unit"])
+                    cells[col] = _cell("calc:" + k["id"], level(k.get("figure_inputs", [])), amount)
+            rows.append(_row(label, cells, "-"))
+        heads = (end if annual else f"{binding.PERIODS[kind].capitalize()} {end}" for kind, end in columns)
+        head = "".join(f"<th class='n'>{esc(heading)}</th>" for heading in heads)
+        return f"<div class='wrap'><table><thead><tr><th>Figure</th>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
+
+    table = grid([("fiscal_year", y) for y in years])
+    if interim := _latest_interim(figs, years[-1]):
+        table += "<h4>Latest quarter and year to date</h4>" + grid(interim)
     revisions = dict.fromkeys(
         _restatement(f)
         for f in figs
@@ -218,6 +228,17 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
         "<p class='note'>Figures are quoted from the filings, or read by code from the data the company filed with "
         "the SEC in structured form; every rate, margin and total is calculated by code. Tap a cell to see its "
         "passage.</p>")  # fmt: skip
+
+
+def _latest_interim(figs: list[dict[str, Any]], last_year: str) -> list[tuple[str, str]]:
+    """Each latest quarter or year to date after the last fiscal year, preceded by its prior-year comparative."""
+    columns = []
+    for kind in ("quarter", "year_to_date"):
+        ends = sorted({f["period_end"] for f in figs if f["period_type"] == kind and f["metric"] in METRICS})
+        if ends and ends[-1] > last_year:
+            prior = [e for e in ends if 350 <= (date.fromisoformat(ends[-1]) - date.fromisoformat(e)).days <= 380]
+            columns += [(kind, end) for end in prior[-1:] + ends[-1:]]
+    return columns
 
 
 def _restatement(row: dict[str, Any]) -> str:

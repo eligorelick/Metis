@@ -115,6 +115,28 @@ def test_empty_figure_cell_only_describes_what_the_table_shows(metric):
     assert "Not shown" in report.figures_table(figs, [])
 
 
+def test_key_figures_cover_five_years_and_the_latest_interim_periods():
+    def fig(fid, kind, end, metric="revenue", value=10e9):
+        return {"id": fid, "period_type": kind, "period_end": end, "metric": metric, "value": value, "unit": "USD"}
+
+    years = [fig(f"fy{y}", "fiscal_year", f"{y}-12-31") for y in range(2019, 2026)]
+    # AMZN: six working-capital components share each period, so one cell would show only the first.
+    parts = [fig(f"wc{i}", "fiscal_year", "2025-12-31", "operating_capital_change", i * 1e9) for i in (8, 3)]
+    interim = [fig("q25", "quarter", "2025-09-30"), fig("q26", "quarter", "2026-09-30"),
+               fig("ytd25", "year_to_date", "2025-09-30"), fig("ytd26", "year_to_date", "2026-09-30")]  # fmt: skip
+    table = report.figures_table(years + parts + interim, [])
+    assert "fy2019" not in table and "fy2020" not in table
+    assert all(f'data-c="fy{y}"' in table for y in range(2021, 2026))
+    assert "wc8" not in table and "Increase in a filed operating asset" not in table
+    _, latest = table.split("Latest quarter and year to date")
+    heads = re.findall(r"<th class='n'>([^<]+)</th>", latest)
+    assert heads == ["Quarter ended 2025-09-30", "Quarter ended 2026-09-30",
+                     "Year to date ended 2025-09-30", "Year to date ended 2026-09-30"]  # fmt: skip
+    assert all(f'data-c="{f["id"]}"' in latest for f in interim)
+    # COST: the latest 10-Q predates the latest 10-K, so no interim table is shown.
+    assert "Latest quarter" not in report.figures_table(years + [fig("q", "quarter", "2025-06-30")], [])
+
+
 def test_print_styles_fit_wide_tables_and_include_closed_source_list():
     assert re.search(r"\.wrap[^{}]*\{[^{}]*overflow:visible", report.CSS)
     assert "overflow-wrap:anywhere" in report.CSS.split("@media print")[-1]
