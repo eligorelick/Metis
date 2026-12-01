@@ -116,7 +116,7 @@ def quantitative(text: str) -> bool:
 LABEL_SKIP = {"a", "an", "and", "at", "by", "for", "from", "in", "of", "on", "or", "per", "the", "to", "vs", "with",
               "total", "fy", "fiscal", "year", "years"}  # fmt: skip
 BLANK_CELL = re.compile(
-    r"(not (given|reported|disclosed|available|stated|applicable)|n\.?/?a\.?|none|[-\u2013\u2014]+)?", re.I
+    rf"({MISSING}|not (given|reported|disclosed|available|stated|applicable)|n\.?/?a\.?|none|[-\u2013\u2014]+)?", re.I
 )
 
 
