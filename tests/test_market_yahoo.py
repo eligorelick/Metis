@@ -133,6 +133,21 @@ def test_market_snapshot_undoes_future_splits_and_preserves_ex_date_basis(tmp_pa
     assert len(requests) == 1
 
 
+def test_a_split_after_the_filed_share_count_is_stated_for_values_per_share(tmp_path, monkeypatch):
+    # Yahoo can leave the sessions after a split without closes, as it did for Sandisk in November 2026.
+    rows = [("2023-06-12", 30, 30), ("2023-06-13", 33, 33), ("2023-06-14", None, None)]
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: payload(rows, splits=[split("2023-06-14", 8)]))
+    valuation = {**VALUATION, "valuation_date": "2023-06-12", "shares": {"period_end": "2023-06-12"}}
+    assert market.split_note(tmp_path, valuation) == ""
+    market.scorecard_price(tmp_path, COMPANY, valuation)
+    assert market.split_note(tmp_path, valuation) == (
+        "Values per share use the common share count at 2023-06-12, before the stock split on 2023-06-14 of "
+        "8 new shares for each old share."
+    )
+    assert market.split_note(tmp_path, {"shares": {"period_end": "2023-06-14"}}) == ""
+    assert market.split_note(tmp_path, {}) == ""
+
+
 @pytest.mark.parametrize(("ticker", "cik"), [("EXM", 12), ("SMP", 30)])
 def test_exchange_mismatch_withholds_quotes_and_beta(tmp_path, monkeypatch, ticker, cik):
     company = {**COMPANY, "ticker": ticker, "cik": cik, "listed_tickers": [ticker]}
