@@ -27,7 +27,7 @@ _ACCRUED = r"(?:accrued (?:expenses|liabilities)|other current liabilities|accou
 _LIQUID = r"(?:short.term investments|(?:marketable|debt|trading) securities|time deposits|certificates of deposit)"
 FOOTED = "The dated balance sheet foots and shows no balance for this claim."
 _BALANCE_TOTAL = re.compile(r"^total liabilities and .*equity")
-_OUTFLOWS = MAGNITUDES | {"interest_expense", "statement_cash_interest"}
+_OUTFLOWS = MAGNITUDES | {"interest_expense", "statement_cash_interest", "income_tax_expense"}
 _GROSS_INTEREST = re.compile(
     r"(?:total )?(?:gross )?interest (?:expense(?: on (?:borrowings|debt))?|on (?:borrowings|debt))"
 )
@@ -213,8 +213,8 @@ def _filing_rows(sections: tuple[str, ...]) -> list[tuple[str, str, str, str, bo
 def _match_text(request: Row, row: Row, amount: Decimal, sections: list[str]) -> Reading:
     quote = normalize(row["quote"])
     scale, unit = row["scale"], request["unit"]
-    numeral = amount.scaleb(-SCALE[scale])
     magnitudes = request["metric"] in _OUTFLOWS
+    numeral = (abs(amount) if magnitudes else amount).scaleb(-SCALE[scale])
     zeros: set[str] = set()
     if not amount:
         for column in _columns(request["end"], tuple(sections)):
@@ -253,6 +253,8 @@ def evaluate(
     tag = tags[0] if tags else None
     if tag and any(not agrees(tag, other) for other in tags[1:]):
         return Reading(reason=TAG_CONFLICT)
+    sign = -1 if request["metric"] == "income_tax_expense" and tag and tag[0] < 0 else 1  # a tax benefit
+    tag = tag and (sign * tag[0], tag[1])
     located = [row for row in rows if row["status"] == "located"]
     if not located:
         return balance_zero(request, sections, tags) if len(rows) == 2 else Reading(reason=UNAVAILABLE)
@@ -270,5 +272,5 @@ def evaluate(
         return Reading(reason=NO_VOTES)
     if len(votes) == 1 and not same_period:
         return Reading(reason="The only located reading identified a different filing period.")
-    readings = [_match_text(request, row, vote[0], sections) for row in located]
+    readings = [_match_text(request, row, sign * vote[0], sections) for row in located]
     return next((read for read in readings if read.value is None), readings[0])
