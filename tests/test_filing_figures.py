@@ -115,10 +115,8 @@ def test_defect_6_values_both_common_share_classes(tmp_path, monkeypatch):
         if f["metric"] == "common_shares_outstanding" and f.get("authority", {}).get("security_class") == "B"
     )
     atom = {**b_share["authority"], "period_type": b_share["period_type"]}
-    assert "class B" in binding.figure_phrase(atom, "Example")
-    assert not binding.matches(
-        "Example Common shares outstanding for as of 2025-12-31 was 5.5 million shares", atom, "Example", None
-    )
+    phrase = binding.figure_phrase(atom, "Example")
+    assert phrase == "Example Common shares outstanding (class B) for as of 2025-12-31 was 5.5 million shares"
 
 
 def test_defect_7_foreign_reporting_currency_reaches_normal_inputs(tmp_path, monkeypatch):

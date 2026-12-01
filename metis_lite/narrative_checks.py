@@ -239,28 +239,37 @@ def _date_window(token: re.Match[str]) -> tuple[str, str] | None:
     return start.isoformat(), end.isoformat()
 
 
+def typed_statement(item: dict[str, Any]) -> str:
+    """The statement the writer is shown for a filed figure or a calculation."""
+    if "atom" not in item:
+        return ""
+    if item["kind"] == "calc":
+        return binding.calc_phrase(item["atom"])
+    return binding.figure_phrase(item["atom"], item["issuer"])
+
+
 def _without_bound_dates(text: str, cited: list[dict[str, Any]]) -> str:
     dates = {(day, day) for item in cited if (day := item.get("publication_date"))}
     for item in cited:
         quote = item.get("filed_passage") or (item["claim"]["passage"] if item.get("dated_passage") else "")
+        quote = f"{item.get('text', '')} {typed_statement(item)} {quote}"
         # The checked statement names the period that its passage's column heading or bare year only implies.
-        quote = re.sub(r"(\bfiscal \d{4} and )(?=\d{4}\b)", r"\1fiscal ", f"{item.get('text', '')} {quote}", flags=re.I)
+        quote = re.sub(r"(\bfiscal \d{4} and )(?=\d{4}\b)", r"\1fiscal ", quote, flags=re.I)
         dates.update(window for m in DATE_TOKEN.finditer(quote) if (window := _date_window(m)))
     return DATE_TOKEN.sub(lambda m: "" if _date_window(m) in dates else m[0], text)
 
 
 def check_sentence(s: dict[str, Any], ev: dict[str, dict[str, Any]], allow_empty: bool = False,
-                   label: list[str] | None = None, *,
-                   scope: tuple[str, str, str] | None = None) -> str:  # fmt: skip
-    """Check a sentence or scoped table cell against its evidence and return any rejection reason."""
+                   label: list[str] | None = None) -> str:  # fmt: skip
+    """Check a sentence or table cell against its evidence and return any rejection reason."""
     text = s["text"].strip()
     if not text:
         return "empty"
     if not s["cites"]:
         is_label = (label is not None and len(text.split()) <= 8 and not BANNED.search(text)
                     and label_found(text, label))  # a label with a date or number must appear in the row's items  # fmt: skip
-        if is_label and scope and numbers_in(text):
-            return "numeric row label must have typed scope"
+        if is_label and numbers_in(text):
+            return "numeric row label needs a checked figure in its row"
         return "" if allow_empty and (text.lower() == MISSING or is_label) else "cites nothing"
     unknown = [c for c in s["cites"] if c not in ev]
     if unknown:
@@ -273,7 +282,7 @@ def check_sentence(s: dict[str, Any], ev: dict[str, dict[str, Any]], allow_empty
     if why := _check_judgment(remaining, cited):
         return why
     if quantitative(remaining):
-        return _check_bound_numbers(text, remaining, cited, scope)
+        return _check_bound_numbers(remaining, cited)
     currencies = {ev[c].get("currency", "") for c in s["cites"] if re.fullmatch("[A-Z]{3}", ev[c].get("currency", ""))}
     foreign = currencies - {"USD"}
     if foreign and (
@@ -290,37 +299,35 @@ def check_sentence(s: dict[str, Any], ev: dict[str, dict[str, Any]], allow_empty
     return ""
 
 
-def _check_bound_numbers(
-    text: str, remaining: str, evidence: list[dict[str, Any]], scope: tuple[str, str, str] | None
-) -> str:
-    def matches(clause: str) -> bool:
-        """Check whether one clause's quantities bind to the cited evidence."""
-        return any(binding.matches(clause, item["atom"], item["issuer"], scope) for item in evidence if "atom" in item)
-
-    clauses = [text] if scope is not None else re.split(r";\s+|,?\s+and\s+(?=[^;]+?\swas\s)", text)
-    if matches(text) or all(not quantitative(clause) or matches(clause) for clause in clauses):
-        return ""
+def _check_bound_numbers(remaining: str, evidence: list[dict[str, Any]]) -> str:
+    # A cited filed figure or calculation may be worded freely when its supplied display is copied exactly, with no
+    # other scale, currency or unit; the independent checker confirms the wording. The issuer named in its statement
+    # (an SEC CIK for a calculation) and the statement's years are not new numbers.
     if DATE_TOKEN.search(remaining):
         return "date has no matching window in its cited evidence"
+    rest, years, shown = remaining, set[str](), set[str]()
+    for item in (item for item in evidence if "atom" in item):
+        display = binding.calc_display(item["atom"]) if item["kind"] == "calc" else binding.display(item["atom"])
+        unit = rf"(?![\w%]|[.,]\d|\s+(?:{'|'.join(SCALE_WORDS)}|shares?|per share)\b)"
+        rest = re.sub(rf"(?<![\w.$\u20ac\u00a3-]){re.escape(display)}{unit}", " ", rest).replace(item["issuer"], " ")
+        years |= {n for n in numbers_in(typed_statement(item)) if re.fullmatch(r"(19|20)\d\d", n)}
+        shown |= numbers_in(display)
+    left = numbers_in(rest) - years
+    if not left and not SPELLED_AMOUNT.search(rest):
+        return ""
     # A number from the issuer's own code-matched filing passage, or from the checked statement of it, passes; years
     # are dates, not amounts. The independent checker still binds each such number to its period, unit and subject.
     filed = {n for i in evidence if i.get("filed_passage") for n in numbers_in(i["filed_passage"] + " " + i["text"])}
-    if filed and {n for n in numbers_in(remaining) if not re.fullmatch(r"(19|20)\d\d", n)} <= filed:
+    if not left & shown and filed and {n for n in left if not re.fullmatch(r"(19|20)\d\d", n)} <= filed:
         return ""
     return "numeric occurrence has no matching typed fact in its issuer, metric, period and unit scope"
 
 
-def cell_scope(table: dict[str, Any], row: dict[str, Any], i: int) -> tuple[str, str, str]:
-    """Return the table title, row label and column heading for a cell."""
-    label = style_amounts(row["cells"][0]["text"]) if row["cells"] else ""
-    col = table["columns"][i] if i < len(table.get("columns", [])) else ""
-    return table.get("title", ""), label, col
-
-
 def cell_where(table: dict[str, Any], row: dict[str, Any], i: int) -> str:
     """Where a table cell sits: its table, row label and column heading."""
-    title, label, col = cell_scope(table, row, i)
-    return f'table "{title}", row "{label}", column "{col}"'
+    label = style_amounts(row["cells"][0]["text"]) if row["cells"] else ""
+    col = table["columns"][i] if i < len(table.get("columns", [])) else ""
+    return f'table "{table.get("title", "")}", row "{label}", column "{col}"'
 
 
 def _paragraphs(sec: dict[str, Any]) -> Iterator[tuple[list[Any], dict[str, Any]]]:
@@ -368,13 +375,8 @@ class _DraftCheck:
         self.verdicts = review.get("verdicts", {}) if review is not None else None
         self.dropped: list[dict[str, str]] = []
 
-    def _bound_cell(self, table: dict[str, Any], row: dict[str, Any], i: int) -> bool:
-        cell = row["cells"][i]
-        return (
-            bool(cell["cites"])
-            and quantitative(cell["text"])
-            and not check_sentence(cell, self.ev, scope=cell_scope(table, row, i))
-        )
+    def _bound_cell(self, cell: dict[str, Any]) -> bool:
+        return bool(cell["cites"]) and quantitative(cell["text"]) and not check_sentence(cell, self.ev)
 
     def _check_paragraphs(self, sec: dict[str, Any]) -> None:
         for _, para in _paragraphs(sec):
@@ -394,17 +396,12 @@ class _DraftCheck:
     def _check_row(self, table: dict[str, Any], row: dict[str, Any], section: str) -> bool:
         refs = list(dict.fromkeys(c for cell in row["cells"] for c in cell["cites"] if c in self.ev))
         context = [*self.names, *(self.ev[c].get("label_text", self.ev[c]["text"]) for c in refs)]
-        bound_row = any(self._bound_cell(table, row, i) for i in range(1, len(row["cells"])))
+        bound_row = any(map(self._bound_cell, row["cells"][1:]))
         for i, cell in enumerate(row["cells"]):
             if not cell["cites"] and i and BLANK_CELL.fullmatch(cell["text"].strip()):
                 cell = {"text": MISSING, "cites": []}
-            scope = cell_scope(table, row, i)
             label_is_bound = i == 0 and bound_row and not cell["cites"] and not BANNED.search(cell["text"])
-            why = (
-                ""
-                if label_is_bound
-                else check_sentence(cell, self.ev, allow_empty=True, label=context if i == 0 else None, scope=scope)
-            )
+            why = "" if label_is_bound else check_sentence(cell, self.ev, True, context if i == 0 else None)
             if not why and i == 0 and not cell["cites"]:
                 cell = {**cell, "cites": refs}
                 why = "" if refs else "cites nothing"
@@ -424,8 +421,7 @@ class _DraftCheck:
     def _check_tables(self, sec: dict[str, Any]) -> None:
         for table in sec["tables"]:
             title = table["title"]
-            headings = table["columns"] if re.fullmatch(r"SEC CIK [1-9]\d*", title) else [title, *table["columns"]]
-            if bad := next(filter(None, map(check_heading, headings)), ""):
+            if bad := next(filter(None, map(check_heading, [title, *table["columns"]])), ""):
                 self.dropped.append({"section": sec["key"], "text": title, "reason": "table " + bad})
                 table["rows"] = []
                 continue
@@ -435,7 +431,7 @@ class _DraftCheck:
                 if not self._check_row(table, row, sec["key"]):
                     continue
                 cells = row["cells"]
-                bound = {i for i in range(len(cells)) if self._bound_cell(table, row, i)}
+                bound = {i for i, cell in enumerate(cells) if self._bound_cell(cell)}
                 if quantitative(cells[0]["text"]) and not bound - {0}:
                     continue
                 retained.append(row)
