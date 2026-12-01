@@ -199,6 +199,17 @@ def test_costco_style_tax_conflicting_fiscal_starts_are_not_silently_ranked():
     assert structured._Rows({"rows": rows}).one([tag], "fiscal_year", "2025-08-31") is None
 
 
+def test_amazon_style_rounded_repeat_of_a_tax_fact_keeps_the_exact_amount():
+    # Amazon's 2025 10-K tags cash taxes of $11,179 million in the statement and "$11.2 billion" in the text.
+    exact = dict(tag="IncomeTaxesPaidNet", kind="fiscal_year", start="2023-01-01", end="2023-12-31", days=364,
+                 val=11_179e6, decimals="-6", filed="2026-02-06")  # fmt: skip
+    rounded = dict(exact, val=11_200e6, decimals="-8")
+    rows = structured._Rows({"rows": [rounded, exact]})
+    assert rows.one([exact["tag"]], "fiscal_year", exact["end"]) == exact
+    other = dict(exact, val=11_500e6)  # beyond the stated precision, so the filing conflicts with itself
+    assert structured._Rows({"rows": [rounded, exact, other]}).one([exact["tag"]], "fiscal_year", "2023-12-31") is None
+
+
 def test_deere_style_same_period_segment_amount_does_not_replace_total():
     row = dict(tag="OperatingIncomeLoss", kind="fiscal_year", start="2024-10-28", end="2025-11-02", days=370, val=21)
     segment = dict(row, val=7, dimensions={"StatementBusinessSegmentsAxis": "de:FinancialServicesMember"})
