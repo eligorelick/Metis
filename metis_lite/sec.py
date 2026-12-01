@@ -23,7 +23,7 @@ from typing import Any
 
 from .filing_types import FilingDetails, FilingSource
 from .reference_data import FILING_REFERENCE
-from .text import html_to_text
+from .text import display_name, html_to_text
 
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env"  # optional settings file in the program folder
 MIN_INTERVAL = 0.5  # at most 2 requests a second
@@ -480,8 +480,10 @@ def current_filings(
     index: list[FilingSource] = []
     for f in filings:
         _save_filing(client, f, cik, run_dir, index)
+    annual = "".join((run_dir / r["id"]).read_text(encoding="utf-8") for r in index if r["accession"] == filings[0].accession)  # fmt: skip
     company = {
         "ticker": ticker.upper(), "cik": cik, "name": subs.get("name", ""),
+        "display_name": display_name(subs.get("name", ""), annual),
         "sic": str(subs.get("sic", "")), "sic_description": subs.get("sicDescription", ""),
         "fiscal_year_end": subs.get("fiscalYearEnd", ""), "exchanges": subs.get("exchanges", []),
         "listed_tickers": subs.get("tickers", []),

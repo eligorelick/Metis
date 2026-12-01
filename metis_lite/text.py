@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING
 from .reference_data import SOURCE_REFERENCE
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from .reader_ixbrl import Mark
 
 BLOCK_TAGS = set(SOURCE_REFERENCE["html_block_tags"])
@@ -280,6 +282,23 @@ def parse_number(text: str) -> float | None:
     except ValueError:
         return None
     return -v if neg else v
+
+
+def display_name(name: str, filing: str = "") -> str:
+    """Write an SEC company name the way its own filing most often does, else with conventional capitals."""
+    name = re.sub(r"\s*/[A-Z]{2,}/?$", "", name.strip())
+    words = r"[^\w\n]{0,3}".join(map(re.escape, re.findall(r"\w+", name)))
+    written = [s for s in re.findall(rf"\b{words}\b\.?", filing, re.I) if s not in (s.upper(), s.lower())]
+    if written or name != name.upper():
+        return max(written, key=written.count) if written else name
+    small = ("OF", "AND", "THE", "FOR")
+    return re.sub(r"[A-Z][A-Z'’]*", lambda m: m[0].lower() if m[0] in small and m.start() else m[0].capitalize(), name)
+
+
+def company_name(company: Mapping[str, object]) -> str:
+    """The reader-facing company name saved with the run, else its SEC name tidied."""
+    shown, name = company.get("display_name"), company.get("name")
+    return shown if isinstance(shown, str) and shown.strip() else display_name(name) if isinstance(name, str) else ""
 
 
 def numbers_in(s: str, *, canonical_only: bool = False) -> set[str]:

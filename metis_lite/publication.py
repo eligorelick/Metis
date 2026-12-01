@@ -10,7 +10,7 @@ from . import figures as filing_figures
 from .filing_types import archive_cik
 from .report_inputs import read as _read
 from .source_records import SourceIndex
-from .text import normalize, word_count
+from .text import company_name, normalize, word_count
 from .verify import write_json as _write
 
 KEY_METRICS = {"general": ["revenue", "operating_income", "net_income", "diluted_eps", "operating_cash_flow",
@@ -211,7 +211,8 @@ def _issuer_matches(run: dict[str, Any], ev: dict[str, Any], html: str) -> bool:
             return False
     fiscal_label = report.esc(report.fiscal_year_label(company, sources, run["figures"]))
     header = html.partition('<p class="meta">')
-    return f"<h1>{report.esc(company['name'])}</h1>" in header[0] and header[2].partition("</p>")[0].endswith(
+    names = (company_name(company), company["name"])  # a report laid out before display names shows the SEC name
+    return any(f"<h1>{report.esc(n)}</h1>" in header[0] for n in names) and header[2].partition("</p>")[0].endswith(
         fiscal_label
     )
 

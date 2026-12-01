@@ -17,7 +17,7 @@ from .figures import METRICS, common_shares, fmt
 from .report_presentation import esc as esc
 from .scorecard_types import ScorecardView
 from .share_reconciliation import listed_classes
-from .text import numbers_in
+from .text import company_name, numbers_in
 from .writer import MISSING, SECTIONS
 
 CSS = """
@@ -752,8 +752,8 @@ def build(run: dict[str, Any]) -> str:
         link = presentation.link(src.get("url"), "link", prefix=" · ")
         src_list.append(f"<li>{esc(_source_title(src, s))}{link}</li>")
     data = json.dumps(ev, ensure_ascii=False).replace("</", "<\\/")
+    name = company_name(c)
     exch = ", ".join(dict.fromkeys(x for x in c.get("exchanges") or [] if x))  # once each, as SEC records list it
-    exch = f"exchange in SEC records: {exch}" if exch else ""
     fy = fiscal_year_label(c, sources, run["figures"])
     narrative_notice = (
         "It was researched and written by AI agents, and no person reviewed it. Statements can be wrong."
@@ -763,11 +763,11 @@ def build(run: dict[str, Any]) -> str:
     return f"""<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,wght@0,400;0,600;1,400&amp;family=Schibsted+Grotesk:wght@400;600;700&amp;display=swap"><title>{esc(c["name"])} ({esc(c["ticker"])}) research report</title>
-<style>{CSS}</style><style id="metis-palette">{brand.PALETTE}</style>{_print_header(c["name"], c["ticker"], c["as_of"])}</head><body><main>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,wght@0,400;0,600;1,400&amp;family=Schibsted+Grotesk:wght@400;600;700&amp;display=swap"><title>{esc(name)} ({esc(c["ticker"])}) research report</title>
+<style>{CSS}</style><style id="metis-palette">{brand.PALETTE}</style>{_print_header(name, c["ticker"], c["as_of"])}</head><body><main>
 <header class="cover"><div class="brandline">{brand.lockup_svg("lockup", "Metis")}
-<span class="meta">Research report, {esc(c["as_of"])}</span></div><h1>{esc(c["name"])}</h1>
-<p class="meta">{esc(c["ticker"])}{"&nbsp;· " + esc(exch) if exch else ""}&nbsp;· {esc(c["sic_description"])}&nbsp;· {esc(fy)}</p>
+<span class="meta">Research report, {esc(c["as_of"])}</span></div><h1>{esc(name)}</h1>
+<p class="meta">{esc(c["ticker"])}{"&nbsp;· " + esc(exch) if exch else ""}&nbsp;· {esc(fy)}</p>
 <p class="meta"><b>For information only. Not investment advice.</b></p>
 {_cover_data(run["scorecard"], run["valuation"], run["calcs"])}</header>
 {lead}
