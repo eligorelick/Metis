@@ -214,7 +214,7 @@ def run_held(ticker: str, run_dir: Path, log: Any = print) -> Path:
     def record(r: RunResult) -> None:  # called as each run ends, so a stop part way loses no record
         """Persist an agent result and its failure count before checking usage."""
         usage.append(r.to_json())
-        if not r.ok:
+        if not r.ok and (r.tool_calls or r.blocked_items or (r.tokens or {}).get("output_tokens")):  # it did work
             state["failures"][r.name] = state["failures"].get(r.name, 0) + max(1, len(r.blocked_items))
             _write(run_dir / "state.json", state)
         _write(run_dir / "usage.json", usage)
