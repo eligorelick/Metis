@@ -141,18 +141,18 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
     multi = any(len(f.get("share_classes", [])) > 1 for f in figs)
     by_period: dict[tuple[str, str, str], dict[str, Any]] = {}
     for figure in figs:
-        kind = figure["period_type"].replace("balance_sheet_date", "fiscal_year")  # a year-end balance in its year
-        key = figure["metric"], kind, figure["period_end"]
-        previous = by_period.setdefault(key, figure)
-        if key[0] == "diluted_eps" and figure is not previous:
-            security, prior = ((f.get("authority") or {}).get("security_class") for f in (figure, previous))
-            if (listed == {security} and security != prior) or (security and not prior):
-                by_period[key] = figure
+        balance = figure["period_type"] == "balance_sheet_date"  # shown at the year or quarter end it falls on
+        for kind in ("fiscal_year", "quarter") if balance else (figure["period_type"],):
+            key = figure["metric"], kind, figure["period_end"]
+            previous = by_period.setdefault(key, figure)
+            if key[0] == "diluted_eps" and figure is not previous:
+                security, prior = ((f.get("authority") or {}).get("security_class") for f in (figure, previous))
+                if (listed == {security} and security != prior) or (security and not prior):
+                    by_period[key] = figure
     by_calc = {k["id"]: k for k in calcs}
     levels = {f["id"]: f.get("confidence", "Standard") for f in figs}
 
-    def level(ids: list[str]) -> str:
-        """Return the weakest financial confidence among the displayed cell inputs."""
+    def _level(ids: list[str]) -> str:  # the weakest confidence among a cell's inputs
         return input_confidence.weakest(levels.get(i, "Estimated") for i in ids)
 
     def _cell(ref: str, origin: str, amount: str) -> str:
@@ -172,9 +172,9 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
             point = metric == "common_shares_outstanding"
             for col in columns:
                 if metric == "common_shares_outstanding":
-                    if col[0] == "fiscal_year" and (shares := common_shares(figs, col[1])):
+                    if col[0] != "year_to_date" and (shares := common_shares(figs, col[1])):
                         amount = fmt(shares["value"], "shares")
-                        cells[col] = _cell(" ".join(shares["ids"]), level(shares["ids"]), amount)
+                        cells[col] = _cell(" ".join(shares["ids"]), _level(shares["ids"]), amount)
                 elif f := by_period.get((metric, *col)):
                     point = f["period_type"] == "balance_sheet_date"
                     origin = levels[f["id"]] + (" · " + reader.LABEL if f.get("reader_verification") else "")
@@ -187,14 +187,16 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
                         elif multi and not security:
                             amount += " (filed share class unspecified)"
                     cells[col] = _cell(f["id"], origin, amount)
+            if point and cells:  # a balance has no year-to-date value
+                cells |= {col: "<td class='n note'>-</td>" for col in columns if col[0] == "year_to_date"}
             basis = f" <span class='small'>({'as of date shown' if point else 'year ended'})</span>"
-            rows.append(_row(esc(label) + (basis if annual else ""), cells, "Not shown"))
+            rows.append(_row(esc(label) + (basis if annual or point else ""), cells, "Not shown"))
         for prefix, label in (HISTORICAL_CALCS if annual else {}).items():
             cells = {}
             for col in columns:
                 if k := by_calc.get(f"{prefix}_{col[1]}"):
                     amount = presentation.amount(k["value"], k["unit"])
-                    cells[col] = _cell("calc:" + k["id"], level(k.get("figure_inputs", [])), amount)
+                    cells[col] = _cell("calc:" + k["id"], _level(k.get("figure_inputs", [])), amount)
             rows.append(_row(label, cells, "-"))
         heads = (end if annual else f"{binding.PERIODS[kind].capitalize()} {end}" for kind, end in columns)
         head = "".join(f"<th class='n'>{esc(heading)}</th>" for heading in heads)
@@ -210,16 +212,10 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
     )
     if revisions:
         table += f"<details><summary>Restated history</summary><ul>{''.join(revisions)}</ul></details>"
-    omit = tuple("revenue_growth_2" if prefix == "revenue_growth" else prefix + "_" for prefix in HISTORICAL_CALCS) + (
-        "total_revenue",
-        "free_cash_flow",
-        "value_per_share",
-        "risk_free_rate",
-        "equity_beta",
-        "cost_of_",
-    )
+    shown = ("revenue_growth_2" if prefix == "revenue_growth" else prefix + "_" for prefix in HISTORICAL_CALCS)
+    omit = (*shown, "total_revenue", "free_cash_flow", "value_per_share", "risk_free_rate", "equity_beta", "cost_of_")
     extra = "".join(
-        f'<li><span class="s" data-c="calc:{esc(k["id"])}">{presentation.label(level(k.get("figure_inputs", [])))}'
+        f'<li><span class="s" data-c="calc:{esc(k["id"])}">{presentation.label(_level(k.get("figure_inputs", [])))}'
         f"{esc(k['label'])}: {esc(presentation.amount(k['value'], k['unit']))}</span></li>"
         for k in calcs
         if not k["id"].startswith(omit)
@@ -232,12 +228,16 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
 
 def _latest_interim(figs: list[dict[str, Any]], last_year: str) -> list[tuple[str, str]]:
     """Each latest quarter or year to date after the last fiscal year, preceded by its prior-year comparative."""
-    columns = []
+    columns, quarter = list[tuple[str, str]](), set[tuple[str, str]]()
     for kind in ("quarter", "year_to_date"):
-        ends = sorted({f["period_end"] for f in figs if f["period_type"] == kind and f["metric"] in METRICS})
-        if ends and ends[-1] > last_year:
-            prior = [e for e in ends if 350 <= (date.fromisoformat(ends[-1]) - date.fromisoformat(e)).days <= 380]
-            columns += [(kind, end) for end in prior[-1:] + ends[-1:]]
+        rows = [f for f in figs if f["period_type"] == kind and f["metric"] in METRICS]
+        end = max((f["period_end"] for f in rows), default="")
+        latest = {(end, f.get("period_start") or "") for f in rows if f["period_end"] == end}
+        if end > last_year and not latest <= quarter:  # a first-quarter year to date is that quarter
+            ends = sorted({f["period_end"] for f in rows})
+            prior = [e for e in ends if 350 <= (date.fromisoformat(end) - date.fromisoformat(e)).days <= 380]
+            columns += [(kind, e) for e in [*prior[-1:], end]]
+        quarter = latest
     return columns
 
 
