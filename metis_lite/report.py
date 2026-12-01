@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-from collections import Counter
 from collections.abc import Mapping
 from datetime import date
 from itertools import count
@@ -13,7 +12,7 @@ from typing import Any
 from . import binding, brand, input_confidence, reader, scenario_model, scorecard_evidence
 from . import report_presentation as presentation
 from .agents import cost_label, total_cost
-from .figures import METRICS, common_shares, fmt
+from .figures import AGENT_METRICS, EXTRA_METRICS, METRICS, common_shares, fmt
 from .report_presentation import esc as esc
 from .scorecard_types import ScorecardView
 from .share_reconciliation import listed_classes
@@ -103,7 +102,6 @@ h+=`<blockquote><b>${esc(e.passage_origin)}</b> ${esc(e.passage)}</blockquote><s
 `Checked as supported by ${esc(e.checker)}${e.why?': '+esc(e.why):''}.</span></div>`;return h}
 function show(s){document.querySelectorAll('.on').forEach(x=>x.classList.remove('on'));s.classList.add('on');
 const ids=s.dataset.c.split(' ').filter(Boolean);P.innerHTML='<button class="x" aria-label="Close">Close</button>'+
-(s.dataset.j?'<p><b>Analyst judgment.</b> '+esc(s.dataset.j)+'</p>':'')+
 (ids.length?ids.map(i=>item(i,new Set())).join(''):'<p>No source: this cell records that nothing was found.</p>');
 const x=P.querySelector('.x');x.onclick=()=>P.close();P.onclose=()=>{P.classList.remove('open');s.classList.remove('on');s.focus()};
 P.showModal();P.classList.add('open')}
@@ -115,6 +113,10 @@ s.tabIndex=0;s.setAttribute('role','button');s.onkeydown=ev=>{if(ev.key==='Enter
 """
 
 
+# The reader sees each concept once under its ordinary name; the model's statement-level lines stay in the panel.
+TABLE_METRICS = [*AGENT_METRICS, *EXTRA_METRICS, "finance_lease_total", "operating_lease_total", "common_shares_outstanding",
+                 "managed_net_interest_income", "ffo", "normalized_ffo", "reported_roe"]  # fmt: skip
+FALLBACK = {"cash_taxes": "cash_taxes_paid", "interest_expense": "statement_interest"}
 HISTORICAL_CALCS = {
     "revenue_growth": "Revenue growth",
     "gross_margin": "Gross margin",
@@ -167,7 +169,7 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
             return f"<tr><th>{title}</th>{values}</tr>" if cells else ""
 
         rows = []
-        for metric, label in METRICS.items():
+        for metric in TABLE_METRICS:
             cells = {}
             point = metric == "common_shares_outstanding"
             for col in columns:
@@ -175,7 +177,7 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
                     if col[0] != "year_to_date" and (shares := common_shares(figs, col[1])):
                         amount = fmt(shares["value"], "shares")
                         cells[col] = _cell(" ".join(shares["ids"]), _level(shares["ids"]), amount)
-                elif f := by_period.get((metric, *col)):
+                elif f := by_period.get((metric, *col)) or by_period.get((FALLBACK.get(metric, ""), *col)):
                     point = f["period_type"] == "balance_sheet_date"
                     origin = levels[f["id"]] + (" · " + reader.LABEL if f.get("reader_verification") else "")
                     amount = presentation.amount(f["value"], f["unit"])
@@ -190,7 +192,7 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
             if point and cells:  # a balance has no year-to-date value
                 cells |= {col: "<td class='n note'>-</td>" for col in columns if col[0] == "year_to_date"}
             basis = f" <span class='small'>({'as of date shown' if point else 'year ended'})</span>"
-            rows.append(_row(esc(label) + (basis if annual or point else ""), cells, "Not shown"))
+            rows.append(_row(esc(METRICS[metric]) + (basis if annual or point else ""), cells, "Not shown"))
         for prefix, label in (HISTORICAL_CALCS if annual else {}).items():
             cells = {}
             for col in columns:
@@ -212,18 +214,8 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
     )
     if revisions:
         table += f"<details><summary>Restated history</summary><ul>{''.join(revisions)}</ul></details>"
-    shown = ("revenue_growth_2" if prefix == "revenue_growth" else prefix + "_" for prefix in HISTORICAL_CALCS)
-    omit = (*shown, "total_revenue", "free_cash_flow", "value_per_share", "risk_free_rate", "equity_beta", "cost_of_")
-    extra = "".join(
-        f'<li><span class="s" data-c="calc:{esc(k["id"])}">{presentation.label(_level(k.get("figure_inputs", [])))}'
-        f"{esc(k['label'])}: {esc(presentation.amount(k['value'], k['unit']))}</span></li>"
-        for k in calcs
-        if not k["id"].startswith(omit)
-    )
-    return table + (f"<ul class='small'>{extra}</ul>" if extra else "") + (
-        "<p class='note'>Figures are quoted from the filings, or read by code from the data the company filed with "
-        "the SEC in structured form; every rate, margin and total is calculated by code. Tap a cell to see its "
-        "passage.</p>")  # fmt: skip
+    return table + ("<p class='note'>Figures come from the company's SEC filings; every rate, margin and total is "
+                    "calculated from them. Tap a cell to see its passage.</p>")  # fmt: skip
 
 
 def _latest_interim(figs: list[dict[str, Any]], last_year: str) -> list[tuple[str, str]]:
@@ -338,18 +330,17 @@ def market_block(val: dict[str, Any], calcs: list[dict[str, Any]]) -> str:
 
 
 def rival_block(rows: list[dict[str, Any]]) -> str:
-    """The code-built comparison: the company and its named rivals on the same measures."""
+    """The company and its named rivals on the same measures."""
     if not rows:
         return ""
-    cols = [("basis", "How it is named"), ("sells", "What it sells"), ("revenue", "Revenue, latest year"),
-            ("growth", "Revenue growth"), ("margin", rows[0].get("margin_kind", "Operating margin")),
-            ("strategy", "Strategy or latest move")]  # fmt: skip
+    cols = [("basis", "How it is named"), ("revenue", "Revenue, latest year"), ("growth", "Revenue growth"),
+            ("margin", rows[0].get("margin_kind", "Operating margin"))]  # fmt: skip
 
     numeric = {"revenue", "growth", "margin"}
     head = "".join(f"<th class='{'n' if k in numeric else ''}'>{esc(t)}</th>" for k, t in cols)
     body = "".join(f"<tr><th>{esc(r['name'])}<br><span class='note'>{esc('year to ' + r['year'] if r['year'] else '')}</span></th>"
                    + "".join(_text_cell(r.get(k) or {}, numeric=k in numeric) for k, _ in cols) + "</tr>" for r in rows)  # fmt: skip
-    return ("<h3>The company and its named rivals (code-built)</h3><div class='wrap'><table><thead>"
+    return ("<h3>The company and its named rivals</h3><div class='wrap'><table><thead>"
             f"<tr><th>Company</th>{head}</tr></thead><tbody>{body}</tbody></table></div><p class='note'>Revenue, growth and margin are "
             "drawn from each company's own annual report. For a bank, revenue is net interest income plus noninterest income "
             "and margin is net income divided by that revenue. Pay peers are named in the proxy statement for pay comparison.</p>")  # fmt: skip
@@ -408,10 +399,10 @@ def charts(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], bank: bool =
     currency = next((f["currency"] for f in figs if f["metric"] == "revenue" and f.get("currency")), "usd")
     out = [_bars([(e[:4], v, fmt(v, currency).replace(" billion", "bn").replace(" million", "m")) for e, v in rev],
                  "Revenue by fiscal year (from the filings)"),
-           _bars([(e[:4], k["value"], presentation.amount(k["value"], k["unit"])) for e, k in margin], "Operating margin (calculated by code)",
+           _bars([(e[:4], k["value"], presentation.amount(k["value"], k["unit"])) for e, k in margin], "Operating margin (calculated)",
                  line=True),
            _bars([(e[:4], k["value"], fmt(k["value"], k["unit"]).replace(" billion", "bn").replace(" million", "m"))
-                  for e, k in fcf], "Free cash flow (calculated by code)")]  # fmt: skip
+                  for e, k in fcf], "Free cash flow (calculated)")]  # fmt: skip
     got = "".join(out)
     return f"<div class='charts'>{got}</div>" if got else ""
 
@@ -420,8 +411,6 @@ def _source_title(src: dict[str, Any], fallback: str) -> str:
     title = src.get("title") or re.sub(r"^https?://|[?#].*", "", presentation.source_url(src.get("url"))) or fallback
     if src.get("bridge_table"):
         return f"{title.partition(': ')[0]} · {'Item 8' if src['form'] == '10-K' else 'Financial statements'}"
-    if src.get("url") == "https://www.secform4.com/insider-trading/2087546.htm":
-        return "SEC Form 4 for William Richard Wilcox, filed 2026-10-14"
     return title
 
 
@@ -536,18 +525,15 @@ def _assessment(run: dict[str, Any], ev: dict[str, Any]) -> str:
 
 def _text_cell(cell: dict[str, Any], *, numeric: bool = False, narrative: bool = False, row_label: bool = False) -> str:
     text = cell.get("text", "")
-    if not numeric and not narrative and numbers_in(text):
-        text = "see cited evidence" if cell.get("cites") else ""
+    if (not numeric and not narrative and numbers_in(text)) or text.strip().lower() == MISSING:
+        text = ""  # a number outside a figure column is not shown unchecked
     text = presentation.readable_text(text)
     tag, scope = ("th", " scope='row'") if row_label else ("td", "")
     css = "n" if numeric else ""
     if cell.get("cites") and (text or narrative):
-        refs = esc(" ".join(cell["cites"]))
-        origin = presentation.label("AI judgment") if narrative else ""
-        return (f'<{tag}{scope} class="{css}"><button type="button" class="s" data-c="{refs}">'
-                f'{origin}{esc(text)}</button></{tag}>')  # fmt: skip
-    text = "Unverified in this report" if narrative and text == MISSING else text
-    return f"<{tag}{scope} class='{css} note'>{esc(text if narrative else text or 'not found')}</{tag}>"
+        button = f'<button type="button" class="s" data-c="{esc(" ".join(cell["cites"]))}">{esc(text)}</button>'
+        return f'<{tag}{scope} class="{css}">{button}</{tag}>'
+    return f"<{tag}{scope} class='{css} note'>{esc(text or '—')}</{tag}>"
 
 
 def _narrative(run: dict[str, Any], sections: list[dict[str, Any]]) -> list[str]:
@@ -560,16 +546,14 @@ def _narrative(run: dict[str, Any], sections: list[dict[str, Any]]) -> list[str]
     def prose(rows: list[dict[str, Any]]) -> str:
         """Render checked sentences in their display order with consecutive citations."""
         return "".join(
-            f'<span class="s" data-c="{esc(" ".join(row["cites"]))}">{presentation.label("AI judgment")}'
+            f'<span class="s" data-c="{esc(" ".join(row["cites"]))}">'
             f"{esc(presentation.readable_text(row['text']))}<sup>{next(numbers)}</sup></span> "
             for row in rows
         )
 
     titles = dict(SECTIONS)
     if not sections:
-        keys = ["financials", "outlook"]
-        if len(run.get("rival_table", [])) > 1:
-            keys.insert(0, "competitors")
+        keys = ["competitors"] * (len(run.get("rival_table", [])) > 1) + ["financials", "outlook"]
         sections = [{"key": key, "paragraphs": [], "tables": []} for key in keys]
     for sec in sections:
         body.append(f"<h2 id='{sec['key']}'>{esc(titles[sec['key']])}</h2>")
@@ -609,24 +593,12 @@ def _narrative(run: dict[str, Any], sections: list[dict[str, Any]]) -> list[str]
 
 
 def _verification_strip(run: dict[str, Any]) -> str:
-    checks = run.get("data_checks") or {}
     from_agents = [x for x in run["claims"] if x.get("agent") not in {"sec_data", "filing_reader", "code"}]
-    kept_agents = [x for x in from_agents if x["status"] == "kept"]
-    reasons = (x.get("reason", "other").split(" (")[0] for x in from_agents if x["status"] != "kept")
-    drops = Counter("checker found it unsupported or unclear" if r.startswith("checker") else r for r in reasons)
-    checker_text = " and ".join(sorted({x["checker"] for x in kept_agents if x.get("checker")})) or "none"
+    kept = [x for x in from_agents if x["status"] == "kept"]
+    checker = " and ".join(sorted({x["checker"] for x in kept if x.get("checker")})) or "none"
     status = {"verified": "Final", "partial": "Partial"}.get(run.get("integrity", ""))
-    filled = checks.get("filled")
-    data_line = f"Code added {filled} financial figures from SEC structured filings. " if filled is not None else ""
-    data_line += "".join(f"A check by code on the figures: {esc(n.rstrip('.'))}. " for n in checks.get("figure_checks", []))  # fmt: skip
-    drop_counts = "; ".join(f"{n} {esc(reason)}" for reason, n in drops.most_common())
-    if rv := run.get("review"):
-        data_line += f"The checker recorded {len(rv.get('verdicts', {}))} sentence and cell verdicts. "
-    return (
-        (f"Report integrity: {status}. " if status else "")
-        + f"<b>{len(kept_agents)}</b> claims kept of {len(from_agents)} returned by the research agents; "
-        f"{len(from_agents) - len(kept_agents)} dropped ({drop_counts}). Checker: {esc(checker_text)}. {data_line}"
-    )
+    return (f"Report integrity: {status}. " if status else "") + (
+        f"{len(from_agents)} research claims checked, {len(from_agents) - len(kept)} dropped. Checker: {esc(checker)}.")  # fmt: skip
 
 
 def _report_limits(run: dict[str, Any]) -> list[str]:
@@ -638,16 +610,12 @@ def _report_limits(run: dict[str, Any]) -> list[str]:
         f"The filing cutoff is {esc(run['company']['as_of'][:10])}.",
     ]  # fmt: skip
     if run["valuation"].get("schema_version"):
-        limits.append(
-            "Scenario values use dated common shares and the recorded common-equity or enterprise bridge. "
-            "Code selects the assumptions from comparable evidence and stated defaults."
-        )
+        limits.append("Scenario values use dated common shares and assumptions from comparable evidence and defaults.")
     if checks and "filled" not in checks:
         limits.append("Structured filing data was not read for this report.")
     if checks.get("derived_operating_income"):
-        limits.append("The company's income statement prints no operating income line. Code worked operating income "
-                      "out from gross profit and the filed operating lines, and kept it only because it reconciles to income "
-                      "before income taxes through the non-operating lines the company filed.")  # fmt: skip
+        limits.append("The income statement prints no operating income line. The report works it out from gross profit and "
+                      "the filed operating lines, which reconcile to income before income taxes.")  # fmt: skip
     if checks.get("tax_signs_fixed"):
         limits.append("Income tax shown in brackets was treated as an expense where it reconciles to filed net income.")
     for missing in run.get("missing", []):
@@ -735,22 +703,9 @@ def build(run: dict[str, Any]) -> str:
     ev.update(_judgment_panel(run.get("judgments", {})))
     lead = _assessment(run, ev)
     methodology = _grading_method(run["scorecard"], ev)
-    sections = run["report"]["sections"]
-    removed = run.get("removed_sentences", 0)
-    runs = run["usage"]
-    cost = cost_label(total_cost(runs))
-    usage_rows = "".join(f"<tr><td>{esc(r['name'])}</td><td>{esc(r['model'])}</td><td class='n'>{r['seconds'] / 60:.1f} min</td>"
-                         f"<td class='n'>{cost_label(r.get('cost_usd'))}</td></tr>" for r in runs)  # fmt: skip
-    limits = _report_limits(run)
-    pb = c.get("playbook")
-    qtext = ("General questions for any company" + (f", plus the {esc(pb)} sector questions" if pb else
-             " (no sector playbook fits this company's industry code)") + f": {run['question_count']} questions in all.")  # fmt: skip
-    qlist = "".join(f"<li><b>{esc(q[0])}</b> {esc(q[1])}</li>" for q in run["questions"])
-    src_list = []
-    for s in sorted({x["source"] for x in kept}):
-        src = sources.get(s, {})
-        link = presentation.link(src.get("url"), "link", prefix=" · ")
-        src_list.append(f"<li>{esc(_source_title(src, s))}{link}</li>")
+    sections, runs, limits = run["report"]["sections"], run["usage"], _report_limits(run)
+    src_list = [f"<li>{esc(_source_title(src := sources.get(s, {}), s))}{presentation.link(src.get('url'), 'link', prefix=' · ')}</li>"
+                for s in sorted({x["source"] for x in kept})]  # fmt: skip
     data = json.dumps(ev, ensure_ascii=False).replace("</", "<\\/")
     name = company_name(c)
     exch = ", ".join(dict.fromkeys(x for x in c.get("exchanges") or [] if x))  # once each, as SEC records list it
@@ -758,7 +713,7 @@ def build(run: dict[str, Any]) -> str:
     narrative_notice = (
         "It was researched and written by AI agents, and no person reviewed it. Statements can be wrong."
         if sections
-        else "This report contains filing figures and code-calculated results."
+        else "This report contains filing figures and results calculated from them."
     )
     return f"""<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -770,22 +725,20 @@ def build(run: dict[str, Any]) -> str:
 <p class="meta">{esc(c["ticker"])}{"&nbsp;· " + esc(exch) if exch else ""}&nbsp;· {esc(fy)}</p>
 <p class="meta"><b>For information only. Not investment advice.</b></p>
 {_cover_data(run["scorecard"], run["valuation"], run["calcs"])}</header>
-{lead}
 <div class="narrative">
 <p class="notice">{narrative_notice} Forecasts and the valuation range depend on assumptions.</p>
-{('<p class="note">This report is Partial. See the limits below.</p>' if run.get("integrity") == "partial" else "")}
-<p class="note tapnote">Select a linked figure or sentence to see its sources and calculations.</p>
+{'<p class="note">This report is Partial: some required evidence or checks are missing, as listed under Limits of this report.</p>' if run.get("integrity") == "partial" else ""}
+<p class="note tapnote">Select a linked figure or sentence to see its sources and calculations. Tags: Verified, confirmed
+by a second independent reading; Calculated, worked out from filed figures; Estimated, rests on an approximation;
+Located by AI, found in the filing by an AI reader and checked. Untagged figures are as filed.</p>
 {"".join(_narrative(run, sections))}
+<h2 id="model">Grades and valuation model</h2>{lead}
 <h2 id="limits">Limits of this report</h2><ul>{"".join(f"<li>{x}</li>" for x in limits)}</ul>
 {('<h2 id="errata">Errata</h2>' + presentation.items(run["errata"])) if run.get("errata") else ""}
-<h2 id="appendix">Appendix</h2>{methodology}<p>Checking removed {removed} drafted {"sentence" if removed == 1 else "sentences"}.</p>
+<h2 id="appendix">Appendix</h2>{methodology}
 <details><summary>Sources cited ({len(src_list)})</summary><ul class="small">{"".join(src_list)}</ul></details>
-<details><summary>Verification record</summary><div class="strip">{_verification_strip(run)}</div></details>
-<details><summary>How this report was made: agent runs, time and list-price cost</summary><div class="wrap"><table><thead>
-<tr><th>Run</th><th>Model</th><th class="n">Time</th><th class="n">List price</th></tr></thead><tbody>{usage_rows}
-<tr><th colspan="2">Total</th><td class="n">{run["wall_minutes"]:.0f} min elapsed</td><td class="n">{cost}</td></tr></tbody></table></div>
-<p class="note">Costs use list prices.</p></details>
-<details><summary>Questions the research agents were given</summary><p class="small">{qtext}</p><ul class="small">{qlist}</ul></details>
+<p class="small strip">{_verification_strip(run)} {len(runs)} agent runs took {run["wall_minutes"]:.0f} minutes
+and cost {cost_label(total_cost(runs))} at list prices.</p>
 <p class="note">Informational only; not investment advice. SEC filings from sec.gov.</p>
 </div></main><dialog id="panel" class="panel" aria-label="Evidence"></dialog>
 <script type="application/json" id="ev">{data}</script><script>{JS}</script></body></html>"""

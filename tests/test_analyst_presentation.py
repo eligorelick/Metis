@@ -216,10 +216,12 @@ def test_structured_evidence_alias_uses_only_identical_bound_authority():
 
 def test_audited_web_links_use_open_versions_with_original_archive_intact():
     article = "https://mynorthwest.com/local/costco-child-forced-labor-oregon/4282409"
-    aggregator = "https://www.secform4.com/insider-trading/2087546.htm"
     assert view.source_url(article) == article
-    assert view.source_url(aggregator).endswith("000090983226000098/xslF345X06/form4.xml")
-    assert "SEC Form 4" in report._source_title({"url": aggregator}, "")
+
+
+def test_a_figure_as_filed_carries_no_tag():
+    assert view.label("Standard") == "" and view.label("Verified") == '<span class="origin">Verified</span>'
+    assert view.label("Standard · Located by AI") == '<span class="origin">Located by AI</span>'
 
 
 @pytest.mark.parametrize("supplement", ["filing_reader", "code", "sec_data"])
@@ -232,7 +234,7 @@ def test_verification_counts_only_research_agent_claims(supplement):
         ]
     }
     shown = report._verification_strip(run)
-    assert "<b>1</b> claims kept of 2 returned by the research agents" in shown
+    assert "2 research claims checked, 1 dropped." in shown
     assert "Checker: fixture." in shown
 
 
@@ -351,7 +353,7 @@ def test_cover_dates_the_model_close_and_the_case_page_names_shares_once():
     assert "10,813.1 million common shares outstanding at 2026-10-21." in cases and "shares common" not in cases
 
 
-def test_verification_record_names_set_aside_figures_in_sentences(tmp_path):
+def test_set_aside_figures_are_named_in_the_figure_checks(tmp_path):
     from metis_lite import pipeline
 
     figure = {"id": "sec_data.finance_lease_current_2025", "type": "figure", "metric": "finance_lease_current",
@@ -360,10 +362,7 @@ def test_verification_record_names_set_aside_figures_in_sentences(tmp_path):
     pipeline._checked_history([], False, [figure], checks, lambda _: None)
     note = "Current finance lease liabilities, 2025-12-31, not comparable: typed filing authority is missing or inconsistent"
     assert checks["figure_checks"] == [note]
-    shown = report._verification_strip(
-        {"claims": [], "data_checks": {"figure_checks": [note, "Operating income is larger."]}}
-    )
-    assert f"figures: {note}. A check by code on the figures: Operating income is larger. " in shown
+    assert note not in report._verification_strip({"claims": [], "data_checks": {"figure_checks": [note]}})
 
 
 def test_untitled_web_source_is_listed_by_its_page_address():

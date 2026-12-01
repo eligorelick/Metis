@@ -42,12 +42,12 @@ def test_rival_table_keeps_bound_figures_and_withholds_numbers_in_untyped_cells(
             {
                 "name": "Costco (COST)",
                 "year": "2026-08-30",
-                "strategy": {"text": "Opened 50 stores", "cites": ["cost.strategy"]},
+                "basis": {"text": "Opened 50 stores", "cites": ["cost.strategy"]},
                 "revenue": {"text": "$303.15 billion", "cites": ["calc:rival_COST_revenue_2026-08-30"]},
             }
         ]
     )
-    assert "$303.15 billion" in page and "see cited evidence" in page
+    assert "$303.15 billion" in page and "see cited evidence" not in page
     assert "Opened 50 stores" not in page
 
 
@@ -114,7 +114,6 @@ def test_final_uses_the_rendered_report(tmp_path, monkeypatch, case):
     card["business"].update(status="graded", letter="B", band_range=["B", "B"])
     card["market"]["technicals"].update(status="graded", letter="A")
     card["market"]["technicals"]["grade"].update(status="graded", letter="A", band_range=["A", "A"])
-    removed = [{"kind": "sentence", "reason": "checker rejection", "text": "Private rejected draft."}] * 259
     review = {"complete": True, "verdicts": {writer.unit_key(unit): {"verdict": "supported"}}}
     data = {
         "company": company,
@@ -124,13 +123,10 @@ def test_final_uses_the_rendered_report(tmp_path, monkeypatch, case):
         "sources": sources,
         "valuation": {"research_only": "This issuer has no eligible valuation method."},
         "scorecard": card,
-        "removed_sentences": len(removed),
         "review": review,
         "claims": [claim],
         "rival_table": [{"name": f"Company {i}", "year": ""} for i in range(5)],
         "missing": [],
-        "questions": [],
-        "question_count": 0,
         "wall_minutes": 0,
         "usage": [],
     }
@@ -188,7 +184,7 @@ def test_final_uses_the_rendered_report(tmp_path, monkeypatch, case):
         assert "Report integrity: Final." in page
         assert "Grade withheld" in page and "This issuer has no eligible valuation method." in page
         appendix = page.split('<h2 id="appendix">', 1)[1]
-        assert "Checking removed 259 drafted sentences." in appendix
+        assert "research claims checked" in appendix and "agent runs took" in appendix
         assert "Private rejected draft" not in page
     else:
         assert pipeline.publication(tmp_path) == ("partial", out)

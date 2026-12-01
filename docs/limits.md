@@ -47,7 +47,9 @@ The cash generation grade uses one scale across industries. The scorecard has no
 - The forecast caps annual sales growth at 20%. Very fast growers can look expensive when their price reflects growth above that cap.
 - The middle case can carry a sustained decline in sales from the company’s history into the forecast.
 - The valuation letter ranks the price relative to the middle estimate within a small, fixed development sample.
-- Métis offers weak, middle and strong cases. It does not offer industry-specific scenarios, valuation multiples for peer companies or a written investment thesis.
+- Métis offers weak, middle and strong cases. It does not offer industry-specific scenarios or valuation multiples for peer companies.
+- The summary sets out the investment case and the strongest cited bull and bear arguments. It does not weigh them, rate the stock or give a price target.
+- Each web page outside U.S. government sites can supply at most 40 quoted words. Further facts must come from other pages or the original publisher, so some market-share and competitor figures can be missing.
 
 ## AI research and writing
 

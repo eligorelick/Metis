@@ -79,7 +79,7 @@ def evidence(claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
                         and source.get("accession", "").replace("-", "") == filing[2]
                         and source["accession"] not in scenario["excluded_accessions"]
                     )
-        if judgments and source.get("kind") == "web" and source.get("published"):
+        if source.get("kind") == "web" and source.get("published"):
             item["publication_date"] = source["published"]
         if bound_passage and source.get("kind") == "sec" and not source.get("rival"):
             item["filed_passage"] = claim["passage"]

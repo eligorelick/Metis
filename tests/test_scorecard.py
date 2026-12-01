@@ -1810,7 +1810,12 @@ def test_synthetic_research_grades_reach_published_report(tmp_path, monkeypatch,
         else "continued to renew after membership fees increased"
     )
     assert quote in page.split('<script type="application/json"', 1)[1]
-    assert page.index('id="business-grade"') < page.index('id="scenarios"') < page.index("Key figures")
+    assert (
+        page.index("Key figures")
+        < page.index('id="model"')
+        < page.index('id="business-grade"')
+        < page.index('id="scenarios"')
+    )
 
 
 def test_grades_score_the_observed_weight_with_unrounded_bands():

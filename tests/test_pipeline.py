@@ -60,6 +60,12 @@ def test_code_check_drops_bad_passages_and_enforces_web_cap(tmp_path: Path) -> N
     assert status["business.c3"][0] == "passage ok"
     assert "quotation limit" in status["business.c4"][1]  # 15 + 26 words from one page
     assert not {"financials.f1", "financials.f2"} & status.keys()  # legacy model figures are ignored
+    assert status["business.c4"][1].startswith(pipeline.REPAIRABLE)  # the agent may quote a shorter passage
+    meta = run / "sources" / "web" / "abc.json"  # a U.S. government page carries no copyright quotation cap
+    meta.write_text(meta.read_text(encoding="utf-8").replace("news.example", "www.census.gov"), encoding="utf-8")
+    items = verify.collect(run)
+    verify.code_check(items, verify.load_sources(run), run)
+    assert {it["id"]: it["status"] for it in items}["business.c4"] == "passage ok"
 
 
 def test_writer_sentence_checks() -> None:
@@ -113,7 +119,6 @@ def test_layout_from_saved_files(tmp_path: Path) -> None:
     assert "Example Co" in page and "Not investment advice" in page
     assert "The company sells widgets to retailers." in page
     assert "99 percent" not in page  # removed: a number not in its cited claim
-    assert "Checking removed 1 drafted sentence." in page
     assert pipeline._read(run / "writer_checked.json")["dropped"][0]["text"] == "It earns 99 percent margins."
 
 
@@ -206,8 +211,7 @@ def test_context_names_the_subheading_of_a_balance_sheet_row() -> None:
 
 def test_rival_table_keeps_rows_with_evidence() -> None:
     company = {"name": "Example Co", "ticker": "EXM"}
-    kept = [{"id": "peers.c1", "agent": "peers", "type": "claim", "question": "G08.01", "text": "x"},
-            {"id": "rivals.c1", "agent": "rivals", "type": "claim", "question": "sells:RVA", "text": "Rival A sells widgets."}]  # fmt: skip
+    kept = [{"id": "peers.c1", "agent": "peers", "type": "claim", "question": "G08.01", "text": "x"}]
     rivals = [{"name": "Rival A", "ticker": "RVA", "basis": "competitor named in the annual report", "claim": "peers.c1"},
               {"name": "Rival B", "ticker": "", "basis": "named as a competitor elsewhere", "claim": "peers.c9"}]  # fmt: skip
     calcs = [{"id": "rival_RVA_revenue_2025-12-31", "display": "$1.0 billion"},
@@ -215,7 +219,7 @@ def test_rival_table_keeps_rows_with_evidence() -> None:
     rivals[0]["report"] = {"period": "2025-12-31"}
     rows = pipeline.rival_table(company, rivals, kept, calcs, [])
     assert [r["name"] for r in rows] == ["Example Co", "Rival A (RVA)"]  # Rival B has no evidence that passed
-    assert rows[1]["sells"]["cites"] == ["rivals.c1"] and rows[1]["margin"]["text"] == "10.0%"
+    assert rows[1]["basis"]["cites"] == ["peers.c1"] and rows[1]["margin"]["text"] == "10.0%"
 
 
 def test_a_positive_amount_cannot_become_negative() -> None:
@@ -414,7 +418,7 @@ def test_a_table_row_with_nothing_found_is_removed() -> None:
     kept = clean["sections"][0]["tables"][0]["rows"]
     assert [[c["text"] for c in r["cells"]] for r in kept] == [["GAAP EPS", "Increased", writer.MISSING]]
     content = report._narrative({"company": {}, "calcs": [], "figures": []}, clean["sections"])
-    assert "Unverified in this report" in "".join(content) and writer.MISSING not in "".join(content)
+    assert "—" in "".join(content) and writer.MISSING not in "".join(content)
 
 
 def test_second_hand_sites_are_not_sources(tmp_path: Path) -> None:
@@ -448,7 +452,7 @@ def test_agents_are_asked_only_for_what_they_quote() -> None:
     assert "10-K_item-8.txt" in prompt and "structured-data.txt" not in prompt
 
 
-def test_report_states_what_code_found_in_the_figures(tmp_path: Path) -> None:
+def test_report_limits_state_how_figures_were_derived(tmp_path: Path) -> None:
     run = make_run(tmp_path)
     items = verify.collect(run)
     verify.code_check(items, verify.load_sources(run), run)
@@ -483,11 +487,9 @@ def test_report_states_what_code_found_in_the_figures(tmp_path: Path) -> None:
               "figure_checks": ["Gross profit is larger than revenue for the year to 2025-12-31."]}  # fmt: skip
     (run / "data_checks.json").write_text(json.dumps(checks), encoding="utf-8")
     page = pipeline.layout(run).read_text(encoding="utf-8")
-    assert "Code added 12 financial figures from SEC structured filings" in page
     assert (
         "prints no operating income line" in page and "Income tax shown in brackets was treated as an expense" in page
     )
-    assert "A check by code on the figures: Gross profit is larger than revenue" in page
     (run / "data_checks.json").write_text(json.dumps({"tax_signs_fixed": 0, "figure_checks": []}), encoding="utf-8")
     assert "was not read for this report" in pipeline.layout(run).read_text(encoding="utf-8")
 

@@ -30,12 +30,6 @@ def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: lis
         k = by_calc.get(cid or "")
         return {"text": k["display"], "cites": ["calc:" + k["id"]]} if k else {"text": "", "cites": []}
 
-    def claim_cell(*tags: str) -> dict[str, Any]:
-        """Render a rival table cell from the first matching claim tag."""
-        questions = {tag.casefold() for tag in tags}
-        c = next((c for c in kept if c["agent"] == "rivals" and c.get("question", "").casefold() in questions), None)
-        return {"text": c["text"], "cites": [c["id"]]} if c else {"text": "", "cites": []}
-
     bank = company.get("playbook") == "banks"  # a bank: revenue is net interest plus noninterest income
     margin = "net_margin" if bank else "operating_margin"
     if bank:
@@ -46,12 +40,10 @@ def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: lis
     own_rev = next((f for f in figs if f["metric"] == "revenue" and f["period_type"] == "fiscal_year"
                     and f["period_end"] == last), None)  # fmt: skip
     rows = [{"name": company["name"], "basis": {"text": "the company", "cites": []},
-             "sells": {"text": "see Business", "cites": []},
              "revenue": calc_cell(f"total_revenue_{last}") if bank
              else {"text": filing_figures.fmt(own_rev["value"], own_rev.get("currency") or "usd"), "cites": [own_rev["id"]]} if own_rev
              else {"text": "", "cites": []},
-             "growth": calc_cell(f"revenue_growth_{last}"), "margin": calc_cell(f"{margin}_{last}"),
-             "strategy": {"text": "see Business", "cites": []}, "year": last, "pe": calc_cell("price_to_earnings"),
+             "growth": calc_cell(f"revenue_growth_{last}"), "margin": calc_cell(f"{margin}_{last}"), "year": last, "pe": calc_cell("price_to_earnings"),
              "margin_kind": "Net margin" if bank else "Operating margin"}]  # fmt: skip
     for r in rivals:
         t = r["ticker"]
@@ -59,7 +51,6 @@ def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: lis
         label = f" (SEC CIK {t[3:]})" if t.startswith("CIK") else f" ({t})" if t else ""
         row = {"name": r["name"] + label,
                "basis": {"text": r["basis"], "cites": [r["claim"]] if r["claim"] in ids else []},
-               "sells": claim_cell(f"sells:{t or r['name']}", f"sells:{r['name']}"), "strategy": claim_cell(f"strategy:{t or r['name']}"),
                "revenue": calc_cell(f"rival_{t}_revenue_{year}" if year else None),
                "growth": calc_cell(f"rival_{t}_revenue_growth_{year}" if year else None),
                "margin": calc_cell(f"rival_{t}_{margin}_{year}" if year else None),
@@ -158,7 +149,6 @@ def _layout_coverage(
     sources: SourceIndex,
     figs: list[dict[str, Any]],
     val: dict[str, Any],
-    named_rivals: int,
     comparable_rows: int,
 ) -> tuple[list[str], bool]:
     playbook = company.get("playbook")
@@ -176,15 +166,7 @@ def _layout_coverage(
     if val.get("problems"):
         missing.append(("the valuation letter (" if val.get("scenarios") else "the valuation range (") + "; ".join((p[:1].lower() + p[1:] if p[1:2].islower() else p).rstrip(".") for p in val["problems"]) + ")")  # fmt: skip
     if comparable_rows < 5:
-        missing.append(
-            f"a comparison table of at least five rows: the research named {named_rivals} rival(s) and "
-            f"{comparable_rows - 1} had evidence that passed the checks"
-            + (
-                " (no named rival was found in the annual report, the proxy statement or other filings)"
-                if not named_rivals
-                else ""
-            )
-        )
+        missing.append("a comparison table of at least five rows")
     return missing, set(key) <= have
 
 
@@ -300,7 +282,7 @@ def acceptance(run: dict[str, Any], items: list[dict[str, Any]], ev: dict[str, A
     pages = verify.page_groups(sources)
     web_words: dict[str, int] = {}
     for it in {(pages.get(it["source"], it["source"]), normalize(it["passage"])): it for it in kept
-               if it.get("source_kind") != "sec"}.values():  # fmt: skip
+               if verify.capped(sources.get(it["source"], {}))}.values():  # fmt: skip
         page = pages.get(it["source"], it["source"])
         web_words[page] = web_words.get(page, 0) + word_count(it["passage"])
     return {
@@ -313,7 +295,9 @@ def acceptance(run: dict[str, Any], items: list[dict[str, Any]], ev: dict[str, A
             and normalize(it["passage"]) in normalize(sources.get(it["source"], {}).get("content", ""))
             for it in kept
         ),  # fmt: skip
-        "at most 40 words quoted from any non-SEC source": all(v <= verify.WEB_WORD_CAP for v in web_words.values()),
+        "at most 40 words quoted from any web page outside SEC and U.S. government sites": all(
+            v <= verify.WEB_WORD_CAP for v in web_words.values()
+        ),
         "the company and at least four named rivals side by side": len(run["rival_table"]) >= 5,
         "every section ends with a What this means paragraph": endings >= required,
         "every written sentence was read by the checker against what it cites": all(
@@ -328,7 +312,7 @@ def acceptance(run: dict[str, Any], items: list[dict[str, Any]], ev: dict[str, A
             if val.get("research_only")
             else {"valuation range computed in three scenarios": len(val.get("scenarios", {})) == 3}
         ),
-        "counts, checker and notice shown": "claims kept of" in html
+        "counts, checker and notice shown": "claims checked" in html
         and "Checker:" in html
         and "Not investment advice" in html,  # fmt: skip
     }
