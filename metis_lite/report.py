@@ -396,7 +396,7 @@ def charts(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], bank: bool =
 
 
 def _source_title(src: dict[str, Any], fallback: str) -> str:
-    title = src.get("title") or fallback
+    title = src.get("title") or re.sub(r"^https?://|[?#].*", "", presentation.source_url(src.get("url"))) or fallback
     if src.get("bridge_table"):
         return f"{title.partition(': ')[0]} · {'Item 8' if src['form'] == '10-K' else 'Financial statements'}"
     if src.get("url") == "https://www.secform4.com/insider-trading/2087546.htm":
@@ -597,7 +597,7 @@ def _verification_strip(run: dict[str, Any]) -> str:
     status = {"verified": "Final", "partial": "Partial"}.get(run.get("integrity", ""))
     filled = checks.get("filled")
     data_line = f"Code added {filled} financial figures from SEC structured filings. " if filled is not None else ""
-    data_line += "".join(f"A check by code on the figures: {esc(note)} " for note in checks.get("figure_checks", []))
+    data_line += "".join(f"A check by code on the figures: {esc(n.rstrip('.'))}. " for n in checks.get("figure_checks", []))  # fmt: skip
     drop_counts = "; ".join(f"{n} {esc(reason)}" for reason, n in drops.most_common())
     if rv := run.get("review"):
         data_line += f"The checker recorded {len(rv.get('verdicts', {}))} sentence and cell verdicts. "

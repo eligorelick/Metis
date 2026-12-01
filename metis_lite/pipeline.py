@@ -303,7 +303,7 @@ def _checked_history(
     figs: list[dict[str, Any]], bank: bool, items: list[dict[str, Any]], checks: dict[str, Any], log: Any
 ) -> list[filing_figures.Calc]:
     notes = financial_history.figure_checks(figs, bank)
-    notes.extend(f"{i['id']} not comparable: {i['incompatible']}" for i in items if i.get("incompatible"))
+    notes.extend(f"{filing_figures.METRICS.get(i['metric'], i['metric'])}, {i['period_end']}, not comparable: {i['incompatible']}" for i in items if i.get("incompatible"))  # fmt: skip
     checks["figure_checks"] = notes
     for note in notes:
         log("  check: " + note)

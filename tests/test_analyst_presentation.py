@@ -306,6 +306,37 @@ def test_cover_dates_the_model_close_and_the_case_page_names_shares_once():
              "market_rate": {"status": "derived", "quote": {"date": "2026-09-25"}}}  # fmt: skip
     cover = report._cover_data({"status": "withheld"}, model, [])  # type: ignore[typeddict-item]
     assert "$201.97<small> on 2026-09-25</small>" in cover
+    case = {"per_share": 10, "rows": [], "invalidation": []}
+    model = {"method": "discounted cash flow", "valuation_date": "2026-09-30", "knowledge_cutoff": "2026-11-30",
+             "starting_state": {"value": 100, "inputs": [], "period": "2026-09-30"}, "assumptions": {},
+             "shares": {"value": 10_813_100_000, "inputs": [], "period_end": "2026-10-21"},
+             "scenarios": {key: case for key in ("lower", "base", "upper")}}  # fmt: skip
+    cases = view.case_block(model, {})
+    assert "10,813.1 million common shares outstanding at 2026-10-21." in cases and "shares common" not in cases
+
+
+def test_verification_record_names_set_aside_figures_in_sentences(tmp_path):
+    from metis_lite import pipeline
+
+    figure = {"id": "sec_data.finance_lease_current_2025", "type": "figure", "metric": "finance_lease_current",
+              "period_end": "2025-12-31", "incompatible": "typed filing authority is missing or inconsistent"}  # fmt: skip
+    checks: dict = {}
+    pipeline._checked_history([], False, [figure], checks, lambda _: None)
+    note = "Current finance lease liabilities, 2025-12-31, not comparable: typed filing authority is missing or inconsistent"
+    assert checks["figure_checks"] == [note]
+    shown = report._verification_strip(
+        {"claims": [], "data_checks": {"figure_checks": [note, "Operating income is larger."]}}
+    )
+    assert f"figures: {note}. A check by code on the figures: Operating income is larger. " in shown
+
+
+def test_untitled_web_source_is_listed_by_its_page_address():
+    src = {"url": "https://www.aboutamazon.com/md/news/retail/prime-membership-cost-benefits?ref=1#top"}
+    assert (
+        report._source_title(src, "sources/web/4256a61bf7d9.txt")
+        == "www.aboutamazon.com/md/news/retail/prime-membership-cost-benefits"
+    )
+    assert report._source_title({}, "sources/web/4256a61bf7d9.txt") == "sources/web/4256a61bf7d9.txt"
 
 
 def test_diluted_valuation_denominator_is_labelled_as_period_average():
