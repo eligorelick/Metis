@@ -15,8 +15,8 @@ equivalents from investments, debt from available credit, and ownership dates fr
 display units for money and counts. Match dates to the actual role or event. Use tables for series and comparisons.
 Drop mostly empty rows or columns. An isolated unavailable value is "not found in the sources" with no citations.
 
-Model values are judgment. Cite each assumption for its value and its underlying claims for facts. Discount and
-long-run growth rates are common to the cases. Quote market measures with their trading date and earnings or
+Model values are judgment. Cite each assumption for its value and its underlying claims for facts. The discount
+rate is common to the cases. Quote market measures with their trading date and earnings or
 cash-flow period. Distinguish the latest close from the close used at the model balance sheet date. Give no
 model-to-price gap, rating, target, advice, investment recommendation, cheapness claim or prediction of price movement.
 

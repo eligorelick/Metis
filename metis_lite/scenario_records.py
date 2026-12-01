@@ -27,10 +27,11 @@ class DriverObservation(DriverEvidence):
     start: str
     periods: NotRequired[list[ObservationPeriod]]
     rejection: NotRequired[str]
+    amount: NotRequired[float]
 
 
 class CaseAssumption(TypedDict):
-    """Scenario input attributed to company evidence or a stated default."""
+    """Scenario input attributed to company or market evidence."""
 
     value: float
     source_type: str
@@ -38,7 +39,6 @@ class CaseAssumption(TypedDict):
     as_of: str
     formula: str
     inputs: list[str]
-    default: str | None
 
 
 class ScenarioAssumption(TypedDict):
@@ -51,11 +51,8 @@ class ScenarioAssumption(TypedDict):
     cases: dict[str, CaseAssumption]
     evidence: list[str]
     reason: str
-    plain: bool
     observations: Sequence[DriverEvidence]
-    unused_observations: NotRequired[list[DriverObservation]]
     rejected_observations: NotRequired[list[DriverObservation]]
-    evidence_gap: NotRequired[str]
 
 
 class AssumptionCoverage(TypedDict):

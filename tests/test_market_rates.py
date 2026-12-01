@@ -1,7 +1,7 @@
 import datetime as dt
 
 from metis_lite import pipeline
-from metis_lite.assumptions import DRIVERS, parameter
+from metis_lite.assumptions import DRIVERS, LONG_RUN, REINVESTMENT, parameter
 from metis_lite.scenario_records import DriverEvidence
 
 
@@ -311,7 +311,8 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
     chosen = pipeline.scenario_model.drivers.scenario_assumptions
     evidence = [DriverEvidence(inputs=[rows[0]["id"]], value=1000.0, end=model_date)]
     fixed = dict(revenue_growth=(-2.0, 3.0, 8.0), operating_margin=(4.0, 8.0, 12.0), tax_rate=(25.0,) * 3,
-                 reinvestment_rate=(40.0, 30.0, 20.0), return_on_equity=(8.0, 11.0, 14.0), payout_rate=(50.0,) * 3)  # fmt: skip
+                 return_on_equity=(8.0, 11.0, 14.0), payout_rate=(50.0,) * 3)  # fmt: skip
+    fixed.update({REINVESTMENT: (30.0,) * 3, LONG_RUN: (40.0, 30.0, 30.0), "terminal_growth": (3.0,) * 3})
 
     def one_filed_year(history, bank, as_of, rate):
         """Give the company drivers fixed evidence: one filed year is thin, and the thin rules have their own tests."""
@@ -343,10 +344,8 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
         assert grade["price_date"] == "2026-02-27"
         assert record["quote"]["date"] == "2025-12-30"
         html = pipeline.layout(run).read_text(encoding="utf-8")
-        assert ("The price requires revenue growth beyond the 20% forecast policy." in html) == (ticker == "HIGH")
-        assert html.index("Price versus base") < html.index(
-            "development sample built using the current valuation policy"
-        )
+        assert "The closing price assumes year-one sales growth of" in html
+        assert html.index("Price versus base") < html.index("The letter places the closing price against the case")
         for case in ("lower", "base", "upper"):
             assert f'data-c="calc:value_per_share_{case}"' in html
         for phrase in (
@@ -383,7 +382,7 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
             pipeline._write(score_file, score)
             page = pipeline.layout(run).read_text(encoding="utf8")
             assert "Saved scorecard could not be bound" in page
-            assert "Closing price divided by the reconciled base-case value" in page
+            assert "The letter places the closing price against the case values" in page
             assert 'data-c="calc:value_per_share_base"' in page
             score_file.write_bytes(original_score)
             snapshot_file = run / "market_snapshot.json"

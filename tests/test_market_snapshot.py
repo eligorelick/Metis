@@ -48,7 +48,7 @@ def test_dated_grade_snapshot_preserves_independent_evidence(tmp_path: Path, mon
     price, history = market.snapshot(tmp_path, COMPANY, valuation)
     assert price == quote
     measured = scorecard.build(COMPANY, [fact], [], valuation=valuation, price=price, market_history=history)["market"]
-    assert measured["valuation"]["score"] == scorecard.valuation_percentile(1.2)
+    assert measured["valuation"]["letter"] == "D"  # 120 is above the only case value, 100, and at most twice it
     assert measured["technicals"]["score"] == 75
     legacy = json.loads(saved)
     legacy["listing_transfer_source"] = "https://example.test/unverified"

@@ -6,6 +6,7 @@ import calendar
 import datetime as dt
 import math
 import re
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from functools import cache
 from itertools import pairwise
@@ -18,7 +19,7 @@ from .financial_history import BRIDGE_BALANCES, dated_balance
 from .input_confidence import GROUPS, valuation_share_counts, valuation_share_restriction, weakest
 from .market_metrics import price_calc
 from .research import bank_method
-from .scenario_records import DriverInvalidation, ScenarioOutcome, ScenarioResult
+from .scenario_records import DriverInvalidation, DriverObservation, ScenarioOutcome, ScenarioResult
 from .scorecard_inputs import finite_number
 from .valuation import CASE_NAMES, bank_rows, dcf_rows, fiscal_anchor, present_value, sensitivity, solve
 
@@ -249,25 +250,14 @@ def _dated_opening(
     return OpeningModel(bank, periods, fraction, shares, start, bridge)
 
 
-def _starting_assumptions(result: ScenarioResult, bank: bool, as_of: str) -> None:
-    assumptions = result["assumptions"]
-    starts = (
-        (("return_on_equity", "starting_roe"),)
-        if bank
-        else (("revenue_growth", "starting_growth"), ("reinvestment_rate", "starting_reinvestment"))
-    )
-    for name, starting_name in starts:
-        obs = result["history"].get(name, [])
-        last = obs[-1] if obs else None
-        if not last or drivers.rejection(name, last["value"]):
-            continue  # Absent a separate seed, both forecast methods start at the case target.
-        value = last["value"]
-        reason = "Latest comparable observation: " + last["formula"]
-        if name == "revenue_growth" and value > REVENUE_GROWTH_CAP:
-            value = REVENUE_GROWTH_CAP
-            reason += f", capped at {REVENUE_GROWTH_CAP:g}% a year"
-        assumptions[starting_name] = parameter(starting_name, (value,) * 3, "company", reason, as_of, [last])
-    result["assumption_coverage"] = coverage(assumptions)
+def _with_trailing_margin(history: drivers.History, model: OpeningModel | None) -> drivers.History:
+    """Count the trailing year the forecast starts from as the latest year of operating margin."""
+    start = model.start if model else {}
+    if "margin" not in start or any(o["end"] >= start["end"] for o in history.get("operating_margin", [])):
+        return history
+    trailing = DriverObservation(value=100 * start["margin"], inputs=start["inputs"], end=start["end"],
+                                 start=start.get("start", ""), formula="operating profit / revenue")  # fmt: skip
+    return {**history, "operating_margin": [*history.get("operating_margin", []), trailing]}
 
 
 def _run_case(
@@ -396,6 +386,7 @@ def build(basis: ModelBasis, company: Row, rate: Row | None) -> ScenarioResult:
     bank = bank_method(company)
     header = basis.header
     observations = drivers.observations(basis.figures, header["valuation_date"], bank, company)
+    observations = _with_trailing_margin(observations, basis.opening)
     assumptions = drivers.scenario_assumptions(observations, bank, company["as_of"], rate)
     missing = [f"No evidence supports the {name.replace('_', ' ')}, which needs {drivers.GAPS[name]}."
                for name in DRIVERS[bank] if name not in assumptions]  # fmt: skip
@@ -418,7 +409,10 @@ def build(basis: ModelBasis, company: Row, rate: Row | None) -> ScenarioResult:
     result["bridge_treatments"] = bridge["treatments"]
     if not bank:
         result["equity_bridge"] = bridge
-    _starting_assumptions(result, bank, company["as_of"])
+    if bank and (last := observations.get("return_on_equity", [])[-1:]):  # a bank starts from its latest return
+        assumptions["starting_roe"] = parameter("starting_roe", (last[0]["value"],) * 3, "company",
+                                                "Latest comparable observation: " + last[0]["formula"], company["as_of"], last)  # fmt: skip
+        result["assumption_coverage"] = coverage(assumptions)
 
     resolved: dict[str, ScenarioOutcome] = {}
     for case in SCENARIOS:
@@ -480,8 +474,7 @@ def add_market_cross_checks(val: Row, price: Row, capital: list[Row] | None = No
     bank = "common_equity" in base
     fraction = base["rows"][0]["duration"]
     target = "return_on_equity" if bank else "revenue_growth"
-    seed = "starting_roe" if bank else "starting_growth"
-    vals = {seed: base["drivers"][target], **base["drivers"]}
+    vals = base["drivers"]
 
     bridge = 0.0 if bank else val["equity_bridge"]["value"]
 
@@ -523,9 +516,16 @@ def add_market_cross_checks(val: Row, price: Row, capital: list[Row] | None = No
                 "Earnings and book growth follow from ROE and retention, so the share price alone cannot identify "
                 "a standalone growth rate."
             )
-        elif val.get("schema_version") == POLICY_VERSION and roots[0] > REVENUE_GROWTH_CAP:
-            val["implied_note"] = "The price requires revenue growth beyond the 20% forecast policy."
         else:
-            val.pop("implied_note", None)
+            limit = f", beyond the {REVENUE_GROWTH_CAP:g}% the forecast allows" if roots[0] > REVENUE_GROWTH_CAP else ""
+            val["implied_note"] = (
+                f"The closing price assumes year-one sales growth of {rounded(roots[0], 1)}%{limit}, against "
+                f"{rounded(vals[target], 1)}% in the base case, with every other base assumption unchanged."
+            )
     else:
-        val["implied_note"] = "No unique admissible price-implied driver was found in the defined search interval."
+        driver = "return on equity" if bank else "year-one sales growth"
+        val["implied_note"] = f"No single {driver} from {low:g}% to {high:g}% gives the closing price."
+        with suppress(ValueError, ArithmeticError):
+            if not bank and gap(high) < 0:  # even the fastest growth leaves the value below the price
+                val["implied_note"] += (" The price assumes wider margins than the company has recorded, returns "
+                                        "above the cost of capital beyond year ten, or a lower cost of capital.")  # fmt: skip

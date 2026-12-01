@@ -306,9 +306,8 @@ def sensitivity_block(val: dict[str, Any]) -> str:
         0 in row for row in grid["per_share"]) else ""  # fmt: skip
     return ("<h3>Model value per share at other rates (base scenario, Estimated)</h3><div class='wrap'><table><thead>"
             f"<tr><th>{esc(names[0].capitalize())} down, {esc(names[1])} across</th>{head}</tr></thead><tbody>{body}</tbody></table></div>"
-            f"<p class='note'>Every other base assumption is unchanged. The {esc(names[0])} and the {esc(names[1])} "
-            "are held at their base values in all three scenarios. The table shows how much the model value "
-            f"moves with them.{floor}</p>")  # fmt: skip
+            f"<p class='note'>Every other base assumption is unchanged. The {esc(names[0])} is the same in all three "
+            f"scenarios. The table shows how much the model value moves with these two rates.{floor}</p>")  # fmt: skip
 
 
 def market_block(val: dict[str, Any], calcs: list[dict[str, Any]]) -> str:
@@ -463,9 +462,7 @@ def _panel_evidence(
                                  "formula": k["formula"], "inputs": k["inputs"]}  # fmt: skip
     for name, a in (val.get("assumptions") or {}).items():
         how = "derived" if a.get("derived") else "convention" if a.get("convention") else ""
-        defaults = sorted({spec["default"] for spec in a.get("cases", {}).values() if spec.get("default")})
-        reason = a["reason"] + (" Long-run policy: " + ", ".join(defaults) + "." if defaults else "")
-        ev["assumption:" + name] = {"t": "assumption", "label": name.replace("_", " "), "reason": reason, "how": how,
+        ev["assumption:" + name] = {"t": "assumption", "label": name.replace("_", " "), "reason": a["reason"], "how": how,
                                     "values": f"bear {a['lower']!r}%, base {a['base']!r}%, bull {a['upper']!r}%",
                                     "inputs": [e for e in a.get("evidence", []) if e in ev]}  # fmt: skip
     return ev

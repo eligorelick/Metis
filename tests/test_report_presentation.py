@@ -1,6 +1,5 @@
 """Presentation and publication tests for the saved M5 records."""
 
-from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -10,24 +9,16 @@ from metis_lite import market, pipeline, report_presentation, scorecard, verify
 
 
 @pytest.mark.parametrize(
-    ("legacy", "ratio", "above_tie", "sample"),
-    [
-        (True, 1.3421423207768026, 100 * 13 / 21, "legacy development sample"),
-        (False, 1.6626699703841568, 100 * 9 / 15, "development sample built using the current valuation policy"),
-    ],
+    ("close", "letter"),
+    [(80, "A"), (80.01, "B"), (100, "B"), (100.01, "C"), (130, "C"), (130.01, "D"), (260, "D"), (260.01, "F")],
 )
-@pytest.mark.parametrize("retrospective", [False, True])
-def test_valuation_reference_dates_and_report(
-    legacy: bool, ratio: float, above_tie: float, sample: str, retrospective: bool
-) -> None:
-    reference = scorecard.LEGACY_VALUATION_REFERENCE if legacy else scorecard.VALUATION_REFERENCE
-    frozen = datetime.fromisoformat(reference["frozen_at"])
-    cutoff = (frozen - timedelta(seconds=retrospective)).isoformat()
-    company = {"ticker": "TEST", "cik": 1, "as_of": cutoff[:10], "cutoff": cutoff}
+def test_valuation_letter_places_the_close_against_the_case_values(close: float, letter: str) -> None:
+    company = {"ticker": "TEST", "cik": 1, "as_of": "2026-10-01"}
+    cases = {"lower": {"per_share": 80}, "base": {"per_share": 100}, "upper": {"per_share": 130}}
     valuation = {
         "ticker": "TEST",
         "currency": "USD",
-        "scenarios": {"base": {"per_share": 1}},
+        "scenarios": cases,
         "valuation_date": "2026-09-30",
         "shares": {"confidence": "Standard"},
         "share_basis": "common",
@@ -37,7 +28,7 @@ def test_valuation_reference_dates_and_report(
     price = {
         "ticker": "TEST",
         "date": "2026-09-30",
-        "price": ratio,
+        "price": close,
         "basis": "as_traded_close",
         "security_type": "common_share",
         "instrument": "XNYS:TEST",
@@ -46,19 +37,16 @@ def test_valuation_reference_dates_and_report(
         "source": "test quote",
         "currency": "USD",
     }
-    result = scorecard._market_score(company, valuation, price, [], "general", {"filed"}, reference)
-    grade = result["valuation"]
-    assert grade["value"] == ratio
-    assert grade["grade"]["letter"] == grade["letter"] == "B"
-    evidence = {}
-    html = report_presentation._market_grade_block(result, evidence)
-    assert f"{100 * (ratio - 1):.1f}% premium" in html and "Grade evidence" in html
-    assert ("Retrospective rank" in html) == retrospective
-    assert sample in html
-    assert reference["name"] not in html
-    assert reference["name"] in evidence["report:market:valuation"]["text"]
-    assert scorecard.valuation_percentile(ratio + 1e-10, reference["ratios"]) == pytest.approx(above_tie)
-    assert scorecard.valuation_percentile(0.001) == 100 and scorecard.valuation_percentile(10) == 0
+    grade = scorecard._market_score(company, valuation, price, [], "general", {"filed"})["valuation"]
+    assert grade["grade"]["letter"] == grade["letter"] == letter and grade["value"] == close / 100
+    evidence: dict = {}
+    html = report_presentation._market_grade_block({"valuation": grade}, evidence)
+    assert scorecard.VALUATION_RULE in html and "Bear $80.00 · base $100.00 · bull $130.00" in html
+    assert ("premium" if close > 100 else "discount" if close < 100 else "at parity") in html
+    # A bear case without a value counts as zero, and one without a bull case leaves no room above the base.
+    del cases["lower"], cases["upper"]
+    thin = scorecard._market_score(company, valuation, price, [], "general", {"filed"})["valuation"]
+    assert thin["letter"] == ("B" if close <= 100 else "D" if close <= 200 else "F")
     rejected = scorecard._market_score(company, valuation, {**price, "currency": "EUR"}, [], "general", {"filed"})
     assert rejected["valuation"]["letter"] is None
 
