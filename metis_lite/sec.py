@@ -92,10 +92,8 @@ class SecClient:
     def _gate(self) -> None:
         """Wait for a request slot: at most 2 a second across processes, none during a refusal pause."""
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        while True:  # a slot is granted only when it is due now, so a pause set while waiting is respected
-            wait = self._with_gate(self._take_slot)
-            if wait <= 0:
-                return
+        # a slot is granted only when it is due now, so a pause set while waiting is respected
+        while (wait := self._with_gate(self._take_slot)) > 0:
             time.sleep(min(wait, 60.0))
 
     @staticmethod
@@ -139,6 +137,8 @@ class SecClient:
             try:
                 with urllib.request.urlopen(req, timeout=60) as resp:
                     body = resp.read(60_000_000)
+                    if resp.length and len(body) < 60_000_000:  # the connection closed before the document ended
+                        raise http.client.IncompleteRead(body, resp.length)
                     if resp.headers.get("Content-Encoding") == "gzip":
                         body = zlib.decompressobj(47).decompress(body, 200_000_000)
                 break

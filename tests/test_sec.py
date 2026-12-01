@@ -180,21 +180,28 @@ class Reply:
     def __exit__(self, *_: object) -> None:
         return None
 
+    length = 0  # bytes the server announced but has not sent
+
     def read(self, _limit: int) -> bytes:
         return b'{"hits": {"hits": []}}'
 
 
-def flaky_sec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failures: list[Exception]) -> tuple[Any, Clock, list]:
-    """A client whose server raises each listed failure in turn, then answers."""
+class CutOff(Reply):
+    length = 990
+
+
+def flaky_sec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failures: list[Any]) -> tuple[Any, Clock, list]:
+    """A client whose server raises or returns each listed failure in turn, then answers."""
     clock, calls, logged = Clock(), [], []
     monkeypatch.setattr(sec.time, "time", clock.time)
     monkeypatch.setattr(sec.time, "sleep", clock.sleep)
 
     def urlopen(request: Any, timeout: int) -> Reply:
         calls.append(request.full_url)
-        if len(calls) <= len(failures):
-            raise failures[len(calls) - 1]
-        return Reply()
+        failure = failures[len(calls) - 1] if len(calls) <= len(failures) else Reply()
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
 
     monkeypatch.setattr(sec.urllib.request, "urlopen", urlopen)
     client = sec.SecClient(tmp_path, contact="Test test@example.com", log=logged.append)
@@ -230,6 +237,18 @@ def test_lasting_sec_outage_ends_with_a_readable_error_naming_the_address(
         client.get("https://efts.sec.gov/y")
     assert len(calls) == len(sec.TRANSIENT_WAITS) + 1
     assert not list(tmp_path.glob("*.url"))  # nothing was cached
+
+
+def test_document_cut_off_part_way_is_asked_for_again_not_saved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _, (calls, _) = flaky_sec(tmp_path, monkeypatch, [CutOff()])
+    assert client.get("https://www.sec.gov/Archives/filing.htm") == Reply().read(0)
+    assert len(calls) == 2  # the first answer ended before the announced length: a saved copy would never expire
+    client, _, (calls, _) = flaky_sec(tmp_path / "lasting", monkeypatch, [CutOff()] * 9)
+    with pytest.raises(OSError, match="IncompleteRead"):
+        client.get("https://www.sec.gov/Archives/filing.htm")
+    assert not list((tmp_path / "lasting").glob("*.url"))
 
 
 def test_missing_sec_document_is_not_retried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
