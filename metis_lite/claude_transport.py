@@ -95,8 +95,8 @@ def _redactor(env: dict[str, str]) -> Callable[[bytes], bytes]:
         for k, v in {**os.environ, **env}.items()
         if v and any(part in k.upper() for part in ("TOKEN", "API_KEY", "SECRET", "PASSWORD"))
     }
-    sensitive = re.compile(
-        rb"(?i)(?<!\\)[a-z0-9.!#$%&'*+/=?^`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}|sk-ant-[a-z0-9_-]+|sk-[a-z0-9_-]{12,}"
+    sensitive = re.compile(  # a name before the @ has at most 64 characters: unbounded, a long signature took minutes
+        rb"(?i)(?<!\\)[a-z0-9.!#$%&'*+/=?^`{|}~-]{1,64}@[a-z0-9.-]+\.[a-z]{2,}|sk-ant-[a-z0-9_-]+|sk-[a-z0-9_-]{12,}"
     )
 
     def redact(line: bytes) -> bytes:
