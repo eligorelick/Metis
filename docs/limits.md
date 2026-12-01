@@ -18,7 +18,7 @@ The report names the missing or uncertain input and explains why it could not us
 | Other owners’ claims could not be confirmed | Without the amount owed to owners outside the parent company, the report could not establish what was left for common shareholders. |
 | A forecast driver had fewer than three years of evidence | Sales growth, operating margin, tax rate or reinvestment (return on equity or payout for banks) would rest on an illustrative default. The report still shows the bear, base and bull values as illustrations. |
 
-A blank can also result from an unconfirmed claim such as preferred stock or a guarantee. Missing or incompatible market data can block a grade too. That includes the share price, its currency, the price history or the Treasury yield. Yahoo Finance prices can be missing or incomplete. A historical comparison can use filings that became public after the price date. The report shows both dates.
+A blank can also result from an unconfirmed claim such as preferred stock or a guarantee. Missing or incompatible market data can block a grade too. That includes the share price, its currency, the price history or the Treasury yield. Yahoo Finance prices can be missing or incomplete. A missing SPY history, trading volume, dividend record or rival price leaves out only that measure. Yahoo Finance gives no separate signal for a dividend record it omitted, so a missing dividend reads as none paid. A historical comparison can use filings that became public after the price date. The report shows both dates.
 
 The model uses a year’s reinvestment only when it is at most 100% of after-tax operating profit. A company that invests more than it earns in most years can have fewer than three usable years, which leaves the valuation letter blank. Reinvestment is also unobserved when the cash flow statement lists working-capital changes without a “Changes in” heading, or when one of those lines carries a company-specific tag.
 
@@ -47,7 +47,8 @@ The cash generation grade uses one scale across industries. The scorecard has no
 - The forecast caps annual sales growth at 20%. Very fast growers can look expensive when their price reflects growth above that cap.
 - The middle case can carry a sustained decline in sales from the company’s history into the forecast.
 - The valuation letter ranks the price relative to the middle estimate within a small, fixed development sample.
-- Métis offers weak, middle and strong cases. It does not offer industry-specific scenarios, valuation multiples for peer companies or a written investment thesis.
+- Métis offers weak, middle and strong cases. It does not offer industry-specific scenarios or a written investment thesis.
+- Peer P/E ratios divide each company's latest close by its last fiscal year's diluted earnings per share. Fiscal years end on different dates, and one-off gains or losses are not removed.
 
 ## AI research and writing
 

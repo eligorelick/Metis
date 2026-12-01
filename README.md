@@ -12,7 +12,7 @@ Métis is an app that reads a public company's SEC filings and writes a research
 
 - Seven factor grades: growth, profitability, cash generation, balance sheet, capital allocation, competitive advantage and leadership, combined into one business grade.
 - A valuation with bear, base and bull cases, and the sales growth implied by today's share price.
-- A price-trend grade.
+- A price-trend grade, with a dated price and trading block and peer P/E ratios.
 - Dated catalysts and risks.
 - A link from every filed figure to the filing it came from, and a source and date for every market price.
 

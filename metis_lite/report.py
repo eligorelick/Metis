@@ -213,7 +213,7 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
     if revisions:
         table += f"<details><summary>Restated history</summary><ul>{''.join(revisions)}</ul></details>"
     shown = ("revenue_growth_2" if prefix == "revenue_growth" else prefix + "_" for prefix in HISTORICAL_CALCS)
-    omit = (*shown, "total_revenue", "free_cash_flow", "value_per_share", "risk_free_rate", "equity_beta", "cost_of_")
+    omit = (*shown, "total_revenue", "free_cash_flow", "value_per_share", "risk_free_rate", "equity_beta", "cost_of_", "price_")  # fmt: skip
     extra = "".join(
         f'<li><span class="s" data-c="calc:{esc(k["id"])}">{presentation.label(_level(k.get("figure_inputs", [])))}'
         f"{esc(k['label'])}: {esc(presentation.amount(k['value'], k['unit']))}</span></li>"
@@ -344,15 +344,15 @@ def rival_block(rows: list[dict[str, Any]]) -> str:
     cols = [("basis", "How it is named"), ("sells", "What it sells"), ("revenue", "Revenue, latest year"),
             ("growth", "Revenue growth"), ("margin", rows[0].get("margin_kind", "Operating margin")),
             ("strategy", "Strategy or latest move")]  # fmt: skip
-
-    numeric = {"revenue", "growth", "margin"}
+    cols.append(("pe", "P/E, latest close"))
+    numeric = {"revenue", "growth", "margin", "pe"}
     head = "".join(f"<th class='{'n' if k in numeric else ''}'>{esc(t)}</th>" for k, t in cols)
     body = "".join(f"<tr><th>{esc(r['name'])}<br><span class='note'>{esc('year to ' + r['year'] if r['year'] else '')}</span></th>"
                    + "".join(_text_cell(r.get(k) or {}, numeric=k in numeric) for k, _ in cols) + "</tr>" for r in rows)  # fmt: skip
     return ("<h3>The company and its named rivals (code-built)</h3><div class='wrap'><table><thead>"
             f"<tr><th>Company</th>{head}</tr></thead><tbody>{body}</tbody></table></div><p class='note'>Revenue, growth and margin are "
             "drawn from each company's own annual report. For a bank, revenue is net interest income plus noninterest income "
-            "and margin is net income divided by that revenue. Pay peers are named in the proxy statement for pay comparison.</p>")  # fmt: skip
+            "and margin is net income divided by that revenue. Pay peers are named in the proxy statement for pay comparison. P/E is the last close by the cutoff ÷ the latest fiscal year's diluted earnings per share; a dash means it is unavailable.</p>")  # fmt: skip
 
 
 def _bars(points: list[tuple[str, float, str]], title: str, line: bool = False) -> str:
@@ -470,6 +470,7 @@ def _panel_evidence(
                 inputs=[],
             )
     for k in calcs + val.get("calcs", []):  # before the assumptions, which may cite calculations
+        ev.update(k.get("market") or {})  # the saved closes behind the price measures
         ev["calc:" + k["id"]] = {"t": "calc", "label": k["label"], "display": k["display"], "exact": f"{k['value']!r} {k['unit']}",
                                  "formula": k["formula"], "inputs": k["inputs"]}  # fmt: skip
     for name, a in (val.get("assumptions") or {}).items():

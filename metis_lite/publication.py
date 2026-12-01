@@ -25,10 +25,10 @@ def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: lis
     by_calc = {k["id"]: k for k in calcs}
     ids = {it["id"] for it in kept}
 
-    def calc_cell(cid: str | None) -> dict[str, Any]:
+    def calc_cell(cid: str | None, missing: str = "") -> dict[str, Any]:
         """Render a rival table cell from a bound calculation ID."""
         k = by_calc.get(cid or "")
-        return {"text": k["display"], "cites": ["calc:" + k["id"]]} if k else {"text": "", "cites": []}
+        return {"text": k["display"], "cites": ["calc:" + k["id"]]} if k else {"text": missing, "cites": []}
 
     def claim_cell(*tags: str) -> dict[str, Any]:
         """Render a rival table cell from the first matching claim tag."""
@@ -51,7 +51,7 @@ def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: lis
              else {"text": filing_figures.fmt(own_rev["value"], own_rev.get("currency") or "usd"), "cites": [own_rev["id"]]} if own_rev
              else {"text": "", "cites": []},
              "growth": calc_cell(f"revenue_growth_{last}"), "margin": calc_cell(f"{margin}_{last}"),
-             "strategy": {"text": "see Business", "cites": []}, "year": last, "pe": calc_cell("price_to_earnings"),
+             "strategy": {"text": "see Business", "cites": []}, "year": last, "pe": calc_cell("price_to_earnings", "—"),
              "margin_kind": "Net margin" if bank else "Operating margin"}]  # fmt: skip
     for r in rivals:
         t = r["ticker"]
@@ -63,7 +63,7 @@ def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: lis
                "revenue": calc_cell(f"rival_{t}_revenue_{year}" if year else None),
                "growth": calc_cell(f"rival_{t}_revenue_growth_{year}" if year else None),
                "margin": calc_cell(f"rival_{t}_{margin}_{year}" if year else None),
-               "pe": calc_cell(f"rival_{t}_price_to_earnings"), "year": year}  # fmt: skip
+               "pe": calc_cell(f"rival_{t}_price_to_earnings", "—"), "year": year}  # fmt: skip
         if row["revenue"]["cites"]:
             unit = by_calc[f"rival_{t}_revenue_{year}"].get("unit", "usd")
             own_unit = company.get("reporting_currency") or (own_rev or {}).get("currency")
@@ -201,7 +201,7 @@ def _issuer_matches(run: dict[str, Any], ev: dict[str, Any], html: str) -> bool:
         issuer = archive_cik(source.get("url", ""))
         rival = source.get("rival") if claim.get("agent") == "rivals" else claim.get("company")
         expected = peers.get(rival, "") if rival else own
-        if key.startswith("calc:rival_"):
+        if key.startswith(("calc:rival_", "market:peer_")):
             expected = peers.get(key.split("_")[1], "")
         if source_id.startswith("sources/web/") and not claim.get("authority"):
             # Contextual web citations retain their own public source label.

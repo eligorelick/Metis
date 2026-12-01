@@ -502,6 +502,7 @@ def output_currency(unit: str) -> str | None:
 def calc_authorities(calcs: list[dict[str, Any]], figures: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Validate each calculation against the ultimate filing inputs of its arithmetic."""
     by_id = {"calc:" + c["id"]: c for c in calcs}
+    figures = {**{k: v for c in calcs for k, v in (c.get("market") or {}).items()}, **figures}  # saved market closes
     duplicate = {cid for cid, count in Counter("calc:" + c["id"] for c in calcs).items() if count > 1}
     valid: dict[str, dict[str, Any]] = {}
     resolved: dict[str, frozenset[str]] = {}

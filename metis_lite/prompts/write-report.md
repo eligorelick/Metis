@@ -19,6 +19,7 @@ its cited market inputs, otherwise identify the convention. Both discount and te
 common to the cases. Quote market measures with their trading date and earnings or cash-flow period.
 Distinguish the latest close from the close used at the model balance sheet date. Give no model-to-price
 gap, rating, target, advice, investment recommendation, cheapness claim or prediction of price movement.
+Report price levels, averages, ranges, returns and P/E ratios as dated facts, never as trading signals.
 
 Follow this section order, covering each topic as far as the evidence permits.
 - Summary: five to seven short unheaded paragraphs, up to 350 words. Cover the business and scale,
