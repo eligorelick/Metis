@@ -207,6 +207,21 @@ def test_ordinary_stages_require_max(fake_clis, tmp_path, monkeypatch):
     assert not any("--print" in event["args"] for event in _trace(fake_clis))
 
 
+def test_a_sign_in_that_ends_during_a_stage_leaves_the_report_resumable(fake_clis, tmp_path, monkeypatch):
+    marker = tmp_path / "signed-out"
+    monkeypatch.setenv("METIS_FAKE_SIGN_OUT", str(marker))
+    stopped = _stage(tmp_path)
+    assert not stopped.ok and not stopped.policy_violation and stopped.error == provider_auth.SIGNED_OUT
+    run_settings.write(tmp_path / "usage.json", [stopped.to_json()])
+    with pytest.raises(provider_auth.IncludedUsageError, match="signed out"):
+        _stage(tmp_path)
+    monkeypatch.setattr(agents, "_stopped", {})  # the same command, run again after signing in
+    marker.unlink()
+    monkeypatch.delenv("METIS_FAKE_SIGN_OUT")
+    assert agents.require_history(tmp_path, resume=True)
+    assert _stage(tmp_path).ok
+
+
 def test_validation_resume_allows_an_interrupted_unmetered_launch(validation, tmp_path):
     directory = _pin(tmp_path)
     logs = directory / "agents" / "logs"
