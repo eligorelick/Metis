@@ -223,10 +223,13 @@ def launch(
         result.error = f"Claude transport failed ({type(error).__name__})."
     finally:
         if reader or not result.policy:
+            changed = "Claude Max sign-in or included usage changed during the stage."
             try:
-                same = provider_auth.validation_auth(cli, auth_env, cwd) == account
-            except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
-                same = False
-            if not same:
-                result.policy = "Claude Max sign-in or included usage changed during the stage."
+                if provider_auth.validation_auth(cli, auth_env, cwd) != account:
+                    result.policy = changed
+            except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
+                if reader or str(error) != provider_auth.SIGNED_OUT:
+                    result.policy = changed
+                else:  # The stage fails and its output is unused; a resumed run verifies the pinned account again.
+                    result.error = provider_auth.SIGNED_OUT
     return result

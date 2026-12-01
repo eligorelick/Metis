@@ -74,6 +74,6 @@ Open [the local app](http://127.0.0.1:8642/). Enter your SEC contact name and em
 - **Claude.** Install Claude Code and sign in with a Max subscription with extra usage turned off.
 - **OpenAI sign-in.** Install the Codex CLI separately, open **Settings, then Connections, then Continue with ChatGPT**, and complete the browser sign-in. Métis keeps its own session in the operating system keyring and checks inference with one short, included model request. Métis accepts Plus, Pro and Pro Lite. It checks that included Codex usage is available and that no usage or spending limit has been reached. The paid-credit balance must be zero, with no paid or unlimited credits, overage or automatic recharge.
 
-Choose the provider, model, and effort separately for Research, Writing, and Checking. Set the two optional filing roles to distinct models at low effort. A report keeps its original choices and subscription account on resume. [Research and checking limits](docs/limits.md#ai-research-and-writing)
+Choose the provider, model, and effort separately for Research, Writing, and Checking. Set the two optional filing roles to distinct models at low effort. A report keeps its original choices and subscription account on resume. If Claude Code signs out during a research, writing, or checking stage, sign in again with the same account and run the same command to resume. [Research and checking limits](docs/limits.md#ai-research-and-writing)
 
 [Methodology](docs/methodology.md) · [Limits](docs/limits.md) · [License](LICENSE)
