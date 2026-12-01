@@ -84,11 +84,20 @@ def test_treasury_falls_back_to_the_federal_reserve_copy_when_the_treasury_is_do
     assert treasury.model_yield(tmp_path, "2026-09-30", cached_only=True) == selected
     assert treasury.model_yield(tmp_path, "2026-09-30") == selected
     assert treasury.model_yield(tmp_path, "2026-10-01")["error"].endswith("could not be loaded (HTTPError).")
-    assert fetched[2:] == ["2026", fetched[1].replace("09/16/2026&to=09/30/2026", "09/17/2026&to=10/01/2026")]
+    again = fetched[1].replace("09/16/2026&to=09/30/2026", "09/17/2026&to=10/01/2026")
+    assert fetched[2:] == ["2026", again, again]  # the Federal Reserve is asked once more before giving up
     pipeline._write(path, {**selected, "source": "https://example.com/yields.csv"})
     assert not release_validation._treasury_output(path, "2026-09-30")
     assert "error" in treasury.model_yield(tmp_path, "2026-09-30", cached_only=True)
     assert "error" in treasury.model_yield(tmp_path, "2026-09-30")
+    answers = iter([b"<html>Service unavailable</html>", csv_text.encode()])  # AAPL 2026-12-01: one bad answer
+
+    class Flaky(Response):
+        def read(self, limit):
+            return next(answers)
+
+    monkeypatch.setattr(treasury.urllib.request, "urlopen", Flaky)
+    assert treasury._fed("https://www.federalreserve.gov/datadownload/Output.aspx")[0] == ("2026-09-29", 5.26)
 
 
 def test_estimate_records_missing_auto_market_rate_at_valuation_date(tmp_path, monkeypatch):

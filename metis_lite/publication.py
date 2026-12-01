@@ -181,7 +181,7 @@ def _issuer_matches(run: dict[str, Any], ev: dict[str, Any], html: str) -> bool:
         source = sources.get(source_id, {})
         authority = record.get("atom") or claim.get("authority") or record
         issuer = archive_cik(source.get("url", ""))
-        rival = source.get("rival") if claim.get("agent") == "rivals" else claim.get("company")
+        rival = source.get("rival") or claim.get("company")  # any agent may cite a rival's own filing about it
         expected = peers.get(rival, "") if rival else own
         if key.startswith("calc:rival_"):
             expected = peers.get(key.split("_")[1], "")

@@ -38,11 +38,16 @@ def _year(year: str) -> list[tuple[str, float]]:
     return rows
 
 
-def _fed(url: str) -> list[tuple[str, float]]:
+def _fed(url: str, again: bool = True) -> list[tuple[str, float]]:
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(request, timeout=15) as response:
-        table = list(csv.reader(response.read(4_000_000).decode("utf-8-sig").splitlines()))
-    start = [row[:1] for row in table].index(["Time Period"])
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            table = list(csv.reader(response.read(4_000_000).decode("utf-8-sig").splitlines()))
+        start = [row[:1] for row in table].index(["Time Period"])
+    except (OSError, ValueError):
+        if again:  # one bad answer must not withhold a valuation: ask once more
+            return _fed(url, again=False)
+        raise
     column = table[start].index("RIFLGFCY10_N.B")  # the ten-year column; days without a yield read "ND"
     return [(dt.date.fromisoformat(row[0]).isoformat(), float(row[column]))
             for row in table[start + 1 :] if row[column].replace(".", "", 1).isdigit()]  # fmt: skip

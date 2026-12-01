@@ -189,3 +189,28 @@ def test_final_uses_the_rendered_report(tmp_path, monkeypatch, case):
     else:
         assert pipeline.publication(tmp_path) == ("partial", out)
         assert all(checks.values()) == (case == "omission")
+
+
+def test_any_agent_may_cite_a_rivals_own_filing_about_that_rival():
+    from metis_lite import publication
+
+    # AAPL 2026-12-01: in repair the peers agent quoted HP's annual report naming Apple as a competitor.
+    company = {"name": "Example", "cik": "1", "fiscal_year_end": "1231"}
+    url = "https://www.sec.gov/Archives/edgar/data/47217/000004721725000071/hpq-20251031.htm"
+    sources = {"sources/sec/rival-HPQ.txt": {"url": url, "rival": "HPQ"}, "sources/sec/own.txt": {"url": url}}
+    run = {
+        "company": company,
+        "figures": [],
+        "sources": sources,
+        "rivals": [{"ticker": "HPQ", "report": {"cik": "47217"}}],
+    }
+    page = f'<h1>Example</h1><p class="meta">EXM · {report.fiscal_year_label(company, sources, [])}</p>'
+
+    def cited(agent, source="sources/sec/rival-HPQ.txt"):
+        return {"peers.c17": {"claim": {"source": source, "agent": agent}}}
+
+    assert publication._issuer_matches(run, cited("peers"), page)
+    assert publication._issuer_matches(run, cited("rivals"), page)
+    assert not publication._issuer_matches(
+        run, cited("peers", "sources/sec/own.txt"), page
+    )  # filed as the company's own
