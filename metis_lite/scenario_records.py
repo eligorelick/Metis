@@ -55,7 +55,6 @@ class ScenarioAssumption(TypedDict):
     observations: Sequence[DriverEvidence]
     unused_observations: NotRequired[list[DriverObservation]]
     rejected_observations: NotRequired[list[DriverObservation]]
-    candidate_observations: NotRequired[dict[str, list[DriverObservation]]]
     evidence_gap: NotRequired[str]
 
 

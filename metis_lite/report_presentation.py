@@ -119,10 +119,10 @@ _PLAIN_REASONS = tuple((pattern, reason) for pattern, reason in _LABELS["plain_r
 
 
 def _plain_reason(reasons: Sequence[str], *, grade: bool = True) -> str:
-    if failed := [r for r in reasons if re.match(r"(?:Bear|Base|Bull) case unavailable\.", r)]:
+    if failed := [r for r in reasons if re.match(r"(?:Bear|Base|Bull) case unavailable\.|No evidence supports ", r)]:
         return " ".join(failed) + (" The grade is withheld." if grade else "")
     if reasons and reasons[0].startswith(("Common shares on the ", "Filed shares times the ", "Uncertainty in borrowing cost ",
-        "The filing treats shares held by consolidated entities as treasury stock", "The filings lack a complete dated share count ", "Fewer than three years of filed evidence ")):  # fmt: skip
+        "The filing treats shares held by consolidated entities as treasury stock", "The filings lack a complete dated share count ")):  # fmt: skip
         return reasons[0]
     groups: dict[str, list[str]] = {}
     for reason in reasons:
@@ -619,7 +619,7 @@ def case_block(val: Mapping[str, Any], ev: dict[str, Row], *, valuation_reasons:
     reason = val.get("research_only", "")
     reasons = [reason] if reason else [*val.get("case_problems", {}).values(), *val.get("problems", [])]
     reasons = reasons or ["No saved cases."]
-    title = "No valuation offered." if reason else "Scenario values withheld."
+    title = "No valuation offered." if reason else "Valuation not available."
     out = f"<p><strong>{title}</strong></p>"
     if set(reasons).issubset(valuation_reasons):
         return out + '<p>See the <a href="#valuation-grade">valuation grade</a> for the reason.</p>'
@@ -657,7 +657,7 @@ def _modeled_cases(val: ScenarioResult, ev: dict[str, Row]) -> str:
         f"<p>{label(str(shares.get('confidence', 'Standard')))}{cite(shares['inputs'], esc(amount(shares['value'], 'shares').removesuffix(' shares')), ev)} "
         f"{esc(_share_caption(shares))}.</p>",
     ]
-    for note in dict.fromkeys([*val.get("problems", []), *cast(list[str], val.get("estimates", []))]):
+    for note in dict.fromkeys(cast(list[str], val.get("estimates", []))):
         out.append(f"<p>{label('Estimated')}{esc(note)}</p>")
     bridge = val.get("equity_bridge", {})
     if components := bridge.get("components", []):
@@ -682,7 +682,7 @@ def _modeled_cases(val: ScenarioResult, ev: dict[str, Row]) -> str:
             continue
         out.append(
             f"<span class='case-value'>{cite(['calc:value_per_share_' + case], esc(amount(row['per_share'], 'usd_per_share')), ev)}</span>"
-            f"<p>{'Illustrative value per common share, without a valuation letter' if val.get('problems') else 'Estimated value per common share'}</p>"
+            "<p>Estimated value per common share</p>"
         )
         if case != "base" and (delta := row.get("delta_from_base")) is not None:
             diff = f" · {rounded(delta / base * 100, 1, signed=True, grouping=False)}%" if base > 0 else ""
@@ -729,7 +729,7 @@ def _assumptions_table(val: ScenarioResult, ev: dict[str, Row]) -> str:
             market = spec["source_type"] == "market"
             kind = str(val.get("market_rate", {}).get("confidence", "Standard")) if market else "Estimated"
             value = cite([f"assumption:{name}", *spec["inputs"]], amount(spec["value"], "percent"), ev)
-            origin = "Model default" if spec.get("default") else ("Market inputs" if market else "Filing evidence")
+            origin = "Long-run policy" if spec.get("default") else ("Market inputs" if market else "Filing evidence")
             out.append(f"<td class='n'>{label(kind)}{value}<br><small>{origin}</small></td>")
         out.append(f"</tr><tr><td colspan='4'>{esc(readable_text(assumption['reason']))}</td></tr></tbody>")
     out.append("</table></div>")

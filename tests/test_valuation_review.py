@@ -6,7 +6,7 @@ import pytest
 from test_calc import fig
 
 from metis_lite import market, report, report_presentation, scenario_model, scorecard, valuation, verify
-from metis_lite.assumptions import SCENARIOS, parameter
+from metis_lite.assumptions import DRIVERS, SCENARIOS, parameter
 
 DATE = "2024-12-29"
 COMPANY = {"ticker": "EX", "as_of": "2026-11-26"}
@@ -19,6 +19,22 @@ DCF = dict(
     terminal_growth=0.0,
     terminal_ronic=12.0,
 )
+FILLED = dict(revenue_growth=(-2.0, 3.0, 8.0), operating_margin=(5.0, 10.0, 15.0), tax_rate=(25.0,) * 3,
+              reinvestment_rate=(40.0, 30.0, 20.0), discount_rate=(10.0,) * 3, return_on_equity=(8.0, 11.0, 14.0),
+              cost_of_equity=(10.0,) * 3, payout_rate=(50.0,) * 3)  # fmt: skip
+
+
+@pytest.fixture(autouse=True)
+def evidence_for_every_driver(monkeypatch):
+    """These regressions test dates, shares and the bridge, so a driver the short fixtures leave unsupported gets
+    fixed company evidence."""
+    chosen = scenario_model.drivers.scenario_assumptions
+
+    def filled(history, bank, as_of, rate):
+        found = chosen(history, bank, as_of, rate)
+        return {n: found.get(n) or parameter(n, FILLED[n], "company", "fixture", as_of, []) for n in DRIVERS[bank]}
+
+    monkeypatch.setattr(scenario_model.drivers, "scenario_assumptions", filled)
 
 
 def balance(metric, value, end=DATE):
@@ -443,8 +459,9 @@ def test_deficit_floors_cases_sensitivity_and_market_comparison():
 
 
 @pytest.mark.parametrize("failed", ["lower", "base"])
-def test_infeasible_terminal_margin_keeps_other_cases(monkeypatch, failed):
+def test_infeasible_terminal_margin_keeps_other_cases_only_beside_a_base_case(monkeypatch, failed):
     # NTCT, holdout-run-c221ff7: a negative mature margin would never support positive terminal cash flow.
+    # The price is compared with the base case, so without one no case value is published (SanDisk, 2026-11-30).
     vals = {name: parameter(name, (value,) * 3, "company", "fixture", DATE, []) for name, value in DCF.items()}
     margins = tuple(-18.063186067960288 if case == failed else 10.0 for case in SCENARIOS)
     vals["operating_margin"] = parameter("operating_margin", margins, "company", "fixture", DATE, [])
@@ -457,10 +474,11 @@ def test_infeasible_terminal_margin_keeps_other_cases(monkeypatch, failed):
         False, periods, fraction, shares, start, dict(value=0, inputs=[], treatments={})
     )
     result = scenario_model.build(scenario_model.ModelBasis([], {**header, "shares": shares}, opening), COMPANY, None)
-    assert list(result["scenarios"]) == [case for case in SCENARIOS if case != failed]
+    assert list(result["scenarios"]) == ([] if failed == "base" else ["base", "upper"])
     assert [r["id"] for r in result["calcs"]] == [f"value_per_share_{case}" for case in result["scenarios"]]
     reason = f"{'Bear' if failed == 'lower' else 'Base'} case unavailable. The mature operating margin is -18.06%."
     assert reason in report_presentation.case_block(result, {})
+    assert any(reason in problem for problem in result["problems"]) is (failed == "base")
     grades = scorecard._market_score(COMPANY, dict(result), {}, [], "general", {"sales", "shares"})
     assert reason in grades["valuation"]["reason"]
     assert grades["valuation"]["letter"] is None

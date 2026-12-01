@@ -8,15 +8,7 @@ from statistics import median, quantiles
 from typing import Any
 
 from . import scorecard_inputs
-from .assumptions import (
-    BANK_DEFAULTS,
-    GENERAL_DEFAULTS,
-    HIGHER_IS_WORSE,
-    LEGACY_POLICY_VERSION,
-    POLICY_VERSION,
-    REVENUE_GROWTH_CAP,
-    parameter,
-)
+from .assumptions import DRIVERS, HIGHER_IS_WORSE, POLICIES, POLICY_VERSION, REVENUE_GROWTH_CAP, parameter
 from .binding import derived_authority, filed_shape
 from .figures import _agrees, one_year_apart, preferred_at, same_value
 from .financial_factors import Facts, Unavailable
@@ -192,7 +184,6 @@ def _tax_and_reinvestment(
     end: str,
     out: History,
     investment_by_tax: History,
-    legacy: bool,
 ) -> None:
     direct_wc = "working_capital_investment" in flow
     wc_terms = ("working_capital_investment",) if direct_wc else ()
@@ -216,10 +207,8 @@ def _tax_and_reinvestment(
         if not taxes or taxes[2]["value"] <= 0:
             continue
         rate = taxes[1]["value"] / taxes[2]["value"]
-        if legacy and not 0 <= rate <= 1:
-            continue
         _add(out, end, basis, 100 * rate, taxes[1:], formula)
-        if not legacy and rejection(basis, 100 * rate):
+        if rejection(basis, 100 * rate):
             continue
         investment = _compatible(flow, *invest_terms, tax_metric, pretax)
         if not investment or investment[0]["value"] <= 0 or rate >= 1:
@@ -233,17 +222,14 @@ def _tax_and_reinvestment(
             wc = -sum(map(_capital_effect, wc_rows))
             wc_formula = "filed increases in operating assets less increases in operating liabilities"
             investment = [*investment[:3], *wc_rows, *investment[3:]]
-        net = abs(capex) - abs(depreciation) + wc
-        if not legacy:  # Capital released in one year is no recurring source of cash, so it counts as none.
-            net, wc_formula = max(net, 0.0), wc_formula + ", not below zero"
+        # Capital released in one year is no recurring source of cash, so it counts as none.
+        net, wc_formula = max(abs(capex) - abs(depreciation) + wc, 0.0), wc_formula + ", not below zero"
         share = 100 * net / (ebit * (1 - rate))
         text = f"(cash capex - depreciation + {wc_formula}) / NOPAT using {formula}"
         investment_by_tax.setdefault(basis, []).append(_observation(share, investment, text, end))
 
 
-def observations(
-    figures: list[Row], anchor: str, bank: bool, company: Row | None = None, *, legacy: bool = False
-) -> History:
+def observations(figures: list[Row], anchor: str, bank: bool, company: Row | None = None) -> History:
     """Return comparable annual driver observations through the anchor date."""
     metric = "common_income" if bank else "revenue"
     years = scorecard_inputs.period_metrics(figures)
@@ -300,30 +286,46 @@ def observations(
         if main["value"] > 0 and (parts := _compatible(flow, metric, "operating_income")):
             margin = 100 * parts[1]["value"] / main["value"]
             _add(out, end, "operating_margin", margin, parts, "operating profit / revenue")
-        _tax_and_reinvestment(flow, metric, end, out, investment_by_tax, legacy)
-    for basis in TAX_BASES:
-        sample = [row for row in out.get(basis, []) if legacy or not rejection(basis, row["value"])]
-        if len(sample) >= 3:
-            out["tax_rate"] = sample
-            out["reinvestment_rate"] = investment_by_tax.get(basis, [])
-            break
+        _tax_and_reinvestment(flow, metric, end, out, investment_by_tax)
+    samples = {basis: [row for row in out.get(basis, []) if not rejection(basis, row["value"])] for basis in TAX_BASES}
+    # Cash taxes first once three years support them. With fewer, the basis with the most years, and on a tie the
+    # filed effective rate, since one year's tax payments can fall in a different year from the profit they tax.
+    full = [basis for basis in TAX_BASES if len(samples[basis]) >= 3]
+    basis = full[0] if full else max(reversed(TAX_BASES), key=lambda name: len(samples[name]))
+    if samples[basis]:
+        out["tax_rate"] = samples[basis]
+        out["reinvestment_rate"] = investment_by_tax.get(basis, [])
     return out
 
 
-def scenario_assumptions(
-    history: History, bank: bool, as_of: str, rate: Row | None, *, legacy: bool = False
-) -> dict[str, ScenarioAssumption]:
-    """Choose the scenario drivers from the same observation history archived with the model."""
-    selected = {}
-    for name, (fallback, reason) in (BANK_DEFAULTS if bank else GENERAL_DEFAULTS).items():
-        obs = history.get(name, [])
-        if not legacy:
-            obs = [o for o in obs if not rejection(name, o["value"])][-5:]
-        elif name in ("tax_rate", "payout_rate", "reinvestment_rate"):
-            obs = [o for o in obs[-5:] if 0 <= o["value"] <= 100]
-        else:
-            obs = obs[-5:]
-        if rate and name == rate["name"] and rate.get("derived") and rate.get("evidence"):
+# What a driver needs when no filed or market year supports it, which leaves the valuation unavailable.
+GAPS = {
+    "revenue_growth": "two consecutive years of comparable filed revenue",
+    "operating_margin": "a year of filed operating profit and revenue for the same period",
+    "tax_rate": "a year of filed income tax, paid or expensed, on positive pretax income",
+    "reinvestment_rate": "a year of filed capital spending, depreciation and working-capital changes with positive "
+    "after-tax operating profit",
+    "discount_rate": "a dated Treasury yield, the share's beta and a comparable closing price",
+    "cost_of_equity": "a dated Treasury yield, the share's beta and a comparable closing price",
+    "return_on_equity": "a year of common earnings and reconciled opening common equity",
+    "payout_rate": "a year of filed common distributions and positive common earnings",
+}
+
+
+def scenario_assumptions(history: History, bank: bool, as_of: str, rate: Row | None) -> dict[str, ScenarioAssumption]:
+    """Choose each scenario driver from evidence, leaving out a driver that no filed or market year supports."""
+    selected: dict[str, ScenarioAssumption] = {}
+    for name in DRIVERS[bank]:
+        obs = [o for o in history.get(name, []) if not rejection(name, o["value"])][-5:]
+        # Leaving out the years a company invested more than it earned would understate its reinvestment.
+        capped = len(obs) < 3 and name == "reinvestment_rate"
+        if capped:
+            obs = [o | {"value": min(o["value"], 100.0)} for o in history.get(name, [])][-5:]
+        if name in POLICIES:
+            value, reason, gap = POLICIES[name]
+            entry = parameter(name, (value,) * 3, "default", reason, as_of, [], default=f"{POLICY_VERSION}:{name}")
+            selected[name] = entry | {"unused_observations": [], "evidence_gap": gap}
+        elif rate and name == rate["name"] and rate.get("derived") and rate.get("evidence"):
             selected[name] = parameter(
                 name,
                 (rate["base"],) * 3,
@@ -332,9 +334,9 @@ def scenario_assumptions(
                 as_of,
                 [DriverEvidence(inputs=rate["evidence"], value=rate["base"], end=rate.get("model_date", as_of))],
             )
-        elif len(obs) >= 3:
+        elif obs:
             sample = [o["value"] for o in obs]
-            low, _, high = quantiles(sample, n=4, method="inclusive")
+            low, _, high = quantiles(sample if len(sample) > 1 else sample * 2, n=4, method="inclusive")
             middle = median(sample)
             if name in HIGHER_IS_WORSE:
                 low, high = high, low
@@ -349,39 +351,21 @@ def scenario_assumptions(
                 if any("per week" in o["formula"] for o in obs):
                     rule += ", with 52- and 53-week comparisons based on revenue per week"
                 rule += f", capped at {REVENUE_GROWTH_CAP:g}% a year"
+            if capped:
+                rule += (". Fewer than three years fell within 0% to 100% of after-tax operating profit, so every "
+                         "filed year counts, a year above 100% as 100%, the most the forecast can carry")  # fmt: skip
+            if len(obs) < 3:
+                years = " and ".join(o["end"] for o in obs)
+                rule += f". Only the filed year{'s' if len(obs) > 1 else ''} ended {years} support{'' if len(obs) > 1 else 's'} this driver"
             selected[name] = parameter(name, (low, middle, high), "company", rule, as_of, obs)
         else:
-            version = LEGACY_POLICY_VERSION if legacy else POLICY_VERSION
-            entry = parameter(name, fallback, "default", reason, as_of, [], default=f"{version}:{name}")
-            entry["unused_observations"] = obs
-            if name == "tax_rate":
-                entry["candidate_observations"] = {basis: history.get(basis, []) for basis in TAX_BASES}
-            gaps = {
-                "tax_rate": "cash payments or accrual tax expense and comparable positive pretax income",
-                "reinvestment_rate": "capex, depreciation, operating capital investment and comparable NOPAT",
-                "revenue_growth": "matching consecutive annual revenue",
-                "operating_margin": "same-period operating income and revenue",
-                "return_on_equity": "common income and reconciled opening common equity",
-                "payout_rate": "net common distributions and positive same-period common earnings",
-            }
-            if name in gaps:
-                entry["evidence_gap"] = f"Fewer than three usable annual observations of {gaps[name]}."
-            elif name in ("discount_rate", "cost_of_equity"):
-                entry["evidence_gap"] = "Dated market capital-cost inputs are required."
-            elif name in ("terminal_growth", "long_term_growth"):
-                entry["evidence_gap"] = (
-                    "Finite-period filings cannot establish a sustainable perpetual nominal growth rate."
-                )
-            else:
-                entry["evidence_gap"] = "Finite-period filings cannot establish a mature incremental return."
-            selected[name] = entry
-        if not legacy:
-            rejected = [
-                DriverObservation(**row, rejection=why)
-                for basis in (TAX_BASES if name == "tax_rate" else (name,))
-                for row in history.get(basis, [])
-                if (why := rejection(basis, row["value"]))
-            ]
-            if rejected:
-                selected[name]["rejected_observations"] = rejected
+            continue
+        rejected = [
+            DriverObservation(**row, rejection=why)
+            for basis in (TAX_BASES if name == "tax_rate" else (name,))
+            for row in history.get(basis, [])
+            if (why := rejection(basis, row["value"])) and not capped
+        ]
+        if rejected:
+            selected[name]["rejected_observations"] = rejected
     return selected

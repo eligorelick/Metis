@@ -125,8 +125,11 @@ def test_summary_names_a_qualitative_factor_once_and_labels_its_finding() -> Non
 
 
 def test_withheld_reasons_keep_the_saved_cause_and_read_as_sentences() -> None:
-    fewer = "Fewer than three years of filed evidence support the reinvestment rate, so the forecast would rest on illustrative defaults."
-    assert report_presentation._plain_reason([fewer]) == fewer
+    missing = "No evidence supports the discount rate, which needs a dated Treasury yield."
+    assert (
+        report_presentation._plain_reason([missing, "The Treasury feed is down."])
+        == missing + " The grade is withheld."
+    )
     dated = report_presentation._plain_reason(["No eligible fiscal-year observations at 2026-03-31."], grade=False)
     assert dated == "The financial figures needed for this grade are missing or cannot be compared for March 31, 2026."
     undated = report_presentation._plain_reason(["No eligible fiscal-year observations."], grade=False)

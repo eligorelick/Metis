@@ -11,7 +11,6 @@ from typing import Any
 
 from . import figures as filing_figures
 from . import market, scorecard, treasury
-from .assumptions import LEGACY_POLICY_VERSION
 from .scorecard_types import DisplayScorecard, MarketGrade, Scorecard, ScorecardView, UnboundMarketGrade
 from .source_records import EvidenceSource
 
@@ -62,7 +61,6 @@ class Inputs:
                 [r.copy() for r in self.calcs],
                 self.sources,
                 materialize=False,
-                legacy=saved.get("schema_version") == LEGACY_POLICY_VERSION,
             )
             actual = dict(saved)
             # A failed market capture saves no response, so this rebuild cannot repeat the failure's own wording.

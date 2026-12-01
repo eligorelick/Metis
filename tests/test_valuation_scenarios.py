@@ -3,7 +3,9 @@ from pathlib import Path
 import pytest
 
 from metis_lite import agents, pipeline, scenario_drivers, scenario_model, xbrl_facts
+from metis_lite.assumptions import DRIVERS, parameter
 from metis_lite.financial_history import dated_balance
+from metis_lite.scenario_records import DriverEvidence
 from metis_lite.valuation import bank_rows, dcf_rows, present_value
 
 
@@ -72,12 +74,12 @@ def test_company_growth_targets_and_seed_respect_forecast_cap(sample, targets, s
             for year, value in enumerate(sample, start=2022)
         ]
     }
-    assumptions = scenario_drivers.scenario_assumptions(history, False, as_of, None, legacy=True)
-    scenario_model._starting_assumptions(dict(assumptions=assumptions, history=history), False, as_of, legacy=True)
+    assumptions = scenario_drivers.scenario_assumptions(history, False, as_of, None)
+    scenario_model._starting_assumptions(dict(assumptions=assumptions, history=history), False, as_of)
     assert assumptions["starting_growth"]["base"] == seed
     for case, target in zip(("lower", "base", "upper"), targets, strict=True):
         assert assumptions["revenue_growth"][case] == pytest.approx(target)
-        inputs = {name: entry[case] for name, entry in assumptions.items()}
+        inputs = {**OTHER_DRIVERS, **{name: entry[case] for name, entry in assumptions.items()}}
         rows = dcf_rows(1000, 0.10, inputs)
         assert rows[0]["growth"] == pytest.approx(0.8 * seed + 0.2 * target)
         assert rows[4]["growth"] == pytest.approx(target)
@@ -119,7 +121,7 @@ def test_ntct_out_of_range_cash_years_do_not_establish_a_tax_basis():
     assert tax["base"] == pytest.approx(16.36202555255059)
     assert [round(row["value"], 1) for row in tax["rejected_observations"]] == [73.9, 81.7]
     assert all("0% to 40%" in row["rejection"] for row in tax["rejected_observations"])
-    assert current["reinvestment_rate"]["base"] == 30
+    assert "reinvestment_rate" not in current  # no capital spending was filed, so nothing supports it
 
 
 @pytest.mark.parametrize(
@@ -144,51 +146,81 @@ def test_growth_above_the_cap_keeps_company_growth_capped_at_twenty_percent(samp
 
 
 @pytest.mark.parametrize(
-    ("name", "seed_name", "sample", "targets"),
+    ("sample", "targets"),
     [
-        ("reinvestment_rate", "starting_reinvestment", (15, 20, 25, 140), (22.5, 20, 17.5)),
-        ("return_on_equity", "starting_roe", (50,), (8, 11, 14)),
+        ((15, 20, 25, 140), (22.5, 20, 17.5)),
+        # Amazon 2021 and 2023 to 2025: with fewer than three years inside 100%, every year counts, capped at 100%.
+        ((212.51, 52.26, 77.1, 133.82), (100, 88.55, 70.89)),
     ],
 )
-def test_forecast_seed_follows_each_case_target_without_a_qualifying_latest_value(name, seed_name, sample, targets):
+def test_reinvestment_seed_follows_each_case_target_without_a_qualifying_latest_value(sample, targets):
+    name = "reinvestment_rate"
     history = {name: [dict(value=v, inputs=[str(i)], formula="annual", end=f"{i}-12-31") for i, v in enumerate(sample)]}
-    bank = name == "return_on_equity"
-    assumptions = scenario_drivers.scenario_assumptions(history, bank, "2026-01-01", None)
-    scenario_model._starting_assumptions(dict(assumptions=assumptions, history=history), bank, "2026-01-01")
-    assert seed_name not in assumptions
+    assumptions = scenario_drivers.scenario_assumptions(history, False, "2026-01-01", None)
+    scenario_model._starting_assumptions(dict(assumptions=assumptions, history=history), False, "2026-01-01")
+    assert "starting_reinvestment" not in assumptions
+    assert ("a year above 100% as 100%" in assumptions[name]["reason"]) is (max(sample) > 200)
+    assert ("rejected_observations" in assumptions[name]) is (max(sample) < 200)
     for case, target in zip(("lower", "base", "upper"), targets, strict=True):
-        values = {driver: entry[case] for driver, entry in assumptions.items()}
-        if bank:
-            assert bank_rows(100, values)[0]["effective_annual_return_on_opening_equity"] == pytest.approx(target)
-        else:
-            field = "growth" if name == "revenue_growth" else name
-            assert dcf_rows(100, 0.1, values)[0][field] == pytest.approx(target)
+        values = {**OTHER_DRIVERS, **{driver: entry[case] for driver, entry in assumptions.items()}}
+        assert dcf_rows(100, 0.1, values)[0][name] == pytest.approx(target, abs=0.01)
 
 
 @pytest.mark.parametrize(
-    ("bank", "thin", "legacy", "problem"),
+    ("bank", "years", "problem"),
     [
-        (False, None, False, None),
-        (False, "operating_margin", False, "operating margin"),
-        (False, "tax_rate", True, None),
-        (True, "payout_rate", False, "payout rate"),
+        (False, 3, None),
+        (False, 1, None),
+        (False, 0, "No evidence supports the operating margin, which needs a year of filed operating profit"),
+        (True, 2, None),
+        (True, 0, "No evidence supports the payout rate, which needs a year of filed common distributions"),
     ],
 )
-def test_a_default_company_driver_withholds_the_valuation_letter(bank, thin, legacy, problem):
+def test_a_driver_without_evidence_leaves_the_valuation_unavailable(monkeypatch, bank, years, problem):
     names = ("return_on_equity", "payout_rate") if bank else GROWTH_MARGIN_TAX_REINVESTMENT
+    thin = names[-1] if bank else "operating_margin"
     history = {
-        name: [dict(value=10.0 + i, inputs=[f"{name}{i}"], formula="annual", end=f"{2023 + i}-12-31") for i in range(3)]
+        name: [dict(value=10.0 + i, inputs=[f"{name}{i}"], formula="annual", end=f"{2023 + i}-12-31")
+               for i in range(years if name == thin else 3)]
         for name in names
-        if name != thin
-    }
-    assumptions = scenario_drivers.scenario_assumptions(history, bank, "2026-01-01", None, legacy=legacy)
-    result = dict(assumptions=assumptions, history=history)
-    scenario_model._starting_assumptions(result, bank, "2026-01-01", legacy=legacy)
+    }  # fmt: skip
+    monkeypatch.setattr(scenario_model.drivers, "observations", lambda *args: history)
+    rate = dict(name="cost_of_equity" if bank else "discount_rate", base=9.0, derived=True, evidence=["calc:rate"],
+                reason="Worked out by code from market data")  # fmt: skip
+    header = dict(ticker="EX", valuation_date="2026-01-01", knowledge_cutoff="2026-01-01", problems=[])
+    company = {"ticker": "EX", "as_of": "2026-01-01", **({"sic": "6022", "bank": True} if bank else {})}
+    monkeypatch.setattr(scenario_model, "bank_method", lambda _company: bank)
+    result = scenario_model.build(scenario_model.ModelBasis([], header), company, rate)
     assert [p for p in result["problems"] if problem and problem in p] == result["problems"]
     assert bool(result["problems"]) is bool(problem)
+    assert (thin in result["assumptions"]) is not problem
+    if years in (1, 2):
+        driver = result["assumptions"][thin]
+        assert driver["cases"]["base"]["source_type"] == "company"
+        assert f"Only the filed year{'s' if years > 1 else ''} ended 2023-12-31" in driver["reason"]
+        assert driver["base"] == pytest.approx(10.0 + (years - 1) / 2)
+        assert (driver["lower"] == driver["upper"]) is (years == 1)
+
+
+def test_thin_tax_evidence_prefers_the_basis_with_more_years_then_the_filed_effective_rate():
+    rows = [
+        dict(id=f"{metric}:{year}", metric=metric, value=value, unit="USD", period_start=f"{year}-01-01",
+             period_end=f"{year}-12-31", period_type="fiscal_year")
+        for year in (2024, 2025)
+        for metric, value in (("revenue", 500), ("pretax_income", 100), ("income_tax_expense", 12),
+                              ("cash_taxes", 1 if year == 2025 else None))
+        if value is not None
+    ]  # fmt: skip
+    history = scenario_drivers.observations(rows, "2025-12-31", False)
+    assert [row["value"] for row in history["tax_rate"]] == [12.0, 12.0]  # two accrual years beat one cash year
+    rows = [row for row in rows if row["period_end"] == "2025-12-31"]
+    tax = scenario_drivers.observations(rows, "2025-12-31", False)["tax_rate"]
+    assert [row["value"] for row in tax] == [12.0]  # one year each: the filed effective rate, not a 1% payment
 
 
 GROWTH_MARGIN_TAX_REINVESTMENT = ("revenue_growth", "operating_margin", "tax_rate", "reinvestment_rate")
+OTHER_DRIVERS = dict(revenue_growth=3.0, operating_margin=10.0, tax_rate=25.0, reinvestment_rate=30.0, discount_rate=10.0,
+                     terminal_growth=2.0, terminal_ronic=12.0)  # fmt: skip
 
 
 def test_terminal_fade_continuous_across_zero_first_stage_growth() -> None:
@@ -220,7 +252,8 @@ def test_normal_estimate_selects_and_labels_numeric_assumptions_in_code(tmp_path
         [],
         {},
     )
-    assert result["assumptions"]["revenue_growth"]["cases"]["base"]["source_type"] == "default"
+    assert "revenue_growth" not in result["assumptions"] and not result["scenarios"]
+    assert any("No evidence supports the revenue growth, which needs two consecutive" in p for p in result["problems"])
 
 
 def test_reviewed_general_fixture_and_year_eleven_policy() -> None:
@@ -354,6 +387,16 @@ def test_estimate_publishes_dated_cases_and_bound_driver_evidence(tmp_path: Path
             definition=f["authority"]["basis"],
         )
     figs = pipeline.input_confidence.assess(figs, company)
+    chosen = scenario_model.drivers.scenario_assumptions
+    evidence = [DriverEvidence(inputs=[figs[-9]["id"]], value=1.0, end="2026-12-31")]  # a filed 2026 figure
+
+    def supported(history, bank, as_of, rate):  # the fixture files no taxes, capital spending or market rate
+        found = chosen(history, bank, as_of, rate)
+        fixed = dict(tax_rate=25.0, reinvestment_rate=30.0, discount_rate=10.0)
+        return {n: found.get(n) or parameter(n, (fixed[n],) * 3, "company", "fixture", as_of, evidence)
+                for n in DRIVERS[False]}  # fmt: skip
+
+    monkeypatch.setattr(scenario_model.drivers, "scenario_assumptions", supported)
     val = pipeline.estimate(tmp_path, {**company, "market_source": "filing-only"}, figs, [], [], sources)
     assert val["market_status"] == "unavailable"
     assert "market_relative" not in val
@@ -373,7 +416,7 @@ def test_estimate_publishes_dated_cases_and_bound_driver_evidence(tmp_path: Path
     missing_period = {fid: {k: v for k, v in fact.items() if k != "period_type"} for fid, fact in facts.items()}
     assert not binding.calc_authorities(val["calcs"], missing_period)
     record = next(c for c in val["calcs"] if c["id"] == "value_per_share_base")
-    record["model"]["parameters"]["tax_rate"]["source_type"] = "company"
+    record["model"]["parameters"]["terminal_ronic"]["source_type"] = "company"  # a policy passed off as evidence
     assert "calc:value_per_share_base" not in binding.calc_authorities(val["calcs"], facts)
 
 

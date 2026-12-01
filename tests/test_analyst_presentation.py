@@ -335,13 +335,20 @@ def test_multiples_use_the_saved_bridge_and_capital_quote_and_state_why_a_close_
     assert "A comparable dated closing price is unavailable" not in html
 
 
-def test_cover_dates_the_model_close_and_the_case_page_names_shares_once():
-    # QCOM: no valuation grade, so the cover falls back to the model-date close from the capital record.
+def test_cover_shows_case_values_only_beside_a_valuation_grade_and_the_case_page_names_shares_once():
+    # AMZN and QCOM, 2026-11-30: case values beside "Grade withheld" read as a valuation the report cannot stand behind.
     close = {"id": "fiscal_close_price", "value": 201.97, "unit": "usd_per_share"}
     model = {"scenarios": {"base": {"per_share": 250.0}}, "schema_version": 3, "calcs": [close],
              "market_rate": {"status": "derived", "quote": {"date": "2026-09-25"}}}  # fmt: skip
-    cover = report._cover_data({"status": "withheld"}, model, [])  # type: ignore[typeddict-item]
-    assert "$201.97<small> on 2026-09-25</small>" in cover
+    cover = report._cover_data({"status": "withheld"}, model)  # type: ignore[typeddict-item]
+    assert "$250" not in cover and "$201.97" not in cover and cover.count("<dd>—</dd>") == 4
+    quote = {"price": 201.97, "date": "2026-11-27"}
+    graded = {
+        "status": "withheld",
+        "market": {"valuation": {"status": "graded", "value": 1.2, "inputs": [{"price": quote}]}},
+    }
+    cover = report._cover_data(graded, model)  # type: ignore[arg-type]
+    assert "$250" in cover and "$201.97<small> on 2026-11-27</small>" in cover
     case = {"per_share": 10, "rows": [], "invalidation": []}
     model = {"method": "discounted cash flow", "valuation_date": "2026-09-30", "knowledge_cutoff": "2026-11-30",
              "starting_state": {"value": 100, "inputs": [], "period": "2026-09-30"}, "assumptions": {},
