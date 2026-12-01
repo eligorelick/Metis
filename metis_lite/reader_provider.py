@@ -70,18 +70,7 @@ class SubscriptionStop(ReaderProviderError):
     """The included subscription or its registered account cannot be used for further calls."""
 
 
-_ACCOUNT_GUARD: ContextVar[Callable[[Provider, str], None] | None] = ContextVar("reader_account_guard", default=None)
 _REPORT_ENVIRONMENT: ContextVar[Mapping[str, str] | None] = ContextVar("reader_report_environment", default=None)
-
-
-@contextmanager
-def account_guard(check: Callable[[Provider, str], None]) -> Iterator[None]:
-    """Bind already-hashed authenticated account identities across a private validation series."""
-    token = _ACCOUNT_GUARD.set(check)
-    try:
-        yield
-    finally:
-        _ACCOUNT_GUARD.reset(token)
 
 
 def _object(value: Any) -> dict[str, Any]:
@@ -318,8 +307,6 @@ def _generate(run: Path, state: Path, batch: _Batch, role: Role) -> dict[str, An
             identity = _digest(run_settings.account_key(run, identity, "codex"))
         if not _ACCOUNT_DIGEST.fullmatch(identity):
             raise SubscriptionStop("The subscription account was not verified.")
-        if guard := _ACCOUNT_GUARD.get():
-            guard(provider, identity)
         _pin(state.parent, provider, identity, fresh=True)
         account = identity
 
