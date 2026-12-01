@@ -28,7 +28,7 @@ from .text import html_to_text
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env"  # optional settings file in the program folder
 MIN_INTERVAL = 0.5  # at most 2 requests a second
 REFUSAL_WAITS = [600, 1200, 2400]  # seconds: wait at least 10 minutes, then longer
-TRANSIENT_WAITS = [2, 10, 30, 60]  # seconds before asking again after a server error or a dropped connection
+RETRY_WAITS = (2, 10, 30, 60)  # seconds before asking again after a server error or a dropped connection
 
 SUBMISSIONS = "https://data.sec.gov/submissions/"
 COMPANY_FACTS = "https://data.sec.gov/api/xbrl/companyfacts/CIK{:010d}.json"
@@ -60,11 +60,9 @@ def edgar_contact() -> str:
 class SecClient:
     """A file cache, refusal handling and a limiter shared by every process that uses the same cache folder."""
 
-    def __init__(self, cache_dir: Path, contact: str | None = None, log: Any = print) -> None:
-        self.cache_dir = cache_dir
+    def __init__(self, cache_dir: Path, contact: str | None = None, log: Any = print, waits: Any = RETRY_WAITS) -> None:
+        self.cache_dir, self.log, self.waits, self.requests = cache_dir, log, waits, 0
         self.contact = contact or edgar_contact()
-        self.log = log
-        self.requests = 0
 
     def get(self, url: str, max_age: float | None = None, expect_json: bool = False) -> bytes:
         """Fetch a URL through the cache. max_age None means the cached copy never expires."""
@@ -131,7 +129,7 @@ class SecClient:
 
     def _fetch(self, url: str, expect_json: bool) -> bytes:
         req = urllib.request.Request(url, headers={"User-Agent": self.contact, "Accept-Encoding": "gzip, deflate"})
-        for wait in (*TRANSIENT_WAITS, 0):  # a brief server failure is asked again; only a lasting one is raised
+        for wait in (*self.waits, 0):  # a brief server failure is asked again; only a lasting one is raised
             self._gate()
             self.requests += 1
             try:
@@ -142,12 +140,12 @@ class SecClient:
                     if resp.headers.get("Content-Encoding") == "gzip":
                         body = zlib.decompressobj(47).decompress(body, 200_000_000)
                 break
-            except (OSError, http.client.HTTPException) as exc:
-                code = getattr(exc, "code", 599)  # no HTTP status: the connection failed or was cut off
+            except (OSError, http.client.IncompleteRead, http.client.BadStatusLine, zlib.error) as exc:
+                code = getattr(exc, "code", 599)  # no HTTP status: the connection failed or the body was damaged
                 if code in (403, 429, 503):
                     raise SecRefused(f"HTTP {code}") from exc
-                if code < 500 or not wait:
-                    raise OSError(f"The SEC could not provide {url} ({exc!r})") from exc
+                if code < 500 or not wait:  # a download failure, told apart from an error in a local file
+                    raise ConnectionError(f"The SEC could not provide {url} ({exc!r})") from exc
                 self.log(f"The SEC's servers failed ({exc!r}); retrying in {wait} seconds.")
                 time.sleep(wait)
         if expect_json and body.lstrip()[:1] == b"<":
@@ -444,7 +442,9 @@ def add_rival(
     client = SecClient(cache_dir, log=log)
     try:
         found = lookup_cik(client, ticker) if ticker else lookup_cik_by_name(client, name)
-    except RuntimeError:
+    except RuntimeError as exc:  # no company has this ticker; a refusal still stops the run
+        if isinstance(exc, SecRefused):
+            raise
         found = None
     if found is None:
         return None

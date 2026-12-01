@@ -229,7 +229,7 @@ class App:
             return {"matches": []}
         try:
             client = SecClient(
-                ROOT / "cache" / "sec", contact=run_settings.contact(self.settings()), log=lambda *_: None
+                ROOT / "cache" / "sec", contact=run_settings.contact(self.settings()), log=lambda *_: None, waits=()
             )
             rows = list(client.get_json("https://www.sec.gov/files/company_tickers.json").values())
         except Exception:

@@ -235,7 +235,7 @@ def test_lasting_sec_outage_ends_with_a_readable_error_naming_the_address(
         OSError, match=r"efts\.sec\.gov/y.*HTTPError 500"
     ):  # callers that tolerate a network failure still do
         client.get("https://efts.sec.gov/y")
-    assert len(calls) == len(sec.TRANSIENT_WAITS) + 1
+    assert len(calls) == len(sec.RETRY_WAITS) + 1
     assert not list(tmp_path.glob("*.url"))  # nothing was cached
 
 
@@ -249,6 +249,66 @@ def test_document_cut_off_part_way_is_asked_for_again_not_saved(
     with pytest.raises(OSError, match="IncompleteRead"):
         client.get("https://www.sec.gov/Archives/filing.htm")
     assert not list((tmp_path / "lasting").glob("*.url"))
+
+
+def test_refusal_from_the_server_waits_ten_minutes_and_then_longer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, clock, (calls, logged) = flaky_sec(tmp_path, monkeypatch, [server_error(429), server_error(503)])
+    start = clock.now
+    assert client.get("https://www.sec.gov/Archives/filing.htm") == Reply().read(0)
+    assert len(calls) == 3 and clock.now - start >= 600 + 1200
+    assert all("refused" in line for line in logged)
+    client, clock, (calls, _) = flaky_sec(tmp_path / "blocked", monkeypatch, [server_error(403)] * 9)
+    start = clock.now
+    with pytest.raises(sec.SecRefused):
+        client.get("https://www.sec.gov/Archives/filing.htm")
+    assert len(calls) == 4 and clock.now - start >= 600 + 1200 + 2400
+    pause = json.loads((tmp_path / "blocked" / "_gate.json").read_text(encoding="utf-8"))["refused_until"]
+    assert pause - clock.now >= 2400  # other processes using this cache stay paused after this one gives up
+
+
+def test_malformed_address_fails_at_once_and_a_damaged_body_is_asked_for_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _, (calls, _) = flaky_sec(tmp_path, monkeypatch, [sec.http.client.InvalidURL("a space")] * 9)
+    with pytest.raises(sec.http.client.InvalidURL):
+        client.get("https://www.sec.gov/Archives/bad address.htm")
+    assert len(calls) == 1  # asking again cannot help
+    client, _, (calls, _) = flaky_sec(tmp_path, monkeypatch, [sec.zlib.error("invalid stored block lengths")])
+    assert client.get("https://www.sec.gov/Archives/filing.htm") == Reply().read(0)
+    assert len(calls) == 2
+
+
+def test_client_for_a_waiting_person_does_not_retry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, clock, (calls, _) = flaky_sec(tmp_path, monkeypatch, [server_error(500)] * 9)
+    patient, start = sec.SecClient(tmp_path, contact="Test test@example.com", log=lambda *_: None, waits=()), clock.now
+    with pytest.raises(ConnectionError):
+        patient.get("https://www.sec.gov/files/company_tickers.json")
+    assert len(calls) == 1 and clock.now - start < 2
+
+
+def test_rival_lookup_stops_on_a_refusal_and_skips_only_an_unknown_company(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("EDGAR_CONTACT", "Test test@example.com")
+
+    def refused(*_: Any) -> int:
+        raise sec.SecRefused("HTTP 403")
+
+    def unknown(_client: Any, ticker: str) -> int:
+        raise RuntimeError(f"No company found for ticker {ticker}.")
+
+    monkeypatch.setattr(sec, "lookup_cik_by_name", refused)
+    with pytest.raises(sec.SecRefused):  # dropping the rival would hide the refusal and repeat it for the next one
+        sec.add_rival("", tmp_path, tmp_path, lambda *_: None, name="Private Rival")
+    monkeypatch.setattr(sec, "lookup_cik", refused)
+    with pytest.raises(sec.SecRefused):
+        sec.add_rival("LSTD", tmp_path, tmp_path, lambda *_: None, name="Listed Rival Inc.")
+    monkeypatch.setattr(sec, "lookup_cik", unknown)
+    monkeypatch.setattr(sec, "lookup_cik_by_name", lambda *_: None)
+    assert sec.add_rival("NOPE", tmp_path, tmp_path, lambda *_: None) is None
+    assert sec.add_rival("", tmp_path, tmp_path, lambda *_: None, name="Private Rival") is None
 
 
 def test_missing_sec_document_is_not_retried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
