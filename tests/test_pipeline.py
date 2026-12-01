@@ -665,3 +665,27 @@ def test_local_file_error_while_saving_a_rival_stops_the_run(tmp_path: Path, mon
     with pytest.raises(PermissionError):  # not a download failure: the rival must not be recorded as having no filing
         pipeline.pick_rivals(tmp_path, {"ticker": "EXM", "as_of": "2026-11-30"}, tmp_path, lambda *_: None)
     assert not (tmp_path / "rivals.json").exists()
+
+
+def test_only_research_that_did_work_counts_toward_failed_twice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    agent = pipeline.research.SPECS[0].name
+    attempts = []
+
+    def run_all(run_dir, cache, company, log, *, on_done, specs, **_):
+        tokens = {"input_tokens": 9, "output_tokens": 4} if attempts.count(agent) >= 2 else None  # a usage limit
+        attempts.extend(s.name for s in specs if not (run_dir / "agents" / f"{s.name}.json").exists())
+        result = pipeline.agents.RunResult(
+            agent, "m", False, 1.0, None, error="Claude exited with code 1.", tokens=tokens
+        )
+        on_done(result)
+        return {agent: result}
+
+    monkeypatch.setattr(pipeline.reader, "check_stop", lambda *a, **k: None)
+    monkeypatch.setattr(pipeline.agents, "require_history", lambda *a, **k: [])
+    monkeypatch.setattr(pipeline, "_prepare_filings", lambda *a: {"name": "Example Co", "playbook": None})
+    monkeypatch.setattr(pipeline.scorecard, "prior_evidence", lambda *a: {})
+    monkeypatch.setattr(pipeline.research, "run_all", run_all)
+    for _ in range(5):  # two usage-limit stops, then two runs that did work and failed, then the agent is left out
+        pipeline.run_held("EXM", tmp_path, log=lambda *_: None)
+    assert attempts.count(agent) == 4
+    assert pipeline._read(tmp_path / "agents" / f"{agent}.json")["notes"] == "failed twice"

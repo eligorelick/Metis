@@ -292,3 +292,44 @@ def test_judgment_evidence_cannot_restore_a_pruned_calculation(tmp_path, monkeyp
     monkeypatch.setattr(pipeline, "_publish_report", publish)
     assert pipeline.layout(run) == run
     assert list(captured) == ["grade:business"]
+
+
+def test_a_passing_file_error_at_start_does_not_stop_the_reader_for_good(tmp_path, monkeypatch):
+    for name in ("company.json", reader.QUESTIONS, reader.DECISIONS):
+        run_settings.write(tmp_path / name, {})
+    replays = []
+
+    def replay(run, company):
+        replays.append(run)
+        if len(replays) == 1:
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+        return [], [], {}
+
+    monkeypatch.setattr(reader, "_replay", replay)
+    with pytest.raises(reader.ReaderOverlayError):
+        reader.check_stop(tmp_path, verify_existing=True)
+    assert not (tmp_path / ".reader-stop.json").exists()
+    reader.check_stop(tmp_path, verify_existing=True)  # the next start reads the archive again
+    # A subscription stop is still kept for every later start.
+    reader._error(tmp_path, reader_provider.SubscriptionStop("The included usage limit was reached."))
+    with pytest.raises(reader.ReaderOverlayError, match="previously stopped"):
+        reader.check_stop(tmp_path, verify_existing=True)
+
+
+def test_a_passing_file_error_while_reopening_answers_does_not_stop_the_reader_for_good(tmp_path, monkeypatch):
+    run_settings.write(tmp_path / reader.QUESTIONS, {})
+    faults = [PermissionError(13, "The file is being used by another process"), None, ValueError("Answers changed.")]
+
+    def replay(run, company, *, generate):
+        if fault := faults.pop(0):
+            raise fault
+        return [], [], {}
+
+    monkeypatch.setattr(reader, "_replay", replay)
+    with pytest.raises(reader.ReaderOverlayError):
+        reader.read_inputs(tmp_path, {}, [], {})
+    assert not (tmp_path / ".reader-stop.json").exists() and not (tmp_path / reader.DECISIONS).exists()
+    assert reader.read_inputs(tmp_path, {}, [], {})[0] == []  # the next attempt reopens the answers
+    with pytest.raises(reader.ReaderOverlayError):  # changed evidence still stops the reader for good
+        reader.read_inputs(tmp_path, {}, [], {})
+    assert (tmp_path / ".reader-stop.json").exists()

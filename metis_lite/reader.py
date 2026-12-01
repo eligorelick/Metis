@@ -373,7 +373,7 @@ def _sources(sources: SourceIndex, inventory: dict[str, Row], claims: list[Row],
 
 def _error(run: Path, error: BaseException) -> ReaderOverlayError:
     path = run / ".reader-stop.json"
-    if not path.exists():
+    if not path.exists() and not isinstance(error, OSError):  # a file error may pass: fail this attempt only
         failure = {
             "fatal": str(error),
             "provider_stop": isinstance(error, reader_provider.ReaderProviderError),
@@ -404,8 +404,8 @@ def check_stop(run: Path, *, verify_existing: bool = False) -> None:
     if verify_existing and (run / QUESTIONS).is_file() and (run / DECISIONS).is_file():
         try:
             _replay(run, _read(run, "company.json"))
-        except (ValueError, RuntimeError, OSError, KeyError, TypeError) as error:
-            raise _error(run, error) from error
+        except (ValueError, RuntimeError, OSError, KeyError, TypeError) as error:  # not saved: a file lock passes
+            raise ReaderOverlayError(f"Filing reader stopped. {error}") from error
 
 
 def _core(row: Row) -> Row:
