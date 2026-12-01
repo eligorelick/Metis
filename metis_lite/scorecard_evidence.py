@@ -56,8 +56,9 @@ def assess(
     retained = {key(f): f for f in [*current, *missing, *carried] if key(f) not in retired}
     adverse = [f for f in retained.values() if f["stance"] == "adverse"]
     stances = {f["stance"] for f in [*current, *adverse]}
-    ongoing = bool(carried and adverse)
-    if ongoing:
+    # Opposite readings of one economic event conflict; separate events are graded at the worst anchor.
+    events = {s: {f.get("event", key(f)) for f in [*current, *adverse] if f["stance"] == s} for s in ANCHORS}
+    if ongoing := bool(carried and adverse):
         reason = ACTIVE_ADVERSE
     elif missing:
         reason = "Previously checked findings are missing or revised without dated resolution."
@@ -70,7 +71,7 @@ def assess(
     return {
         "score": min(ANCHORS[s] for s in stances) if complete and stances and (ongoing or not missing) else None,
         "adverse": adverse,
-        "conflict": {"adverse", "favorable"} <= stances,
+        "conflict": bool(events["adverse"] & events["favorable"]),
         "reason": reason,
         "retained_findings": list(retained.values()),
         **({"upper_score": 0} if any(f.get("checked_adverse") for f in adverse) else {}),

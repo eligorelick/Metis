@@ -118,7 +118,7 @@ def _start_general(figures: list[Row], end: str, fiscal: str) -> Row | None:
         if not revenue_row or not income_row:
             return None
         sales, profits = [revenue_row], [income_row]
-        start = revenue_row.get("authority", {}).get("start")
+        start = drivers.period_start(revenue_row)
         period = "fiscal year"
         basis: Row = {}
     else:
@@ -130,11 +130,8 @@ def _start_general(figures: list[Row], end: str, fiscal: str) -> Row | None:
         period = "trailing year"
         basis = dict(revenue_ytd=sales[1]["value"])
     for sale, profit in zip(sales, profits, strict=True):
-        sale_start = sale.get("authority", {}).get("start")
-        if not sale_start or (sale_start, sale["period_end"]) != (
-            profit.get("authority", {}).get("start"),
-            profit["period_end"],
-        ):
+        sale_start = drivers.period_start(sale)
+        if not sale_start or (sale_start, sale["period_end"]) != (drivers.period_start(profit), profit["period_end"]):
             return None
     revenue, income = (
         sum(row["value"] * sign for row, sign in zip(parts, (1, 1, -1), strict=False)) for parts in (sales, profits)

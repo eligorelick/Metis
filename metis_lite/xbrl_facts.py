@@ -21,6 +21,7 @@ from .figures import (
     cik,
     one_year_apart,
 )
+from .reference_data import FILING_REFERENCE
 
 AGENT = "sec_data"  # the "agent" named on figures code read from the structured data
 SOURCE_ID = "sources/sec/structured-data.txt"
@@ -34,9 +35,9 @@ DERIVED = "derived by code"
 _CATALOG = json.loads(Path(__file__).with_name("xbrl_tags.json").read_bytes())
 TAGS: dict[str, list[str]] = _CATALOG["tags"]
 
-# These are the signed taxonomy terms of a complete, independently checked cash-flow section.
-OPERATING_CAPITAL_COMPONENTS = {key: tuple(row) for key, row in _CATALOG["operating_capital_components"].items()}
-TAGS.update({metric: [tag] for metric, (tag, _, _) in OPERATING_CAPITAL_COMPONENTS.items()})
+# The cash effect of an increase in each operating asset (-1) or liability (+1) of a filed cash-flow statement.
+OPERATING_CAPITAL_COMPONENTS: dict[str, int] = _CATALOG["operating_capital_components"]
+TAGS["operating_capital_change"] = list(OPERATING_CAPITAL_COMPONENTS)
 TAGS["cash_taxes_paid"] = ["IncomeTaxesPaid"]
 
 IFRS_TAGS: dict[str, list[str]] = _CATALOG["ifrs"]
@@ -496,8 +497,8 @@ def extract(data: dict[str, Any], as_of: str, currency: str = "") -> dict[str, A
 
 
 def _operating_income(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Where no operating income is filed, take gross profit less operating expenses, kept only when it reconciles
-    to pretax income through the filed non-operating lines, which makes it the statement's own figure."""
+    """Where no operating income is filed, work it out from gross profit and one method's filed operating lines, kept
+    only when it reconciles to pretax income through the filed non-operating lines: the statement's own figure."""
     by: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
     for r in rows:
         if r["kind"] != "instant":
@@ -508,35 +509,35 @@ def _operating_income(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         pretax = next((period[t] for t in TAGS["pretax_income"] if t in period), None)
         if not gross or not pretax or "OperatingIncomeLoss" in period:
             continue
-        if "OperatingExpenses" not in period:
-            continue
-        costs = [period["OperatingExpenses"]]
-        words = "operating expenses"
-        value = gross["val"] - sum(c["val"] for c in costs)
         unit = 1_000_000 if int(gross["val"]) % 1_000_000 == 0 else 1_000 if int(gross["val"]) % 1_000 == 0 else 1
         tolerance = max(0.001 * abs(pretax["val"]), 2 * unit)
         scope = ("issuer", "unit", "accession")
         period = {tag: r for tag, r in period.items() if all(r.get(k) == gross.get(k) for k in scope)}
-        if not all(r["tag"] in period for r in [pretax, *costs]) or not any(
-            abs(value + below - pretax["val"]) <= tolerance for below in _below_operating(period)
-        ):
+        below = _below_operating(period) if pretax["tag"] in period else []
+        methods, added = FILING_REFERENCE["operating_income_methods"], FILING_REFERENCE["operating_income_additions"]
+        for words in methods:
+            costs = [period[tag] for tag in methods[words] if tag in period]
+            value = gross["val"] - sum(-c["val"] if c["tag"] in added else c["val"] for c in costs)
+            if len(costs) == len(methods[words]) and any(abs(value + b - pretax["val"]) <= tolerance for b in below):
+                break
+        else:
             continue
         row = {"tag": DERIVED, "start": gross["start"], "end": gross["end"], "days": gross["days"], "kind": gross["kind"],
-               "issuer":gross.get("issuer",""),"accession":gross.get("accession",""), "val": value, "unit": gross["unit"], "form": "", "filed": "", "derived": f"gross profit less {words}"}  # fmt: skip
+               "issuer":gross.get("issuer",""),"accession":gross.get("accession",""), "val": value, "unit": gross["unit"], "form": "", "filed": "", "derived": words}  # fmt: skip
         row["derivation_rows"] = [gross, *costs] if "row_id" in gross else []
         if "row_id" in gross:
             row["row_id"] = gross["row_id"]
-        row["formula"] = f"gross profit less {words}"
+        row["formula"] = words
         row["value"], row["scale"] = value_text(value, gross["unit"])
-        row["line"] = _line(f"Operating income, worked out as gross profit less {words}", DERIVED, row,
+        row["line"] = _line(f"Operating income, worked out as {words}", DERIVED, row,
                             "from the rows of this table; it reconciles to income before income taxes")  # fmt: skip
         out.append(row)
     return out
 
 
 def _below_operating(period: dict[str, dict[str, Any]]) -> list[float]:
-    """Return the only sums allowed between operating and pretax income: the filed total, or net interest plus the
-    other non-operating line, with either sign. So few candidates make a match within rounding meaningful."""
+    """Return the only sums allowed between operating and pretax income: the filed total, or interest with or without
+    filed interest income plus the other non-operating line, either sign. So few candidates make a match meaningful."""
 
     def signed(tag: str) -> list[float]:
         """Return both sign conventions for the cited reconciling amount."""
@@ -548,6 +549,6 @@ def _below_operating(period: dict[str, dict[str, Any]]) -> list[float]:
     interest = signed("InterestIncomeExpenseNonoperatingNet")
     if not interest:
         income = period.get("InvestmentIncomeInterest", {}).get("val", 0.0)
-        expense = period.get("InterestExpenseNonoperating") or period.get("InterestExpense", {})
-        interest = [income - expense.get("val", 0.0)]
+        expense = (period.get("InterestExpenseNonoperating") or period.get("InterestExpense", {})).get("val", 0.0)
+        interest = list(dict.fromkeys([income - expense, -expense]))
     return sums + [i + o for i, o in itertools.product(interest, others)]

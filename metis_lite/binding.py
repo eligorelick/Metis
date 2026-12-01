@@ -136,7 +136,8 @@ def _evaluate_derivation(
             or [a["metric"] for a in authorities] != ["gross_profit", *methods[formula]]
         ):
             return None
-        calculated = vals[0] - sum(vals[1:])
+        added = FILING_REFERENCE["operating_income_additions"]
+        calculated = vals[0] - sum(-v if tag in added else v for tag, v in zip(tags[1:], vals[1:], strict=True))
     else:
         return None
     return calculated

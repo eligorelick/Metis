@@ -55,6 +55,17 @@ def test_deere_style_operating_subtotal_reopens_its_exact_expense_leaves():
     company = {"cik": cik, "as_of": filed}
     assert binding.derived_authority(row, company)["value"] == 5e9
     assert binding.derived_authority({**row, "number": 6e9}, company) is None
+    equity = {"id": "equity", "authority": {**leaves[1]["authority"], "metric": "IncomeLossFromEquityMethodInvestments",
+                                             "basis": "us-gaap:IncomeLossFromEquityMethodInvestments", "value": 2e9}}  # fmt: skip
+    equity["authority"]["passage"] = equity["authority"]["passage"].replace("OperatingExpenses", "IncomeLossFromEquityMethodInvestments").replace(" 11000 ", " 2000 ")  # fmt: skip
+    admin = {"id": "admin", "authority": {**leaves[1]["authority"], "metric": "GeneralAndAdministrativeExpense",
+                                           "basis": "us-gaap:GeneralAndAdministrativeExpense"}}  # fmt: skip
+    admin["authority"]["passage"] = admin["authority"]["passage"].replace("OperatingExpenses", "GeneralAndAdministrativeExpense")  # fmt: skip
+    method = "gross profit plus equity-method income less general and administrative expense"
+    added = {**row, "number": 7e9, "derivation": dict(formula=method, inputs=["GrossProfit", "equity", "admin"],
+                                                       figures=[leaves[0], equity, admin])}  # fmt: skip
+    assert binding.derived_authority(added, company)["value"] == 16e9 + 2e9 - 11e9
+    assert binding.derived_authority({**added, "number": 3e9}, company) is None
     leaves[1]["authority"]["dimensions"] = {"srt:ConsolidationItemsAxis": "us-gaap:OperatingSegmentsMember"}
     assert binding.derived_authority(row, company) is None
 
