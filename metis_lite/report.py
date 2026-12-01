@@ -683,6 +683,7 @@ def _cover_data(score: ScorecardView, val: dict[str, Any], calcs: list[dict[str,
     elif cases and val.get("schema_version"):
         price = next((presentation.amount(row["value"], row["unit"]) for row in reversed([*calcs, *val.get("calcs", [])])
                       if row["id"] == "fiscal_close_price"), None)  # fmt: skip
+        date = (val.get("market_relative") or val.get("market_rate", {}).get("quote") or {}).get("date")
     cells.append(f"<div><dt>Closing price</dt><dd>{esc(price or '—')}{f'<small> on {esc(date)}</small>' if price and date else ''}</dd></div>")  # fmt: skip
     return ('<div class="cover-data"><dl class="cover-grades">' + "".join(cells[:3])
             + '</dl><dl class="cover-values">' + "".join(cells[3:]) + "</dl></div>")  # fmt: skip

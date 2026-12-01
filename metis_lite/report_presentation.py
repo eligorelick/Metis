@@ -514,11 +514,13 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
     market, shares, bridge = (val.get(k) or {} for k in ("market_relative", "shares", "equity_bridge"))
     heading = "<h3>Issuer trading multiples</h3>"
     close_id = "calc:fiscal_close_price"
-    price = market.get("observation") or {}
+    rate = val.get("market_rate") or {}  # without a base case, only the capital record holds the model-date quote
+    price = market.get("observation") or rate.get("quote") or {}
     close = price.get("price", 0)
     anchor, year, currency = (val.get(k, "") for k in ("valuation_date", "fiscal_anchor", "currency"))
     quoted = (market.get("close"), market.get("date"), market.get("valuation_date"))
-    quote_bound = close_id in ev and comparable_model_quote(val, price) and quoted == (close, price["date"], anchor)
+    comparable = comparable_model_quote(val, price)
+    quote_bound = close_id in ev and comparable and (not market or quoted == (close, price["date"], anchor))
     year = year if quote_bound and year <= anchor else ""
     share_ids = shares.get("inputs", [])
     filed_basis = f"{val.get('ticker')}:economic-common:{shares.get('period_end')}"
@@ -533,7 +535,7 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
         formula = f"Closing share price ({close!r}) × {_share_caption(shares)} ({shares['value']!r})"
         _calculated_cell(ev, equity_id, "Common equity market value", equity, currency, formula, [close_id, *share_ids])
     bridge_ids = bridge.get("inputs", [])
-    bridge_bound = bridge.get("currency") == currency and bridge.get("period_end") == anchor
+    bridge_bound = bridge.get("period_end") == anchor  # the bridge is built in the valuation's currency
     enterprise = (
         equity - bridge["value"]
         if equity is not None and bridge_bound and bridge_ids and all(i in ev for i in bridge_ids)
@@ -561,7 +563,7 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
         numeric = ""
         bottom_id = ("calc:" if key in ("ev_ebitda", "fcf_yield") else "") + bottom.get("id", "")
         if not quote_bound:
-            result = "A comparable dated closing price is unavailable."
+            result = "The discount rate could not be derived, so the dated close is not used." if comparable and rate.get("status") == "unavailable" else "A comparable dated closing price is unavailable."  # fmt: skip
         elif top is None and equity is None:
             result = "Dated common shares are unavailable."
         elif top is None:
