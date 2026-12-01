@@ -20,7 +20,7 @@ The report names the missing or uncertain input and explains why it could not us
 
 A blank can also result from an unconfirmed claim such as preferred stock or a guarantee. Missing or incompatible market data can block a grade too. That includes the share price, its currency, the price history or the Treasury yield. Yahoo Finance prices can be missing or incomplete. A historical comparison can use filings that became public after the price date. The report shows both dates.
 
-The model uses a year’s reinvestment only when it is at most 100% of after-tax operating profit. A company that invests more than it earns in most years can have fewer than three usable years, which leaves the valuation letter blank.
+The model uses a year’s reinvestment only when it is at most 100% of after-tax operating profit. A company that invests more than it earns in most years can have fewer than three usable years, which leaves the valuation letter blank. Reinvestment is also unobserved when the cash flow statement lists working-capital changes without a “Changes in” heading, or when one of those lines carries a company-specific tag.
 
 Each empty five-point moat or leadership evidence slot widens the range of possible business scores. The report shows a range such as C to B when that range crosses a grade boundary. Evidence that a company delivered on a dated plan is the slot most often empty.
 

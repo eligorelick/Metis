@@ -303,7 +303,10 @@
     "IncreaseDecreaseInPensionPlanObligations": 1,
     "IncreaseDecreaseInPostemploymentObligations": 1,
     "IncreaseDecreaseInSelfInsuranceReserve": 1,
-    "IncreaseDecreaseInRestructuringReserve": 1
+    "IncreaseDecreaseInRestructuringReserve": 1,
+    "IncreaseDecreaseInMaterialsAndSupplies": -1,
+    "IncreaseDecreaseInOtherNoncurrentAssetsAndLiabilitiesNet": -1,
+    "IncreaseDecreaseInIncomeTaxes": 1
   },
   "flow_periods": {
     "annual": [
