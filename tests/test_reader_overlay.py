@@ -292,3 +292,25 @@ def test_judgment_evidence_cannot_restore_a_pruned_calculation(tmp_path, monkeyp
     monkeypatch.setattr(pipeline, "_publish_report", publish)
     assert pipeline.layout(run) == run
     assert list(captured) == ["grade:business"]
+
+
+def test_a_passing_file_error_at_start_does_not_stop_the_reader_for_good(tmp_path, monkeypatch):
+    for name in ("company.json", reader.QUESTIONS, reader.DECISIONS):
+        run_settings.write(tmp_path / name, {})
+    replays = []
+
+    def replay(run, company):
+        replays.append(run)
+        if len(replays) == 1:
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+        return [], [], {}
+
+    monkeypatch.setattr(reader, "_replay", replay)
+    with pytest.raises(reader.ReaderOverlayError):
+        reader.check_stop(tmp_path, verify_existing=True)
+    assert not (tmp_path / ".reader-stop.json").exists()
+    reader.check_stop(tmp_path, verify_existing=True)  # the next start reads the archive again
+    # A subscription stop is still kept for every later start.
+    reader._error(tmp_path, reader_provider.SubscriptionStop("The included usage limit was reached."))
+    with pytest.raises(reader.ReaderOverlayError, match="previously stopped"):
+        reader.check_stop(tmp_path, verify_existing=True)
