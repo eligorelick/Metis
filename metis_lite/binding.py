@@ -642,5 +642,5 @@ def matches(text: str, atom: dict[str, Any], issuer: str, scope: tuple[str, str,
 
 def _leads(heading: str, wording: str) -> bool:
     """Whether a row or column heading is the exact wording, alone or with a note set off by punctuation."""
-    heading, wording = _normalized(heading), _normalized(wording)
+    heading, wording = _normalized(heading).replace("fy ended", "fiscal year ended"), _normalized(wording)
     return heading.startswith(wording) and not heading[len(wording) :].lstrip()[:1].isalnum()
