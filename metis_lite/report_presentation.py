@@ -39,14 +39,13 @@ def esc(value: Any) -> str:
 
 
 def label(origin: str) -> str:
-    """Render a label for the supplied evidence origin."""
-    return f'<span class="origin">{esc(origin)}</span>'
+    """Render a label for the supplied evidence origin; a figure as filed ("Standard") carries none."""
+    origin = origin.removeprefix("Standard").removeprefix(" · ")
+    return f'<span class="origin">{esc(origin)}</span>' if origin else ""
 
 
 def source_url(url: Any) -> str:
     """Return a safe source URL or an empty string."""
-    if url == "https://www.secform4.com/insider-trading/2087546.htm":
-        return "https://www.sec.gov/Archives/edgar/data/909832/000090983226000098/xslF345X06/form4.xml"
     if match := re.fullmatch(r"https://data\.sec\.gov/api/xbrl/companyfacts/CIK(\d+)\.json", str(url)):
         return f"https://www.sec.gov/edgar/browse/?CIK={match[1]}"
     if match := re.fullmatch(r"https?://efts\.sec\.gov/LATEST/search-index(?:\?([^#]*))?(?:#.*)?", str(url)):

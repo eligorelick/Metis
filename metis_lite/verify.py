@@ -20,7 +20,7 @@ from .source_records import EvidenceSource, SourceIndex
 from .text import normalize, passage_found, word_count
 from .web import published_date, sec_filing, sec_host, second_hand
 
-WEB_WORD_CAP = 40  # words quoted in all from any one source that is not an SEC filing
+WEB_WORD_CAP = 40  # words quoted in all from any one page that can be copyrighted
 BATCH = 25
 CHECKER_RULES = stage_instructions("check-claims")
 
@@ -207,6 +207,12 @@ def collect(run_dir: Path) -> list[dict[str, Any]]:
     return items
 
 
+def capped(src: Mapping[str, Any]) -> bool:
+    """A page whose quotations count toward the cap: not an SEC filing and not a U.S. government page."""
+    host = (src.get("host") or urllib.parse.urlparse(src.get("url", "")).hostname or "").lower()
+    return src.get("kind") != "sec" and not host.endswith(".gov")
+
+
 def page_groups(sources: SourceIndex) -> dict[str, str]:
     """Map sources with shared content or a final URL to the same quotation allowance."""
     parent: dict[str, str] = {}
@@ -263,7 +269,7 @@ def code_check(items: list[dict[str, Any]], sources: SourceIndex, run_dir: Path)
             it["status"] = "passage ok"
             page = pages[src["id"]]
             key = (page, normalize(it["passage"]))
-            if src["kind"] != "sec":  # a passage shown twice is counted once, and refused twice
+            if capped(src):  # a passage shown twice is counted once, and refused twice
                 if key not in accepted:
                     words = word_count(it["passage"])
                     accepted[key] = web_words.get(page, 0) + words <= WEB_WORD_CAP

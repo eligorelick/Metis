@@ -595,7 +595,7 @@ def finish(
     return _write_and_review(run_dir, company, kept, calcs, val, sources, rivals, log, record)
 
 
-REPAIRABLE = ("checker:", "the passage is not in the source word for word", "the filing is outside the scorecard slot")
+REPAIRABLE = ("checker:", "the passage is not in the source word for word", "the filing is outside the scorecard slot", "over the ")  # fmt: skip
 
 
 def layout(run_dir: Path, *, locked: bool = False, publish: bool = True) -> Path:
@@ -667,15 +667,14 @@ def _layout_held(run_dir: Path, *, publish: bool) -> Path:
         judgments=judgments,
         facts=writer_facts,
     )
-    clean, dropped, review_ = _check_saved_draft(run_dir, company, ev, review_inputs)
+    clean, _, review_ = _check_saved_draft(run_dir, company, ev, review_inputs)
     invalidate_publication(run_dir)  # only now: a refused layout keeps the report the reader already has
     if not publish:
         return run_dir / "writer_checked.json"
     ev.update(market_metrics.market_authorities(val, company))
     ev.update(scenario_model.bridge_authorities(val))
     table = rival_table(company, rivals, kept, calcs, figs)
-    missing, has_key_metrics = _layout_coverage(run_dir, company, sources, figs, val, len(rivals), len(table))
-    questions = [q for s in research.SPECS for q in research.questions_for(s, company.get("playbook"))]
+    missing, has_key_metrics = _layout_coverage(run_dir, company, sources, figs, val, len(table))
     score_matches = saved_score["status"] != "unbound" and not any(
         row.get("unbound") for row in saved_score.get("market", {}).values()
     )
@@ -685,12 +684,12 @@ def _layout_held(run_dir: Path, *, publish: bool) -> Path:
         "claims": [i if i["status"] != "kept" or i["id"] in ev
                    else {**i, "status": "dropped", "reason": "missing report evidence authority"} for i in items],
         "calcs": calcs, "valuation": val,
-        "figures": figs, "sources": sources, "removed_sentences": sum(d.get("kind") == "sentence" for d in dropped), "rival_table": table,
+        "figures": figs, "sources": sources, "rival_table": table,
         "scorecard": saved_score, "judgments": judgments,
         "review": review_, "rivals": rivals,
         "usage": _read(run_dir / "usage.json", []), "wall_minutes": state["wall_seconds"] / 60,
         "data_checks": _read(run_dir / "data_checks.json", {}),
-        "questions": questions, "question_count": len(questions), "missing": missing,
+        "missing": missing,
     }  # fmt: skip
     return _publish_report(run_dir, report_data, items, ev, score_matches, model_matches, has_key_metrics)
 

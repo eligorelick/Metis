@@ -62,28 +62,15 @@ def _grade_records(saved: Mapping[str, Any]) -> Iterator[tuple[str, str, dict[st
         ids = [f"grade:factor:{f['id']}" for f in factors if name == "business" or "slots" not in f]
         yield name, name.title(), {"grade": saved[name], "factors": ids}
     for factor in factors:
-        # Qualitative slots expose checked findings, excluding the raw candidate search.
+        # Qualitative slots expose their reason and checked findings, not the search and scoring behind them.
         record = {k: v for k, v in factor.items() if k not in ("label", "notes", "knots", "score_cap")}
         if "slots" in factor:
-            slots = []
-            for slot in factor["slots"]:
-                checked = _selected(
-                    slot,
-                    "id",
-                    "score",
-                    "weight",
-                    "reason",
-                    "conflict",
-                    "inventory_gaps",
-                    "unresolved_hits",
-                    "resolved_findings",
-                )
-                checked["findings"] = [
+            record["slots"] = [
+                {**_selected(slot, "id", "reason"), "findings": [
                     _selected(f, "id", "stance", "source", "filed", "passage", "reason")
-                    for f in [*slot["findings"], *slot["adverse"]]
-                ]
-                slots.append(checked)
-            record["slots"] = slots
+                    for f in [*slot["findings"], *slot["adverse"]]]}
+                for slot in factor["slots"]
+            ]  # fmt: skip
         elif "evidence" in record:
             record["evidence"] = [{k: v for k, v in row.items() if k != "fingerprint"} for row in record["evidence"]]
         yield "factor:" + factor["id"], factor["label"], record
