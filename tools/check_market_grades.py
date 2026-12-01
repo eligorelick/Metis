@@ -7,8 +7,7 @@ from typing import Any
 
 
 def letter(grade: dict[str, Any]) -> str:
-    bounds = grade.get("band_range")
-    return grade.get("letter") or ("–".join(dict.fromkeys(bounds)) if bounds else "withheld")
+    return grade.get("letter") or "withheld"
 
 
 def main() -> int:

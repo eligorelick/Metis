@@ -201,11 +201,11 @@ def test_structured_leadership_finding_requires_its_own_checker_verdict(tmp_path
     assert [f["id"] for f in slot["findings"]] == (["leadership.audit"] if expected is not None else [])
 
 
-def test_scorecard_research_repairs_a_filed_passage_outside_the_slot(tmp_path, monkeypatch):
+def test_scorecard_research_repairs_a_finding_quoted_from_another_issuers_filing(tmp_path, monkeypatch):
     from metis_lite import research
 
     company = {**COMPANY, "name": "Fixture"}
-    prior = "sources/sec/prior_item-7.txt"
+    prior = "sources/sec/rival_item-7.txt"
     current = "sources/sec/current_item-7.txt"
     passage = "Member renewal rates were negatively affected by a growing share of online sign-ups."
     filings = {
@@ -215,7 +215,7 @@ def test_scorecard_research_repairs_a_filed_passage_outside_the_slot(tmp_path, m
             current: passage,
         }.items()
     }
-    filings[prior] = {**source(prior, passage, "2025-02-01"), "accession": "prior", "period": "2024-12-31"}
+    filings[prior] = {**source(prior, passage), "accession": "rival", "rival": "RIV"}
     for name, filing in filings.items():
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -242,7 +242,7 @@ def test_scorecard_research_repairs_a_filed_passage_outside_the_slot(tmp_path, m
 
     def repair(run, _company, agent, failed, *_):
         [old] = failed
-        assert old["source"] == prior and current in old["reason"]
+        assert old["source"] == prior and old["reason"] == scorecard_evidence.INELIGIBLE
         verify.write_json(run / f"agents/repairs/{agent}.json", {"claims": [{**claim, "source": current}]})
 
     monkeypatch.setattr(verify, "judge", judge)
@@ -252,6 +252,56 @@ def test_scorecard_research_repairs_a_filed_passage_outside_the_slot(tmp_path, m
     assert verified["source"] == current and verified["status"] == "kept"
     slot = qualitative(company, filings, [verified], {}, {})["retention"]
     assert slot["score"] == 0 and slot["findings"][0]["passage"] == passage
+
+
+@pytest.mark.parametrize(
+    ("page", "counted"),
+    [
+        ({}, True),
+        ({"published": ""}, False),
+        ({"published": "2026-03-01"}, False),
+        ({"published": "15 January 2026"}, False),
+        ({"host": ""}, False),
+        ({"kind": "sec", "url": "https://www.sec.gov/Archives/edgar/data/2/0002/x.htm"}, False),
+    ],
+    ids=["dated-named", "undated", "after-cutoff", "unparsed-date", "no-publisher", "other-issuer-filing"],
+)
+def test_dated_attributed_web_research_can_fill_a_slot_and_pull_it_down(page, counted):
+    web = "sources/web/survey.txt"
+    churn = "Member churn doubled after the fee increase, according to the survey."
+    sources = {
+        web: {
+            "id": web,
+            "kind": "web",
+            "host": "www.example-news.com",
+            "published": "2026-01-15",
+            "url": "https://www.example-news.com/survey",
+            "content": churn,
+            **page,
+        },
+        "_item-7.txt": source("_item-7.txt", "Renewal rates stayed at 93%."),
+    }
+    filed = {
+        "id": "filed",
+        "question": "scorecard.retention.favorable",
+        "source": "_item-7.txt",
+        "passage": "Renewal rates stayed at 93%.",
+        "text": "Renewal rates of 93% show members stay.",
+        "status": "kept",
+    }
+    found = {**filed, "id": "web", "question": "scorecard.retention.adverse", "source": web, "passage": churn}
+    found["text"] = "Churn doubled after a price rise, which shows weak retention."
+    items = [{**found, "status": "passage ok"}]
+    scorecard_evidence.bind_claims(items, COMPANY, sources, {})
+    assert (items[0]["status"] == "passage ok") is counted
+    assert qualitative(COMPANY, sources, [filed], {})["retention"]["score"] == 100
+    slot = qualitative(COMPANY, sources, [filed, found], {})["retention"]
+    assert slot["score"] == (0 if counted else 100)
+    if counted:
+        [adverse] = slot["adverse"]
+        assert (adverse["filed"], adverse["url"], adverse["source"]) == ("2026-01-15", sources[web]["url"], web)
+        html = report_presentation.finding(adverse, sources, {})
+        assert ">www.example-news.com, published 2026-01-15</a>" in html
 
 
 def test_checked_financial_finding_renders_from_new_and_legacy_scorecards(tmp_path):
@@ -309,7 +359,7 @@ def test_checked_financial_finding_renders_from_new_and_legacy_scorecards(tmp_pa
     assert writer.judgment_context(tmp_path, company, {}, score=replayed)[context_id] == prior_judgment
     ev = {}
     html = report_presentation.factor_block(factors(replayed)["cash_generation"], sources, ev)
-    assert "Filed passage" in html and filing["url"] in html and claim["text"] in html
+    assert "Quoted passage" in html and filing["url"] in html and claim["text"] in html
     assert ev["report:finding:" + fingerprint]["text"] == passage
     assert archive.read_bytes() == before
     for invalid in ({"fingerprint": "altered"}, {"passage": ""}, {"passage": "different passage"}):
@@ -524,12 +574,12 @@ def test_saved_adverse_evidence_crosses_report_directories(tmp_path, monkeypatch
     later = {**COMPANY, "as_of": "2027-02-20"}
     annual = {key: {**value, "filed": "2027-02-01", "accession": "new"} for key, value in filings.items() if key != sid}
     aged = save("TEST-2027-02-20", later, annual)
-    for key in ("lower", "upper", "letter"):
+    for key in ("score", "letter"):
         assert aged["business"][key] == first["business"][key]
     assert controls(aged)["adverse"][0]["accession"] == "update"
     sparse = save("sparse", later, {"_item-8.txt": annual["_item-8.txt"]})
-    assert controls(sparse)["score"] is None
-    assert sparse["business"]["upper"] == first["business"]["upper"]
+    assert controls(sparse)["score"] == 0  # an active adverse finding is the floor, whatever else is missing
+    assert sparse["business"]["score"] == first["business"]["score"]
     isolated = save("validation", later, annual, history_root=None)
     assert isolated["qualitative_history"]["status"] == "disabled"
     assert not controls(isolated)["adverse"]
@@ -540,7 +590,7 @@ def test_saved_adverse_evidence_crosses_report_directories(tmp_path, monkeypatch
     repeat = {**filings[sid], "filed": "2027-02-10", "accession": "repeat"}
     repeated = save("repeat", later, {**annual, sid: repeat}, [{**claims[0], "id": "repeat"}])
     assert len(controls(repeated)["event_groups"]) == 1
-    assert repeated["business"]["upper"] == aged["business"]["upper"]
+    assert repeated["business"]["score"] == aged["business"]["score"]
     assert {f["accession"] for f in controls(repeated)["adverse"]} == {"update", "repeat"}
 
     def resolve(name, text, filed="2027-02-12", candidate=target):
@@ -740,7 +790,7 @@ def test_rubric_08_selects_one_total_revenue_concept_before_filing_dates():
     revision = fig("revenue", YEARS[-2], 119, basis="us-gaap:Revenues", filed="2026-02-10", accession="revision")
     result = build(COMPANY, total + contracts + [revision, fig("operating_income", YEARS[-1], 13)], [])
     growth = factors(result)["growth"]
-    assert result["rubric_version"] == "0.8"
+    assert result["rubric_version"] == "0.9"
     assert growth["value"] == pytest.approx(100 * (1.3 ** (1 / 3) - 1))
     assert [row["value"] for row in growth["inputs"]] == [100, 109, 119, 130]
     assert "revision" in " ".join(growth["notes"])
@@ -1159,17 +1209,18 @@ def test_profitability_uses_only_matched_operating_income_and_revenue():
     conflict = fig("operating_income", day, 21, accession="different")
     result = build(COMPANY, rows + [conflict], [])
     assert factors(result)["profitability"]["conflict"]
-    assert result["business"]["band_range"] is None
+    assert result["business"]["letter"] is None
 
 
-def test_thin_business_bounds_have_fixed_weight_and_conflict_blocks_publication():
+def test_business_grade_needs_four_financial_factors_and_an_applicable_route():
     rows = [fig("operating_income", YEARS[-1], 12), fig("revenue", YEARS[-1], 100)]
     grade = build(COMPANY, rows, [])["business"]
-    assert grade["coverage"] == 15
-    assert grade["band_range"] == ["F", "A"]
-    assert grade["upper"] - grade["lower"] == pytest.approx(85)
-    assert build(COMPANY, [], [])["business"]["band_range"] is None
-    assert build({**COMPANY, "sic": "6798"}, rows, [])["business"]["band_range"] is None
+    assert grade["coverage"] == 15 and grade["score"] is not None
+    assert grade["status"] == "withheld" and grade["letter"] is None
+    assert grade["reason"].startswith("Only 1 of the 5 financial factors could be measured")
+    assert build(COMPANY, [], [])["business"]["letter"] is None
+    research_only = build({**COMPANY, "sic": "6798"}, rows, [])["business"]
+    assert research_only["letter"] is None and "different grading method" in research_only["reason"]
 
 
 def test_cash_margin_interpolates_above_ten_percent():
@@ -1182,7 +1233,7 @@ def test_defect_8_withdrawal_of_adverse_evidence_cannot_award_favorable_points()
     adverse = {"id": "risk", "stance": "adverse"}
     favorable = {"id": "strength", "stance": "favorable"}
     result = assess([favorable], [adverse, favorable], True)
-    assert result["score"] is None
+    assert result["score"] == 0
     assert result["adverse"] == [adverse]
     assert not result["conflict"]
 
@@ -1234,8 +1285,7 @@ def test_general_growth_and_margin_keep_upper_range(factor, knot, observations):
     missing_metric = "revenue" if factor == "growth" else "operating_income"
     unknown = build(COMPANY, [row for row in rows if row["metric"] != missing_metric], [])
     assert factors(unknown)[factor]["score"] is None
-    assert unknown["business"]["observed_points"] < result["business"]["observed_points"]
-    assert unknown["business"]["lower"] < result["business"]["lower"]
+    assert unknown["business"]["observed_weight"] < result["business"]["observed_weight"]
 
 
 def test_costco_growth_and_profitability_scores():
@@ -1313,8 +1363,7 @@ def test_fixed_weights_and_consecutive_years():
     assert entries["profitability"]["value"] == 10
     grade = result["business"]
     assert grade["observed_weight"] == 45
-    assert grade["upper"] - grade["lower"] == pytest.approx(55)
-    assert grade["letter"] is None and grade["band_range"] == ["F", "A"]
+    assert grade["letter"] is None and grade["status"] == "withheld"
     assert result["fundamentals"]["weight"] == 70
     missing = build(COMPANY, [r for r in rows if r["period_end"] != YEARS[1]], [])
     assert factors(missing)["growth"]["score"] is None
@@ -1456,9 +1505,10 @@ def test_filing_inventory_removal_and_future_resolution():
     assert slot["score"] == 0 and not slot["conflict"]
     revised = build(COMPANY, [], [], sources=sources, claims=claims[:1], previous=old)
     revised_slot = factors(revised)["moat"]["slots"][0]
-    assert revised_slot["score"] is None and revised_slot["adverse"][0]["id"] == "1"
+    # A withdrawn adverse finding stays, and as the lowest anchor it still scores the slot.
+    assert revised_slot["score"] == 0 and revised_slot["adverse"][0]["id"] == "1"
     gone = qualitative(COMPANY, {sids[0]: sources[sids[0]]}, claims, old)["retention"]
-    assert gone["score"] is None and "Previously checked source" in " ".join(gone["inventory_gaps"])
+    assert gone["score"] == 0 and "Previously checked source" in " ".join(gone["inventory_gaps"])
 
 
 @pytest.mark.parametrize(("ticker", "cik"), [("TEST", 1), ("WMT", 104169)])
@@ -1531,7 +1581,7 @@ def test_missing_and_saved_market_are_separate(tmp_path):
     result = build(COMPANY, [], [], market_history=history)
     assert result["market"]["technicals"]["score"] == pytest.approx(75)
     assert result["market"]["valuation"]["score"] is None
-    assert result["business"]["observed_points"] == 0
+    assert result["business"]["observed_weight"] == 0
     assert build(COMPANY, [], [], market_history=history[25:])["market"]["technicals"]["score"] is None
 
 
@@ -1731,33 +1781,29 @@ def test_synthetic_research_grades_reach_published_report(tmp_path, monkeypatch,
     grades = factors(card)
     assert grades["profitability"]["measurement"]["method"] == "operating_margin"
     assert grades["moat"]["grade"]["letter"] == ("B" if variant == "adverse" else "A")
-    assert grades["leadership"]["grade"]["letter"] == {"complete": "A", "adverse": "B", "missing": None}[variant]
-    assert (
-        card["business"]["band_range"]
-        == {
-            "complete": ["B", "B"],
-            "adverse": ["B", "B"],
-            "missing": ["B", "B"],
-        }[variant]
-    )
+    assert grades["leadership"]["grade"]["letter"] == {"complete": "A", "adverse": "B", "missing": "A"}[variant]
+    assert card["business"]["letter"] == "B"
     assert card["business"]["coverage"] == (95 if variant == "missing" else 100)
     out = pipeline.layout(tmp_path)
     assert pipeline.publication(tmp_path) == ("partial", out)
     page = out.read_text(encoding="utf8")
     lead = page.split('id="business-grade"', 1)[1].split("<h2 id='fundamentals'>", 1)[0]
     grade = card["business"]
-    grade_label = grade["letter"] or " to ".join(grade["band_range"])
+    grade_label = grade["letter"]
     assert f'<strong data-grade="business">{grade_label}</strong>' in lead
-    assert f"{grade['coverage']:.1f}% weighted coverage" in lead
+    note = report_presentation.business_note(card)
+    assert note.startswith("Graded on 7 of 7 factors") and report_presentation.esc(note) in lead
+    assert ("shareholder rights and related parties could not be graded" in note) == (variant == "missing")
+    assert "weighted coverage" not in page and " to B<" not in page
     assert "points out of 100" not in lead
     appendix = page.split('id="appendix"', 1)[1].split('<script type="application/json"', 1)[0]
     assert "Grading methodology" not in lead and "Grading methodology" in appendix
     cover = page.split('class="cover-data"', 1)[1].split("</dl>", 1)[0]
     assert f'<dt>Business grade</dt><dd><span class="badge">{grade_label}</span></dd>' in cover
-    assert f"{grade['lower']!r} to {grade['upper']!r} points" in page
+    assert f"{grade['score']!r} points out of 100" in page
     assert "For Synthetic Retail" in lead and "AI judgment" in lead
     assert "<h3>Moat</h3>" in page and "<h3>Leadership and governance</h3>" in page
-    assert "Filed passage" in lead
+    assert "Quoted passage" in lead
     quote = (
         "material weakness in inventory reporting"
         if variant == "adverse"
@@ -1767,12 +1813,13 @@ def test_synthetic_research_grades_reach_published_report(tmp_path, monkeypatch,
     assert page.index('id="business-grade"') < page.index('id="scenarios"') < page.index("Key figures")
 
 
-def test_review_bands_use_unrounded_bounds_and_conflict_blocks_label():
-    slots = [{"score": 99.999, "weight": 80}, {"score": None, "weight": 20}]
-    grade = scorecard._summary(slots, minimum=0.75)
-    assert grade["band_range"] == ["B", "A"] and grade["letter"] is None
-    slots[0]["conflict"] = True
-    assert scorecard._summary(slots)["status"] == "conflict"
+def test_grades_score_the_observed_weight_with_unrounded_bands():
+    slots = [{"score": 79.999, "weight": 80}, {"score": None, "weight": 20}]
+    grade = scorecard._summary(slots)
+    assert grade["score"] == pytest.approx(79.999) and grade["coverage"] == 80
+    assert grade["letter"] == "B" and grade["status"] == "graded"
+    assert scorecard._summary(slots, allowed=False)["letter"] is None
+    assert scorecard._summary([{"score": None, "weight": 5}])["status"] == "withheld"
     assert scorecard_evidence.ANCHORS["mixed"] == 50
 
 
@@ -1900,7 +1947,7 @@ def test_resolution_must_be_later_and_keeps_the_search_record():
     assert slot["score"] == 100 and len(slot["resolved_findings"]) == 1 and len(slot["dispositions"]) == 1
 
 
-def test_adverse_checklist_is_section_specific_and_preserves_actual_exceptions():
+def test_adverse_checklist_excludes_hypotheticals_and_preserves_actual_exceptions():
     actual = "We identified a material weakness in internal control over financial reporting."
     generic = "A material weakness could adversely affect our reporting and results."
     sources = {
@@ -2026,30 +2073,14 @@ def test_an_acquisition_withholds_growth_only_when_its_filed_revenue_is_material
         assert f"{share}% of revenue" in " ".join(growth["notes"])
 
 
-@pytest.mark.parametrize(
-    ("proxy_days", "selected"),
-    [
-        (("2025-12-04", "2026-12-04"), "2025-12-04"),
-        (("2025-12-04", "2026-11-02", "2026-11-20"), "2026-11-02"),
-        (("2025-08-27", "2026-12-04"), "2025-08-27"),
-        (("2025-08-26", "2026-12-04"), None),
-    ],
-    ids=["costco-fallback", "current-annual-proxy", "inclusive-15-months", "stale-or-future-only"],
-)
-def test_incorporated_rights_uses_the_eligible_proxy_and_displays_its_date(proxy_days, selected):
+def test_rights_findings_count_from_own_proxies_filed_by_the_cutoff():
     company = {**COMPANY, "as_of": "2026-12-06", "cutoff": "2026-11-27T23:59:59+00:00"}
-    annual = {
-        f"_item-{i}.txt": source(
-            f"_item-{i}.txt", "Incorporated by reference to our forthcoming proxy statement.", "2026-10-07"
-        )
-        for i in (5, 10, 12, 13)
-    }
-    claims = []
-    for day in proxy_days:
+    passage = "Each share of common stock has one vote."
+    sources, claims = {}, []
+    for day in ("2025-08-26", "2026-12-04"):
         sid = f"DEF14A_{day}_main.txt"
-        meeting = "Special meeting of shareholders." if day == "2026-11-20" else "Annual meeting of shareholders."
-        passage = "Each share of common stock has one vote."
-        annual[sid] = {**source(sid, f"{meeting}\n{passage}", day), "form": "DEF 14A", "accession": day}
+        text = f"Annual meeting of shareholders.\n{passage}"
+        sources[sid] = {**source(sid, text, day), "form": "DEF 14A", "accession": day}
         claim = {
             "id": day,
             "question": "scorecard.rights_related.mixed",
@@ -2060,20 +2091,12 @@ def test_incorporated_rights_uses_the_eligible_proxy_and_displays_its_date(proxy
             "checker": "fixture",
             "check_reason": "The filed voting rule is stated.",
         }
-        claim["scorecard_verdict"] = scorecard_evidence.verdict_digest(claim, annual[sid])
+        claim["scorecard_verdict"] = scorecard_evidence.verdict_digest(claim, sources[sid])
         claims.append(claim)
-    card = build(company, [], [], sources=annual, claims=claims)
-    leadership = factors(card)["leadership"]
+    leadership = factors(build(company, [], [], sources=sources, claims=claims))["leadership"]
     slot = next(s for s in leadership["slots"] if s["id"] == "rights_related")
-    page = report_presentation.factor_block(leadership, annual, {})
-    if selected:
-        assert not slot["inventory_gaps"]
-        assert [r["filed"] for r in slot["searches"] if r["source"].startswith("DEF14A_")] == [selected]
-        assert slot["score"] == 50 and [f["filed"] for f in slot["findings"]] == [selected]
-        assert f"Form DEF 14A filed {selected}" in page
-    else:
-        assert slot["score"] is None and not slot["findings"]
-        assert "15 months" in page
+    assert slot["score"] == 50 and [f["filed"] for f in slot["findings"]] == ["2025-08-26"]
+    assert "Form DEF 14A filed 2025-08-26" in report_presentation.factor_block(leadership, sources, {})
 
 
 def _attach_candidate_ids(company, sources, claims, slot):
@@ -2104,13 +2127,14 @@ def test_checklist_requires_exact_checked_candidate_with_trigger_and_deduplicate
     }
     result = qualitative(COMPANY, sources, [claim], {})["controls_audit"]
     assert result["score"] == 0 and result["event_groups"] == {event: ["1"]}
-    for changed in (
-        {**claim, "score_candidate": "wrong"},
-        {**claim, "passage": "Last year we identified"},
-        {**claim, "status": "dropped"},
+    for changed, score in (
+        ({**claim, "score_candidate": "wrong"}, 0),
+        ({**claim, "passage": "Last year we identified"}, 0),
+        ({**claim, "status": "dropped"}, None),
     ):
+        # An unbound candidate stays open, but a checked adverse finding still sets the floor.
         slot = qualitative(COMPANY, sources, [changed], {})["controls_audit"]
-        assert slot["score"] is None and slot["unresolved_hits"] == [candidate["id"]]
+        assert slot["score"] == score and slot["unresolved_hits"] == [candidate["id"]]
 
 
 def test_control_exception_in_same_sentence_as_risk_disclaimer_is_kept():
@@ -2120,29 +2144,18 @@ def test_control_exception_in_same_sentence_as_risk_disclaimer_is_kept():
     assert len(output["controls_audit"]["candidates"]) == 1
 
 
-def test_annual_statement_pointer_requires_substantive_same_accession_continuation():
+def test_adverse_search_reads_the_latest_annual_report_and_later_filings_in_full():
+    weakness = "Management identified a material weakness in inventory reporting."
     sources = {
-        "_item-7.txt": source("_item-7.txt", "Management's discussion and analysis appears on pages 46–160."),
-        "_item-8.txt": source("_item-8.txt", "The financial statements appear on pages 162–306."),
-        "_item-9.txt": source("_item-9.txt", "None."),
-        "_item-9A.txt": source("_item-9A.txt", "Controls evaluated."),
+        "old_item-9A.txt": {**source("old_item-9A.txt", weakness, "2025-02-01"), "accession": "old"},
+        "_item-1A.txt": source("_item-1A.txt", "We have a classified board of directors."),
+        "update_main.txt": {**source("update_main.txt", weakness, "2026-02-10"), "form": "8-K", "accession": "8k"},
     }
-    gap = scorecard_evidence.checklist(COMPANY, sources)["controls_audit"]["inventory_gaps"]
-    assert gap == ["Unresolved Item 8 body in current"]
-    sources["_item-15.txt"] = source(
-        "_item-15.txt",
-        "\n".join(
-            [
-                "No matching item above the actual body.",
-                "Management's discussion and analysis",
-                "This discussion did not contain a control event.",
-                "Report of Independent Registered Public Accounting Firm",
-                "Management identified a material weakness in inventory reporting.",
-            ]
-        ),
-    )
-    output = scorecard_evidence.checklist(COMPANY, sources)["controls_audit"]
-    assert not output["inventory_gaps"] and len(output["candidates"]) == 1
+    output = scorecard_evidence.checklist(COMPANY, sources)
+    assert [r["source"] for r in output["controls_audit"]["searches"]] == ["_item-1A.txt", "update_main.txt"]
+    [weak] = output["controls_audit"]["candidates"]
+    assert [s["source"] for s in weak["sightings"]] == ["update_main.txt"]
+    assert len(output["rights_related"]["candidates"]) == 1
 
 
 def test_research_prompt_contains_each_exact_candidate_for_the_assigned_family():
@@ -2159,8 +2172,8 @@ def test_research_prompt_contains_each_exact_candidate_for_the_assigned_family()
     business = research.task_prompt(specs["business"], company, None, list(src.values()), scorecard_inventory=inventory)
     assert candidate["id"] in lead and quote in lead and f"{sid}:1" in lead
     assert candidate["id"] not in business
-    assert f"Eligible sources: {sid}" in lead
-    assert f"Eligible sources: {sid}" not in business
+    assert scorecard_evidence.GUIDES["controls_audit"] in lead and scorecard_evidence.GUIDES["retention"] in business
+    assert scorecard_evidence.GUIDES["controls_audit"] not in business
     assert research._selected_filings(specs["leadership"], list(src.values())) == list(src.values())
     schema = research.schema_for(specs["leadership"])
     assert "scorecard_findings" in schema["required"]
@@ -2185,26 +2198,6 @@ def test_growth_uses_primary_revenue_as_filed_and_requires_four_years():
     assert factors(build(COMPANY, rows + new[1:], []))["growth"]["value"] == growth["value"]
     assert factors(build(COMPANY, rows[1:] + new[1:], []))["growth"]["score"] is None
     assert factors(build(COMPANY, rows[:1] + new, []))["growth"]["score"] == growth["score"]
-
-
-def test_a_missing_factor_never_raises_or_changes_a_shown_grade():
-    import itertools
-    import random
-
-    rng = random.Random(20261126)
-    weights = (15, 15, 15, 15, 10)
-    for _ in range(2000):
-        scores = [rng.uniform(0, 100) for _ in weights]
-        full = scorecard._summary([{"weight": w, "score": s} for w, s in zip(weights, scores, strict=True)])
-        for hidden in itertools.chain.from_iterable(itertools.combinations(range(5), n) for n in (1, 2)):
-            slots = [
-                {"weight": w, "score": None if i in hidden else s}
-                for i, (w, s) in enumerate(zip(weights, scores, strict=True))
-            ]
-            partial = scorecard._summary(slots)
-            # A grade with missing inputs is either withheld or the same letter the full data earns.
-            assert partial["letter"] in (None, full["letter"])
-            assert partial["lower"] <= full["lower"] + 1e-9 and partial["upper"] >= full["upper"] - 1e-9
 
 
 @pytest.mark.parametrize("sic", ["6710", "6711", "6712"])

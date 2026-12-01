@@ -22,7 +22,7 @@ A blank can also result from an unconfirmed claim such as preferred stock or a g
 
 The model uses a year’s reinvestment only when it is at most 100% of after-tax operating profit. A company that invests more than it earns in most years can have fewer than three usable years, which leaves the valuation letter blank. Reinvestment is also unobserved when the cash flow statement lists working-capital changes without a “Changes in” heading, or when one of those lines carries a company-specific tag.
 
-Each empty five-point moat or leadership evidence slot widens the range of possible business scores. The report shows a range such as C to B when that range crosses a grade boundary. Evidence that a company delivered on a dated plan is the slot most often empty.
+The business grade averages only the parts that could be graded. A moat or leadership evidence slot with no checked finding is left out, so the letter can be higher or lower than it would be with that evidence. The sentence under the letter names each part left out. Evidence that a company delivered on a dated plan is the slot most often empty. Web research counts only from pages that show a publication date and a publisher, so a page without them cannot fill a slot.
 
 Métis withholds a combined share count when the filing gives different diluted earnings per share for the classes or lacks a separate matching figure for each class. This can affect companies such as Meta, Nike, Brown-Forman and HEICO, as well as Alphabet’s Class C listing. Hormel’s price-to-earnings ratio is blank because the filing shows zero shares in a second class.
 
@@ -55,4 +55,4 @@ Research, writing, and checking can each use Claude Code Max or an included Chat
 
 AI models write the reports. Métis checks reported figures and the filed inputs behind its calculations, but the checks can miss errors. Models can overlook disclosures or misread a table. The report links to its evidence and shows the assumptions behind its estimates.
 
-Grades for competitive advantage and leadership can vary from run to run because an independent checker must accept the evidence each time. [Costco example](results.md#costco)
+Grades for competitive advantage and leadership can vary from run to run because the research can find different filings and web pages, and an independent checker must accept the evidence each time. [Costco example](results.md#costco)

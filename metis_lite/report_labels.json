@@ -12,18 +12,6 @@
     "Three-year free cash flow margin": "Three-year free cash flow as a share of revenue",
     "Three-year (operating cash flow - cash capex) / common earnings": "Three-year free cash flow as a share of common earnings"
   },
-  "filing_items": {
-    "1": "Business description",
-    "1A": "Risk factors",
-    "3": "Legal proceedings",
-    "5": "Shareholder and market information",
-    "7": "Management discussion",
-    "9": "Changes in accountants",
-    "9A": "Internal controls",
-    "10": "Directors and governance",
-    "12": "Beneficial ownership",
-    "13": "Related-party transactions and independence"
-  },
   "plain_reasons": [
     [
       "carrying borrowings could not|no filed borrowing balance",
@@ -94,12 +82,12 @@
       "The financial figures needed for this grade are missing or cannot be compared for{}"
     ],
     [
-      "required saved filing inventory",
-      "Parts of the company's filings needed for this grade are missing"
+      "checklist candidates",
+      "A filing passage that may show a weakness has not been reviewed"
     ],
     [
-      "checklist candidates|no substantiated economic finding|no eligible observations",
-      "The filings provide too little confirmed evidence for this grade"
+      "no substantiated economic finding|no eligible observations",
+      "The research found too little checked evidence for this grade"
     ],
     [
       "previously checked findings|conflicting evidence prevents",

@@ -595,7 +595,7 @@ def finish(
     return _write_and_review(run_dir, company, kept, calcs, val, sources, rivals, log, record)
 
 
-REPAIRABLE = ("checker:", "the passage is not in the source word for word", "the filing is outside the scorecard slot")
+REPAIRABLE = ("checker:", "the passage is not in the source word for word", "the source is neither")
 
 
 def layout(run_dir: Path, *, locked: bool = False, publish: bool = True) -> Path:
