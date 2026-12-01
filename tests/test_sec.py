@@ -157,16 +157,86 @@ def test_gate_spaces_requests_across_clients(tmp_path: Path, monkeypatch: pytest
     b._gate()
     assert clock.now - t0 >= 0.5  # the second request waits for the first one's slot
     t1 = clock.now
-    a._gate(refused_for=600)
+    a._refuse(600)
+    a._gate()
     assert clock.now - t1 >= 600  # a refusal pauses every client
     t2 = clock.now
     a._with_gate(lambda g, now: g.update(refused_until=now + 2400))
-    b._gate(refused_for=60)  # a shorter refusal later does not shorten the longer pause
+    b._refuse(60)  # a shorter refusal later does not shorten the longer pause
+    b._gate()
     assert clock.now - t2 >= 2400
     t3 = clock.now
     clock.hooks.append(lambda: a._with_gate(lambda g, now: g.update(refused_until=now + 1200)))
     b._gate()  # while b waits for its slot, another process is refused: b must wait out the new pause
     assert clock.now - t3 >= 1200
+
+
+class Reply:
+    headers: dict[str, str] = {}
+
+    def __enter__(self) -> "Reply":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+    def read(self, _limit: int) -> bytes:
+        return b'{"hits": {"hits": []}}'
+
+
+def flaky_sec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failures: list[Exception]) -> tuple[Any, Clock, list]:
+    """A client whose server raises each listed failure in turn, then answers."""
+    clock, calls, logged = Clock(), [], []
+    monkeypatch.setattr(sec.time, "time", clock.time)
+    monkeypatch.setattr(sec.time, "sleep", clock.sleep)
+
+    def urlopen(request: Any, timeout: int) -> Reply:
+        calls.append(request.full_url)
+        if len(calls) <= len(failures):
+            raise failures[len(calls) - 1]
+        return Reply()
+
+    monkeypatch.setattr(sec.urllib.request, "urlopen", urlopen)
+    client = sec.SecClient(tmp_path, contact="Test test@example.com", log=logged.append)
+    return client, clock, [calls, logged]
+
+
+def server_error(code: int) -> sec.urllib.error.HTTPError:
+    return sec.urllib.error.HTTPError("https://efts.sec.gov/x", code, "Internal Server Error", {}, None)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [server_error(500), server_error(502), server_error(504), sec.urllib.error.URLError("reset"), TimeoutError()],
+)
+def test_one_brief_sec_server_failure_is_retried_not_fatal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    client, clock, (calls, logged) = flaky_sec(tmp_path, monkeypatch, [failure])
+    start = clock.now
+    assert client.get_json("https://efts.sec.gov/LATEST/search-index?keysTyped=TERRAPOWER") == {"hits": {"hits": []}}
+    assert len(calls) == 2
+    assert clock.now - start < 60  # seconds, not the ten-minute pause kept for a refusal
+    assert logged and "retry" in logged[0]
+
+
+def test_lasting_sec_outage_ends_with_a_readable_error_naming_the_address(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _, (calls, _) = flaky_sec(tmp_path, monkeypatch, [server_error(500)] * 99)
+    with pytest.raises(
+        OSError, match=r"efts\.sec\.gov/y.*HTTPError 500"
+    ):  # callers that tolerate a network failure still do
+        client.get("https://efts.sec.gov/y")
+    assert len(calls) == len(sec.TRANSIENT_WAITS) + 1
+    assert not list(tmp_path.glob("*.url"))  # nothing was cached
+
+
+def test_missing_sec_document_is_not_retried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, _, (calls, _) = flaky_sec(tmp_path, monkeypatch, [server_error(404)])
+    with pytest.raises(OSError, match=r"Archives/missing\.htm.*HTTPError 404"):
+        client.get("https://www.sec.gov/Archives/missing.htm")
+    assert len(calls) == 1
 
 
 def test_history_filings_are_the_two_earlier_annuals_and_last_years_releases() -> None:

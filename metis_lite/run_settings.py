@@ -333,7 +333,7 @@ def pin(directory: Path, settings_file: Path, cwd: Path) -> dict[str, Any]:
     settings = saved or configured(read_defaults(settings_file))
     problems, accounts = readiness(settings, cwd)
     if problems:
-        raise RuntimeError(problems[0]["title"] + ". " + problems[0]["fix"])
+        raise RuntimeError(problems[0]["title"].rstrip(".") + ". " + problems[0]["fix"])
     if not saved:
         for provider, account in accounts.items():
             if (directory / ACCOUNT_FILES[provider]).exists():

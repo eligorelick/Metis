@@ -103,7 +103,11 @@ def pick_rivals(run_dir: Path, company: dict[str, Any], cache: Path, log: Any) -
         if key in seen or r["ticker"].upper() == company["ticker"].upper():
             continue
         seen.add(key)
-        meta = sec.add_rival(r["ticker"], run_dir, cache / "sec", log, name=r["name"], as_of=company["as_of"])
+        try:
+            meta = sec.add_rival(r["ticker"], run_dir, cache / "sec", log, name=r["name"], as_of=company["as_of"])
+        except OSError as exc:  # the SEC stayed unreachable after every retry: research it without its filing
+            log(f"  {r['name']}: its SEC filing could not be downloaded ({exc}); the run goes on without it.")
+            meta = None
         ticker = r["ticker"] or (meta or {}).get("ticker", "")  # a filer with no ticker: CIK<number>
         out.append({**r, "ticker": ticker.upper(), "claim": "peers." + r["claim"], "report": meta})
         if len(out) >= MAX_RIVALS:
