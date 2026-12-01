@@ -375,6 +375,20 @@ def test_untitled_web_source_is_listed_by_its_page_address():
     assert report._source_title({}, "sources/web/4256a61bf7d9.txt") == "sources/web/4256a61bf7d9.txt"
 
 
+def test_issuer_multiples_leave_out_enterprise_value_when_the_bridge_has_no_value():
+    quote = dict(price=50.0, date="2026-09-30", ticker="EXM", currency="USD", as_of="2026-09-30", source="s",
+                 share_basis="EXM:economic-common:2026-09-30", basis="as_traded_close", security_type="common_share",
+                 instrument="XNYS:EXM", equivalence_source="e")  # fmt: skip
+    val = dict(ticker="EXM", currency="USD", valuation_date="2026-09-30", fiscal_anchor="2025-12-31", scenarios={},
+               knowledge_cutoff="2026-11-17", share_basis=quote["share_basis"],
+               shares=dict(value=1e8, period_end="2026-09-30", inputs=["shares"]),
+               equity_bridge=dict(value=None, period_end="2026-09-30", inputs=["cash"], problems=["No filed debt."]),
+               market_rate=dict(status="derived", quote=quote))  # fmt: skip
+    ev: dict = {"calc:fiscal_close_price": {}, "shares": {}, "cash": {}}
+    assert "Issuer trading multiples" in view._issuer_multiples(val, {}, {}, ev)
+    assert "calc:issuer_equity" in ev and "calc:issuer_enterprise" not in ev
+
+
 def test_diluted_valuation_denominator_is_labelled_as_period_average():
     sample = next(iter(SAMPLES.values()))
     val, figs, calcs = (sample[key] for key in ("valuation", "figures", "calcs"))

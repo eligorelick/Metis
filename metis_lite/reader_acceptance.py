@@ -253,11 +253,14 @@ def evaluate(
     tag = tags[0] if tags else None
     if tag and any(not agrees(tag, other) for other in tags[1:]):
         return Reading(reason=TAG_CONFLICT)
-    sign = -1 if request["metric"] == "income_tax_expense" and tag and tag[0] < 0 else 1  # a tax benefit
+    tax = request["metric"] == "income_tax_expense"
+    sign = -1 if tax and tag and tag[0] < 0 else 1  # a tax benefit
     tag = tag and (sign * tag[0], tag[1])
     located = [row for row in rows if row["status"] == "located"]
     if not located:
         return balance_zero(request, sections, tags) if len(rows) == 2 else Reading(reason=UNAVAILABLE)
+    if tax and not tag:  # a printed bracket marks an expense in some statements and a benefit in others
+        return Reading(reason="No comparable filing tag gives this income tax amount its sign.")
     same_period = (located[0]["start"], located[0]["end"]) == (request["start"], request["end"])
     votes = [_amount(row, request["metric"]) for row in located]
     if (vote := votes[0]) is None or None in votes:

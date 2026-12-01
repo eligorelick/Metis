@@ -148,6 +148,8 @@ def test_a_bracketed_tax_provision_agrees_with_its_tag_and_a_benefit_stays_negat
         votes = [answer(label, vote, start=q["start"], end=end)] * 2
         read = reader_acceptance.evaluate(q, votes, [f"In millions\n{label} | {cell}"], tags=[tag])
         assert read.value == tag[0]
+        untagged = reader_acceptance.evaluate(q, votes, [f"In millions\n{label} | {cell}"])
+        assert untagged.value is None and "sign" in untagged.reason  # the bracket alone does not say which
         tax = float(read.value)
         figs += [dict(id=f"{m}-{end}", metric=m, period_type="fiscal_year", period_end=end, value=v)
                  for m, v in (("income_tax_expense", tax), ("pretax_income", pretax * 1e6),

@@ -352,7 +352,7 @@ def _replay(run: Path, company: Row, *, generate: bool = False) -> tuple[list[Ro
     _derive(decisions, claims, inventory, {q["id"]: q for p in packets for q in p["requests"]})
     receipt = {"attempted": bool(packets), "questions": decisions, "usage": usage}
     if saved is not None and receipt != saved:
-        raise ValueError("The completed filing decisions differ from the sealed responses.")
+        raise ValueError("The completed filing decisions differ from the sealed responses. Start a new report.")
     if generate and saved is None:
         _load(run, company)
         run_settings.write(run / DECISIONS, receipt, immutable=True)

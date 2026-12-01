@@ -309,16 +309,19 @@ def _check_bound_numbers(remaining: str, evidence: list[dict[str, Any]]) -> str:
     for item in (item for item in evidence if "atom" in item):
         display = binding.calc_display(item["atom"]) if item["kind"] == "calc" else binding.display(item["atom"])
         unit = rf"(?![\w%]|[.,]\d|\s+(?:{'|'.join(SCALE_WORDS)}|shares?|per share)\b)"
-        rest = re.sub(rf"(?<![\w.$\u20ac\u00a3-]){re.escape(display)}{unit}", " ", rest).replace(item["issuer"], " ")
+        signed = r"(?<![\w.$\u20ac\u00a3\u2212\u2013-])"
+        rest = re.sub(rf"{signed}{re.escape(display)}{unit}", " ", rest).replace(item["issuer"], " ")
         years |= {n for n in numbers_in(typed_statement(item)) if re.fullmatch(r"(19|20)\d\d", n)}
         shown |= numbers_in(display)
-    left = numbers_in(rest) - years
-    if not left and not SPELLED_AMOUNT.search(rest):
+    # Only a bare four-digit token is a year: "2,025" and "$2025" are amounts.
+    rest = re.sub(r"(?<![\w.,$])(?:19|20)\d\d(?![\w%]|[.,]\d)", lambda m: " " if m[0] in years else m[0], rest)
+    left, spelled = numbers_in(rest), [m[0].lower() for m in SPELLED_AMOUNT.finditer(rest)]
+    if not left and not spelled:
         return ""
-    # A number from the issuer's own code-matched filing passage, or from the checked statement of it, passes; years
-    # are dates, not amounts. The independent checker still binds each such number to its period, unit and subject.
-    filed = {n for i in evidence if i.get("filed_passage") for n in numbers_in(i["filed_passage"] + " " + i["text"])}
-    if not left & shown and filed and {n for n in left if not re.fullmatch(r"(19|20)\d\d", n)} <= filed:
+    # A number or spelled amount from the issuer's own code-matched filing passage, or from the checked statement of
+    # it, passes. The independent checker still binds each such number to its period, unit and subject.
+    filed = " ".join(i["filed_passage"] + " " + i["text"] for i in evidence if i.get("filed_passage")).lower()
+    if not left & shown and filed and left <= numbers_in(filed) and all(word in filed for word in spelled):
         return ""
     return "numeric occurrence has no matching typed fact in its issuer, metric, period and unit scope"
 

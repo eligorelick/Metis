@@ -536,7 +536,8 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
         formula = f"Closing share price ({close!r}) × {_share_caption(shares)} ({shares['value']!r})"
         _calculated_cell(ev, equity_id, "Common equity market value", equity, currency, formula, [close_id, *share_ids])
     bridge_ids = bridge.get("inputs", [])
-    bridge_bound = bridge.get("period_end") == anchor  # the bridge is built in the valuation's currency
+    # The bridge is built in the valuation's currency; one with problems has no value.
+    bridge_bound = bridge.get("period_end") == anchor and bridge.get("value") is not None
     enterprise = (
         equity - bridge["value"]
         if equity is not None and bridge_bound and bridge_ids and all(i in ev for i in bridge_ids)

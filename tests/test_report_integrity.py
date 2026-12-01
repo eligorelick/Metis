@@ -180,6 +180,10 @@ def test_a_cited_figure_keeps_its_display_and_date_in_natural_wording(tmp_path: 
         ("$1.20 billion", "1.20 billion shares"),
         ("$1.20 billion", "$1.20 billion shares"),
         ("$1.20 billion", "$11.20 billion"),
+        ("$1.20 billion", "−$1.20 billion"),  # a sign the figure does not carry
+        ("was $1.20 billion.", "was $1.20 billion in 2019."),  # a year outside the cited evidence
+        ("was $1.20 billion.", "was $1.20 billion and costs were $2,025 million."),  # an amount shaped like its year
+        ("was $1.20 billion", "tripled to $1.20 billion"),  # a spelled amount the filing does not state
     ):
         assert writer.check_sentence({"text": one.replace(old, changed), "cites": ["revenue"]}, ev)
     # Code no longer catches two cited figures swapped within one sentence; the independent checker reads it.
