@@ -286,7 +286,7 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
     assert all(f'data-c="calc:value_per_share_{case}"' in page for case in ("lower", "base", "upper"))
     assert "Illustrative value per common share, without a valuation letter" in page
     assert "Estimated value per common share" not in page
-    assert "the valuation letter (Fewer than three years" in page
+    assert "the valuation letter (fewer than three years" in page and "defaults.)." not in page
     prompt = pipeline.writer.task(company, [], [], gated_val, {}, [])
     assert "The valuation letter is withheld; present the case values only as illustrations" in prompt
     down = tmp_path / "DOWN"  # AMZN, December 2026: the Treasury feed was down, and no later step can repeat its error

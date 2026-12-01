@@ -310,6 +310,71 @@ def test_annual_base_forecast_and_dated_multiples(ticker):
     assert "Dated common shares are unavailable" in unmatched and "calc:issuer_pe" in unmatched
 
 
+@pytest.mark.parametrize("ticker", SAMPLES)
+def test_multiples_use_the_saved_bridge_and_capital_quote_and_state_why_a_close_is_unused(ticker):
+    sample = SAMPLES[ticker]
+    val, figs, calcs = (sample[key] for key in ("valuation", "figures", "calcs"))
+    refs = {row["id"] for row in figs} | set(val["shares"]["inputs"]) | set(val["equity_bridge"]["inputs"])
+    ev = {key: {} for key in refs} | {"calc:" + row["id"]: {} for row in calcs + val["calcs"]}
+    # Saved valuations never record a bridge currency; the bridge is built in the valuation's own currency.
+    bridge = {k: v for k, v in val["equity_bridge"].items() if k != "currency"}
+    view.analyst_tables({**val, "equity_bridge": bridge}, figs, calcs, ev)
+    assert "calc:issuer_ev_sales" in ev
+    # Without a base case (EXP), the derived capital record still holds the bound model-date quote.
+    quote = val["market_relative"]["observation"]
+    capital = {k: v for k, v in val.items() if k != "market_relative"} | {
+        "market_rate": {"status": "derived", "quote": quote}
+    }
+    found = {key: {} for key in refs} | {"calc:fiscal_close_price": {}}
+    assert "A comparable dated closing price is unavailable" not in view.analyst_tables(capital, figs, calcs, found)
+    assert "calc:issuer_pe" in found
+    # Without a derived rate (AMZN), the captured close is not carried into the model, and the report says why.
+    unpriced = {**capital, "market_rate": {"status": "unavailable", "quote": quote}}
+    html = view.analyst_tables(unpriced, figs, calcs, {key: {} for key in refs})
+    assert "The discount rate could not be derived, so the dated close is not used." in html
+    assert "A comparable dated closing price is unavailable" not in html
+
+
+def test_cover_dates_the_model_close_and_the_case_page_names_shares_once():
+    # QCOM: no valuation grade, so the cover falls back to the model-date close from the capital record.
+    close = {"id": "fiscal_close_price", "value": 201.97, "unit": "usd_per_share"}
+    model = {"scenarios": {"base": {"per_share": 250.0}}, "schema_version": 3, "calcs": [close],
+             "market_rate": {"status": "derived", "quote": {"date": "2026-09-25"}}}  # fmt: skip
+    cover = report._cover_data({"status": "withheld"}, model, [])  # type: ignore[typeddict-item]
+    assert "$201.97<small> on 2026-09-25</small>" in cover
+    case = {"per_share": 10, "rows": [], "invalidation": []}
+    model = {"method": "discounted cash flow", "valuation_date": "2026-09-30", "knowledge_cutoff": "2026-11-30",
+             "starting_state": {"value": 100, "inputs": [], "period": "2026-09-30"}, "assumptions": {},
+             "shares": {"value": 10_813_100_000, "inputs": [], "period_end": "2026-10-21"},
+             "scenarios": {key: case for key in ("lower", "base", "upper")}}  # fmt: skip
+    cases = view.case_block(model, {})
+    assert "10,813.1 million common shares outstanding at 2026-10-21." in cases and "shares common" not in cases
+
+
+def test_verification_record_names_set_aside_figures_in_sentences(tmp_path):
+    from metis_lite import pipeline
+
+    figure = {"id": "sec_data.finance_lease_current_2025", "type": "figure", "metric": "finance_lease_current",
+              "period_end": "2025-12-31", "incompatible": "typed filing authority is missing or inconsistent"}  # fmt: skip
+    checks: dict = {}
+    pipeline._checked_history([], False, [figure], checks, lambda _: None)
+    note = "Current finance lease liabilities, 2025-12-31, not comparable: typed filing authority is missing or inconsistent"
+    assert checks["figure_checks"] == [note]
+    shown = report._verification_strip(
+        {"claims": [], "data_checks": {"figure_checks": [note, "Operating income is larger."]}}
+    )
+    assert f"figures: {note}. A check by code on the figures: Operating income is larger. " in shown
+
+
+def test_untitled_web_source_is_listed_by_its_page_address():
+    src = {"url": "https://www.aboutamazon.com/md/news/retail/prime-membership-cost-benefits?ref=1#top"}
+    assert (
+        report._source_title(src, "sources/web/4256a61bf7d9.txt")
+        == "www.aboutamazon.com/md/news/retail/prime-membership-cost-benefits"
+    )
+    assert report._source_title({}, "sources/web/4256a61bf7d9.txt") == "sources/web/4256a61bf7d9.txt"
+
+
 def test_diluted_valuation_denominator_is_labelled_as_period_average():
     sample = next(iter(SAMPLES.values()))
     val, figs, calcs = (sample[key] for key in ("valuation", "figures", "calcs"))

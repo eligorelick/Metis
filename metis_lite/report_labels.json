@@ -31,11 +31,11 @@
     ],
     [
       "overlap with carrying borrowings|finance leases and borrowings|overlap between current borrowings|finance lease liabilities cannot",
-      "The filings do not show how lease payments fit into the reported debt{}"
+      "The filings do not show how lease payments fit into the reported debt on{}"
     ],
     [
       "conflicting .*borrowing components|borrowing and finance lease balances",
-      "The debt figures in the filings cannot be used together{}"
+      "The debt figures in the filings cannot be used together on{}"
     ],
     [
       "aligned operating profit and sales|starting revenue and margin",
@@ -43,7 +43,7 @@
     ],
     [
       "no comparable common share count|diluted share counts require|filed split multiplier",
-      "The share counts cannot be compared across reporting dates{}"
+      "The share counts cannot be compared across reporting dates on{}"
     ],
     [
       "diluted shares require|annual report's diluted share counts",
@@ -59,7 +59,7 @@
     ],
     [
       "unmatched fiscal-year|fiscal-year (start|gap)|consecutive filed fiscal year|fiscal calendar|verified comparable fiscal year",
-      "The filings lack a reliable set of matching reporting periods{}"
+      "The filings lack a reliable set of matching reporting periods for{}"
     ],
     [
       "common cash dividends|completed common buybacks",
@@ -71,15 +71,15 @@
     ],
     [
       "no filed cash and equivalents|cash and (short-term investment balances|current liquid investments)",
-      "The filings lack usable cash and short-term investment figures{}"
+      "The filings lack usable cash and short-term investment figures for{}"
     ],
     [
       "common book equity|nonfinite common equity",
-      "The filings do not establish the net assets belonging to common shareholders{}"
+      "The filings do not establish the net assets belonging to common shareholders on{}"
     ],
     [
       "filed .*could not be established|uncertainty in .*could move the base value",
-      "The filings lack a reliable balance for an item that affects share value{}"
+      "The filings lack a reliable balance for an item that affects share value on{}"
     ],
     [
       "binding cet1|same-approach stress",
@@ -91,7 +91,7 @@
     ],
     [
       "no eligible (?!observations)|changes accounting basis|conflicting (scope|or unsupported)|scope or amount",
-      "The financial figures needed for this grade are missing or cannot be compared{}"
+      "The financial figures needed for this grade are missing or cannot be compared for{}"
     ],
     [
       "required saved filing inventory",

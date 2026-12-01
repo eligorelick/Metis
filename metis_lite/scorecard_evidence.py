@@ -33,6 +33,7 @@ HYPOTHETICAL = re.compile(
 )
 ANCHORS = {"adverse": 0, "mixed": 50, "favorable": 100}
 ACTIVE_ADVERSE = "A previously checked adverse finding remains active."
+WORST_ANCHOR = "Worst applicable anchor from the dated findings."
 
 
 def assess(
@@ -67,7 +68,7 @@ def assess(
     elif not current:
         reason = "No substantiated economic finding."
     else:
-        reason = "Worst applicable anchor from the dated findings."
+        reason = WORST_ANCHOR
     return {
         "score": min(ANCHORS[s] for s in stances) if complete and stances and (ongoing or not missing) else None,
         "adverse": adverse,

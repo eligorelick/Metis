@@ -70,6 +70,80 @@ def test_case_sales_use_the_last_explicit_year_before_the_perpetuity() -> None:
     assert "$10.00 trillion for the period ending 2036-09-30" in text
     assert "2037" not in text
     assert report_presentation._projected_sales([{"common_equity": 500.0}] * 11) == ""
+    stub = report_presentation._projected_sales([{**rows[0], "duration": 0.25}, *rows[1:]])
+    assert "for the remainder of the fiscal year ending 2027-09-30" in stub
+
+
+def test_prose_keeps_small_share_counts_and_the_punctuation_after_an_amount() -> None:
+    text = "Awards of up to 63,743 shares vest. A grant of $1,605,345, gross of tax. Cash was $1,605,345."
+    assert report_presentation.readable_text(text) == (
+        "Awards of up to 63,743 shares vest. A grant of $1.6 million, gross of tax. Cash was $1.6 million."
+    )
+    assert report_presentation.amount(6_300, "shares") == "6,300 shares"
+
+
+def _slot(slot_id: str, score: float | None, reason: str) -> dict:
+    keys = ("findings", "adverse", "inventory_gaps", "searches", "candidates", "unresolved_hits")
+    return {"id": slot_id, "score": score, "reason": reason, **{key: [] for key in keys}}
+
+
+def _factor(factor_id: str, status: str, slots: list[dict] | None = None, **fields) -> dict:
+    grade = {
+        "status": status,
+        "letter": "B",
+        "coverage": 100.0,
+        "lower": 0.0,
+        "upper": 100.0,
+        "observed_weight": 1,
+        "weight": 1,
+    }
+    shape = {"slots": slots} if slots is not None else {"label": "Reported operating margin", "unit": "percent"}
+    return {"id": factor_id, "label": factor_id, "grade": grade, "reason": "Three five-point evidence slots.",
+            "calculation_ids": [], "positive": [], "negative": [], **shape, **fields}  # fmt: skip
+
+
+def test_qualitative_factors_explain_their_slots_without_internal_wording() -> None:
+    worst = "Worst applicable anchor from the dated findings."
+    slots = [_slot("retention", 0, worst), _slot("pricing", None, "No substantiated economic finding.")]
+    html = report_presentation.factor_block(_factor("moat", "conflict", slots), {}, {})
+    assert "The filings support opposite readings of the same event." in html
+    assert "missing or could not be verified" not in html and worst not in html
+    assert "<h4>Customer retention and switching costs</h4><p>Scored on the weakest finding below.</p>" in html
+    assert "</h4><p>The filings provide too little confirmed evidence for this grade.</p>" in html
+
+
+def test_summary_names_a_qualitative_factor_once_and_labels_its_finding() -> None:
+    finding = "Management concluded internal control over financial reporting was effective."
+    leadership = _factor("leadership", "graded", [], score=90.0, label="Leadership", positive=[finding])
+    margin = _factor("profitability", "graded", score=20.0, value=3.9)
+    html = report_presentation.explain({"factors": [leadership, margin]}, {"name": "Costco"}, {}, {})  # type: ignore[typeddict-item]
+    assert (
+        "strongest measured factor was leadership. Profitability was the weakest. Reported operating margin was 3.9%."
+        in html
+    )
+    assert f'<span class="origin">AI judgment</span>{finding}' in html
+
+
+def test_withheld_reasons_keep_the_saved_cause_and_read_as_sentences() -> None:
+    fewer = "Fewer than three years of filed evidence support the reinvestment rate, so the forecast would rest on illustrative defaults."
+    assert report_presentation._plain_reason([fewer]) == fewer
+    dated = report_presentation._plain_reason(["No eligible fiscal-year observations at 2026-03-31."], grade=False)
+    assert dated == "The financial figures needed for this grade are missing or cannot be compared for March 31, 2026."
+    undated = report_presentation._plain_reason(["No eligible fiscal-year observations."], grade=False)
+    assert undated == "The financial figures needed for this grade are missing or cannot be compared."
+
+
+def test_financial_inputs_show_each_dated_amount_once_and_label_reader_rows_plainly() -> None:
+    authority = {"start": "2023-04-01", "end": "2024-03-31", "source": "reader-inventory/10-K.txt"}
+    row = {"metric": "dividends_paid", "value": 35_298_000.0, "unit": "USD", "authority": authority}
+    inputs = [
+        {**row, "id": "sec_data.dividends_paid", "confidence": "Standard"},
+        {**row, "id": "reader:1", "confidence": "Verified"},
+    ]
+    sources = {"reader-inventory/10-K.txt": {"reader_inventory": True}}
+    html = report_presentation.factor_block(_factor("capital_allocation", "graded", inputs=inputs), sources, {})
+    assert html.count("Dividends paid $35.3 million") == 1
+    assert "Verified · Located by AI</span>" in html
 
 
 def test_estimated_historical_balance_displays_sensitivity_beside_component() -> None:

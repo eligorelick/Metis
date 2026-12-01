@@ -30,7 +30,7 @@ from .source_records import SourceIndex
 POLICY = "reader-policy.json"
 QUESTIONS = "paired-statement-plan.json"
 DECISIONS = "reader-decisions.json"
-LABEL = "Located by AI \u00b7 verified"
+LABEL = "Located by AI"  # shown after a confidence level such as "Verified"
 CLAIM_PREFIX = "reader:"
 PERIOD_CONFLICT = "The same amount would be accepted for different filing periods."
 Row = dict[str, Any]
@@ -174,7 +174,7 @@ def _record(
         currency=a["currency"], unit=q["unit"], scale=result.scale, number=value, value=display(dict(a)),
         source=sid, passage=result.passage, filing=src["accession"], authority=a,
         text="", agent="code" if zero else "filing_reader", source_kind="sec", checker=second,
-        evidence_label="Reconciled balance sheet" if zero else LABEL,
+        evidence_label="Reconciled balance sheet" if zero else "Located by AI · verified",  # as sealed in saved claims
         check_reason=result.reason if zero else "Independent filing evidence agrees with the printed disclosure.",
         **({} if zero else {"reader_verification": {"request_id": q["id"], "reader": first, "checker": second}}),
         reader_evidence={"question": q, **proofs, **({"formula": formula} if operands else {}),
