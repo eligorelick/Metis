@@ -198,3 +198,11 @@ def test_launchers_reach_real_overlay_with_mocked_transport(tmp_path, monkeypatc
         if launcher == "legacy":
             assert (run / run_settings.SNAPSHOT).read_bytes() == snapshot
     assert seen == expected
+
+
+def test_a_readiness_problem_is_reported_as_one_clean_sentence_pair(tmp_path, monkeypatch):
+    problem = {"id": "codex", "title": "The ChatGPT plan could not be verified.", "fix": "Check Settings."}
+    monkeypatch.setattr(run_settings, "readiness", lambda *_: ([problem], {}))
+    with pytest.raises(RuntimeError) as stop:
+        run_settings.pin(tmp_path / "new", tmp_path / "settings.json", tmp_path)
+    assert str(stop.value) == "The ChatGPT plan could not be verified. Check Settings."

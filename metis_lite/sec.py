@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -27,6 +28,7 @@ from .text import html_to_text
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env"  # optional settings file in the program folder
 MIN_INTERVAL = 0.5  # at most 2 requests a second
 REFUSAL_WAITS = [600, 1200, 2400]  # seconds: wait at least 10 minutes, then longer
+RETRY_WAITS = (2, 10, 30, 60)  # seconds before asking again after a server error or a dropped connection
 
 SUBMISSIONS = "https://data.sec.gov/submissions/"
 COMPANY_FACTS = "https://data.sec.gov/api/xbrl/companyfacts/CIK{:010d}.json"
@@ -41,8 +43,6 @@ ITEM_NAMES_10Q: dict[str, str] = FILING_REFERENCE["item_names_10q"]
 
 class SecRefused(RuntimeError):
     """A filing request that the SEC client cannot fulfill under its access rules."""
-
-    pass
 
 
 def edgar_contact() -> str:
@@ -60,11 +60,9 @@ def edgar_contact() -> str:
 class SecClient:
     """A file cache, refusal handling and a limiter shared by every process that uses the same cache folder."""
 
-    def __init__(self, cache_dir: Path, contact: str | None = None, log: Any = print) -> None:
-        self.cache_dir = cache_dir
+    def __init__(self, cache_dir: Path, contact: str | None = None, log: Any = print, waits: Any = RETRY_WAITS) -> None:
+        self.cache_dir, self.log, self.waits, self.requests = cache_dir, log, waits, 0
         self.contact = contact or edgar_contact()
-        self.log = log
-        self.requests = 0
 
     def get(self, url: str, max_age: float | None = None, expect_json: bool = False) -> bytes:
         """Fetch a URL through the cache. max_age None means the cached copy never expires."""
@@ -72,33 +70,28 @@ class SecClient:
         path = self.cache_dir / key
         if path.exists() and (max_age is None or time.time() - path.stat().st_mtime < max_age):
             return path.read_bytes()
-        for attempt in range(len(REFUSAL_WAITS) + 1):
+        for wait in (*REFUSAL_WAITS, 0):
             try:
                 body = self._fetch(url, expect_json)
                 break
             except SecRefused as exc:
-                wait = REFUSAL_WAITS[min(attempt, len(REFUSAL_WAITS) - 1)]
-                if attempt == len(REFUSAL_WAITS):  # give up, but leave the pause in place for other processes
-                    self._with_gate(
-                        lambda g, now, w=wait: g.update(refused_until=max(g.get("refused_until", 0.0), now + w))
-                    )
+                self._refuse(wait or REFUSAL_WAITS[-1])  # every process using this cache pauses too
+                if not wait:  # give up, but leave the pause in place for other processes
                     raise
                 self.log(f"SEC refused the request ({exc}); waiting {wait // 60} minutes before retrying.")
-                self._gate(refused_for=wait)  # every process using this cache pauses too
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(body)
         (path.parent / (key + ".url")).write_text(url, encoding="utf-8")
         return body
 
-    def _gate(self, refused_for: float = 0.0) -> None:
+    def _refuse(self, seconds: float) -> None:  # the longest pause asked for wins; nothing is sent until it ends
+        self._with_gate(lambda g, now: g.update(refused_until=max(g.get("refused_until", 0.0), now + seconds)))
+
+    def _gate(self) -> None:
         """Wait for a request slot: at most 2 a second across processes, none during a refusal pause."""
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        if refused_for:  # the longest pause asked for wins; nothing is sent until it ends
-            self._with_gate(lambda g, now: g.update(refused_until=max(g.get("refused_until", 0.0), now + refused_for)))
-        while True:  # a slot is granted only when it is due now, so a pause set while waiting is respected
-            wait = self._with_gate(self._take_slot)
-            if wait <= 0:
-                return
+        # a slot is granted only when it is due now, so a pause set while waiting is respected
+        while (wait := self._with_gate(self._take_slot)) > 0:
             time.sleep(min(wait, 60.0))
 
     @staticmethod
@@ -135,18 +128,26 @@ class SecClient:
         return float(result or 0.0)
 
     def _fetch(self, url: str, expect_json: bool) -> bytes:
-        self._gate()
-        self.requests += 1
         req = urllib.request.Request(url, headers={"User-Agent": self.contact, "Accept-Encoding": "gzip, deflate"})
-        try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                body = resp.read(60_000_000)
-                if resp.headers.get("Content-Encoding") == "gzip":
-                    body = zlib.decompressobj(47).decompress(body, 200_000_000)
-        except urllib.error.HTTPError as exc:
-            if exc.code in (403, 429, 503):
-                raise SecRefused(f"HTTP {exc.code}") from exc
-            raise
+        for wait in (*self.waits, 0):  # a brief server failure is asked again; only a lasting one is raised
+            self._gate()
+            self.requests += 1
+            try:
+                with urllib.request.urlopen(req, timeout=60) as resp:
+                    body = resp.read(60_000_000)
+                    if resp.length and len(body) < 60_000_000:  # the connection closed before the document ended
+                        raise http.client.IncompleteRead(body, resp.length)
+                    if resp.headers.get("Content-Encoding") == "gzip":
+                        body = zlib.decompressobj(47).decompress(body, 200_000_000)
+                break
+            except (OSError, http.client.IncompleteRead, http.client.BadStatusLine, zlib.error) as exc:
+                code = getattr(exc, "code", 599)  # no HTTP status: the connection failed or the body was damaged
+                if code in (403, 429, 503):
+                    raise SecRefused(f"HTTP {code}") from exc
+                if code < 500 or not wait:  # a download failure, told apart from an error in a local file
+                    raise ConnectionError(f"The SEC could not provide {url} ({exc!r})") from exc
+                self.log(f"The SEC's servers failed ({exc!r}); retrying in {wait} seconds.")
+                time.sleep(wait)
         if expect_json and body.lstrip()[:1] == b"<":
             raise SecRefused("an HTML page came back where data was expected")
         return body
@@ -176,14 +177,12 @@ class Filing:
 
     def exhibits(self, client: SecClient, base: str) -> list[tuple[str, str, str]]:
         """Read the exhibit descriptions and paths from this accession's document index."""
-        raw = client.get(f"{base}{self.accession}-index.htm")
-        return parse_index(raw.decode("utf-8", errors="replace"))
+        return parse_index(client.get(f"{base}{self.accession}-index.htm").decode("utf-8", errors="replace"))
 
 
 def lookup_cik(client: SecClient, ticker: str) -> int:
     """Return the SEC issuer identifier for the supplied ticker."""
-    data = client.get_json("https://www.sec.gov/files/company_tickers.json")
-    for row in data.values():
+    for row in client.get_json("https://www.sec.gov/files/company_tickers.json").values():
         if row["ticker"].upper() == ticker.upper().replace(".", "-"):
             return int(row["cik_str"])
     raise RuntimeError(f"No company found for ticker {ticker}.")
@@ -430,8 +429,7 @@ def lookup_cik_by_name(client: SecClient, name: str) -> int | None:
     words = NAME_SUFFIX.sub(" ", name).upper().split()
     if not words:
         return None
-    q = urllib.parse.quote(" ".join(words))
-    data = client.get_json(f"https://efts.sec.gov/LATEST/search-index?keysTyped={q}")
+    data = client.get_json("https://efts.sec.gov/LATEST/search-index?keysTyped=" + urllib.parse.quote(" ".join(words)))
     found = {int(hit["_id"]) for hit in data.get("hits", {}).get("hits", [])
              if NAME_SUFFIX.sub(" ", hit.get("_source", {}).get("entity", "")).upper().split() == words}  # fmt: skip
     return found.pop() if len(found) == 1 else None
@@ -442,16 +440,15 @@ def add_rival(
 ) -> dict[str, Any] | None:
     """Save a rival's latest annual filing by ticker or name and return its filing metadata, if found."""
     client = SecClient(cache_dir, log=log)
-    if ticker:
-        try:
-            cik = lookup_cik(client, ticker)
-        except RuntimeError:
-            return None
-    else:
-        found = lookup_cik_by_name(client, name)
-        if found is None:
-            return None
-        cik, ticker = found, f"CIK{found}"
+    try:
+        found = lookup_cik(client, ticker) if ticker else lookup_cik_by_name(client, name)
+    except RuntimeError as exc:  # no company has this ticker; a refusal still stops the run
+        if isinstance(exc, SecRefused):
+            raise
+        found = None
+    if found is None:
+        return None
+    cik, ticker = found, ticker or f"CIK{found}"
     subs = client.get_json(f"{SUBMISSIONS}CIK{cik:010d}.json")
     filings = filing_window(client, subs, as_of, 1)
     annual = max((f for f in filings if f.form in (*FORM_10K, "20-F", "40-F")), key=lambda f: f.filed, default=None)
