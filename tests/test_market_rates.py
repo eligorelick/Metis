@@ -241,6 +241,15 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
     assert "the valuation letter (Fewer than three years" in page
     prompt = pipeline.writer.task(company, [], [], gated_val, {}, [])
     assert "The valuation letter is withheld; present the case values only as illustrations" in prompt
+    down = tmp_path / "DOWN"  # AMZN, December 2026: the Treasury feed was down, and no later step can repeat its error
+    down.mkdir()
+    pipeline._write(down / "company.json", company)
+    pipeline._write(down / "writer.json", {"sections": []})
+    monkeypatch.setattr(treasury, "model_yield", lambda run, date: {"error": "The Treasury feed is down."})
+    assert pipeline.finish(down, company, claims, [], print, None)
+    page = pipeline.layout(down).read_text(encoding="utf-8")
+    assert "The Treasury feed is down." in page and "The saved model does not match the verified inputs." not in page
+    monkeypatch.setattr(treasury, "model_yield", treasury_fixture)
     starting = pipeline.scenario_model._starting_assumptions
 
     def one_filed_year(result, *args, **kwargs):

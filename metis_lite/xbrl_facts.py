@@ -18,6 +18,7 @@ from . import share_reconciliation
 from .figures import (
     MAGNITUDES,
     METRICS,
+    _precision,
     cik,
     one_year_apart,
 )
@@ -379,6 +380,11 @@ def paired_snapshot_facts(snapshot: dict[str, Any], accession: str) -> Iterable[
         }
 
 
+def _repeats(row: dict[str, Any], exact: dict[str, Any]) -> bool:
+    same_filing = row["accession"] == exact["accession"]
+    return same_filing and _precision(exact) < _precision(row) >= abs(row["val"] - exact["val"])
+
+
 def _fact_rows(data: dict[str, Any], as_of: str, currency: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     rows: list[dict[str, Any]] = []
     revisions: list[dict[str, Any]] = []
@@ -386,6 +392,8 @@ def _fact_rows(data: dict[str, Any], as_of: str, currency: str) -> tuple[list[di
         unit = "shares" if tag == "PreferredStockSharesOutstanding" else statement_unit(metric, currency)
         for peers in _tag_periods(data, tag, as_of, unit):
             peers = [r for r in peers if r["accession"]] or peers
+            # A note's rounded "$19.1 billion" repeats its own filing's 19,087 million: keep only the exact figure.
+            peers = [r for r in peers if not any(_repeats(r, other) for other in peers)]
             latest = max(r["filed"] for r in peers)
             rows.extend(r for r in peers if r["filed"] == latest)
             if metric and len({r["val"] for r in peers}) > 1:
@@ -401,16 +409,8 @@ def _fact_rows(data: dict[str, Any], as_of: str, currency: str) -> tuple[list[di
 def _identify_rows(data: dict[str, Any], rows: list[dict[str, Any]]) -> None:
     for r in rows:
         r["issuer"] = str(data.get("cik", data.get("entityName", "")))
-        identity = (
-            r["issuer"],
-            r["tag"],
-            r["start"],
-            r["end"],
-            r["accession"],
-            r.get("security_class"),
-            r["unit"],
-            r["val"],
-        )
+        fields = ("issuer", "tag", "start", "end", "accession", "security_class", "unit", "val")
+        identity = tuple(r.get(k) for k in fields)
         r["row_id"] = "sec_data.fact_" + hashlib.sha256(repr(identity).encode()).hexdigest()[:20]
         r["value"], r["scale"] = value_text(r["val"], r["unit"])
         r["line"] = _line(

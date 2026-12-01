@@ -125,6 +125,24 @@ def test_extract_keeps_each_period_once_from_the_latest_filing() -> None:
     assert earlier["interim_end"] is None and not [r for r in earlier["rows"] if r["end"] == "2026-09-30"]
 
 
+def test_extract_keeps_the_statement_figure_when_a_note_repeats_it_rounded() -> None:
+    def cell(n: int, millions: float, decimals: str, accn: str = "0000000001-26-000001", **more: Any) -> dict[str, Any]:
+        return dict(year(n, millions * M, **more), accn=accn, decimals=decimals)
+
+    # A note's "$19.1 billion" carries the same tag and period as the statement's 19,087 million.
+    earlier = {"accn": "0000000001-25-000001", "filed": "2025-02-07"}
+    taxes = [cell(2024, 9265, "-6", **earlier), cell(2024, 9300, "-8", **earlier), cell(2024, 9265, "-6"),
+             cell(2024, 9300, "-8"), cell(2025, 19_087, "-6"), cell(2025, 19_100, "-8")]  # fmt: skip
+    paid = [cell(2025, 8295, "-6"), cell(2025, 8195, "-8")]  # further apart than rounding allows: still a conflict
+    data = {"facts": {"us-gaap": facts({"IncomeTaxExpenseBenefit": taxes, "IncomeTaxesPaidNet": paid,
+                                        "Revenues": [year(2024, 500 * M), year(2025, 600 * M)]})}}  # fmt: skip
+    extracted = xbrl_facts.extract(data, "2026-11-17", "USD")
+    kept = {tag: sorted(r["val"] for r in extracted["rows"] if r["tag"] == tag) for tag in data["facts"]["us-gaap"]}
+    assert kept["IncomeTaxExpenseBenefit"] == [9265 * M, 19_087 * M]
+    assert kept["IncomeTaxesPaidNet"] == [8195 * M, 8295 * M]
+    assert not extracted["scorecard_revisions"]  # a rounded copy is not a restatement
+
+
 def test_filed_history_supplies_new_revenue_to_calculations_and_valuation(tmp_path):
     from metis_lite import financial_history, pipeline, report, scenario_drivers
 
