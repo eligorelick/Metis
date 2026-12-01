@@ -65,10 +65,10 @@ class Inputs:
                 legacy=saved.get("schema_version") == LEGACY_POLICY_VERSION,
             )
             actual = dict(saved)
-            # A transient provider failure may leave different reason text without a source response.
+            # A failed market capture saves no response, so this rebuild cannot repeat the failure's own wording.
             for record in (expected, actual):
                 if (rate := record.get("market_rate", {})).get("status") == "unavailable":
-                    record["market_rate"] = {k: v for k, v in rate.items() if k != "reason"}
+                    record["market_rate"] = {k: v for k, v in rate.items() if k != "reason" and "error" not in v}
             return canonical(actual) == canonical(expected)
         except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError):
             return False
