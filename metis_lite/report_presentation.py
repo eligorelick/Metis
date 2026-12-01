@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
 
-from . import reader, scorecard, scorecard_evidence
+from . import reader, scorecard_evidence
 from .assumptions import SCENARIOS
 from .figures import METRICS, fmt, rounded
 from .input_confidence import weakest
@@ -425,16 +425,13 @@ def _market_grade_block(market: Mapping[str, MarketGrade | UnboundMarketGrade], 
                 quote = info["price"]
                 gap = 100 * (raw - 1)
                 spread = f"{amount(abs(gap), 'percent')} {'premium' if gap > 0 else 'discount'}" if gap else "at parity"
-                rank = "Retrospective rank" if info["reference"]["retrospective"] else "Rank"
-                sample = "the development sample built using the current valuation policy"
-                if info["reference"]["frozen_at"] == scorecard.LEGACY_VALUATION_REFERENCE["frozen_at"]:
-                    sample = "the legacy development sample, which used 52-week betas and uncapped growth"
+                values = " · ".join(f"{name} {amount(info[key], 'usd_per_share')}" for name, key in
+                                    (("Bear", "bear"), ("base", "per_share"), ("bull", "bull")))  # fmt: skip
                 out.append(
-                    f"<p>Price versus base · {spread}.</p>{grade}"
-                    f"<p>{rank} against {sample}.</p>"
+                    f"<p>Price versus base · {spread}.</p>{grade}<p>{esc(row['reason'])}</p>"
                     f"<p>Closing price {amount(quote['price'], 'usd_per_share')} on {esc(row['price_date'])} · "
                     f"{link(quote.get('source_url') or quote['source'], 'Price source')}</p>"
-                    f"<p>Estimated base value {amount(info['per_share'], 'usd_per_share')} as of {esc(info['model_date'])}.</p>"
+                    f"<p>Estimated values per share as of {esc(info['model_date'])}: {values}.</p>"
                 )
                 if comparison := info.get("bridge_comparability"):
                     out.append(
@@ -739,19 +736,19 @@ def _assumptions_table(val: ScenarioResult, ev: dict[str, Row]) -> str:
         + "</tr></thead>"
     ]
     for name, assumption in val["assumptions"].items():
-        title = name.replace("ronic", "return on new invested capital").replace("_", " ").capitalize()
+        title = name.replace("_", " ").capitalize()
         out.append(f"<tbody class='assumption'><tr><th scope='row'>{esc(title)}</th>")
         for case in SCENARIOS:
             spec = assumption["cases"][case]
             market = spec["source_type"] == "market"
             kind = str(val.get("market_rate", {}).get("confidence", "Standard")) if market else "Estimated"
             value = cite([f"assumption:{name}", *spec["inputs"]], amount(spec["value"], "percent"), ev)
-            origin = "Long-run policy" if spec.get("default") else ("Market inputs" if market else "Filing evidence")
+            origin = "Market inputs" if market else "Filing evidence"
             out.append(f"<td class='n'>{label(kind)}{value}<br><small>{origin}</small></td>")
         out.append(f"</tr><tr><td colspan='4'>{esc(readable_text(assumption['reason']))}</td></tr></tbody>")
     out.append("</table></div>")
     rejected = [
-        f"<li>{esc(name.replace('ronic', 'return on new invested capital').replace('_', ' ').capitalize())}, {esc(row['end'])} · "
+        f"<li>{esc(name.replace('_', ' ').capitalize())}, {esc(row['end'])} · "
         f"{cite(row['inputs'], amount(row['value'], 'percent'), ev)}. {esc(row['formula'])}. {esc(row['rejection'])}</li>"
         for name, assumption in val["assumptions"].items()
         for row in assumption.get("rejected_observations", [])

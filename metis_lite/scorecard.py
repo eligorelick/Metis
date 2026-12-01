@@ -8,7 +8,7 @@ import sqlite3
 from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from contextlib import closing
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Any, cast
 
@@ -35,10 +35,7 @@ from .scorecard_types import (
 
 FILENAME = "scorecard.json"
 HISTORY_FILENAME = ".scorecard-evidence.sqlite3"
-VERSION = "0.9"
-VALUATION_REFERENCE = json.loads(Path(__file__).with_name("valuation_reference.json").read_bytes())
-LEGACY_VALUATION_REFERENCE = json.loads(Path(__file__).with_name("valuation_reference_legacy.json").read_bytes())
-REFERENCE_RATIOS = tuple(VALUATION_REFERENCE["ratios"])
+VERSION = "1.0"
 TECHNICAL_CLOSE_TOLERANCE_DAYS = 7
 FINANCIAL_WEIGHTS = (15, 15, 15, 15, 10)
 BANDS = ((80, "A"), (65, "B"), (50, "C"), (35, "D"), (0, "F"))
@@ -81,9 +78,15 @@ def _band(score: float) -> str:
     return next(letter for minimum, letter in BANDS if score >= minimum)
 
 
-def valuation_percentile(ratio: float, ratios: Sequence[float] = REFERENCE_RATIOS) -> float:
-    """Share of frozen development ratios at or above the observed price/base ratio, in percent."""
-    return 100 * sum(other >= ratio for other in ratios) / len(ratios)
+VALUATION_RULE = (
+    "The letter places the closing price against the case values: A at or below the bear value, B up to the base "
+    "value, C up to the bull value, D up to twice the bull value, and F above that or when the base value is zero."
+)
+
+
+def price_position(close: float, bear: float, base: float, bull: float) -> str:
+    """Return the valuation letter for where the closing price sits against the bear, base and bull values."""
+    return next((letter for letter, top in zip("ABCD", (bear, base, bull, 2 * bull), strict=True) if close <= top), "F")
 
 
 def _summary(slots: Sequence[WeightedScore], *, allowed: bool = True) -> Grade:
@@ -121,24 +124,8 @@ def _grade_market(
     basis: str,
     inputs: list[dict[str, Any]],
     reason: str,
-    *,
-    reference_cutoff: str = "",
-    reference: dict[str, Any] = VALUATION_REFERENCE,
 ) -> None:
-    if reference_cutoff:
-        ratios = reference["ratios"]
-        score = valuation_percentile(result, ratios)
-        grade["formula"] = "100 × count(reference price/base ratios ≥ observed ratio) / reference size"
-        frozen = reference["frozen_at"]
-        cutoff = datetime.fromisoformat(reference_cutoff)
-        instant = cutoff if cutoff.tzinfo else cutoff.replace(tzinfo=UTC)
-        inputs[0]["reference"] = dict(
-            name=reference["name"], frozen_at=frozen, size=len(ratios),
-            evidence_cutoff=reference_cutoff, retrospective=instant < datetime.fromisoformat(frozen),
-        )  # fmt: skip
-        reason += " The percentile is the share of frozen development ratios at or above this price/base ratio."
-    else:
-        score = interpolate(result, tuple(x for x, _ in grade["knots"]))
+    score = interpolate(result, tuple(x for x, _ in grade["knots"]))
     grade.update({
         "score": score, "status": "graded", "letter": _band(score), "coverage": 100, "value": result,
         "price_date": day, "market_basis": basis, "inputs": inputs, "reason": reason, "unavailable": [],
@@ -216,7 +203,6 @@ def _market_score(
     history: list[dict[str, Any]],
     route_name: str,
     fact_ids: set[str],
-    reference: dict[str, Any] = VALUATION_REFERENCE,
 ) -> dict[str, MarketGrade]:
     cutoff = _date(company["as_of"][:10])
     ticker = company.get("ticker")
@@ -256,33 +242,25 @@ def _market_score(
         reason = valuation.get("research_only") or "Research-only valuation route."
         card.update({"reason": reason, "unavailable": [reason]})
     elif usable_base and base["per_share"] <= 0:
-        reason = "The base-case common equity value is zero or less. This earns an F without a price/base percentile."
+        reason = "The base-case common equity value is zero or less, which earns an F."
         card.update({"status": "graded", "letter": "F", "reason": reason, "negative": [reason], "unavailable": []})
     elif usable_base and comparable and rate.get("status") == "derived" and rate_usable and cap_check != "fail":
         days = abs((_date(quote_date) - _date(anchor)).days)
-        _grade_market(
-            card,
-            price["price"] / base["per_share"],
-            quote_date,
-            price["share_basis"],
-            [
-                dict(
-                    price=price,
-                    per_share=base["per_share"],
-                    model_date=anchor,
-                    figure_inputs=refs,
-                    capitalization_check=cap_check,
-                    balance_to_close_days=days,
-                    bridge_comparability="Estimated"
-                    if days > 120 or historical_shares.get("confidence") == "Estimated"
-                    else "Standard",
-                    measurement_confidence="Estimated" if valuation.get("estimates") else confidence,
-                )
-            ],
-            "Closing price divided by the reconciled base-case value per equivalent share.",
-            reference_cutoff=company.get("cutoff") or company["as_of"],
-            reference=reference,
-        )
+        # A bear case with no positive value is worth nothing; a missing bull case gives no room above the base.
+        bear, bull = (valuation["scenarios"].get(c, {}).get("per_share") for c in ("lower", "upper"))
+        bear, bull, reason = bear or 0.0, bull or base["per_share"], VALUATION_RULE
+        letter = price_position(price["price"], bear, base["per_share"], bull)
+        card.update({
+            "status": "graded", "letter": letter, "coverage": 100, "value": price["price"] / base["per_share"],
+            "price_date": quote_date, "market_basis": price["share_basis"], "reason": reason, "unavailable": [],
+            "positive": [reason] if letter in "AB" else [], "negative": [reason] if letter in "DF" else [],
+            "formula": "closing price against the bear, base and bull values per share",
+            "inputs": [dict(price=price, per_share=base["per_share"], bear=bear, bull=bull, model_date=anchor,
+                            figure_inputs=refs, capitalization_check=cap_check, balance_to_close_days=days,
+                            bridge_comparability="Estimated" if days > 120 or historical_shares.get("confidence")
+                            == "Estimated" else "Standard",
+                            measurement_confidence="Estimated" if valuation.get("estimates") else confidence)],
+        })  # fmt: skip
     else:
         reasons = list(problems)
         if cap_check == "fail":
@@ -305,8 +283,8 @@ def _market_score(
     for key, grade in market.items():
         confidence = "Estimated" if key == "valuation" else "Standard"
         summary = _summary([{"score": grade["score"], "weight": 100, "confidence": confidence}])
-        if grade["letter"] == "F" and grade["score"] is None:
-            summary.update({"letter": "F", "status": "graded"})
+        if grade["status"] == "graded" and grade["score"] is None:  # a valuation letter is set by its rule
+            summary.update({"letter": grade["letter"], "status": "graded"})
         graded[key] = MarketGrade(**grade, grade=summary)
     return graded
 
@@ -449,7 +427,6 @@ def build(
     evidence_history: dict[str, Any] | None = None,
     structured: dict[str, Any] | None = None,
     market_snapshot: dict[str, Any] | None = None,
-    reference: dict[str, Any] = VALUATION_REFERENCE,
 ) -> Scorecard:
     """Calculate business and market grades from archived financial and research inputs."""
     regulatory = scorecard_inputs.regulatory_inputs(company, sources or {}, claims or [])
@@ -517,7 +494,6 @@ def build(
                 if r.get("confidence") in ("Verified", "Standard") and not r.get("confidence_blocker")
             }
             | scenario_model.bridge_authorities(valuation or {}).keys(),
-            reference,
         ),
         "rubric": {
             "bands": BANDS,
@@ -678,8 +654,6 @@ def from_run(
     history: dict[str, Any],
     previous: Mapping[str, Any] | None,
     market_history: list[dict[str, Any]] | None = None,
-    *,
-    reference: dict[str, Any] = VALUATION_REFERENCE,
 ) -> Scorecard:
     """Calculate the run scorecard from the same inputs during generation and publication."""
     if not bank_method(company) and any(claim.get("type") == "figure" for claim in claims):
@@ -704,7 +678,6 @@ def from_run(
         if (run_dir / "structured.json").is_file()
         else {},
         market_snapshot=accepted_snapshot(run_dir),
-        reference=reference,
     )
 
 

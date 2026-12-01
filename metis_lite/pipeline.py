@@ -200,8 +200,8 @@ def _check_research(
 
 def run_held(ticker: str, run_dir: Path, log: Any = print) -> Path:
     """The run itself. The caller holds the run folder's lock."""
-    if _read(run_dir / "valuation.json", {}).get("schema_version") == scenario_parameters.LEGACY_POLICY_VERSION:
-        raise RuntimeError("This report uses the legacy valuation policy. Use a new directory for a fresh report.")
+    if _read(run_dir / "valuation.json", {}).get("schema_version") not in (None, scenario_parameters.POLICY_VERSION):
+        raise RuntimeError("This report uses an earlier valuation method. Use a new directory for a fresh report.")
     start = time.monotonic()
     today = dt.date.today().isoformat()
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -443,7 +443,8 @@ def estimate(
             record = {"status": "unavailable", "reason": "The model-date share basis is unavailable."}
     if note := market.split_note(run_dir, basis.header):  # values per share would predate the split
         basis.header["problems"].append(note)
-    val: dict[str, Any] = dict(scenario_model.build(basis, company, record.get("rate")))
+    rate = record.get("rate") and {**record["rate"], "risk_free": record["treasury"]}  # sets long-run growth
+    val: dict[str, Any] = dict(scenario_model.build(basis, company, rate))
     if auto:  # without market data there is no discount rate, so no case values to cross-check
         if record.get("rate"):
             scenario_model.add_market_cross_checks(val, price, record["calculations"])

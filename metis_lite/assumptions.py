@@ -9,28 +9,17 @@ from .scenario_records import AssumptionCoverage, CaseAssumption, DriverEvidence
 
 SCENARIOS: tuple[Literal["lower"], Literal["base"], Literal["upper"]] = ("lower", "base", "upper")
 YEARS = 10  # forecast years
-# Assumptions where a higher number lowers the model value; the lower scenario takes their highest value.
-HIGHER_IS_WORSE = {"tax_rate", "reinvestment_rate", "discount_rate", "cost_of_equity"}
 
 # Koller, Goedhart and Wessels, Valuation: growth above 20% typically fades rapidly.
 REVENUE_GROWTH_CAP = 20.0
-LEGACY_POLICY_VERSION = "m3-2"
-POLICY_VERSION = "m3-3"
-# Every driver of each method, in model order. Each must come from company or market evidence, except the long-run
-# policies, which are the same for every company because finite filings cannot establish them.
+POLICY_VERSION = "m4"
+REINVESTMENT = "reinvestment_per_added_sales"
+LONG_RUN = "long_run_reinvestment_per_added_sales"
+# Every driver of each method, in model order. Each comes from the company's filings or dated market evidence.
 DRIVERS = {
-    False: ("revenue_growth", "operating_margin", "tax_rate", "reinvestment_rate", "discount_rate", "terminal_growth",
-            "terminal_ronic"),
-    True: ("return_on_equity", "terminal_roe", "cost_of_equity", "long_term_growth", "payout_rate"),
+    False: ("revenue_growth", "operating_margin", "tax_rate", REINVESTMENT, LONG_RUN, "discount_rate", "terminal_growth"),
+    True: ("return_on_equity", "cost_of_equity", "long_term_growth", "payout_rate"),
 }  # fmt: skip
-_PERPETUAL = "Finite-period filings cannot establish a sustainable perpetual nominal growth rate."
-_MATURE = "Finite-period filings cannot establish a mature incremental return."
-POLICIES = {
-    "terminal_growth": (2.0, "Mature nominal growth policy", _PERPETUAL),
-    "terminal_ronic": (12.0, "Independent mature return on incremental invested capital", _MATURE),
-    "terminal_roe": (10.0, "Mature return on opening common book", _MATURE),
-    "long_term_growth": (2.0, "Mature nominal book growth financed by retention", _PERPETUAL),
-}
 
 
 def parameter(
@@ -40,8 +29,6 @@ def parameter(
     formula: str,
     as_of: str,
     observations: Sequence[DriverEvidence],
-    *,
-    default: str = "",
 ) -> ScenarioAssumption:
     """Build a three-case assumption from rates, provenance and dated observations."""
     inputs = list(dict.fromkeys(ref for row in observations for ref in row["inputs"]))
@@ -53,7 +40,6 @@ def parameter(
             as_of=as_of,
             formula=formula,
             inputs=inputs,
-            default=default or None,
         )
         for case, value in zip(SCENARIOS, values, strict=True)
     }
@@ -65,7 +51,6 @@ def parameter(
         cases=cases,
         evidence=inputs,
         reason=formula,
-        plain=source_type == "default",
         observations=observations,
     )
 
@@ -80,7 +65,7 @@ def coverage(assumptions: dict[str, ScenarioAssumption]) -> AssumptionCoverage:
         for source_type in fields.values():
             counts[source_type] = counts.get(source_type, 0) + 1
     return AssumptionCoverage(
-        universe="three case fields per versioned driver, including shared rates and terminal policies",
+        universe="three case fields per versioned driver, including shared market rates",
         fields=sum(counts.values()),
         counts=counts,
         by_driver=by_driver,

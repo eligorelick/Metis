@@ -85,9 +85,6 @@ class Inputs:
                 raise ValueError("Scorecard identity differs from run.")
             price, history = market.snapshot(self.run, self.company, valuation)
             journal = scorecard.prior_evidence(self.run, c, self.run.parent, replay=saved)
-            saved_inputs = saved["market"]["valuation"]["inputs"]
-            reference = saved_inputs[0].get("reference", {}) if saved_inputs else {}
-            legacy = scorecard.LEGACY_VALUATION_REFERENCE
             expected = scorecard.from_run(
                 self.run,
                 c,
@@ -100,9 +97,6 @@ class Inputs:
                 journal,
                 scorecard.previous_inventory(saved),
                 market_history=history,
-                reference=legacy
-                if reference.get("frozen_at") == legacy["frozen_at"]
-                else scorecard.VALUATION_REFERENCE,
             )
             business = {k: v for k, v in expected.items() if k not in ("market", "qualitative_history")}
             saved_business: Mapping[str, Any] = saved

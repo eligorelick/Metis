@@ -790,7 +790,7 @@ def test_rubric_08_selects_one_total_revenue_concept_before_filing_dates():
     revision = fig("revenue", YEARS[-2], 119, basis="us-gaap:Revenues", filed="2026-02-10", accession="revision")
     result = build(COMPANY, total + contracts + [revision, fig("operating_income", YEARS[-1], 13)], [])
     growth = factors(result)["growth"]
-    assert result["rubric_version"] == "0.9"
+    assert result["rubric_version"] == "1.0"
     assert growth["value"] == pytest.approx(100 * (1.3 ** (1 / 3) - 1))
     assert [row["value"] for row in growth["inputs"]] == [100, 109, 119, 130]
     assert "revision" in " ".join(growth["notes"])
@@ -1886,10 +1886,11 @@ def test_saved_base_case_price_requires_same_date_currency_and_share_basis():
     ):
         result = build(COMPANY, [row], [], valuation={**valuation, **changed}, price=price)
         grade = result["market"]["valuation"]
-        assert grade["letter"] == "A" and grade["inputs"][0]["measurement_confidence"] == "Estimated"
-    for ratio, at_or_above in ((1, 15), (1.4, 11), (1.7, 9), (1.8, 6), (2, 4), (3, 1)):
+        # With only a base case, the bear value counts as zero and the bull value as the base value.
+        assert grade["letter"] == "B" and grade["inputs"][0]["measurement_confidence"] == "Estimated"
+    for ratio, letter in ((1, "B"), (1.4, "D"), (2, "D"), (3, "F")):
         observed = build(COMPANY, [row], [], valuation=valuation, price={**price, "price": 100 * ratio})
-        assert observed["market"]["valuation"]["score"] == pytest.approx(100 * at_or_above / 15)
+        assert observed["market"]["valuation"]["letter"] == letter
     for mismatch in (
         {"currency": "EUR"},
         {"basis": "split_adjusted"},
@@ -2270,7 +2271,7 @@ def test_unresolved_senior_claim_withholds_the_valuation_grade(metric, label):
         )["valuation"]
 
     complete = scenario_model._bridge(rows + balance, end)
-    assert market(complete)["letter"] == "A"
+    assert market(complete)["letter"] == "B"
     if metric == "long_term_debt":
         rows.append(fig("long_term_debt", end, 0, "balance_sheet_date"))
         metric = "statement_debt"

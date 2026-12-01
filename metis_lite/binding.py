@@ -464,14 +464,15 @@ def _valid_scenario_parameters(calc: dict[str, Any]) -> bool:
     case = model.get("case")
     if case not in ("lower", "base", "upper") or calc["id"] != f"value_per_share_{case}":
         return False
-    for name, field in model["parameters"].items():
+    for field in model["parameters"].values():
         if not isinstance(field, dict):
             return False
         value = field.get("value")
         refs = field.get("inputs")
-        kind = field.get("source_type")
         if (
-            not isinstance(value, int | float)
+            field.get("source_type") not in ("company", "market")
+            or not refs
+            or not isinstance(value, int | float)
             or isinstance(value, bool)
             or not math.isfinite(value)
             or field.get("unit") != "percent"
@@ -480,11 +481,6 @@ def _valid_scenario_parameters(calc: dict[str, Any]) -> bool:
             or not isinstance(refs, list)
             or any(ref not in calc["inputs"] for ref in refs)
         ):
-            return False
-        if kind == "default":
-            if refs or field.get("default") != f"{model['version']}:{name}":
-                return False
-        elif kind not in ("company", "market") or not refs or field.get("default"):
             return False
     return bool(model["parameters"])
 

@@ -16,11 +16,11 @@ The report names the missing or uncertain input and explains why it could not us
 | The range of borrowing costs was too wide | The possible borrowing rates could change the middle estimate of value per share by more than 5%. |
 | The share count did not match the quoted shares | The report could not confirm a share count for the valuation date that matched the shares represented by the quoted price. |
 | Other owners’ claims could not be confirmed | Without the amount owed to owners outside the parent company, the report could not establish what was left for common shareholders. |
-| A forecast input had no supporting year | No filed year gave the sales growth, operating margin, tax rate or reinvestment (return on equity or payout for banks), or no market data gave the discount rate. The valuation is Not available and the report shows no bear, base or bull value. |
+| A forecast input had no supporting year | No filed year gave the sales growth, operating margin, tax rate or reinvestment matched with that year's sales growth (return on equity or payout for banks), or no market data gave the discount rate and Treasury yield. The valuation is Not available and the report shows no bear, base or bull value. |
 
 A blank can also result from an unconfirmed claim such as preferred stock or a guarantee. Missing or incompatible market data can block a grade too. That includes the share price, its currency, the price history or the Treasury yield. Yahoo Finance prices can be missing or incomplete. A missing SPY history, trading volume, dividend record or rival price leaves out only that measure. Yahoo Finance gives no separate signal for a dividend record it omitted, so a missing dividend reads as none paid. A historical comparison can use filings that became public after the price date. The report shows both dates.
 
-The model sets reinvestment from the years in which it was at most 100% of after-tax operating profit. When fewer than three years qualify, every filed year counts and a year above 100% counts as 100%, so the forecast never has a company reinvest more than it earns. Fewer than three years of evidence give a narrower range of cases than a longer history would. Reinvestment is unobserved when the cash flow statement lists working-capital changes without a “Changes in” heading, when one of those lines carries a company-specific tag (SanDisk’s refund liability), or in a year with an operating or pretax loss. A company that has never reported a profit therefore has no valuation.
+Reinvestment is measured against the sales a company added in the same years, so it needs both figures for a year. Fewer than three years of evidence give a narrower range of cases than a longer history would. Reinvestment is unobserved when the cash flow statement lists working-capital changes without a “Changes in” heading, when one of those lines carries a company-specific tag (SanDisk’s refund liability), or in a year with an operating or pretax loss. A company that has never reported a profit therefore has no valuation.
 
 The business grade averages only the parts that could be graded. A moat or leadership evidence slot with no checked finding is left out, so the letter can be higher or lower than it would be with that evidence. The sentence under the letter names each part left out. Evidence that a company delivered on a dated plan is the slot most often empty. Web research counts only from pages that show a publication date and a publisher, so a page without them cannot fill a slot.
 
@@ -42,11 +42,14 @@ The cash generation grade uses one scale across industries. The scorecard has no
 
 ## What the forecasts can miss
 
-- The model sets no upper or lower bound on the operating profit margin it takes from history. An unusual margin can carry into the forecast.
+- The cases look back three years. A cyclical company such as a memory-chip maker can have two strong years in a row, and then the base case carries a high margin. Its bear case still takes the weakest of the three years.
+- Year-one growth in the bear case can be a single bad year. For a cyclical company that year fades only slowly toward the long-run rate, so the bear value can be low.
+- When a company's sales fell over its latest three years, the model cannot measure its own reinvestment and assumes new capital earns only the cost of capital. That is cautious for a cyclical company that invests little, such as Qualcomm in late 2026.
+- Reinvestment excludes acquisitions, as free cash flow does. A company that grows by buying other companies looks as if growth needs little capital.
+- The base and bull cases let a company keep its record of returns on new capital after year ten. A company that has reinvested very little, such as Adobe, keeps growing without new capital in those cases.
 - The model uses a constant tax rate. It can miss the effects of past losses that offset future taxable profit or changes in where the company earns its income.
-- The forecast caps annual sales growth at 20%. Very fast growers can look expensive when their price reflects growth above that cap.
-- The middle case can carry a sustained decline in sales from the company’s history into the forecast.
-- The valuation letter ranks the price relative to the middle estimate within a small, fixed development sample.
+- The forecast holds year-one sales growth within 20% either way. Very fast growers can look expensive when their price reflects growth above that limit.
+- The discount rate adds a fixed 5% equity risk premium to the Treasury yield. With the yield above 5% in late 2026, large companies such as Apple, Costco, Amazon and Qualcomm traded at prices that imply returns of about 7% to 8%, below the model's 9% to 11.5%, so their prices sit well above the base value.
 - Métis offers weak, middle and strong cases. It does not offer industry-specific scenarios.
 - The summary sets out the investment case and the strongest cited bull and bear arguments. It does not weigh them, rate the stock or give a price target.
 - Each web page outside U.S. government sites can supply at most 40 quoted words. Further facts must come from other pages or the original publisher, so some market-share and competitor figures can be missing.

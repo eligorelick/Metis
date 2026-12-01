@@ -42,7 +42,7 @@ def test_effective_tax_proxy_rejects_a_conflicting_period():
     history = drivers.observations(figures, "2025-12-31", False)
     rate = drivers.scenario_assumptions(history, False, "2026-01-20", None)["tax_rate"]
     assert rate["cases"]["base"]["source_type"] == "company" and rate["base"] == 21  # the two clean years only
-    assert "Only the filed years ended 2023-12-31 and 2024-12-31 support this driver" in rate["reason"]
+    assert "latest 2 years (ended 2023-12-31 and 2024-12-31)" in rate["reason"]
 
 
 CASH_FLOW = """CONSOLIDATED STATEMENTS OF CASH FLOWS
@@ -165,9 +165,7 @@ def test_a_year_of_net_capital_release_counts_as_no_reinvestment():
     observed = _reinvestment({**CHANGES, "IncreaseDecreaseInAccountsReceivable": -80e6})
     assert [row["value"] for row in observed] == [0.0] * 3
     assert "not below zero" in observed[-1]["formula"]
-    chosen = drivers.scenario_assumptions({"reinvestment_rate": observed}, False, "2025-12-31", None)
-    assert chosen["reinvestment_rate"]["cases"]["base"]["source_type"] == "company"
-    assert chosen["reinvestment_rate"]["base"] == 0
+    assert [row["amount"] for row in observed] == [0.0] * 3
 
 
 def test_valuation_opens_from_operating_income_worked_out_by_code():

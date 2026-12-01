@@ -6,22 +6,16 @@ import pytest
 from test_calc import fig
 
 from metis_lite import market, report, report_presentation, scenario_model, scorecard, valuation, verify
-from metis_lite.assumptions import DRIVERS, SCENARIOS, parameter
+from metis_lite.assumptions import DRIVERS, LONG_RUN, REINVESTMENT, SCENARIOS, parameter
 
 DATE = "2024-12-29"
 COMPANY = {"ticker": "EX", "as_of": "2026-11-26"}
-DCF = dict(
-    revenue_growth=0.0,
-    operating_margin=10.0,
-    tax_rate=0.0,
-    reinvestment_rate=0.0,
-    discount_rate=10.0,
-    terminal_growth=0.0,
-    terminal_ronic=12.0,
-)
-FILLED = dict(revenue_growth=(-2.0, 3.0, 8.0), operating_margin=(5.0, 10.0, 15.0), tax_rate=(25.0,) * 3,
-              reinvestment_rate=(40.0, 30.0, 20.0), discount_rate=(10.0,) * 3, return_on_equity=(8.0, 11.0, 14.0),
-              cost_of_equity=(10.0,) * 3, payout_rate=(50.0,) * 3)  # fmt: skip
+DCF = {"revenue_growth": 0.0, "operating_margin": 10.0, "tax_rate": 0.0, REINVESTMENT: 0.0, LONG_RUN: 0.0,
+       "discount_rate": 10.0, "terminal_growth": 0.0}  # fmt: skip
+FILLED = {"revenue_growth": (-2.0, 3.0, 8.0), "operating_margin": (5.0, 10.0, 15.0), "tax_rate": (25.0,) * 3,
+          REINVESTMENT: (30.0,) * 3, LONG_RUN: (40.0, 30.0, 30.0), "discount_rate": (10.0,) * 3,
+          "terminal_growth": (2.0,) * 3, "return_on_equity": (8.0, 11.0, 14.0), "cost_of_equity": (10.0,) * 3,
+          "long_term_growth": (2.0,) * 3, "payout_rate": (50.0,) * 3}  # fmt: skip
 
 
 @pytest.fixture(autouse=True)
@@ -476,7 +470,7 @@ def test_infeasible_terminal_margin_keeps_other_cases_only_beside_a_base_case(mo
     result = scenario_model.build(scenario_model.ModelBasis([], {**header, "shares": shares}, opening), COMPANY, None)
     assert list(result["scenarios"]) == ([] if failed == "base" else ["base", "upper"])
     assert [r["id"] for r in result["calcs"]] == [f"value_per_share_{case}" for case in result["scenarios"]]
-    reason = f"{'Bear' if failed == 'lower' else 'Base'} case unavailable. The mature operating margin is -18.06%."
+    reason = f"{'Bear' if failed == 'lower' else 'Base'} case unavailable. The case operating margin is -18.06%."
     assert reason in report_presentation.case_block(result, {})
     assert any(reason in problem for problem in result["problems"]) is (failed == "base")
     grades = scorecard._market_score(COMPANY, dict(result), {}, [], "general", {"sales", "shares"})
