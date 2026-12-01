@@ -451,16 +451,12 @@ def estimate(
         val["market_rate"] = record
     elif val.get("scenarios") and val["measurement_date"]:
         scenario_model.add_market_cross_checks(val, get_price(run_dir, company, val))
+    if note := market.split_note(run_dir, val):
+        val["problems"].append(note)
     contexts.trace([*calcs, *val["calcs"]], eligible, scenario_model.bridge_authorities(val))
     if materialize:
-        _write(
-            run_dir / "assumptions.json",
-            {
-                "schema_version": val["schema_version"],
-                "assumptions": list(val["assumptions"].values()),
-                "coverage": val["assumption_coverage"],
-            },
-        )
+        saved = {"schema_version": val["schema_version"], "assumptions": list(val["assumptions"].values())}
+        _write(run_dir / "assumptions.json", {**saved, "coverage": val["assumption_coverage"]})
     return val
 
 
@@ -593,17 +589,8 @@ def finish(
     contexts.trace(calcs + val["calcs"], figs + rival_figs, scenario_model.bridge_authorities(val))
     _write(run_dir / "calcs.json", calcs)
     _write(run_dir / "valuation.json", val)
-    scorecard.save(
-        run_dir,
-        company,
-        figs,
-        calcs,
-        kept,
-        sources,
-        val,
-        market.scorecard_price(run_dir, company, val),
-        history_root=scorecard_history_root,
-    )
+    price = market.scorecard_price(run_dir, company, val)
+    scorecard.save(run_dir, company, figs, calcs, kept, sources, val, price, history_root=scorecard_history_root)
 
     return _write_and_review(run_dir, company, kept, calcs, val, sources, rivals, log, record)
 

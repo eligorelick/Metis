@@ -28,6 +28,8 @@ Métis withholds a combined share count when the filing gives different diluted 
 
 Métis withholds the price-trend grade when Yahoo Finance’s exchange differs from the SEC listing and the app cannot verify a move. This check also protects the closing price and the market data used to measure how the share price moves with the market.
 
+After a stock split, values per share stay on the share count filed before the split until a later filing reports the new count. The report says so and leaves the valuation letter blank. Yahoo Finance can also return no closing prices for the sessions just after a split, which leaves the price trend blank.
+
 Extremely small nonzero percentages can be rounded by more than 2%. The report preserves a nonzero digit.
 
 Bank analysis is limited in v0.2. Métis marked its one JPMorgan Chase report Partial. It withheld all five bank financial factors because the filing evidence conflicted or was incomplete. It also withheld the valuation because it could not match the listed shares to the common share count in the U.S.-dollar filings. [JPMorgan Chase results](results.md#jpmorgan-chase)

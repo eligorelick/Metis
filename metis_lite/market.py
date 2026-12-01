@@ -83,6 +83,16 @@ def accepted_snapshot(run_dir: Path) -> dict[str, Any]:
     return {} if captured.get("listing_transfer_source") else captured
 
 
+def split_note(run_dir: Path, valuation: dict[str, Any]) -> str:
+    """Say that values per share predate a captured stock split that followed the filed share count."""
+    basis = (valuation.get("shares") or {}).get("period_end") or "9999"
+    for split in accepted_snapshot(run_dir).get("splits", []):
+        if (day := split["effective_at"][:10]) > basis:
+            return (f"Values per share use the common share count at {basis}, before the stock split on {day} of "
+                    f"{split['new_shares_per_old_share']:g} new shares for each old share.")  # fmt: skip
+    return ""
+
+
 def _session_quote(
     captured: dict[str, Any],
     company: dict[str, Any],
