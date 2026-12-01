@@ -39,13 +39,15 @@ CONFLICT = "Checked findings read the same event both ways, so the slot takes th
 def assess(
     current: list[dict[str, Any]],
     prior: list[dict[str, Any]],
-    complete: bool,
+    incomplete: str,
     resolved: set[str] | None = None,
     *,
     carried: Sequence[dict[str, Any]] = (),
-    incomplete_reason: str = "Required saved filing inventory is incomplete.",
 ) -> dict[str, Any]:
-    """Grade current and carried findings against the dated retirements and search coverage."""
+    """Grade current and carried findings against the dated retirements and search coverage.
+
+    ``incomplete`` says why the search or its review is incomplete, and is empty when it is complete.
+    """
 
     def key(finding: dict[str, Any]) -> str:
         """Identify a retained finding across saves."""
@@ -68,8 +70,8 @@ def assess(
         reason = WORST_ANCHOR
     elif missing:
         reason = "Previously checked findings are missing or revised without dated resolution."
-    elif not complete:
-        reason = incomplete_reason
+    elif incomplete:
+        reason = incomplete
     elif not current:
         reason = "No substantiated economic finding."
     else:
@@ -225,7 +227,7 @@ def _checklist(company: dict[str, Any], filed: dict[str, Any]) -> dict[str, dict
             searches.append(
                 {**ref, "sha256": digest, "hit_count": len(matches), "matches": matches, "generic_exclusions": excluded}
             )
-        output[slot] = {"inventory_gaps": [], "searches": searches, "candidates": list(events.values())}
+        output[slot] = {"searches": searches, "candidates": list(events.values())}
     return output
 
 
@@ -497,7 +499,7 @@ def _assess_slot(
     blocked: bool,
     history: dict[str, Any] | None,
 ) -> QualitativeSlot:
-    gaps = list(state["inventory_gaps"])
+    gaps: list[str] = []
     carried = (history or {}).get("adverse", {}).get(slot, [])
     checked = {r["source"]: r["sha256"] for r in state["searches"]}
     old_sources = old.get("inventory_history", {})
@@ -533,12 +535,12 @@ def _assess_slot(
             or any(p["event"] == f["event"] and p["filed"] < f["filed"] for p in candidates)
         }
     current = [f for k, f in findings.items() if k not in resolved]
-    reason = (
-        "Previously checked findings or sources changed, or one event was classified in two slots."
-        if gaps
-        else "One or more adverse checklist candidates remain unclassified."
-    )
-    result = assess(current, prior, not gaps and not unresolved, resolved, carried=carried, incomplete_reason=reason)
+    incomplete = ""
+    if gaps:
+        incomplete = "Previously checked findings or sources changed, or one event was classified in two slots."
+    elif unresolved:
+        incomplete = "One or more adverse checklist candidates remain unclassified."
+    result = assess(current, prior, incomplete, resolved, carried=carried)
     event_groups: dict[str, list[str]] = {}
     for f in result["retained_findings"]:
         group = event_groups.setdefault(f["event"], [])

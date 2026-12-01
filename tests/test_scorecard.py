@@ -782,7 +782,7 @@ def factors(result):
     return {f["id"]: f for f in result["factors"]}
 
 
-def test_rubric_08_selects_one_total_revenue_concept_before_filing_dates():
+def test_selects_one_total_revenue_concept_before_filing_dates():
     total = [fig("revenue", y, v, basis="us-gaap:Revenues") for y, v in zip(YEARS, (100, 109, 118, 130), strict=True)]
     contracts = [
         fig("revenue", y, 85, basis="us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax") for y in YEARS
@@ -798,19 +798,19 @@ def test_rubric_08_selects_one_total_revenue_concept_before_filing_dates():
 
 
 @pytest.mark.parametrize(("opening", "ending", "expected"), [(100, 0, -100), (100, -1, None), (0, 120, None)])
-def test_rubric_08_growth_domain(opening, ending, expected):
+def test_growth_domain(opening, ending, expected):
     rows = [fig("revenue", y, v) for y, v in zip(YEARS, (opening, 0, 110, ending), strict=True)]
     assert factors(build(COMPANY, rows, []))["growth"]["value"] == expected
 
 
-def test_rubric_08_rejects_a_change_in_business_perimeter():
+def test_rejects_a_change_in_business_perimeter():
     rows = [fig("revenue", y, 100) for y in YEARS]
     rows[0]["scope"] = "includes discontinued operations"
     rows[1]["scope"] = rows[2]["scope"] = rows[3]["scope"] = "continuing operations"
     assert factors(build(COMPANY, rows, []))["growth"]["score"] is None
 
 
-def test_rubric_08_cash_margin_counts_total_or_disjoint_parts_and_requires_capex():
+def test_cash_margin_counts_total_or_disjoint_parts_and_requires_capex():
     rows = [
         fig(metric, end, value)
         for end in YEARS[1:]
@@ -839,7 +839,7 @@ def test_rubric_08_cash_margin_counts_total_or_disjoint_parts_and_requires_capex
         "issuer:PaymentsToAcquirePropertyAndEquipment",
     ],
 )
-def test_rubric_08_accepts_preexisting_filed_property_purchases(capex):
+def test_accepts_preexisting_filed_property_purchases(capex):
     rows = [
         fig(metric, day, value, basis=basis)
         for day in YEARS[1:]
@@ -852,7 +852,7 @@ def test_rubric_08_accepts_preexisting_filed_property_purchases(capex):
     assert factors(build(COMPANY, rows, []))["cash_generation"]["value"] == 10
 
 
-def test_rubric_08_profitability_uses_sector_margin_and_grades_an_operating_loss():
+def test_profitability_uses_sector_margin_and_grades_an_operating_loss():
     rows = [fig("revenue", YEARS[-1], 100), fig("operating_income", YEARS[-1], -5)]
     margin = factors(build(COMPANY, rows, []))["profitability"]
     assert margin["value"] == -5 and margin["score"] == 0
@@ -861,7 +861,7 @@ def test_rubric_08_profitability_uses_sector_margin_and_grades_an_operating_loss
     assert general["score"] == 12.5 and "general" in general["label"].lower()
 
 
-def test_rubric_08_exposes_borrowing_and_capex_concepts_from_saved_facts():
+def test_exposes_borrowing_and_capex_concepts_from_saved_facts():
     from metis_lite.scorecard_inputs import typed_rows
     from metis_lite.xbrl_facts import paired_statement_tags
 
@@ -900,7 +900,7 @@ def test_rubric_08_exposes_borrowing_and_capex_concepts_from_saved_facts():
     )
 
 
-def test_rubric_08_supplemental_flows_exclude_rolling_twelve_months(tmp_path):
+def test_supplemental_flows_exclude_rolling_twelve_months(tmp_path):
     import json
 
     from metis_lite.scorecard_inputs import SOURCE, saved_inputs
@@ -1083,7 +1083,7 @@ def test_return_on_equity_needs_positive_equity():
     assert "return_on_equity_2025-12-31" in calcs[500]
 
 
-def test_rubric_08_requires_positive_debt_evidence_and_counts_a_revolver():
+def test_requires_positive_debt_evidence_and_counts_a_revolver():
     day = YEARS[-1]
     rows = [
         fig("total_assets", day, 1000, stock=True),
@@ -1103,7 +1103,7 @@ def test_rubric_08_requires_positive_debt_evidence_and_counts_a_revolver():
     assert factors(build(COMPANY, rows + [zero, revolver, lease], []))["balance_sheet"]["value"] == 12.5
 
 
-def test_rubric_08_uses_two_intervals_of_diluted_counts_in_one_annual_report():
+def test_uses_two_intervals_of_diluted_counts_in_one_annual_report():
     rows = [
         fig("diluted_shares", day, value, unit="shares") for day, value in zip(YEARS[1:], (100, 105, 110), strict=True)
     ]
@@ -1130,7 +1130,7 @@ def test_rubric_08_uses_two_intervals_of_diluted_counts_in_one_annual_report():
         ("We have finance leases.", 28),
     ],
 )
-def test_rubric_08_reconciles_finance_lease_placement_from_the_same_filing(filing, ratio):
+def test_reconciles_finance_lease_placement_from_the_same_filing(filing, ratio):
     day = YEARS[-1]
     rows = [
         fig("total_assets", day, 1000, stock=True),
@@ -1142,7 +1142,7 @@ def test_rubric_08_reconciles_finance_lease_placement_from_the_same_filing(filin
     assert factors(build(COMPANY, rows, [], sources=sources))["balance_sheet"]["value"] == ratio
 
 
-def test_rubric_08_checks_finance_lease_overlap_for_each_debt_term():
+def test_checks_finance_lease_overlap_for_each_debt_term():
     day = YEARS[-1]
     rows = [
         fig("total_assets", day, 1000, stock=True),
@@ -1156,7 +1156,7 @@ def test_rubric_08_checks_finance_lease_overlap_for_each_debt_term():
     assert factor["score"] is None and "crosses a factor letter" in factor["reason"]
 
 
-def test_rubric_08_prefers_reconciled_face_carrying_debt_to_note_amounts():
+def test_prefers_reconciled_face_carrying_debt_to_note_amounts():
     day = YEARS[-1]
     rows = [
         fig("total_assets", day, 1000, stock=True),
@@ -1173,7 +1173,7 @@ def test_rubric_08_prefers_reconciled_face_carrying_debt_to_note_amounts():
     assert any(r["metric"] == "statement_debt" for r in f["inputs"])
 
 
-def test_rubric_08_scores_flat_shares_at_neutral_and_caps_unfunded_shrinkage():
+def test_scores_flat_shares_at_neutral_and_caps_unfunded_shrinkage():
     rows = [fig("common_shares_outstanding", day, 100, stock=True, unit="shares") for day in (YEARS[0], YEARS[-1])]
     assert factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]["score"] == 50
     rows[-1] = fig("common_shares_outstanding", YEARS[-1], 90, stock=True, unit="shares")
@@ -1232,7 +1232,7 @@ def test_cash_margin_interpolates_above_ten_percent():
 def test_defect_8_withdrawal_of_adverse_evidence_cannot_award_favorable_points():
     adverse = {"id": "risk", "stance": "adverse"}
     favorable = {"id": "strength", "stance": "favorable"}
-    result = assess([favorable], [adverse, favorable], True)
+    result = assess([favorable], [adverse, favorable], "")
     assert result["score"] == 0
     assert result["adverse"] == [adverse]
     assert not result["conflict"]
@@ -1241,9 +1241,9 @@ def test_defect_8_withdrawal_of_adverse_evidence_cannot_award_favorable_points()
 def test_only_one_event_judged_both_ways_is_conflicting_evidence():
     adverse = {"id": "risk", "stance": "adverse", "event": "modem supply to one customer"}
     favorable = {"id": "strength", "stance": "favorable", "event": "licence renewals"}
-    separate = assess([adverse, favorable], [], True)
+    separate = assess([adverse, favorable], [], "")
     assert separate["score"] == 0 and not separate["conflict"]
-    same = assess([adverse, {**favorable, "event": adverse["event"]}], [], True)
+    same = assess([adverse, {**favorable, "event": adverse["event"]}], [], "")
     assert same["score"] == 0 and same["conflict"]
     grades = scorecard._summary([{"score": separate["score"], "weight": 5}, {"score": 100, "weight": 95}])
     assert grades["status"] == "graded" and grades["letter"] == "A"
@@ -1478,7 +1478,7 @@ def source(sid, content, filed="2026-02-01"):
     }
 
 
-def test_filing_inventory_removal_and_future_resolution():
+def test_a_withdrawn_adverse_finding_or_a_removed_source_still_scores_the_slot_at_zero():
     sids = [f"_item-{item}.txt" for item in ("1", "1A", "8")]
     passages = [
         "Customer switching costs preserve renewals.",

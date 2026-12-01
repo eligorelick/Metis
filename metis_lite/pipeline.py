@@ -91,6 +91,13 @@ def own_figures(items: list[dict[str, Any]], rival: bool = False) -> list[dict[s
     ]
 
 
+def _price_calcs(run_dir: Path, price: dict[str, Any], val: dict[str, Any], items: list[dict[str, Any]],
+                 company: dict[str, Any], rivals: list[dict[str, Any]]) -> list[dict[str, Any]]:  # fmt: skip
+    """The price block and P/E multiples from the saved closes, the company's and its rivals' kept figures."""
+    figs = own_figures(items) + own_figures(items, rival=True)
+    return market_metrics.price_calcs(market.accepted_snapshot(run_dir), price, val, figs, company, rivals)
+
+
 def pick_rivals(run_dir: Path, company: dict[str, Any], cache: Path, log: Any) -> list[dict[str, Any]]:
     """The rivals the peers agent named, strongest basis first; code saves each SEC filer's latest annual filing."""
     path = run_dir / "rivals.json"
@@ -588,7 +595,7 @@ def finish(
     _write(run_dir / "claims.json", items)
     contexts.trace(calcs + val["calcs"], figs + rival_figs, scenario_model.bridge_authorities(val))
     price = market.scorecard_price(run_dir, company, val)
-    calcs += market_metrics.price_calcs(market.accepted_snapshot(run_dir), price, val, own_figures(items) + own_figures(items, rival=True), company, rivals)  # fmt: skip
+    calcs += _price_calcs(run_dir, price, val, items, company, rivals)
     _write(run_dir / "calcs.json", calcs)
     _write(run_dir / "valuation.json", val)
     scorecard.save(run_dir, company, figs, calcs, kept, sources, val, price, history_root=scorecard_history_root)
@@ -620,7 +627,7 @@ def _layout_held(run_dir: Path, *, publish: bool) -> Path:
     calcs, val = _read(run_dir / "calcs.json", []), _read(run_dir / "valuation.json", {})
     sources = reader.publication_sources(run_dir, company, items, verify.load_sources(run_dir))
     rivals = _read(run_dir / "rivals.json", [])
-    rebuilt = market_metrics.price_calcs(market.accepted_snapshot(run_dir), report_inputs.cached_price(run_dir, company, val), val, own_figures(items) + own_figures(items, rival=True), company, rivals)  # fmt: skip
+    rebuilt = _price_calcs(run_dir, report_inputs.cached_price(run_dir, company, val), val, items, company, rivals)
     calcs = [k for k in calcs if not (k["id"].startswith("price_") or "market" in k) or k in rebuilt]  # rebuilt exactly
     item_by_id = {it["id"]: it for it in items}
     kept_ids = {k["id"] for k in kept}

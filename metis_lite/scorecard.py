@@ -253,16 +253,18 @@ def _market_score(
         bull = base["per_share"] if bull is None else bull
         reason = VALUATION_RULE
         letter = price_position(price["price"], bear, base["per_share"], bull)
+        stale_bridge = days > 120 or historical_shares.get("confidence") == "Estimated"
+        inputs = dict(price=price, per_share=base["per_share"], bear=bear, bull=bull, model_date=anchor,
+                      figure_inputs=refs, capitalization_check=cap_check, balance_to_close_days=days,
+                      bridge_comparability="Estimated" if stale_bridge else "Standard",
+                      measurement_confidence="Estimated" if valuation.get("estimates") else confidence)  # fmt: skip
         card.update({
             "status": "graded", "letter": letter, "coverage": 100, "value": price["price"] / base["per_share"],
             "price_date": quote_date, "market_basis": price["share_basis"], "reason": reason, "unavailable": [],
-            "positive": [reason] if letter in "AB" else [], "negative": [reason] if letter in "DF" else [],
+            "positive": [reason] if letter in "AB" else [],
+            "negative": [reason] if letter in "DF" else [],
             "formula": "closing price against the bear, base and bull values per share",
-            "inputs": [dict(price=price, per_share=base["per_share"], bear=bear, bull=bull, model_date=anchor,
-                            figure_inputs=refs, capitalization_check=cap_check, balance_to_close_days=days,
-                            bridge_comparability="Estimated" if days > 120 or historical_shares.get("confidence")
-                            == "Estimated" else "Standard",
-                            measurement_confidence="Estimated" if valuation.get("estimates") else confidence)],
+            "inputs": [inputs],
         })  # fmt: skip
     else:
         reasons = list(problems)
