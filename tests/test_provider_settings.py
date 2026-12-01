@@ -8,6 +8,22 @@ import pytest
 from metis_lite import agents, provider_auth, run_settings
 
 
+def test_a_save_waits_while_another_program_reads_the_file(tmp_path, monkeypatch):
+    replace, refusals = run_settings.Path.replace, []
+
+    def busy(self, target):  # Windows: the desktop app has usage.json open for a moment
+        if len(refusals) < 2:
+            refusals.append(target)
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+        return replace(self, target)
+
+    monkeypatch.setattr(run_settings.Path, "replace", busy)
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    run_settings.write(tmp_path / "usage.json", [{"name": "research"}])
+    assert json.loads((tmp_path / "usage.json").read_text()) == [{"name": "research"}]
+    assert len(refusals) == 2 and [p.name for p in tmp_path.iterdir()] == ["usage.json"]
+
+
 def test_report_defaults_are_validated():
     plan = run_settings.defaults()
     assert run_settings.validate(plan) == plan
