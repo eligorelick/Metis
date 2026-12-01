@@ -39,3 +39,15 @@ def test_a_number_absent_from_the_passage_or_from_a_rival_filing_is_rejected(cid
 def test_a_sentence_whose_only_number_is_a_year_needs_no_typed_fact():
     sentence = "An open question is how much of fiscal 2026 sales growth came from gasoline prices."
     assert check_sentence({"text": sentence, "cites": ["cost.c37"]}, evidence()) == ""
+
+
+def test_the_checked_statement_supplies_the_period_and_scale_its_passage_only_implies():
+    # COST: the 10-K says "at the end of 2026" in thousands; the checked claim says FY2026 and 84.1M.
+    passage = "Membership at the end of 2026 was made up of the following (in thousands): Paid members | 84,100"
+    statement = "Total paid members were 84.1M at FY2026 year end."
+    ev = {"c": {"kind": "claim", "text": statement, "label_text": statement, "filed_passage": passage}}
+    sentence = "Paid members were 84.1M at the end of fiscal 2026."
+    assert check_sentence({"text": sentence, "cites": ["c"]}, ev) == ""
+    for old, changed in (("2026", "2025"), ("84.1M", "85.1M")):
+        assert check_sentence({"text": sentence.replace(old, changed), "cites": ["c"]}, ev)
+    assert check_sentence({"text": sentence, "cites": ["c"]}, {"c": {**ev["c"], "filed_passage": ""}})  # a rival's

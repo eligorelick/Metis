@@ -625,22 +625,22 @@ def matches(text: str, atom: dict[str, Any], issuer: str, scope: tuple[str, str,
     if "lineage" in atom:
         if scope is None:
             return normalized == _normalized(calc_phrase(atom))
-        return tuple(map(_normalized, scope)) == tuple(
-            map(_normalized, calc_scope(atom))
-        ) and normalized == _normalized(calc_display(atom))
-    for label in _metric_labels(atom):
-        period = _period_label(atom)
-        rendered = display(atom)
-        if scope is None:
-            if normalized == _normalized(f"{issuer} {label} for {period} was {rendered}"):
-                return True
-        else:
-            title, row, column = map(_normalized, scope)
-            if (
-                title == _normalized(issuer)
-                and row == _normalized(label)
-                and column == _normalized(period)
-                and normalized == _normalized(rendered)
-            ):
-                return True
-    return False
+        wanted = (*calc_scope(atom), calc_display(atom))
+        return [*map(_normalized, scope), normalized] == [*map(_normalized, wanted)]
+    period, rendered = _period_label(atom), display(atom)
+    if scope is None:
+        phrases = (f"{issuer} {label} for {period} was {rendered}" for label in _metric_labels(atom))
+        return normalized in map(_normalized, phrases)
+    # A title may go on to name the table's subject; a row or column may add only a note.
+    return (
+        normalized == _normalized(rendered)
+        and _normalized(scope[0]).startswith(_normalized(issuer))
+        and _leads(scope[2], period)
+        and any(_leads(scope[1], label) for label in _metric_labels(atom))
+    )
+
+
+def _leads(heading: str, wording: str) -> bool:
+    """Whether a row or column heading is the exact wording, alone or with a note set off by punctuation."""
+    heading, wording = _normalized(heading).replace("fy ended", "fiscal year ended"), _normalized(wording)
+    return heading.startswith(wording) and not heading[len(wording) :].lstrip()[:1].isalnum()

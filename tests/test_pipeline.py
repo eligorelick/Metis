@@ -229,6 +229,7 @@ def test_a_positive_amount_cannot_become_negative() -> None:
 
 def test_headings_may_hold_dates_and_form_names() -> None:
     assert narrative_checks.check_heading("Jan 31, 2026") == ""
+    assert narrative_checks.check_heading("Net sales by segment (fiscal years ended December 31)") == ""  # AMZN
     assert narrative_checks.check_heading("Annual results (from the 10-K)") == ""
     assert narrative_checks.check_heading("Revenue up 12 percent") != ""
 
