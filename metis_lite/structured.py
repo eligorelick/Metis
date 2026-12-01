@@ -5,7 +5,6 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
-import re
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, cast
@@ -161,8 +160,7 @@ class _Rows:
         return None
 
 
-_CAPITAL_HEADING = re.compile(r"changes in (?:operating )?assets and liabilities\b")
-_SECTION_START = re.compile(r"(?:cash flows? (?:from|provided by) )?operating activities:?")
+_Block = list[tuple[str, list[float]]]
 
 
 def _amounts(line: list[str], width: int) -> list[float] | None:
@@ -171,43 +169,38 @@ def _amounts(line: list[str], width: int) -> list[float] | None:
     return [cell for cell in cells if cell is not None] if labelled and None not in cells else None
 
 
-def operating_capital_columns(content: str) -> list[tuple[float, tuple[float, ...]]]:
-    """Return the printed total and operating-capital changes of each footed operating cash-flow column."""
+def operating_capital_blocks(content: str) -> list[_Block]:
+    """Return the labelled amount rows printed under each "Changes in ..." heading of a filed statement."""
     lines = [line.strip().split(" | ") for line in content.splitlines() if line.strip()]
-    found: list[tuple[float, tuple[float, ...]]] = []
+    blocks: list[_Block] = []
     for index, line in enumerate(lines):
-        if len(line) != 1 or not _CAPITAL_HEADING.match(line[0].casefold()):
-            continue
-        above: list[list[float]] = []
-        for prior in reversed(lines[max(0, index - 60) : index]):
-            if parse_number(prior[0]) is not None or len(prior) == 1 and _SECTION_START.fullmatch(prior[0].casefold()):
-                break
-            if len(prior) > 1:
-                if (row := _amounts(prior, len(above[0]) if above else 0)) is None:
+        if len(line) == 1 and "changes in" in line[0].casefold():
+            rows: _Block = []
+            for later in lines[index + 1 : index + 40]:
+                if (cells := _amounts(later, len(rows[0][1]) if rows else 0)) is None:
                     break
-                above.append(row)
-        # Lines after the first later subtotal count toward the footing, not toward operating capital.
-        block: list[list[float]] = []
-        other: list[list[float]] = []
-        for later in lines[index + 1 : index + 40]:
-            current = _amounts(later, len(above[0])) if above else None
-            if current is None:
-                break
-            columns = zip(*above, *block, *other, current, strict=True)
-            if block and all(abs(sum(column) - total) < 1e-6 for *column, total in columns):
-                found.extend(zip(current, zip(*block, strict=True), strict=True))
-                break
-            (other if other or later[0].casefold().startswith("net cash") else block).append(current)
-    return found
+                rows.append((later[0].casefold(), cells))
+            blocks.append(rows)
+    return blocks
+
+
+def _changes(rows: _Block, cash: float) -> list[int]:
+    """Return one column's changes, in filed units, above the row that prints the filed operating cash flow."""
+    for position, (_, totals) in enumerate(rows):
+        for column, total in enumerate(totals):
+            if total and cash / total in SCALES.values():
+                end = next((i for i, row in enumerate(rows[:position]) if row[0].startswith("net cash")), position)
+                return sorted(round(cells[column] * cash / total) for _, cells in rows[:end] if cells[column])
+    return []
 
 
 def _operating_capital_rows(run_dir: Path, rows: _Rows, years: list[str]) -> list[tuple[str, str, dict[str, Any]]]:
     """Select a year's tagged operating-capital changes when they are every such line of its filed statement."""
-    statements: dict[str, list[tuple[float, tuple[float, ...]]]] = {}
+    statements: dict[str, list[_Block]] = {}
     for source in _read_index(run_dir):
         path = run_dir / source["id"]
         if source.get("form") == "10-K" and source.get("accession") and not source.get("rival") and path.is_file():
-            statements.setdefault(source["accession"], []).extend(operating_capital_columns(path.read_text("utf-8")))
+            statements.setdefault(source["accession"], []).extend(operating_capital_blocks(path.read_text("utf-8")))
     selected: list[tuple[str, str, dict[str, Any]]] = []
     metric, kind = "operating_capital_change", "fiscal_year"
     for end in years:
@@ -217,11 +210,8 @@ def _operating_capital_rows(run_dir: Path, rows: _Rows, years: list[str]) -> lis
         same = ("accession", "start", "unit")
         group = [f for f in rows.all(metric, kind, end) if f["val"] and all(f[k] == cash[k] for k in same)]
         effects = sorted(round(OPERATING_CAPITAL_COMPONENTS[f["tag"]] * f["val"]) for f in group)
-        for total, block in statements.get(cash["accession"], []):
-            scale = cash["val"] / total if total else 0
-            if group and scale in SCALES.values() and sorted(round(v * scale) for v in block if v) == effects:
-                selected.extend((metric, kind, {**f, "components": len(group)}) for f in group)
-                break
+        if group and any(_changes(block, cash["val"]) == effects for block in statements.get(cash["accession"], [])):
+            selected.extend((metric, kind, {**f, "components": len(group)}) for f in group)
     return selected
 
 

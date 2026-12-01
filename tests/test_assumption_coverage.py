@@ -69,23 +69,25 @@ CHANGES = {
 }
 
 
-def test_operating_capital_columns_foot_to_the_printed_operating_cash_flow():
-    columns = structured.operating_capital_columns(CASH_FLOW)
-    assert columns == [(555, (20, -30, 15)), (475, (-10, -30, 15)), (430, (0, -30, 15))]
-    years = CASH_FLOW.replace("December 31, 2025 | December 31, 2024 | December 31, 2023", "2025 | 2024 | 2023")
-    assert structured.operating_capital_columns(years.replace("Operating Activities:\n", "")) == columns
-    for broken in (
-        CASH_FLOW.replace("555", "565"),
-        CASH_FLOW.replace("Inventories | (30) | (30) | (30)", "Inventories | (30) | (30)"),
-        CASH_FLOW.replace("Changes in assets and liabilities:\n", ""),
-    ):
-        assert structured.operating_capital_columns(broken) == []
+def test_operating_capital_blocks_end_at_the_printed_operating_cash_flow():
+    (block,) = structured.operating_capital_blocks(CASH_FLOW)
+    assert [cells for _, cells in block] == [[20, -10, 0], [-30, -30, -30], [15, 15, 15], [0, 0, -5], [555, 475, 430]]
+    assert structured._changes(block, 555e6) == [-30e6, 15e6, 20e6]
+    # A zero line is left out, and so is the discontinued-operations line printed below the changes.
+    assert structured._changes(block, 430e6) == [-30e6, 15e6]
+    assert structured._changes(block, 565e6) == []
+    for heading in ("Changes in current assets and liabilities:", "Other changes in assets and liabilities, net:"):
+        other = CASH_FLOW.replace("Changes in assets and liabilities:", heading)
+        assert structured.operating_capital_blocks(other) == [block]
+    assert structured.operating_capital_blocks(CASH_FLOW.replace("Changes in assets and liabilities:\n", "")) == []
+    ragged = CASH_FLOW.replace("Inventories | (30) | (30) | (30)", "Inventories | (30) | (30)")
+    assert structured._changes(structured.operating_capital_blocks(ragged)[0], 555e6) == []
 
 
-def _cash_flow_run(tmp_path, changes, **extra):
+def _cash_flow_run(tmp_path, changes, text=CASH_FLOW, **extra):
     source = "sources/sec/10-K_2026-02-01_item-8.txt"
     (tmp_path / source).parent.mkdir(parents=True)
-    (tmp_path / source).write_text(CASH_FLOW, encoding="utf-8")
+    (tmp_path / source).write_text(text, encoding="utf-8")
     index = [{"id": source, "form": "10-K", "accession": ACCESSION}]
     (tmp_path / "sources/sec_index.json").write_text(structured.json.dumps(index), encoding="utf-8")
     facts = {"NetCashProvidedByUsedInOperatingActivities": 555e6, **changes, **extra}
@@ -121,6 +123,15 @@ def test_working_capital_is_left_out_unless_tags_and_statement_agree(tmp_path, c
 
 def test_working_capital_requires_the_statement_total_to_be_the_filed_cash_flow(tmp_path):
     assert _cash_flow_run(tmp_path, CHANGES, NetCashProvidedByUsedInOperatingActivities=475e6) == []
+
+
+def test_working_capital_does_not_depend_on_how_the_statement_words_its_section_or_total(tmp_path):
+    # Microsoft prints "Operations" and "Net cash from operations"; Pfizer prints a subtotal above its adjustments.
+    text = CASH_FLOW.replace("Operating Activities:", "Operations").replace(
+        "Net cash provided by operating", "Cash from"
+    )
+    text = text.replace("Adjustments to", "Net income before discontinued operations | 495 | 445 | 395\nAdjustments to")
+    assert len(_cash_flow_run(tmp_path, CHANGES, text)) == 3
 
 
 def _reinvestment(changes, components=3, *, derived=False):
