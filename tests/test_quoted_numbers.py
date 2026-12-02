@@ -99,15 +99,6 @@ def test_a_late_excluded_or_undated_source_fails_closed():
     assert [sid for sid in sources if not check_sentence({"text": text, "cites": [sid]}, ev)] == ["early", "filing"]
 
 
-def test_an_undated_web_page_lends_no_numbers():
-    passage = "The company shipped 41 million units in the quarter."
-    sources = {"dated": {"kind": "web", "published": "2026-11-14", "content": passage},
-               "undated": {"kind": "web", "published": "Nov 14, 2026", "content": passage},
-               "filing": {"kind": "sec", "content": passage}}  # fmt: skip
-    ev = bound([{"id": sid, "text": passage, "passage": passage, "source": sid} for sid in sources], [], sources)
-    assert [sid for sid in sources if not check_sentence({"text": passage, "cites": [sid]}, ev)] == ["dated", "filing"]
-
-
 def test_assumption_and_scenario_values_keep_their_sign_period_and_unit():
     rows = [{"end": "2025-09-27", "value": 1.0}, {"end": "2026-06-27", "value": -2.8, "trailing": True}]
     growth = {"lower": -2.8, "base": 1.0, "upper": 3.0, "observations": rows}

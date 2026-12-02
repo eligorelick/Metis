@@ -65,13 +65,13 @@ def evidence(claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
         day = _iso_day({"web": source.get("published"), "sec": source.get("filed")}.get(source.get("kind", "")))
         if day:  # a page's publication or a filing's filed date may be named with the claim
             item["publication_date"] = day
-        # No look-ahead: a source dated after the cutoff or an excluded filing supports nothing. An undated source
-        # supports no scenario or grade sentence, nothing under a historical cutoff, and no number if a web page.
+        # No look-ahead: a source dated after the cutoff or an excluded filing supports nothing. An undated one backs
+        # no scenario or grade sentence, and nothing under a historical cutoff (else it was saved during the run).
         filing = re.search(r"/Archives/edgar/data/\d+/(\d{18})/", source.get("url", ""))
         accession = (source.get("accession") or (filing[1] if filing else "")).replace("-", "")
         item["undated"] = not day and "atom" not in item
         item["late"] = day > cutoff or accession in excluded or item["undated"] and bool(known.get("cutoff"))
-        if (day or source.get("kind") != "web") and passage_found(claim["passage"], source.get("content", "")):
+        if passage_found(claim["passage"], source.get("content", "")):  # word for word, whoever published it
             item["quoted_passage"] = claim["passage"]
         ev[cid] = item
     for cid, calc in binding.calc_authorities(calcs, facts).items():
