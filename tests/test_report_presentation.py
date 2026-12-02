@@ -184,6 +184,9 @@ def test_rival_table_leaves_out_dash_only_rows_and_says_once_how_rivals_were_nam
     assert "Alphabet" in html and "Samsung" not in html and "Xiaomi" not in html
     assert "How it is named" not in html and html.count("named as a competitor elsewhere") == 1
     assert 'data-c="Alphabet">Alphabet</button>' in html and "A dash means" in html
+    assert "For a bank" not in html  # AMZN, December 2026: the bank definition appeared under a retailer's table
+    bank = report.rival_block([{**row("JPM", revenue="$182.45 billion"), "margin_kind": "Net margin"}, row("Citi")])
+    assert "For a bank, revenue is net interest income" in bank
     css = report.CSS
     assert "td.n,.analyst tbody th{white-space:nowrap}" in css and ".narrative td.n" not in css
 

@@ -320,7 +320,7 @@ GAPS = {
 USES = {
     "revenue_growth": "Growth beyond 20% either way is held at 20%, because such rates rarely last. Year-one growth "
     "then moves in equal steps to the long-run growth rate by year ten",
-    "operating_margin": "The margin starts at the latest year's and moves in equal steps to the case margin by year "
+    "operating_margin": "The margin starts at the latest twelve months' and moves in equal steps to the case margin by year "
     "five, so a single unusual year neither sets the base case nor is ignored",
     "return_on_equity": "Return on equity starts at the latest year's and moves to the case value by year five, then "
     "to the cost of equity by year ten, as competition erodes returns above it",
