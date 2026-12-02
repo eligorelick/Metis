@@ -312,9 +312,6 @@ def factor_block(factor: Factor, sources: dict[str, Row], ev: dict[str, Row]) ->
             if findings:
                 result.append("<ul>" + "".join(finding(f, sources, ev) for f in findings) + "</ul>")
             result.append(items(slot["inventory_gaps"], "Evidence problems"))
-            for source in slot["searches"]:
-                if sources.get(source["source"], {}).get("form") == "DEF 14A":
-                    result.append(f"<p>{filing(source, sources)}</p>")
             candidate_links = []
             for candidate in slot.get("candidates", []):
                 if candidate["id"] in slot["unresolved_hits"] and candidate["sightings"]:
