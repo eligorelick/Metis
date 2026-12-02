@@ -77,7 +77,7 @@ def publication(run_dir: Path) -> tuple[str, Path | None]:
         status = state["state"]
         if status == "failed":
             return "failed", None
-        if status not in ("verified", "partial") or state.get("version") not in (2, VERSION):
+        if status not in ("verified", "partial") or state.get("version") not in range(2, VERSION + 1):
             return "pending", None
         out = next((p for p in run_dir.glob("*-report.html") if p.name == state["file"]), None)
         if out and _published_files_match(run_dir, out, state):
