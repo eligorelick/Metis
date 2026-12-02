@@ -163,6 +163,15 @@ def test_grade_box_prints_each_finding_once_without_a_repeated_stance_or_calcula
     assert "Calculated" not in report_presentation.scorecard_block(card, {"name": "Apple"}, {}, {})  # type: ignore[arg-type]
 
 
+def test_orders_read_as_compliance_and_an_industry_wide_cost_shows_no_position() -> None:
+    # AAPL, 2026-12-01: the EU fine and the Epic injunction appeared under "Delivery on commitments", and a supply
+    # shortage every phone maker faced was read as Apple's cost weakness.
+    from metis_lite import scorecard_evidence
+
+    assert report_presentation.SLOT_NAMES["delivery"] == "Commitments and compliance"
+    assert "hits rivals equally shows nothing" in scorecard_evidence.GUIDES["cost_distribution"]
+
+
 def test_rival_table_leaves_out_dash_only_rows_and_says_once_how_rivals_were_named() -> None:
     from metis_lite import report
 

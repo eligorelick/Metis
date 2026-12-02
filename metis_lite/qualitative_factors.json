@@ -19,7 +19,7 @@
   },
   "cost_distribution": {
     "family": "moat",
-    "evidence": "Favorable: a measured cost or reach advantage over named rivals, such as lower unit or delivery costs, a larger owned network, or better purchasing terms, shown by figures in a dated source. Mixed: an advantage in one area offset by a weakness in another. Adverse: a cost gap against rivals, or reliance on one supplier, plant or channel that caused a disruption. Spending, or a cost moving up or down, alone shows nothing. Give at least two findings: the strongest for and the strongest against.",
+    "evidence": "Favorable: a measured cost or reach advantage over named rivals, such as lower unit or delivery costs, a larger owned network, or better purchasing terms, shown by figures in a dated source. Mixed: an advantage in one area offset by a weakness in another. Adverse: a cost gap against rivals, or reliance on one supplier, plant or channel that caused a disruption. Spending, or a cost moving up or down, alone shows nothing. An industry-wide shortage or cost that hits rivals equally shows nothing about this company's position. Give at least two findings: the strongest for and the strongest against.",
     "triggers": {
       "supplier_dependency": "\\b(?:depend|rely|reliant)\\w* on (?:a |one |our )?(?:single|sole|limited number of) (?:supplier|manufacturer|distributor)\\w*",
       "distribution_disruption": "(?:facility|warehouse|distribution center|sole supplier).{0,75}(?:closed|shut down|ceased operations|was disrupted).{0,45}(?:due to|result|following)|(?:lost|terminated) (?:our|its) (?:exclusive|sole) distribution"
