@@ -268,6 +268,7 @@ def test_cost_of_capital_from_market_data() -> None:
     assert found["cost_of_debt"].value == pytest.approx(5.0)  # interest of 1 on debt of 20
     weight = 260 / 280  # market value of the shares over that plus the debt
     assert found["cost_of_capital"].value == pytest.approx(weight * (4 + beta * 5) + (1 - weight) * 5 * 0.75)
+    assert "cost of equity x 92.9% + cost of debt x (1 - tax rate) x 7.1%" in found["cost_of_capital"].formula  # 100%
     rate = market_metrics.derived_rate(list(found.values()), bank=False)
     assert rate and rate["name"] == "discount_rate" and rate["lower"] == rate["base"] == rate["upper"] == 10.2
     assert rate["derived"] and "calc:cost_of_capital" in rate["evidence"] and "calc:equity_beta" in rate["evidence"]

@@ -261,8 +261,11 @@ def cost_of_capital(figs: list[dict[str, Any]], tax: Calc | None, equity: float,
     )
     weight = equity / (equity + debt["value"])
     wacc = weight * ke.value + (1 - weight) * kd.value * (1 - tax_rate / 100)
+    # Both weights at one precision, enough to show the smaller one, so that they add to 100%.
+    places = len(rounded(min(weight, 1 - weight) * 100, 1, grouping=False).partition(".")[2])
+    shown = round(weight * 100, places)
     return [*out, kd, _EstimatedCapitalCost("cost_of_capital", "Cost of capital (weighted average)", wacc, "percent",
-                     f"cost of equity x {rounded(weight * 100, 0)}% + cost of debt x (1 - tax rate) x {rounded((1 - weight) * 100, 0)}%, "
+                     f"cost of equity x {shown:.{places}f}% + cost of debt x (1 - tax rate) x {100 - shown:.{places}f}%, "
                      f"weighted by market common equity and carrying borrowings (a market-debt proxy) at {debt['period_end']}, "
                      f"with {tax_note}",
                      ["calc:cost_of_equity", "calc:cost_of_debt", "calc:model_market_equity", *debt["ids"], *tax_ids],
