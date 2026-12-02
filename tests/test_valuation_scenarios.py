@@ -262,7 +262,8 @@ def test_end_to_end_valuation_matches_a_hand_computed_forecast(monkeypatch):
             grown = sales * (1 + (growth + (4 - growth) * min(k / 9, 1)) / 100)
             profit = grown * (12 + (margin - 12) * min((k + 1) / 5, 1)) / 100 * (1 - tax / 100)
             capital = 110 / 260 * (grown - sales) if k < 10 else long_run / 100 * grown * 0.04
-            value += (profit - capital) / 1.09 ** min(k + 1, 10) / (1 if k < 10 else 0.09 - 0.04)
+            # Mid-year: each year's flow from its middle, and the perpetuity from half a year before year ten ends.
+            value += (profit - capital) / 1.09 ** (min(k + 1, 10) - 0.5) / (1 if k < 10 else 0.09 - 0.04)
             sales = grown
         return value / 10
 
@@ -384,18 +385,19 @@ def test_normal_estimate_selects_and_labels_numeric_assumptions_in_code(tmp_path
 
 def test_reviewed_general_fixture_and_year_eleven_capital() -> None:
     inputs = {**OTHER_DRIVERS, "revenue_growth": 0.0, "tax_rate": 20.0, REINVESTMENT: 0.0, "terminal_growth": 0.0}
-    assert (enterprise_value(1000, 0.10, inputs) + 30 - 50) / 10 == pytest.approx(78)  # 80 a year forever at 10%
+    # 80 a year forever at 10%, arriving through each year: 800 at the year's start, carried half a year.
+    assert (enterprise_value(1000, 0.10, inputs) + 30 - 50) / 10 == pytest.approx((800 * 1.1**0.5 + 30 - 50) / 10)
     # From year eleven new capital per added sales takes its long-run value. A 10% margin, 20% tax and a 10% discount
     # rate mean capital of 80% of added sales earns exactly the cost of capital, so growth then adds no value.
     fair = {**inputs, LONG_RUN: 80.0}
     for growth in (2.0, 4.0):
         rows = dcf_rows(1000, 0.10, {**fair, "terminal_growth": growth})
         assert rows[-1]["reinvestment"] == pytest.approx(0.8 * rows[-1]["revenue"] * growth / 100)
-        terminal = present_value(rows, 10.0, growth, "fcff")[1] * 1.1 ** rows[-2]["time"]
+        terminal = present_value(rows, 10.0, growth, "fcff")[1] * 1.1 ** (rows[-2]["time"] - 0.5)
         assert terminal == pytest.approx(rows[-1]["operating_profit"] * 0.8 / 0.10)  # after-tax profit / rate
     stub = dcf_rows(1000, 0.1, inputs, 0.5)[0]
     assert stub["fcff"] == pytest.approx(40)
-    assert stub["present_value"] == pytest.approx(40 / 1.1**0.5)
+    assert stub["present_value"] == pytest.approx(40 / 1.1**0.25)  # a half-year stub's flow arrives over the stub
     loss = dcf_rows(1000, -0.1, {**inputs, "revenue_growth": 5.0, REINVESTMENT: 20.0})[0]
     assert loss["cash_tax"] == 0
     assert loss["reinvestment"] == pytest.approx(0.2 * 50)

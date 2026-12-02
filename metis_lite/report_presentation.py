@@ -752,6 +752,9 @@ def _assumptions_table(val: ScenarioResult, ev: dict[str, Row]) -> str:
             out.append(f"<td class='n'>{label(kind)}{value}<br><small>{origin}</small></td>")
         out.append(f"</tr><tr><td colspan='4'>{esc(readable_text(assumption['reason']))}</td></tr></tbody>")
     out.append("</table></div>")
+    if val["method"] == "discounted cash flow to the firm":
+        out.append("<p class='note'>Each year's cash flow is discounted from the middle of its period, since cash arrives "
+                   "through the year, and the value after year ten on the same basis.</p>")  # fmt: skip
     rejected = [
         f"<li>{esc(name.replace('_', ' ').capitalize())}, {esc(row['end'])} · "
         f"{cite(row['inputs'], amount(row['value'], 'percent'), ev)}. {esc(row['formula'])}. {esc(row['rejection'])}</li>"

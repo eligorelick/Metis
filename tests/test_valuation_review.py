@@ -403,8 +403,8 @@ def test_deficit_floors_cases_sensitivity_and_market_comparison():
         {"value": -763.8e6, "inputs": []},
     )
     case = scenario_model._run_case(model, DCF)
-    assert case["enterprise_value"] == pytest.approx(455.396e6)
-    assert case["enterprise_value"] + model.bridge["value"] == pytest.approx(-308.404e6)
+    assert case["enterprise_value"] == pytest.approx(455.396e6 * 1.1**0.5)  # cash arriving through each year
+    assert case["enterprise_value"] + model.bridge["value"] == pytest.approx(455.396e6 * 1.1**0.5 - 763.8e6)
     assert case["equity_value"] == 0
     assert case["per_share"] == 0
     result = dict(
@@ -561,7 +561,8 @@ def test_stub_sales_reconcile_to_full_year_with_filed_ytd():
     assert rows[0]["revenue"] == 60
     assert rows[0]["fcff"] == 6
     assert rows[0]["time"] == 0.25
-    assert explicit + terminal == pytest.approx(103.5, abs=0.01)
+    # The stub's 6 arrives over its quarter year; then 10 a year forever, each from the middle of its year.
+    assert explicit + terminal == pytest.approx(6 / 1.1**0.125 + 100 * 1.1**0.5 / 1.1**0.25)
 
 
 def test_sensitivity_prices_center_with_unrounded_drivers():
@@ -572,7 +573,7 @@ def test_sensitivity_prices_center_with_unrounded_drivers():
     grid = valuation.sensitivity(enterprise_value, drivers, "discount_rate", "terminal_growth", 1)
     assert grid["rates"][2] == 10.0
     assert grid["per_share"][2][1] == enterprise_value(drivers)
-    assert grid["per_share"][2][1] == pytest.approx(99.9600159936)
+    assert grid["per_share"][2][1] == pytest.approx(99.9600159936 * 1.10004**0.5)
 
 
 def test_bank_stub_distinguishes_period_return_from_effective_annual_rate():

@@ -131,7 +131,7 @@ def dcf_rows(
                 cash_tax=taxes,
                 reinvestment=reinvestment,
                 fcff=fcff,
-                present_value=fcff / (1 + r) ** t,
+                present_value=fcff / (1 + r) ** (t - duration / 2),  # cash arrives through the period
             )
         )
     if not all(math.isfinite(v) for row in rows for v in row.values()) or rows[-1]["fcff"] <= 0:
@@ -194,9 +194,14 @@ def bank_rows(
 
 
 def present_value(rows: list[dict[str, float]], rate: float, growth: float, measure: str) -> tuple[float, float]:
-    """Return discounted forecast and terminal values for the selected cash flow and rates."""
+    """Return discounted forecast and terminal values for the selected cash flow and rates.
+
+    Firm cash flows arrive through each year, so the perpetuity of year-eleven flows is discounted from half a year
+    before the end of year ten, as each explicit year is from its middle. Residual income is earned on book value held
+    for the whole year and is discounted from the year's end."""
     explicit = sum(row["present_value"] for row in rows[:-1])
-    terminal = rows[-1][measure] / ((rate - growth) / 100) / (1 + rate / 100) ** rows[-2]["time"]
+    years = rows[-2]["time"] - (0.5 if measure == "fcff" else 0)
+    terminal = rows[-1][measure] / ((rate - growth) / 100) / (1 + rate / 100) ** years
     if not math.isfinite(explicit + terminal):
         raise ValueError("nonfinite valuation")
     return explicit, terminal
