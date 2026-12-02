@@ -23,7 +23,7 @@ from .text import parse_number
 
 BASES = FILING_CONCEPTS["bases"]
 _T = TypeVar("_T")
-NONCURRENT_MARKETABLE_DEBT_TAG = "AvailableForSaleSecuritiesDebtSecuritiesNoncurrent"
+NONCURRENT_MARKETABLE_TAGS = {"AvailableForSaleSecuritiesDebtSecuritiesNoncurrent", "MarketableSecuritiesNoncurrent"}
 _INVESTMENT_TAGS = set(FILING_CONCEPTS["investment_tags"])
 _PREFERRED_TAGS = set(FILING_CONCEPTS["preferred_tags"])
 _PREFERRED_LINE = re.compile(

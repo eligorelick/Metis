@@ -215,6 +215,13 @@
       ],
       "marketable_debt"
     ],
+    "MarketableSecuritiesNoncurrent": [
+      [
+        "marketable securities",
+        "non-current marketable securities"
+      ],
+      "marketable_debt"
+    ],
     "LongTermDebtAndFinanceLeasesNoncurrent": [
       [
         "long-term borrowings",

@@ -326,11 +326,14 @@ class Facts:
         """Use the dated inputs of the equity bridge for the net financial debt measure."""
         end = assets["period_end"]
         bridge = self.valuation.get("equity_bridge") or {}
-        names = {"cash and current liquid investments", "carrying borrowings", "finance leases"}
+        liquid = BRIDGE_BALANCES[-1]  # filed noncurrent marketable securities count as liquid investments when filed
+        names = {"cash and current liquid investments", "carrying borrowings", "finance leases", liquid[1]}
         claims = bridge.get("claims", {}) if bridge.get("period_end") == end else {}
         net, low, high = 0.0, 0.0, 0.0
-        for metric, name, sign in BRIDGE_BALANCES[:5]:
+        for metric, name, sign in (*BRIDGE_BALANCES[:5], liquid):
             claim = claims.get(name) or dated_balance(self.rows, metric, name, end, self.sources)
+            if name == liquid[1] and claim["value"] is None:
+                continue
             self.use([r for r in self.rows if r["id"] in claim["inputs"]])
             if note := claim.get("evidence"):
                 self.notes.append(note)

@@ -418,13 +418,15 @@ def _balance_history(figs: list[dict[str, Any]], out: list[Calc]) -> tuple[str, 
         and (cash["period_end"], cash["cik"], cash["currency"])
         == (adjusted["period_end"], adjusted["cik"], adjusted["currency"])
     ):
+        end = adjusted["period_end"]  # filed noncurrent marketable securities are liquid investments too
+        held = [f for f in figs if f["metric"] == "statement_marketable_debt" and f["period_end"] == end][:1]
         net = Calc(
             "net_debt",
-            f"Net debt at {adjusted['period_end']}",
-            adjusted["value"] - cash["value"],
+            f"Net debt at {end}",
+            adjusted["value"] - cash["value"] - sum(f["value"] for f in held),
             "usd",
-            f"({adjusted['what']}) - ({cash['what']})",
-            adjusted["ids"] + cash["ids"],
+            f"({adjusted['what']}) - ({cash['what']})" + (" - noncurrent marketable securities" if held else ""),
+            adjusted["ids"] + cash["ids"] + [f["id"] for f in held],
         )
         out.append(net)
         return adjusted["period_end"], net

@@ -14,7 +14,7 @@ from .figures import MAGNITUDES, METRICS, SCALES, cik, filed_shape, fmt
 from .filing_recovery import PRIMARY_TAGS, REPORT_BASES, TABLE_PREFIX
 from .reference_data import FILING_REFERENCE
 from .same_date_claims import BASES as BRIDGE_BASES
-from .same_date_claims import NONCURRENT_MARKETABLE_DEBT_TAG
+from .same_date_claims import NONCURRENT_MARKETABLE_TAGS
 from .source_records import EvidenceSource, SourceIndex
 from .text import NUM_RE, normalize, parse_number
 from .xbrl_facts import FOREIGN_ANNUALS, TAGS, UNIT_WORDS, filed_statement, statement_unit, value_text
@@ -251,9 +251,9 @@ def _bridge_amount(claim: dict[str, Any], authority: dict[str, Any], source: Map
     metric = authority["metric"]
     if metric == "statement_marketable_equity" and tags != ["EquitySecuritiesFvNi"]:
         return None
-    if metric == "statement_cash" and {NONCURRENT_MARKETABLE_DEBT_TAG, "EquitySecuritiesFvNi"}.intersection(tags):
+    if metric == "statement_cash" and {*NONCURRENT_MARKETABLE_TAGS, "EquitySecuritiesFvNi"}.intersection(tags):
         return None
-    if metric == "statement_marketable_debt" and tags != [NONCURRENT_MARKETABLE_DEBT_TAG]:
+    if metric == "statement_marketable_debt" and (len(tags) != 1 or tags[0] not in NONCURRENT_MARKETABLE_TAGS):
         return None
     values = [
         parse_number(part[2].removesuffix(" " + unit))

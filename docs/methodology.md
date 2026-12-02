@@ -27,7 +27,7 @@ Moat and leadership evidence is graded in five-point slots: customer retention, 
 
 ## The valuation model
 
-Métis estimates what a share could be worth under a weak, middle and strong case. For most companies, it projects future cash flows and estimates what they are worth today. It adds eligible cash and investments and deducts debts and other claims before estimating value for common shareholders. For deposit-taking banks, it starts with book value for common shareholders and adds the estimated value of future earnings above the shareholders’ required return.
+Métis estimates what a share could be worth under a weak, middle and strong case. For most companies, it projects future cash flows and estimates what they are worth today. It adds eligible cash and investments, including marketable securities the balance sheet files as noncurrent, and deducts debts and other claims before estimating value for common shareholders. Net debt in the balance-sheet grade counts the same noncurrent marketable securities as liquid investments. For deposit-taking banks, it starts with book value for common shareholders and adds the estimated value of future earnings above the shareholders’ required return.
 
 Every forecast input comes from the company's filings or from dated market data. No input is a fixed number chosen for every company, and none is chosen to match the share price. The report's assumptions table states each rule beside its values.
 

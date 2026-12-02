@@ -50,6 +50,10 @@ def test_note_short_term_investments_are_added_once_to_normal_report_net_debt():
         {**figs[2], "authority": {**figs[2]["authority"], "accession": "other filing"}},
     ):
         assert {row.id: row.value for row in history([*figs[:2], invalid, figs[-1]], bank=False)}["net_debt"] == 30
+    # AAPL, FY2026: $80.2 billion of noncurrent marketable securities turned a net debt of $24.84 billion into net cash.
+    held = balance_fact("statement_marketable_debt", 30, tag="us-gaap:MarketableSecuritiesNoncurrent")
+    report = {row.id: row for row in history([*figs, held], bank=False)}
+    assert report["net_debt"].value == -5 and report["net_debt"].inputs[-1] == "statement_marketable_debt"
 
 
 def test_panel_net_debt_adds_separate_finance_leases_once():
