@@ -32,7 +32,7 @@ After a stock split, values per share stay on the share count filed before the s
 
 Extremely small nonzero percentages can be rounded by more than 2%. The report preserves a nonzero digit.
 
-Bank analysis is limited in v0.2. Métis marked its one JPMorgan Chase report Partial. It withheld all five bank financial factors because the filing evidence conflicted or was incomplete. It also withheld the valuation because it could not match the listed shares to the common share count in the U.S.-dollar filings. [JPMorgan Chase results](results.md#jpmorgan-chase)
+Bank analysis was limited in v0.2: Métis marked its one JPMorgan Chase report Partial, with all five bank financial factors and the valuation withheld. After the fixes of December 2, 2026 a new JPMorgan Chase report graded all seven business factors, gave a valuation and passed every publication check. One bank is not a test of the method, and a bank's total loans are not a required figure, because banks file that line gross, net or partly at fair value. [JPMorgan Chase results](results.md#jpmorgan-chase)
 
 In v0.2, the report can miss a disclosure that the company has no finance leases or that reported debt already includes them. That can leave the balance-sheet grade blank even when the filing gives enough information to grade it.
 
@@ -55,6 +55,7 @@ The cash generation grade uses one scale across industries. The scorecard has no
 - The forecast holds year-one sales growth within 20% either way. Very fast growers can look expensive when their price reflects growth above that limit.
 - The discount rate adds a fixed 5% equity risk premium to the Treasury yield. With the yield above 5% in late 2026, large companies such as Apple, Costco and Amazon traded at prices that imply returns of about 7% to 8%, below the model's 9% to 11%, so their prices sit well above the base value.
 - For a bank, loans are the filed total of loans held at amortized cost, which can be smaller than the balance-sheet line that also counts loans held at fair value or for sale. When a bank discloses unrealized losses and no capital ratio that reflects them, its balance-sheet grade is capped at C.
+- A bank's model moves return on equity to the cost of equity by year ten and values nothing earned after that, on common book value including goodwill. For a bank that earns well above its cost of equity the three values sit close together and well below the price: JPMorgan Chase's were $182 to $192 a share against a $324 close, and no return on equity gave the closing price. The three bank cases share one payout rate, the median of the latest years, and differ by return on equity.
 - Métis offers weak, middle and strong cases. It does not offer industry-specific scenarios.
 - The summary sets out the investment case and the strongest cited bull and bear arguments. It does not weigh them, rate the stock or give a price target.
 - Each web page outside U.S. government sites can supply at most 40 quoted words. Further facts must come from other pages or the original publisher, so some market-share and competitor figures can be missing.
@@ -67,3 +68,7 @@ Research, writing, and checking can each use Claude Code Max or an included Chat
 AI models write the reports. Métis checks reported figures and the filed inputs behind its calculations, but the checks can miss errors. Models can overlook disclosures or misread a table. The report links to its evidence and shows the assumptions behind its estimates.
 
 Grades for competitive advantage and leadership can vary from run to run because the research can find different filings and web pages, and an independent checker must accept the evidence each time. [Costco example](results.md#costco)
+
+A weakness reported in a company filing stays in the leadership grade until a later company filing reports it resolved. A news report or a regulator's release that it has ended appears in the text and does not change the grade. JPMorgan Chase's December 2026 report still counted a 2024 consent order that a saved news page reported as terminated in 2026.
+
+A report started on an earlier version of Métis and resumed on a later one can publish with its grades or valuation withheld, and pays for both filing readers again. Start such a report afresh. Finished reports from an earlier version open as they were saved.

@@ -2380,3 +2380,6 @@ def test_a_readers_confirming_row_shares_the_filed_rows_basis_and_must_agree_in_
     printed = {"value": "(12,055)", "scale": "millions"}
     amount = reader_acceptance._amount(printed, "common_cash_dividends_declared")
     assert amount is not None and amount[0] == 12_055_000_000
+    # AMZN, December 2026: "Less: current portion of long-term debt (6,827)" is a borrowing, not a negative balance.
+    less = reader_acceptance._amount({"value": "-6827", "scale": "millions"}, "current_borrowings")
+    assert less is not None and less[0] == 6_827_000_000

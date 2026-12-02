@@ -10,7 +10,7 @@ from decimal import Decimal
 from functools import lru_cache
 from typing import Any
 
-from .figures import MAGNITUDES
+from .figures import DEBT_METRICS, MAGNITUDES
 from .same_date_claims import _ZERO_LINES
 from .text import normalize
 
@@ -27,12 +27,9 @@ _ACCRUED = r"(?:accrued (?:expenses|liabilities)|other current liabilities|accou
 _LIQUID = r"(?:short.term investments|(?:marketable|debt|trading) securities|time deposits|certificates of deposit)"
 FOOTED = "The dated balance sheet foots and shows no balance for this claim."
 _BALANCE_TOTAL = re.compile(r"^total liabilities and .*equity")
-_OUTFLOWS = MAGNITUDES | {
-    "interest_expense",
-    "statement_cash_interest",
-    "income_tax_expense",
-    "common_cash_dividends_declared",
-}
+# Amounts a filing prints in brackets where it subtracts them, such as "Less: current portion of long-term debt".
+_PAID = {"interest_expense", "statement_cash_interest", "income_tax_expense", "common_cash_dividends_declared"}
+_OUTFLOWS = MAGNITUDES | DEBT_METRICS | _PAID
 _GROSS_INTEREST = re.compile(
     r"(?:total )?(?:gross )?interest (?:expense(?: on (?:borrowings|debt))?|on (?:borrowings|debt))"
 )
