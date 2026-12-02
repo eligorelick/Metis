@@ -452,3 +452,22 @@ def test_filing_history_resume_keeps_current_checkpoint_and_cutoff(
     for source in baseline.rglob("*"):
         if source.is_file():
             assert source.read_bytes() == (resumed / source.relative_to(baseline)).read_bytes()
+
+
+def test_a_joint_filings_exhibit_is_saved_under_the_issuers_own_address(tmp_path):
+    # DUK, December 2026: the index of an 8-K filed with subsidiaries linked a subsidiary's copy of each exhibit, and
+    # the report was refused for citing evidence from another issuer.
+    f = Filing("8-K", "0001104659-26-128747", "2026-11-17", "2026-11-17", "main.htm", "8.01")
+    index = '<tr><td>2</td><td>Release</td><td><a href="/Archives/edgar/data/17797/000110465926128747/ex99.htm">x</a></td><td>EX-99.1</td></tr>'
+
+    class Client:
+        urls: list[str] = []
+
+        def get(self, url):
+            self.urls.append(url)
+            return index.encode() if url.endswith("-index.htm") else b"<p>Text</p>"
+
+    (tmp_path / "sources" / "sec").mkdir(parents=True)
+    saved: list[Any] = []
+    sec._save_filing(Client(), f, 1326160, tmp_path, saved)  # type: ignore[arg-type]
+    assert all("/data/1326160/" in s["url"] for s in saved) and len(saved) == 2

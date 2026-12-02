@@ -383,7 +383,7 @@ def _save_filing(client: SecClient, f: Filing, cik: int, run_dir: Path, index: l
     for kind, desc, path in f.exhibits(client, base):
         extension = Path(path).suffix.lower()
         if extension in {".htm", ".html", ".txt"} and kind.upper().startswith("EX-99"):
-            ex_url = "https://www.sec.gov" + path if path.startswith("/") else base + path
+            ex_url = base + path.rsplit("/", 1)[-1]  # a joint filing's index links a co-registrant's copy
             raw = client.get(ex_url).decode("utf-8", errors="replace")
             save(
                 kind.lower().replace(".", "-"),
