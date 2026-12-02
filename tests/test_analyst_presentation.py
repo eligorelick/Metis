@@ -399,6 +399,11 @@ def test_issuer_multiples_leave_out_enterprise_value_when_the_bridge_has_no_valu
     assert "calc:issuer_equity" in ev and "calc:issuer_enterprise" not in ev
 
 
+def test_limits_list_a_missing_valuation_range_because_a_partial_cover_points_there():
+    run = {"company": {"as_of": "2026-12-02"}, "valuation": {}, "missing": ["the valuation range (no dated yield)"]}
+    assert "Unavailable in this report: the valuation range (no dated yield)." in report._report_limits(run)
+
+
 def test_a_bank_is_shown_against_its_book_value_and_its_forecast_is_of_equity():
     # JPM, December 2026: a bank's tables offered EV/EBITDA and an operating margin, each marked unavailable.
     quote = dict(price=330.83, date="2026-09-30", ticker="JPM", currency="USD", as_of="2026-09-30", source="s",

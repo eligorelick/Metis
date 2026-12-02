@@ -635,7 +635,7 @@ def _report_limits(run: dict[str, Any]) -> list[str]:
     for missing in run.get("missing", []):
         if missing.startswith("a comparison table"):
             limits.append("A verified peer comparison is unavailable.")
-        elif not missing.startswith("the valuation range"):
+        else:  # the cover of a Partial report points here, so a missing valuation range is listed too
             limits.append(f"Unavailable in this report: {esc(missing.removesuffix(' (the agent failed)'))}.")
     return limits
 
