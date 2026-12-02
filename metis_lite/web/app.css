@@ -71,7 +71,7 @@ svg:not(.lockup) { flex: none; }
 .entry:hover, .row-details summary:hover { background: var(--surface); }
 .company { font-size: 17px; font-weight: 600; line-height: 1.32; overflow-wrap: anywhere; }
 .company small { display: block; margin-top: 4px; color: var(--muted); font-size: 13px; font-weight: 400; }
-.ticker, .stats, .stage-heading > span { font-variant-numeric: tabular-nums; }
+.ticker, .stage-heading > span { font-variant-numeric: tabular-nums; }
 .ticker { font-size: 13px; font-weight: 650; letter-spacing: .03em; }
 .date { color: var(--muted); }
 .state { gap: 8px; font-weight: 550; }

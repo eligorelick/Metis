@@ -44,7 +44,7 @@ def main(argv: list[str]) -> int:
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport=DESKTOP, device_scale_factor=2)
-        page.add_init_script(f"localStorage.setItem('metis-theme', '{theme}')")
+        page.add_init_script(f"localStorage.setItem('metis-workspace-theme', '{theme}')")
         if screen == "home":
             page.goto(BASE)
             page.locator(".entry").first.wait_for()
@@ -54,7 +54,7 @@ def main(argv: list[str]) -> int:
         else:
             page.goto(f"{BASE}#/report/{run}")
             page.locator("#toc a").first.wait_for()
-            frame = next(f for f in page.frames if f.url.endswith("-report.html"))
+            frame = next(f for f in page.frames if "-report.html" in f.url)
             target = next(
                 (i for i, t in enumerate(page.locator("#toc a").all_inner_texts()) if t == "Financial results"), 1
             )

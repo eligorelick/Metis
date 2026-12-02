@@ -95,7 +95,7 @@ return `<div class="ev"><b>Assumption (${how[0]})</b>: ${esc(e.label)}, ${esc(e.
 `${esc(e.label)} = <b>${esc(e.display)}</b>`+(e.exact?`<br>Exact value: ${esc(e.exact)}`:'')+
 `<br><span class="note">Formula: ${esc(e.formula)}</span>${source}`+sub()+'</div>'}
 if(e.t==='judgment')return `<div class="ev"><b>${esc(e.label)}</b><div class="detail">${esc(e.text)}</div>`+sub()+'</div>';
-let h=`<div class="ev"><b>${esc(e.origin)} ? ${esc(e.title)}</b>${source}<br>${esc(e.text)}`;
+let h=`<div class="ev"><b>${esc(e.origin)} · ${esc(e.title)}</b>${source}<br>${esc(e.text)}`;
 if(e.context)h+=`<blockquote>${esc(e.context)}</blockquote>`;
 h+=(e.locations||[]).map(x=>`<p><a href="${esc(x.url)}" target="_blank" rel="noopener">Filing passage</a> · ${esc(x.where)}</p><blockquote>${esc(x.text)}</blockquote>`).join('');
 h+=`<blockquote><b>${esc(e.passage_origin)}</b> ${esc(e.passage)}</blockquote><span class="note">Exact passage confirmed in the saved copy by code. `+

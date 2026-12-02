@@ -25,7 +25,7 @@ A report quotes and cites material that Métis downloads when it runs. That mate
 
 - **SEC filings and Company Facts.** Downloaded from the U.S. Securities and Exchange Commission's EDGAR system. Métis sends the contact name and email you enter, as the SEC asks of automated readers, and makes at most two requests a second.
 - **Share prices.** Daily prices come from Yahoo Finance's chart service. Yahoo's terms apply to that data.
-- **Treasury yields.** The ten-year yield comes from the U.S. Department of the Treasury's published daily rates.
+- **Treasury yields.** The ten-year yield comes from the U.S. Department of the Treasury's published daily rates. When that file cannot be read, it comes from the Federal Reserve's H.15 release of selected interest rates.
 - **Web pages.** Research agents read public web pages. A report quotes at most 40 words from a page and links to it.
 
 The sample reports in [`docs/samples`](docs/samples) contain such quotations and figures. They are included to show what Métis produces.
