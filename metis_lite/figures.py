@@ -432,7 +432,7 @@ def debt_total(figs: list[dict[str, Any]]) -> BridgeTotal | None:
     result = _result([total, current, maturity], end)
     result["value"] = total["value"] + current["value"] - maturity["value"]
     result["formula"] = result["what"] = (
-        "long-term debt including current maturities + total current borrowings - current portion of debt"
+        "long-term debt including current maturities + total current borrowings - current portion of long-term debt"
     )
     return result
 

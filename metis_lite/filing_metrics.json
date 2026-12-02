@@ -18,7 +18,7 @@
     "cash_and_equivalents": "Cash and cash equivalents",
     "short_term_investments": "Short-term investments",
     "long_term_debt": "Long-term debt",
-    "current_debt": "Current portion of debt",
+    "current_debt": "Current portion of long-term debt",
     "line_of_credit": "Drawn line of credit",
     "noncurrent_line_of_credit": "Noncurrent drawn line of credit",
     "commercial_paper": "Commercial paper",
