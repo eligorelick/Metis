@@ -88,12 +88,8 @@
       "A filing passage that may show a weakness has not been reviewed"
     ],
     [
-      "no substantiated economic finding|no eligible observations",
+      "no substantiated economic finding|no eligible observations|fewer than two checked findings",
       "The research found too little checked evidence for this grade"
-    ],
-    [
-      "fewer than two checked findings",
-      "The research found fewer than two checked findings, and one item cannot decide this area"
     ],
     [
       "fewer than two of its three evidence areas",

@@ -112,7 +112,7 @@ def test_empty_figure_cell_only_describes_what_the_table_shows(metric):
             "unit": "USD",
         },
     ]
-    assert "Not shown" in report.figures_table(figs, [])
+    assert "<td class='n note'>—</td>" in report.figures_table(figs, [])
 
 
 def test_key_figures_cover_five_years_and_the_latest_interim_periods():
@@ -141,7 +141,7 @@ def test_key_figures_cover_five_years_and_the_latest_interim_periods():
     assert all(f'data-c="{f["id"]}"' in latest for f in [*interim, cash])
     balance = re.search(r"<tr><th>Cash and cash equivalents.*?</tr>", latest)[0]
     assert "(as of date shown)" in balance and "$55.78 billion" in balance
-    assert re.findall(r"<td class='n note'>([^<]+)</td>", balance) == ["Not shown", "-", "-"]
+    assert re.findall(r"<td class='n note'>([^<]+)</td>", balance) == ["—", "—", "—"]
     # A first-quarter 10-Q: the year to date is the quarter itself, so one pair of columns is shown.
     first = [fig(f"{k}{y}", kind, f"{y}-03-31", start=f"{y}-01-01") for k, kind in (("q", "quarter"), ("y", "year_to_date"))
              for y in (2025, 2026)]  # fmt: skip
@@ -351,7 +351,7 @@ def test_cover_shows_case_values_only_beside_a_valuation_grade_and_the_case_page
     }
     cover = report._cover_data(graded, model)  # type: ignore[arg-type]
     assert "$250" in cover and "$201.97<small> on 2026-11-27</small>" in cover
-    case = {"per_share": 10, "rows": [], "invalidation": []}
+    case = {"per_share": 10, "rows": []}
     model = {"method": "discounted cash flow", "valuation_date": "2026-09-30", "knowledge_cutoff": "2026-11-30",
              "starting_state": {"value": 100, "inputs": [], "period": "2026-09-30"}, "assumptions": {},
              "shares": {"value": 10_813_100_000, "inputs": [], "period_end": "2026-10-21"},

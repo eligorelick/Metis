@@ -161,6 +161,8 @@ def fmt(value: float, unit: str) -> str:
         return fmt(value, "usd").replace("$", unit + " ")
     a = abs(value)
     sign = "-" if value < 0 else ""
+    if a >= 1e12:
+        return f"{sign}${rounded(a / 1e12, 2)} trillion"
     if a >= 1e9:
         return f"{sign}${rounded(a / 1e9, 2)} billion"
     if a >= 1e6:

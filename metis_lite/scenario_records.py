@@ -65,23 +65,8 @@ class AssumptionCoverage(TypedDict):
     by_driver: dict[str, dict[str, str]]
 
 
-class DriverInvalidation(TypedDict):
-    """A dated threshold against which a later filing can challenge a case."""
-
-    driver: str
-    comparison: str
-    threshold: float
-    band: list[float]
-    unit: str
-    period_end: str
-    observation: str
-
-
 class ScenarioOutcome(TypedDict):
-    """Discounted forecast results shared by operating-company and bank cases.
-
-    Valuation-method details and invalidation for one case.
-    """
+    """Discounted forecast results shared by operating-company and bank cases."""
 
     pv_terminal: float
     equity_value: float
@@ -94,8 +79,6 @@ class ScenarioOutcome(TypedDict):
     pv_cash_flows: NotRequired[float]
     revenue_final: NotRequired[float]
     delta_from_base: NotRequired[float]
-    invalidation: NotRequired[list[DriverInvalidation]]
-    primary_driver: NotRequired[str]
     driver_delta_from_base: NotRequired[dict[str, float]]
 
 

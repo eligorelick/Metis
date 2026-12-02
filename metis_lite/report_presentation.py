@@ -83,8 +83,6 @@ def amount(value: float, unit: str) -> str:
     if unit == "usd_per_share" or unit.endswith("/shares"):
         prefix = "$" if unit in ("usd_per_share", "USD/shares") else unit.split("/")[0] + " "
         return f"{'-' if value < 0 else ''}{prefix}{rounded(abs(value), 2)}"
-    if abs(value) >= 1e12:
-        return f"{'-' if value < 0 else ''}{'$' if unit.upper() == 'USD' else unit + ' '}{rounded(abs(value) / 1e12, 2)} trillion"
     return fmt(value, unit).replace(".0 million", " million")
 
 
@@ -159,7 +157,7 @@ def grade_text(grade: Grade) -> str:
 
 
 def business_note(score: CalculatedScorecard) -> str:
-    """Say in one sentence what the business grade rests on and which parts could not be graded, and why."""
+    """Say in plain sentences what the business grade rests on and which parts could not be graded, and why."""
     business = score["business"]
     if business["status"] != "graded":
         return business["reason"]
@@ -169,31 +167,26 @@ def business_note(score: CalculatedScorecard) -> str:
         text = _plain_reason(part.get("unavailable") or [part["reason"]], grade=False).rstrip(".")
         return text[:1].lower() + text[1:]
 
-    def names(parts: list[str]) -> str:
-        return ", ".join(parts[:-1]) + (" and " if len(parts) > 1 else "") + parts[-1]
+    def said(within: str, reason: str, names: list[str]) -> str:
+        """One plain sentence naming the parts left out for one reason."""
+        listed = ", ".join(names[:-1]) + (" and " if len(names) > 1 else "") + names[-1]
+        text = f"{within}{listed} {'was' if len(names) == 1 else 'were'} not graded: {reason}."
+        return text[:1].upper() + text[1:]
 
     factors = cast(list[Mapping[str, Any]], score["factors"])
     graded = sum(f["score"] is not None for f in factors)
-    out = [f"Graded on all {len(factors)} factors." if graded == len(factors) else graded_on(factors, "factors") + "."]
-    gaps: dict[str, list[str]] = {}  # one sentence per reason for whole factors left out
+    head = f"Graded on all {len(factors)} factors." if graded == len(factors) else graded_on(factors, "factors") + "."
+    gaps: dict[tuple[str, str], list[str]] = {}  # whole factors first, then areas within a graded factor
     for factor in factors:
-        name = factor_name(cast(Factor, factor))
+        name, slots = factor_name(cast(Factor, factor)).lower(), factor.get("slots", [])
         if factor["score"] is None:
-            slots = factor.get("slots", [])
             reasons = {why(s) for s in slots if s["score"] is None}
             shared = len(reasons) == 1 and all(s["score"] is None for s in slots)
             reason = reasons.pop() if shared else why({"reason": factor["reason"]} if slots else factor)
-            gaps.setdefault(reason, []).append(name.lower())
-            continue
-        within: dict[str, list[str]] = {}
-        for slot in (s for s in factor.get("slots", []) if s["score"] is None):
-            within.setdefault(why(slot), []).append(SLOT_NAMES[slot["id"]].lower())
-        out.extend(f"Within {name.lower()}, {names(n)} {'was' if len(n) == 1 else 'were'} not graded: {w}."
-                   for w, n in within.items())  # fmt: skip
-    for w, n in reversed(gaps.items()):
-        sentence = f"{names(n)} {'was' if len(n) == 1 else 'were'} not graded: {w}."
-        out.insert(1, sentence[:1].upper() + sentence[1:])
-    return " ".join(out)
+            gaps.setdefault(("", reason), []).append(name)
+        for slot in (s for s in slots if s["score"] is None and factor["score"] is not None):
+            gaps.setdefault((f"Within {name}, ", why(slot)), []).append(SLOT_NAMES[slot["id"]].lower())
+    return " ".join([head, *(said(*key, n) for key, n in sorted(gaps.items(), key=lambda gap: bool(gap[0][0])))])
 
 
 WITHHELD_MARK = '<span class="withheld-mark" aria-hidden="true"></span>'
@@ -252,7 +245,9 @@ def finding(record: Row, sources: dict[str, Row], ev: dict[str, Row]) -> str:
     """Render a qualitative finding with its filing reference and excerpt."""
     inputs = record.get("inputs", [])
     excerpt = detail(ev, "report:finding:" + record["fingerprint"], "Quoted passage", record["passage"], inputs)
-    reason = esc(readable_text(record["reason"]))
+    # The stance label already precedes the finding, so a leading "Adverse:" in its text is dropped.
+    reason = re.sub(r"^(?:Adverse|Favorable|Mixed|Strength|Weakness)\s*:\s*", "", record["reason"])
+    reason = esc(readable_text(reason[:1].upper() + reason[1:]))
     kind = "Calculated" if inputs else "AI judgment"
     page = sources.get(record.get("source", ""), {})
     where = link(record["url"], f"{page['host']}, published {record['filed']}") if page.get("kind") == "web" else ""
@@ -372,6 +367,13 @@ def explain(score: CalculatedScorecard, company: Row, sources: dict[str, Row], e
     factors: list[Mapping[str, Any]] = list(score["factors"])
     measured = [f for f in factors if f.get("score") is not None]
     economic = ""
+    findings: list[Row] = []
+    for f in factors:  # only findings that count in the grade stand beside it
+        for s in (s for s in f.get("slots", []) if s["score"] is not None and f["score"] is not None):
+            findings.extend(s["adverse"] or [x for x in s["findings"] if x["stance"] in ("favorable", "mixed")])
+    head = list({f["fingerprint"]: f for f in findings}.values())
+    head.sort(key=lambda f: f["stance"] != "adverse")
+    head = head[:2]
     if measured:
         best, weakest = max(measured, key=lambda f: f["score"]), min(measured, key=lambda f: f["score"])
         text = (
@@ -381,20 +383,15 @@ def explain(score: CalculatedScorecard, company: Row, sources: dict[str, Row], e
         if best is not weakest:
             text += f" {factor_name(cast(Factor, weakest))} was the weakest."
             text += f" {plain_measure(weakest)}." if observation(weakest) else ""
-        economic = f"<p>{label('Calculated')}{esc(text)}</p>"
-        notes = ((v, f) for f, key in ((best, "positive"), (weakest, "negative")) for v in f[key])
+        economic = f"<p>{esc(text)}</p>"
+        listed = {f["reason"] for f in head}  # a finding listed below is not repeated as a note
+        notes = ((v, f) for f, key in ((best, "positive"), (weakest, "negative")) for v in f[key] if v not in listed)
         if context := next(((v, "slots" in f) for v, f in notes if "points before weighting" not in v), None):
-            economic += f"<p>{label('AI judgment' if context[1] else 'Calculated')}{esc(readable_text(context[0]))}</p>"
-    findings: list[Row] = []
-    for f in factors:
-        for s in f.get("slots", []):
-            findings.extend(s["adverse"] or [x for x in s["findings"] if x["stance"] in ("favorable", "mixed")])
-    head = list({f["fingerprint"]: f for f in findings}.values())
-    head.sort(key=lambda f: f["stance"] != "adverse")
+            economic += f"<p>{label('AI judgment') if context[1] else ''}{esc(readable_text(context[0]))}</p>"
     if head:
         if any(f.get("checker") == "synthetic fixture" for f in head):
             economic += "<p class='note'>Fixture report. Semantic verdicts were supplied by a test.</p>"
-        economic += "<ul>" + "".join(finding(f, sources, ev) for f in head[:2]) + "</ul>"
+        economic += "<ul>" + "".join(finding(f, sources, ev) for f in head) + "</ul>"
     return economic
 
 
@@ -408,12 +405,12 @@ def scorecard_block(score: ScorecardView, company: Row, sources: dict[str, Row],
         return "".join(out) + "</section>"
     business = score["business"]
     grade = _grade_label("business", grade_text(business))
-    out.append(f"<div class='grade'>{label('Calculated')}<span>{grade}</span></div>")
+    out.append(f"<div class='grade'><span>{grade}</span></div>")
     out.append(f"<p class='coverage'>{esc(business_note(score))}</p>")
     out.append(explain(score, company, sources, ev))
     g = score["fundamentals"]
     out.append(
-        f"<h2 id='fundamentals'>Fundamentals and factors</h2><p>{label('Calculated')}Fundamentals {_grade_label('fundamentals', grade_text(g))}"
+        f"<h2 id='fundamentals'>Fundamentals and factors</h2><p>Fundamentals {_grade_label('fundamentals', grade_text(g))}"
         f" · {graded_on([f for f in score['factors'] if 'slots' not in f], 'factors')}</p>"
     )
     if g["status"] == "withheld":
@@ -662,7 +659,7 @@ def case_block(val: Mapping[str, Any], ev: dict[str, Row], *, valuation_reasons:
 def _projected_sales(rows: list[dict[str, Any]]) -> str:
     if len(rows) != 11 or any("revenue" not in row or not row.get("end") for row in (rows[0], rows[-2])):
         return ""
-    periods = (f"{esc(amount(r['revenue'], 'USD'))} for the {'remainder of the fiscal year' if r.get('duration', 1) < 0.99 else 'period'}"
+    periods = (f"{esc(amount(r['revenue'], 'USD'))} for the {'remainder of the fiscal year' if r.get('duration', 1) < 0.99 else 'fiscal year'}"
                f" ending {esc(r['end'])}" for r in (rows[0], rows[-2]))  # fmt: skip
     return f"<p>{label('Estimated')}Projected revenue is {' and '.join(periods)}.</p>"
 
@@ -731,17 +728,7 @@ def _modeled_cases(val: ScenarioResult, ev: dict[str, Row]) -> str:
         ]
         if changes:
             out.append("<p>Drivers differing from base</p>" + items(changes))
-        invalid = []
-        for rule in row["invalidation"]:
-            threshold = amount(rule["threshold"], "percent")
-            if rule["comparison"] == "outside":
-                low, high = rule["band"]
-                threshold = f"{amount(low, 'percent')} to {amount(high, 'percent')}"
-            invalid.append(
-                f"{rule['driver'].replace('_', ' ').capitalize()} {rule['comparison']} "
-                f"{threshold} in a comparable filing for the period ended {rule['period_end']}."
-            )
-        out.append(items(invalid, "What would invalidate the case") + "</article>")
+        out.append("</article>")
     return "".join(out) + "</div>" + _assumptions_table(val, ev)
 
 

@@ -1797,7 +1797,7 @@ def test_synthetic_research_grades_reach_published_report(tmp_path, monkeypatch,
     grade_label = grade["letter"]
     assert f'<strong data-grade="business">{grade_label}</strong>' in lead
     note = report_presentation.business_note(card)
-    assert note.startswith("Graded on 6 of 7 factors. Moat was not graded: the research found fewer than two")
+    assert note.startswith("Graded on 6 of 7 factors. Moat was not graded: the research found too little checked")
     assert report_presentation.esc(note) in lead
     rights = "Within leadership and governance, shareholder rights and related parties was not graded"
     assert (rights in note) == (variant == "missing")

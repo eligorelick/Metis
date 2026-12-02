@@ -214,7 +214,7 @@ def _publish_report(
     results = acceptance(report_data, items, ev, html)
     coverage = {
         "every section is present",
-        "the company and at least four named rivals side by side",
+        "the company and at least four verified named rivals",
         "every section ends with a What this means paragraph",
         "valuation range computed in three scenarios",
     }
@@ -299,7 +299,7 @@ def acceptance(run: dict[str, Any], items: list[dict[str, Any]], ev: dict[str, A
         "at most 40 words quoted from any web page outside SEC and U.S. government sites": all(
             v <= verify.WEB_WORD_CAP for v in web_words.values()
         ),
-        "the company and at least four named rivals side by side": len(run["rival_table"]) >= 5,
+        "the company and at least four verified named rivals": len(run["rival_table"]) >= 5,
         "every section ends with a What this means paragraph": endings >= required,
         "every written sentence was read by the checker against what it cites": all(
             verdicts.get(writer.unit_key(x, where), {}).get("verdict") == "supported" for x, where in units

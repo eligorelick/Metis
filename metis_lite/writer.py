@@ -130,7 +130,7 @@ def judgment_context(
             "label": f"{case.title()} scenario",
             "record": {
                 "per_share": fmt(outcome["per_share"], "usd_per_share"),
-                **_selected(outcome, "primary_driver", "driver_delta_from_base"),
+                **_selected(outcome, "driver_delta_from_base"),
                 "assumptions": parameters,
                 "limitations": _selected(val, "method", "problems", "assumption_coverage", "market_status"),
             },

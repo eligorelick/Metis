@@ -582,5 +582,5 @@ def _measure(
             if features.get("recurring_fcf") and paid > 0 and f.cash(years) >= paid:
                 cap = None
         if cap is not None:
-            f.notes.append("Share-reduction credit capped at neutral pending evidence of recurring FCF funding.")
+            f.notes.append("Buybacks earn no extra credit until free cash flow is shown to fund them year after year.")
     return change, cap

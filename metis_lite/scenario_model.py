@@ -19,7 +19,7 @@ from .financial_history import BRIDGE_BALANCES, dated_balance
 from .input_confidence import GROUPS, valuation_share_counts, valuation_share_restriction, weakest
 from .market_metrics import price_calc
 from .research import bank_method
-from .scenario_records import DriverInvalidation, DriverObservation, ScenarioOutcome, ScenarioResult
+from .scenario_records import DriverObservation, ScenarioOutcome, ScenarioResult
 from .scorecard_inputs import finite_number
 from .valuation import CASE_NAMES, bank_rows, dcf_rows, fiscal_anchor, present_value, sensitivity, solve
 
@@ -340,7 +340,6 @@ def _publish_cases(
     result["forecast_inputs"] = {k: start[k] for k in ("revenue", "margin", "value") if k in start}
     inputs = list(dict.fromkeys([*start["inputs"], *bridge["inputs"], *shares["inputs"],
                                  *(i for a in assumptions.values() for i in a["evidence"])]))  # fmt: skip
-    span_drivers = ("return_on_equity",) if bank else ("revenue_growth", "operating_margin")
     numerator = ("opening common book + discounted residual income and perpetuity" if bank
                  else "discounted FCFF and perpetuity + carrying-value equity bridge")  # fmt: skip
     denominator = (
@@ -350,24 +349,8 @@ def _publish_cases(
     )
     formula = f"max(0, {numerator}) / {denominator}"
     calcs = []
-    first, last = resolved[next(iter(resolved))]["drivers"], resolved[next(reversed(resolved))]["drivers"]
     for case, outcome in resolved.items():
-        direction = "above" if case == "lower" else "below" if case == "upper" else "outside"
-        invalidation = [
-            DriverInvalidation(
-                driver=name,
-                comparison=direction,
-                threshold=outcome["drivers"][name],
-                band=[first[name], last[name]],
-                unit="percent",
-                period_end=model.periods[4][1].isoformat(),
-                observation="comparable annual filing observation",
-            )
-            for name in span_drivers
-        ]
         outcome["delta_from_base"] = outcome["per_share"] - base["per_share"]
-        outcome["invalidation"] = invalidation
-        outcome["primary_driver"] = span_drivers[0]
         outcome["driver_delta_from_base"] = {k: v - base_drivers[k] for k, v in outcome["drivers"].items()}
         calc = Calc(f"value_per_share_{case}", f"Model value per share, {case} scenario (judgment)",
                     outcome["per_share"], "usd_per_share", formula, inputs)  # fmt: skip

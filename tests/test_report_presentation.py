@@ -54,8 +54,8 @@ def test_valuation_letter_places_the_close_against_the_case_values(close: float,
 def test_case_sales_use_the_last_explicit_year_before_the_perpetuity() -> None:
     rows = [{"end": f"{2027 + i}-09-30", "revenue": (i + 1) * 1e12} for i in range(11)]
     text = report_presentation._projected_sales(rows)
-    assert "$1.00 trillion for the period ending 2027-09-30" in text
-    assert "$10.00 trillion for the period ending 2036-09-30" in text
+    assert "$1.00 trillion for the fiscal year ending 2027-09-30" in text
+    assert "$10.00 trillion for the fiscal year ending 2036-09-30" in text
     assert "2037" not in text
     assert report_presentation._projected_sales([{"common_equity": 500.0}] * 11) == ""
     stub = report_presentation._projected_sales([{**rows[0], "duration": 0.25}, *rows[1:]])
@@ -144,6 +144,64 @@ def test_summary_names_a_qualitative_factor_once_and_labels_its_finding() -> Non
     assert f'<span class="origin">AI judgment</span>{finding}' in html
 
 
+def test_grade_box_prints_each_finding_once_without_a_repeated_stance_or_calculated_tag() -> None:
+    # AAPL, 2026-12-01: "CalculatedB", and the Fortune finding printed twice as "Adverse · Adverse: Fortune reported ...".
+    text = "Adverse: Fortune reported that Apple faced supply constraints."
+    found = {"id": "f", "fingerprint": "f", "stance": "adverse", "reason": text, "passage": "Supply was constrained.",
+             "url": "https://fortune.example/a", "filed": "2026-11-02", "source": "web"}  # fmt: skip
+    slot = {**_slot("cost_distribution", 0, ""), "adverse": [found], "findings": [found]}
+    moat = _factor("moat", "graded", [slot], score=0.0, label="Moat", negative=[text])
+    cash = _factor("cash_generation", "graded", score=100.0, value=26.7)
+    sources = {"web": {"kind": "web", "host": "fortune.example"}}
+    html = report_presentation.explain({"factors": [cash, moat]}, {"name": "Apple"}, sources, {})  # type: ignore[typeddict-item]
+    assert html.count("Fortune reported") == 1 and "Adverse · Fortune reported that Apple" in html
+    assert "Calculated" not in html and "AI judgment" in html
+    card = {"status": "calculated", "business": {"status": "graded", "letter": "B", "reason": ""}, "factors": [cash],
+            "fundamentals": {"status": "graded", "letter": "A"}, "market": {}}  # fmt: skip
+    assert "Calculated" not in report_presentation.scorecard_block(card, {"name": "Apple"}, {}, {})  # type: ignore[arg-type]
+
+
+def test_rival_table_leaves_out_dash_only_rows_and_says_once_how_rivals_were_named() -> None:
+    from metis_lite import report
+
+    def row(name, **cells):
+        return {"name": name, "year": "2025-12-31", "basis": {"text": "named as a competitor elsewhere", "cites": [name]},
+                **{k: {"text": v, "cites": [k]} for k, v in cells.items()}, "pe": {"text": "—", "cites": []}}  # fmt: skip
+
+    html = report.rival_block([row("Apple", revenue="$416.16 billion"), row("Alphabet", revenue="$402.84 billion"),
+                               row("Samsung"), row("Xiaomi")])  # fmt: skip
+    assert "Alphabet" in html and "Samsung" not in html and "Xiaomi" not in html
+    assert "How it is named" not in html and html.count("named as a competitor elsewhere") == 1
+    assert 'data-c="Alphabet">Alphabet</button>' in html and "A dash means" in html
+    css = report.CSS
+    assert "td.n,.analyst tbody th{white-space:nowrap}" in css and ".narrative td.n" not in css
+
+
+def test_cover_labels_the_three_model_values_and_puts_the_close_on_its_own_row() -> None:
+    from metis_lite import report
+
+    graded = {"status": "withheld", "market": {"valuation": {"status": "graded", "value": 2.4, "inputs": [
+        {"price": {"price": 351.19, "date": "2026-12-01"}}]}}}  # fmt: skip
+    model = {
+        "scenarios": {case: {"per_share": v} for case, v in (("lower", 100.05), ("base", 118.39), ("upper", 146.17))}
+    }
+    cover = report._cover_data(graded, model)  # type: ignore[arg-type]
+    values = cover.split('<p class="cover-label">Model value per share</p><dl>', 1)[1].split("</dl>", 1)[0]
+    assert [n for n in ("$100.05", "$118.39", "$146.17", "$351.19") if n in values] == ["$100.05", "$118.39", "$146.17"]
+    assert '<dl class="cover-price"><div><dt>Closing price</dt><dd>$351.19<small> on 2026-12-01</small>' in cover
+
+
+def test_large_amounts_read_in_trillions_and_the_dividend_yield_in_two_decimals() -> None:
+    from test_price_measures import calcs
+
+    from metis_lite.figures import fmt
+
+    assert fmt(5_103_557_032_058.96, "usd") == "$5.10 trillion"
+    assert report_presentation.amount(1.24e12, "USD") == "$1.24 trillion"
+    assert calcs()["price_dividend_yield"]["display"].endswith("%")
+    assert len(calcs()["price_dividend_yield"]["display"].split(".")[1]) == 3  # two decimals and the % sign
+
+
 def test_withheld_reasons_keep_the_saved_cause_and_read_as_sentences() -> None:
     missing = "No evidence supports the discount rate, which needs a dated Treasury yield."
     assert (
@@ -179,7 +237,7 @@ def test_estimated_historical_balance_displays_sensitivity_beside_component() ->
         "basis": basis,
         "period_end": "2025-12-31",
     }
-    case = {"per_share": 10, "delta_from_base": 0, "rows": [], "driver_delta_from_base": {}, "invalidation": []}
+    case = {"per_share": 10, "delta_from_base": 0, "rows": [], "driver_delta_from_base": {}}
     val = {
         "method": "discounted cash flow",
         "valuation_date": "2025-12-31",
@@ -197,7 +255,7 @@ def test_estimated_historical_balance_displays_sensitivity_beside_component() ->
 
 
 def test_case_changes_give_small_percentage_point_deltas_enough_precision() -> None:
-    case = {"per_share": 10, "delta_from_base": 0, "rows": [], "invalidation": [], "drivers": {"growth": 2.5}}
+    case = {"per_share": 10, "delta_from_base": 0, "rows": [], "drivers": {"growth": 2.5}}
     val = {
         "method": "discounted cash flow",
         "valuation_date": "2025-12-31",

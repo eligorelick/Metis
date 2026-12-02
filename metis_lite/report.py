@@ -28,8 +28,9 @@ h3{font:600 .95rem/1.4 var(--sans);color:var(--muted);margin:1.5em 0 .4em}
 h4{margin:1em 0 .35em}p,main ul,blockquote{max-width:70ch}main ul{padding-left:1.25em}li+li{margin-top:.35em}
 .brandline{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:right}.brandline svg{height:22px;width:auto;flex:none}
 .meta,.note,.small{color:var(--muted);font-size:.875em}.cover>p{margin:.65em 0 1.25em}.cover h1+.meta{max-width:none;margin:0}
-.cover-data dl{display:grid;grid-template-columns:subgrid;margin:0}.cover-grades{grid-column:span 3}.cover-values{grid-column:span 4}
-.cover-data{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:12px 16px;margin:0;padding:16px;
+.cover-data dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 16px;margin:0}.cover-data .cover-price{margin-top:12px;grid-template-columns:1fr}
+.cover-label{margin:0 0 .35em;color:var(--muted);font-size:.8em;font-weight:600}.cover-data .cover-label+dl dt{font-weight:400}
+.cover-data{display:grid;grid-template-columns:3fr 4fr;gap:16px 24px;margin:0;padding:16px;
 background:var(--surface);border-top:2px solid var(--accent);font-variant-numeric:tabular-nums lining-nums}
 .cover-data dt{color:var(--muted);font-weight:600;font-size:.8em}.cover-data dd{margin:.35em 0 0;font-weight:600}
 .cover-data dd small{display:block;font-weight:400;color:var(--muted)}
@@ -49,7 +50,7 @@ main a:is(:hover,:focus),.panel a:is(:hover,:focus){color:var(--accent);text-dec
 table,.chart,.case-value{font-variant-numeric:tabular-nums lining-nums}
 th,td{border-bottom:1px solid var(--line);padding:.5em .65em;text-align:left;vertical-align:top}
 th{font-weight:600}thead th{color:var(--muted);font-size:.9em;border-bottom-color:var(--rule)}
-.n,.analyst thead th:nth-child(n+3){text-align:right}td.n,.analyst tbody th{white-space:nowrap}.n .origin,.narrative td.n{white-space:normal}
+.n,.analyst thead th:nth-child(n+3){text-align:right}td.n,.analyst tbody th{white-space:nowrap}.n .origin{white-space:normal}
 .panel{position:fixed;inset:auto 0 0;width:auto;max-width:none;max-height:62vh;margin:0;overflow:auto;background:var(--bg);color:var(--ink);
 border:0;border-top:1px solid var(--rule);padding:16px 20px;font-size:.9rem;overflow-wrap:anywhere}
 .panel::backdrop{background:transparent}.panel .x{float:right;border:1px solid var(--muted);background:var(--bg);color:inherit;
@@ -66,9 +67,8 @@ details{margin:.7em 0}summary{cursor:pointer;font-weight:600;font-size:.95em}
 .cases{grid-template-columns:repeat(3,minmax(0,1fr));gap:0 16px}.cases .card{border:0}.cases h3{text-transform:uppercase;border-bottom:1px solid var(--rule);padding-bottom:.45em}
 .case-value{display:block;text-align:right;font-size:1.15em;font-weight:600}
 @media(min-width:900px){.panel{left:auto;right:20px;bottom:20px;width:460px;border:1px solid var(--rule)}}
-@media screen and (max-width:680px), print and (max-width:760px){.cover-data{grid-template-columns:repeat(4,minmax(0,1fr))}.cover-values{grid-column:1/-1}.cards,.cases{grid-template-columns:1fr}}
-@media screen and (max-width:480px){.cover-data .cover-grades{grid-column:1/-1;grid-template-columns:repeat(3,minmax(0,1fr))}
-.cover-data .cover-values{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:12px}}
+@media screen and (max-width:680px), print and (max-width:760px){.cover-data{grid-template-columns:1fr}.cards,.cases{grid-template-columns:1fr}}
+@media screen and (max-width:480px){table{font-size:.8rem}th,td{padding:.45em .3em}}
 @page{size:auto;margin:18mm 16mm;font:9pt 'Schibsted Grotesk',system-ui,sans-serif;color:#575a5e;
 @bottom-right{content:'Page ' counter(page) ' of ' counter(pages)}}
 @media print{
@@ -190,16 +190,16 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
                             amount += " (filed share class unspecified)"
                     cells[col] = _cell(f["id"], origin, amount)
             if point and cells:  # a balance has no year-to-date value
-                cells |= {col: "<td class='n note'>-</td>" for col in columns if col[0] == "year_to_date"}
+                cells |= {col: "<td class='n note'>—</td>" for col in columns if col[0] == "year_to_date"}
             basis = f" <span class='small'>({'as of date shown' if point else 'year ended'})</span>"
-            rows.append(_row(esc(METRICS[metric]) + (basis if annual or point else ""), cells, "Not shown"))
+            rows.append(_row(esc(METRICS[metric]) + (basis if annual or point else ""), cells, "—"))
         for prefix, label in (HISTORICAL_CALCS if annual else {}).items():
             cells = {}
             for col in columns:
                 if k := by_calc.get(f"{prefix}_{col[1]}"):
                     amount = presentation.amount(k["value"], k["unit"])
                     cells[col] = _cell("calc:" + k["id"], _level(k.get("figure_inputs", [])), amount)
-            rows.append(_row(label, cells, "-"))
+            rows.append(_row(label, cells, "—"))
         heads = (end if annual else f"{binding.PERIODS[kind].capitalize()} {end}" for kind, end in columns)
         head = "".join(f"<th class='n'>{esc(heading)}</th>" for heading in heads)
         return f"<div class='wrap'><table><thead><tr><th>Figure</th>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
@@ -330,19 +330,34 @@ def market_block(val: dict[str, Any], calcs: list[dict[str, Any]]) -> str:
 
 def rival_block(rows: list[dict[str, Any]]) -> str:
     """The company and its named rivals on the same measures."""
+    cols = [("revenue", "Revenue, latest year"), ("growth", "Growth"),
+            ("margin", rows[0].get("margin_kind", "Operating margin") if rows else ""), ("pe", "P/E, latest close")]  # fmt: skip
+    rows = [r for i, r in enumerate(rows) if not i or any((r.get(k) or {}).get("cites") for k, _ in cols)]
     if not rows:
         return ""
-    cols = [("basis", "How it is named"), ("revenue", "Revenue, latest year"), ("growth", "Revenue growth"),
-            ("margin", rows[0].get("margin_kind", "Operating margin")), ("pe", "P/E, latest close")]  # fmt: skip
-
-    numeric = {"revenue", "growth", "margin", "pe"}
-    head = "".join(f"<th class='{'n' if k in numeric else ''}'>{esc(t)}</th>" for k, t in cols)
-    body = "".join(f"<tr><th>{esc(r['name'])}<br><span class='note'>{esc('year to ' + r['year'] if r['year'] else '')}</span></th>"
-                   + "".join(_text_cell(r.get(k) or {}, numeric=k in numeric) for k, _ in cols) + "</tr>" for r in rows)  # fmt: skip
+    head = "".join(f"<th class='n'>{esc(t)}</th>" for _, t in cols)
+    body = ""
+    for r in rows:  # a rival's name cites the claim that names it as a rival
+        name = esc(r["name"])
+        if cites := (r.get("basis") or {}).get("cites"):
+            name = f'<button type="button" class="s" data-c="{esc(" ".join(cites))}">{name}</button>'
+        year = f"<br><span class='note'>{esc('year to ' + r['year'])}</span>" if r["year"] else ""
+        cells = "".join(_text_cell(r.get(k) or {}, numeric=True) for k, _ in cols)
+        body += f"<tr><th scope='row'>{name}{year}</th>{cells}</tr>"
+    named: dict[str, list[str]] = {}
+    for r in rows[1:]:
+        named.setdefault(r["basis"]["text"], []).append(r["name"])
+    how = "; ".join(f"{', '.join(names)}: {basis}" for basis, names in named.items() if not numbers_in(basis))
     return ("<h3>The company and its named rivals</h3><div class='wrap'><table><thead>"
-            f"<tr><th>Company</th>{head}</tr></thead><tbody>{body}</tbody></table></div><p class='note'>Revenue, growth and margin are "
+            f"<tr><th>Company</th>{head}</tr></thead><tbody>{body}</tbody></table></div><p class='note'>"
+            + (f"How each rival was identified: {esc(how)}. " if how else "") + "Revenue, growth and margin are "
             "drawn from each company's own annual report. For a bank, revenue is net interest income plus noninterest income "
-            "and margin is net income divided by that revenue. Pay peers are named in the proxy statement for pay comparison. P/E is the last close by the cutoff ÷ the latest fiscal year's diluted earnings per share; a dash means it is unavailable.</p>")  # fmt: skip
+            "and margin is net income divided by that revenue. Pay peers are named in the proxy statement for pay comparison. "
+            "P/E is the last close by the cutoff ÷ the latest fiscal year's diluted earnings per share. A dash means "
+            "the figure is not available: for P/E, the price or the earnings figure was not found, earnings were "
+            "negative, the figures are in another currency, two share classes reported different earnings, or the "
+            "stock split after that fiscal year. A rival with no figure in any column is named in the text but left out "
+            "of the table.</p>")  # fmt: skip
 
 
 def _bars(points: list[tuple[str, float, str]], title: str, line: bool = False) -> str:
@@ -610,7 +625,9 @@ def _report_limits(run: dict[str, Any]) -> list[str]:
         f"The filing cutoff is {esc(run['company']['as_of'][:10])}.",
     ]  # fmt: skip
     if run["valuation"].get("schema_version"):
-        limits.append("Scenario values use dated common shares and assumptions from comparable evidence and defaults.")
+        limits.append(
+            "Scenario values use dated common shares and assumptions measured from the company's filings and dated market data."
+        )
     if checks and "filled" not in checks:
         limits.append("Structured filing data was not read for this report.")
     if checks.get("derived_operating_income"):
@@ -669,9 +686,10 @@ def _cover_data(score: ScorecardView, val: dict[str, Any]) -> str:
     price = date = None
     if cases and comparison.get("value") is not None:
         price, date = presentation.amount((quote := comparison["inputs"][0]["price"])["price"], "usd_per_share"), quote.get("date")  # fmt: skip
-    cells.append(f"<div><dt>Closing price</dt><dd>{esc(price or '—')}{f'<small> on {esc(date)}</small>' if price and date else ''}</dd></div>")  # fmt: skip
+    close = f"<div><dt>Closing price</dt><dd>{esc(price or '—')}{f'<small> on {esc(date)}</small>' if price and date else ''}</dd></div>"  # fmt: skip
     return ('<div class="cover-data"><dl class="cover-grades">' + "".join(cells[:3])
-            + '</dl><dl class="cover-values">' + "".join(cells[3:]) + "</dl></div>")  # fmt: skip
+            + '</dl><div class="cover-values"><p class="cover-label">Model value per share</p><dl>' + "".join(cells[3:])
+            + f'</dl><dl class="cover-price">{close}</dl></div></div>')  # fmt: skip
 
 
 def _print_header(name: str, ticker: str, date: str) -> str:
