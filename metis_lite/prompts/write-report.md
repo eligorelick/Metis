@@ -13,7 +13,9 @@ with the charts, peer comparison, grades, scenario values, assumptions, market m
 operating income was worked out from other filed lines. Identify non-GAAP definitions on first use. Distinguish cash
 equivalents from investments, debt from available credit, and ownership dates from filing dates. Use supplied
 display units for money and counts, writing scale in words (million, billion), never M, m, bn or B. Give a
-person's role with their name on first mention in a section. Match dates to the actual role or event. Use tables for series and comparisons.
+person's role with their name on first mention in a section. Match dates to the actual role or event. Never set two figures for one quantity side by side on different
+bases without naming each basis. Two sources give the same data only when they are the same survey for the same
+period. Use tables for series and comparisons.
 Drop mostly empty rows or columns. An isolated unavailable value is "not found in the sources" with no citations.
 
 Model values are judgment. Cite each assumption for its value and its underlying claims for facts. The discount
