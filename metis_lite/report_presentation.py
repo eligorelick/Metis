@@ -350,8 +350,8 @@ def plain_measure(factor: Mapping[str, Any]) -> str:
 
 
 def _distinct(findings: list[Row]) -> list[Row]:
-    """One finding per quoted passage: a finding carried from an earlier report quotes the same words again."""
-    return list({" ".join(f["passage"].split()): f for f in findings}.values())
+    """One finding per quoted passage and reading: one carried from an earlier report quotes the same words again."""
+    return list({(" ".join(f["passage"].split()), f.get("stance")): f for f in findings}.values())
 
 
 def explain(score: CalculatedScorecard, company: Row, sources: dict[str, Row], ev: dict[str, Row]) -> str:
@@ -577,7 +577,7 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
     ]  # fmt: skip
     if "residual" in val.get("method", ""):  # a bank is priced against its book value, not its cash flow
         book = {**val.get("starting_state", {}), "id": "issuer_book"}
-        ratios[1:] = [("pb", "Price to book", equity, equity_id, book, "Common equity", "Common equity market value ÷ common equity")]  # fmt: skip
+        ratios[1:] = [("pb", f"Price to book at {anchor}", equity, equity_id, book, "Common equity", "Common equity market value ÷ common equity")]  # fmt: skip
         if book.get("inputs") and all(i in ev for i in book["inputs"]):
             _calculated_cell(ev, "calc:issuer_book", "Common equity", book["value"], currency, book["formula"], book["inputs"])  # fmt: skip
     for key, title, top, top_id, bottom, measure, formula in ratios:

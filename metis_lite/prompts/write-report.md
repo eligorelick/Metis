@@ -31,8 +31,8 @@ Follow this section order, covering each topic as far as the evidence permits.
   reinvestment). Then results, cash, guidance, valuation measures and the next dated events. Both cases are
   arguments from evidence, never a call: no probability, preferred side, rating, target or advice.
 - Business: products, customers, pricing, operating measures and definitions, revenue of each product line or
-  segment with its growth (as a table over the filing years when the evidence has it), regional mix, supplier
-  dependencies, changes over the filing years and stated strategy.
+  segment, with its growth where the evidence states it (as a table over the filing years when the evidence has
+  them), regional mix, supplier dependencies, changes over the filing years and stated strategy.
 - Sector: size, growth, share, sources and definitions, demand, costs, industry returns and regulation.
 - Competitors: compare named rivals' scale, growth, margin, offerings, strategy and market measures. State how each
   rival was identified and distinguish a pay peer from a competitor.

@@ -1184,16 +1184,18 @@ def test_scores_flat_shares_at_neutral_and_caps_unfunded_shrinkage():
     change = factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]
     assert change["score"] == change["score_cap"] == 50
     # Filed free cash flow that covered the dividends and buybacks lifts the cap; a shortfall keeps it.
-    for buybacks, capped in ((30, False), (90, True)):
+    # A company that pays no dividend files no dividend line, and its buybacks are judged on their own.
+    for buybacks, dividends, capped in ((30, 10, False), (90, 10, True), (30, 0, False)):
         flows = [
             fig(metric, end, value, basis="us-gaap:" + basis)
             for end in YEARS[-3:]
             for metric, value, basis in (
                 ("operating_cash_flow", 100, "NetCashProvidedByUsedInOperatingActivities"),
                 ("capital_expenditures", 20, "PaymentsToAcquirePropertyPlantAndEquipment"),
-                ("dividends_paid", 10, "PaymentsOfDividendsCommonStock"),
+                ("dividends_paid", dividends, "PaymentsOfDividendsCommonStock"),
                 ("share_repurchases", buybacks, "PaymentsForRepurchaseOfCommonStock"),
             )
+            if value
         ]
         funded = factors(build(COMPANY, [*rows, *flows], [], fiscal_years=YEARS))["capital_allocation"]
         assert (funded["score_cap"] == 50) == capped and (funded["score"] > 50) != capped, funded
