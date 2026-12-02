@@ -1,6 +1,6 @@
 import pytest
 
-from metis_lite.narrative_checks import check_sentence
+from metis_lite.narrative_checks import check_report, check_sentence
 from metis_lite.narrative_checks import evidence as bound
 
 # Passages taken from three issuers' own 10-K text in saved development and trial runs.
@@ -63,3 +63,25 @@ def test_the_checked_statement_supplies_the_period_and_scale_its_passage_only_im
     for old, changed in (("2026", "2025"), ("84.1M", "85.1M")):
         assert check_sentence({"text": sentence.replace(old, changed), "cites": ["c"]}, ev)
     assert check_sentence({"text": sentence, "cites": ["c"]}, {"c": {**ev["c"], "quoted_passage": ""}})  # not found
+
+
+def test_a_page_dated_after_the_cutoff_or_an_excluded_filing_never_reaches_the_report():
+    text = "The review remains open."
+    company = {"name": "Co", "as_of": "2026-11-26", "excluded_accessions": ["0000000001-26-000009"]}
+    sources = {
+        "early": {"kind": "web", "host": "news.example", "published": "2026-11-14", "content": text},
+        "late": {"kind": "web", "host": "news.example", "published": "2026-11-27", "content": text},
+        "undated": {"kind": "web", "host": "news.example", "content": text},
+        "excluded": {"kind": "sec", "filed": "2026-11-20", "accession": "0000000001-26-000009", "content": text},
+    }
+    claims = [{"id": sid, "text": text, "passage": text, "source": sid} for sid in sources]
+    ev = bound(claims, [], sources, company=company, judgments={"scenario:lower": {
+        "kind": "scenario", "case": "lower", "label": "Lower scenario", "record": {}}})  # fmt: skip
+    sentences = [{"text": text, "cites": [sid]} for sid in sources]
+    draft = {"sections": [{"key": "risks", "paragraphs": [{"sentences": sentences}], "tables": []}]}
+    clean, dropped = check_report(draft, ev)
+    assert [x["cites"] for x in clean["sections"][0]["paragraphs"][0]["sentences"]] == [["early"], ["undated"]]
+    assert {d["text"] for d in dropped} == {text} and len(dropped) == 2
+    scenario = {"text": "The lower scenario assumes the review stays open.", "cites": ["scenario:lower"]}
+    assert check_sentence({**scenario, "cites": ["scenario:lower", "early"]}, ev) == ""
+    assert check_sentence({**scenario, "cites": ["scenario:lower", "undated"]}, ev)

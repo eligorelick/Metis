@@ -42,6 +42,9 @@ def evidence(claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
     if facts is None:
         facts = binding.authorities(claims, sources or {}, company)
     issuers = {r["ticker"]: r["name"] for r in rivals or []}
+    known = company or {}
+    cutoff = min(known.get("cutoff") or "9999", known.get("as_of") or "9999")[:10]
+    excluded = {a.replace("-", "") for a in known.get("excluded_accessions", [])}
     for claim in claims:
         cid = claim["id"]
         source = (sources or {}).get(claim.get("source", ""), {})
@@ -62,6 +65,10 @@ def evidence(claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
         day = {"web": source.get("published"), "sec": source.get("filed")}.get(source.get("kind", ""))
         if day:
             item["publication_date"] = day
+        # No look-ahead: a source dated after the cutoff or an excluded filing supports nothing, and an undated page
+        # supports no scenario or grade sentence.
+        item["late"] = (day or "")[:10] > cutoff or (source.get("accession") or "").replace("-", "") in excluded
+        item["undated"] = source.get("kind") == "web" and not re.fullmatch(r"\d{4}-\d\d-\d\d", (day or "")[:10])
         if passage_found(claim["passage"], source.get("content", "")):  # word for word, whoever published it
             item["quoted_passage"] = claim["passage"]
         ev[cid] = item
@@ -253,6 +260,10 @@ def check_sentence(s: dict[str, Any], ev: dict[str, dict[str, Any]], allow_empty
     if m:
         return f"uses banned wording '{m.group()}'"
     cited = [ev[c] for c in s["cites"]]
+    if any(item.get("late") for item in cited):
+        return "cites a source dated after the report cutoff or a filing excluded from it"
+    if any(item.get("undated") for item in cited) and any(item["kind"] in ("scenario", "grade") for item in cited):
+        return "an undated web page cannot support a scenario or grade sentence"
     remaining = _without_bound_dates(text, cited) if DATE_TOKEN.search(text) else text
     if why := _check_judgment(remaining, cited):
         return why
