@@ -136,6 +136,22 @@ def test_market_snapshot_undoes_future_splits_and_preserves_ex_date_basis(tmp_pa
     assert "did not match" in saved["comparisons"]["SPY"]["error"] and list(saved["comparisons"]) == ["SPY"]
 
 
+def test_a_rivals_closes_reach_back_before_its_fiscal_year_end(tmp_path, monkeypatch):
+    # AAPL, 2026-12-01: HP's P/E was a dash because its saved closes began after its October 31 fiscal year end.
+    starts = {}
+
+    def transport(request, **kwargs):
+        url = urlsplit(request.full_url)
+        starts[url.path.rsplit("/", 1)[1]] = int(parse_qs(url.query)["period1"][0])
+        return payload([("2023-06-12", 30, 30), ("2023-06-13", 33, 33), ("2023-06-14", 34, 34)])
+
+    monkeypatch.setattr(market_yahoo, "_open", transport)
+    rivals = [{"ticker": "HPQ", "report": {"period": "2021-10-31"}}, {"ticker": "LATE", "report": {"period": ""}}]
+    (tmp_path / "rivals.json").write_text(json.dumps(rivals), encoding="utf-8")
+    market.scorecard_price(tmp_path, COMPANY, VALUATION)
+    assert starts["HPQ"] < stamp("2021-10-31") < starts["COST"] == starts["SPY"] == starts["LATE"]
+
+
 def test_a_split_after_the_filed_share_count_is_stated_for_values_per_share(tmp_path, monkeypatch):
     # Yahoo can leave the sessions after a split without closes, as it did for Sandisk in November 2026.
     rows = [("2023-06-12", 30, 30), ("2023-06-13", 33, 33), ("2023-06-14", None, None)]

@@ -354,9 +354,9 @@ def rival_block(rows: list[dict[str, Any]]) -> str:
             "drawn from each company's own annual report. For a bank, revenue is net interest income plus noninterest income "
             "and margin is net income divided by that revenue. Pay peers are named in the proxy statement for pay comparison. "
             "P/E is the last close by the cutoff ÷ the latest fiscal year's diluted earnings per share. A dash means "
-            "the figure is not available: for P/E, the price or the earnings figure was not found, earnings were "
-            "negative, the figures are in another currency, two share classes reported different earnings, or the "
-            "stock split after that fiscal year. A rival with no figure in any column is named in the text but left out "
+            "the figure is not available: for P/E, the price or the earnings figure was not found, earnings were zero "
+            "or negative, earnings were not in U.S. dollars, two filed earnings figures for that year differ, the saved "
+            "prices do not reach back to that fiscal year's end, or the stock split after it. A rival with no figure in any column is named in the text but left out "
             "of the table.</p>")  # fmt: skip
 
 
