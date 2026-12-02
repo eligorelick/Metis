@@ -718,7 +718,7 @@ def _assumptions_table(val: ScenarioResult, ev: dict[str, Row]) -> str:
     head = "<h3>Assumptions and rates</h3><div class='wrap'><table><thead><tr><th scope='col'>Assumption</th>"
     out = [head + "".join(f"<th scope='col' class='n'>{CASE_NAMES[c]}</th>" for c in SCENARIOS) + "</tr></thead>"]
     for name, assumption in val["assumptions"].items():
-        title = name.replace("_", " ").capitalize()
+        title = name.replace("_", " ").replace("roe", "return on equity").capitalize()
         out.append(f"<tbody class='assumption'><tr><th scope='row'>{esc(title)}</th>")
         for case in SCENARIOS:
             spec = assumption["cases"][case]
