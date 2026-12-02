@@ -28,7 +28,7 @@ Four tests are skipped unless private archives are present. That is expected.
 
 - **Test first.** A fix comes with a test that fails without it.
 - **No net growth.** A change may not add more lines under `metis_lite/` than it removes, and the app stays under the limit in `tools/check_code_quality.py`. The pull request check enforces both.
-- **No invented values.** A figure in a report comes from a filing or from dated market data, or the report leaves it blank and says why. Do not add a default that stands in for missing evidence.
+- **No invented company values.** A figure in a report comes from a filing or from dated market data. A missing input is reported as not available and is never replaced by a default. The few fixed conventions the method uses are named in [docs/methodology.md](docs/methodology.md).
 - **Method changes are documented.** If a change alters how a grade or a value is worked out, update [docs/methodology.md](docs/methodology.md) and [docs/limits.md](docs/limits.md) in the same pull request.
 - **No paid runs in tests.** Tests never start an AI model or download from the internet. Use saved inputs.
 
