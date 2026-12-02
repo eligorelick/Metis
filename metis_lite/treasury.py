@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import math
+import time
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -38,15 +39,16 @@ def _year(year: str) -> list[tuple[str, float]]:
     return rows
 
 
-def _fed(url: str, again: bool = True) -> list[tuple[str, float]]:
+def _fed(url: str, tries: int = 4) -> list[tuple[str, float]]:
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
             table = list(csv.reader(response.read(4_000_000).decode("utf-8-sig").splitlines()))
         start = [row[:1] for row in table].index(["Time Period"])
     except (OSError, ValueError):
-        if again:  # one bad answer must not withhold a valuation: ask once more
-            return _fed(url, again=False)
+        if tries > 1:  # the Federal Reserve sometimes answers with an empty page: wait and ask again
+            time.sleep(3)
+            return _fed(url, tries - 1)
         raise
     column = table[start].index("RIFLGFCY10_N.B")  # the ten-year column; days without a yield read "ND"
     return [(dt.date.fromisoformat(row[0]).isoformat(), float(row[column]))

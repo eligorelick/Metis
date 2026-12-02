@@ -72,6 +72,7 @@ def test_treasury_falls_back_to_the_federal_reserve_copy_when_the_treasury_is_do
             return csv_text.encode()
 
     monkeypatch.setattr(treasury, "_year", down)
+    monkeypatch.setattr(treasury.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(treasury.urllib.request, "urlopen", Response)
     selected = treasury.model_yield(tmp_path, "2026-09-30")
     assert (selected["date"], selected["rate"]) == ("2026-09-29", 5.26)
@@ -85,12 +86,12 @@ def test_treasury_falls_back_to_the_federal_reserve_copy_when_the_treasury_is_do
     assert treasury.model_yield(tmp_path, "2026-09-30") == selected
     assert treasury.model_yield(tmp_path, "2026-10-01")["error"].endswith("could not be loaded (HTTPError).")
     again = fetched[1].replace("09/16/2026&to=09/30/2026", "09/17/2026&to=10/01/2026")
-    assert fetched[2:] == ["2026", again, again]  # the Federal Reserve is asked once more before giving up
+    assert fetched[2:] == ["2026", *[again] * 4]  # the Federal Reserve is asked four times before giving up
     pipeline._write(path, {**selected, "source": "https://example.com/yields.csv"})
     assert not release_validation._treasury_output(path, "2026-09-30")
     assert "error" in treasury.model_yield(tmp_path, "2026-09-30", cached_only=True)
     assert "error" in treasury.model_yield(tmp_path, "2026-09-30")
-    answers = iter([b"<html>Service unavailable</html>", csv_text.encode()])  # AAPL 2026-12-01: one bad answer
+    answers = iter([b"<html>Service unavailable</html>", b"", csv_text.encode()])  # seen live: an empty page, twice
 
     class Flaky(Response):
         def read(self, limit):
