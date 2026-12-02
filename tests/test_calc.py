@@ -396,3 +396,16 @@ def test_trailing_diluted_eps_weights_dated_diluted_shares():
     assert "ttm_diluted_eps" not in by_id(financial_history.history(rows[:-2], bank=False))
     rows[1]["authority"] = {"accession": "earlier-unreconciled-filing", "cik": "1"}
     assert "ttm_diluted_eps" not in by_id(financial_history.history(rows, bank=False))
+
+
+def test_growth_between_a_53_week_and_a_52_week_year_says_so():
+    figs = [
+        fig("revenue", "2023-09-30", 371.0),
+        fig("revenue", "2024-09-28", 380.0),
+        fig("revenue", "2025-09-27", 400.0),
+    ]
+    for row, start in zip(figs, ("2022-09-25", "2023-10-01", "2024-09-29"), strict=True):
+        row["period_start"] = start
+    labels = {c.id: c.label for c in financial_history.history(figs, bank=False)}  # type: ignore[arg-type]
+    assert labels["revenue_growth_2024-09-28"].endswith("comparing a 53-week year with a 52-week year")
+    assert labels["revenue_growth_2025-09-27"] == "Revenue growth, year to 2025-09-27"

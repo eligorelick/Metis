@@ -10,7 +10,7 @@ A report is Final when it passes the app’s checks, includes all required infor
 
 ## The business grade
 
-Métis grades five financial factors. It looks at growth, profitability, cash generation, the balance sheet and how management uses capital. For banks, it uses loan losses in place of cash generation. It also grades competitive advantage and how leaders run the company.
+Métis grades five financial factors. It looks at growth, profitability, cash generation, the balance sheet and how management uses capital. For banks, it uses loan losses in place of cash generation. How management uses capital is measured by the yearly change in the diluted share count; a falling count scores above neutral only when filed free cash flow over the same years covered the dividends and buybacks paid. It also grades competitive advantage and how leaders run the company.
 
 Cash generation uses free cash flow: operating cash flow minus capital spending. Capital spending is every filed purchase of property, plant and equipment plus capitalized software, as standard free-cash-flow practice defines it; purchased intangibles such as patents are excluded.
 

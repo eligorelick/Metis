@@ -362,6 +362,9 @@ def _revenue_history(
             old, new = pair
             growth = (new["value"] / old["value"] - 1) * 100
             label = f"Revenue growth, year to {cur}"
+            days = () if bank else [(r.get("period_start") or r["period_end"], r["period_end"]) for r in pair]
+            if {scorecard_inputs.period_days(*span) for span in days} == {364, 371}:
+                label += ", comparing a 53-week year with a 52-week year"
             formula = "revenue this year / revenue prior year - 1"
             out.append(Calc(f"revenue_growth_{cur}", label, growth, "percent", formula, [new["id"], old["id"]]))
     for end in ends:

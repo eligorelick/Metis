@@ -582,8 +582,10 @@ def _measure(
         with suppress(Unavailable):
             years = f.dates(2 if f.alternate_label else 3)
             paid = sum(abs(v) for m in ("dividends_paid", "share_repurchases") for v in f.series(m, years))
-            if features.get("recurring_fcf") and paid > 0 and f.cash(years) >= paid:
+            if paid > 0 and f.cash(years) >= paid:  # the filed free cash flow covered dividends and buybacks
                 cap = None
         if cap is not None:
-            f.notes.append("Buybacks earn no extra credit until free cash flow is shown to fund them year after year.")
+            f.notes.append(
+                "Buybacks earn no extra credit: free cash flow over these years did not cover dividends and buybacks."
+            )
     return change, cap

@@ -40,9 +40,9 @@ def price_calc(price: dict[str, Any]) -> Calc:
 
 
 def _measure(latest: dict[str, Any], key: str, name: str, value: float, unit: str, formula: str, *inputs: str,
-             url: str = "", display: str = "", **leaf: Any) -> dict[str, Any]:  # fmt: skip
+             url: str = "", **leaf: Any) -> dict[str, Any]:  # fmt: skip
     """One dated price measure; one with its own source address also carries that source as a market leaf."""
-    row = asdict(Calc(key, name, value, unit, formula, list(inputs), display))
+    row = asdict(Calc(key, name, value, unit, formula, list(inputs)))
     if url:
         source = dict(t="calc", display=leaf.get("end"), formula=latest["source"], url=url, inputs=[], start="",
                       currency="USD", period_type="balance_sheet_date", **leaf)  # fmt: skip
@@ -145,8 +145,7 @@ def _year_measures(rows: list[dict[str, Any]], year: list[dict[str, Any]], snap:
         total = sum(d["amount"] for d in paid)
         out.append(_measure(rows[-1], "price_dividend_yield", f"Dividend yield, twelve months to {long_date(end)}",
                             100 * total / close, "percent", f"100 x the ${total:g} a share with ex-dates from "
-                            f"{paid[0]['date']} to {paid[-1]['date']} / latest close", "market:history",
-                            display=f"{100 * total / close:.2f}%"))  # fmt: skip
+                            f"{paid[0]['date']} to {paid[-1]['date']} / latest close", "market:history"))  # fmt: skip
     else:
         omitted.append("No dividend went ex in the twelve months." if "dividends" in snap
                        else "Dividends were not saved with these prices.")  # fmt: skip

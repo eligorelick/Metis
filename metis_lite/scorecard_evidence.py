@@ -607,7 +607,7 @@ FACTOR_FEATURES = {
     "cash_generation": ("working_capital", "tax"),
     "credit_quality": ("reserve_release",),
     "balance_sheet": ("capital_needs", "capital_loss", "capital_stress"),
-    "capital_allocation": ("recurring_fcf", "split"),
+    "capital_allocation": ("split",),
 }
 
 

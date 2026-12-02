@@ -202,15 +202,11 @@ def test_cover_labels_the_three_model_values_and_puts_the_close_on_its_own_row()
     assert '<dl class="cover-price"><div><dt>Closing price</dt><dd>$351.19<small> on 2026-12-01</small>' in cover
 
 
-def test_large_amounts_read_in_trillions_and_the_dividend_yield_in_two_decimals() -> None:
-    from test_price_measures import calcs
-
+def test_large_amounts_read_in_trillions() -> None:
     from metis_lite.figures import fmt
 
     assert fmt(5_103_557_032_058.96, "usd") == "$5.10 trillion"
     assert report_presentation.amount(1.24e12, "USD") == "$1.24 trillion"
-    assert calcs()["price_dividend_yield"]["display"].endswith("%")
-    assert len(calcs()["price_dividend_yield"]["display"].split(".")[1]) == 3  # two decimals and the % sign
 
 
 def test_withheld_reasons_keep_the_saved_cause_and_read_as_sentences() -> None:

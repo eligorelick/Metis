@@ -115,6 +115,7 @@ def test_saved_closes_bind_the_calculations_and_render_the_block_and_rival_colum
                                                                             "start": "", "period_type": "balance_sheet_date"}}  # fmt: skip
     bound = binding.calc_authorities(rows, facts)
     assert {"calc:price_close", "calc:price_spy_return", "calc:price_market_value", "calc:price_to_earnings",
+            "calc:price_dividend_yield",
             "calc:rival_PEER_price_to_earnings"} <= set(bound)  # fmt: skip
     assert bound["calc:rival_PEER_price_to_earnings"]["lineage"]["cik"] == "2"
     ev = {}

@@ -1183,6 +1183,20 @@ def test_scores_flat_shares_at_neutral_and_caps_unfunded_shrinkage():
     rows[-1] = fig("common_shares_outstanding", YEARS[-1], 90, stock=True, unit="shares")
     change = factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]
     assert change["score"] == change["score_cap"] == 50
+    # Filed free cash flow that covered the dividends and buybacks lifts the cap; a shortfall keeps it.
+    for buybacks, capped in ((30, False), (90, True)):
+        flows = [
+            fig(metric, end, value, basis="us-gaap:" + basis)
+            for end in YEARS[-3:]
+            for metric, value, basis in (
+                ("operating_cash_flow", 100, "NetCashProvidedByUsedInOperatingActivities"),
+                ("capital_expenditures", 20, "PaymentsToAcquirePropertyPlantAndEquipment"),
+                ("dividends_paid", 10, "PaymentsOfDividendsCommonStock"),
+                ("share_repurchases", buybacks, "PaymentsForRepurchaseOfCommonStock"),
+            )
+        ]
+        funded = factors(build(COMPANY, [*rows, *flows], [], fiscal_years=YEARS))["capital_allocation"]
+        assert (funded["score_cap"] == 50) == capped and (funded["score"] > 50) != capped, funded
 
 
 def test_payout_cannot_replace_share_counts():
@@ -2028,7 +2042,6 @@ def test_walmart_style_prospective_control_disclosure_is_excluded():
         ("JPM", "tax", "A discrete tax benefit reduced the effective tax rate."),
         ("BAC", "capital_needs", "We expect higher regulatory capital needs."),
         ("JPM", "split", "The board declared a split of the common stock."),
-        ("JPM", "recurring_fcf", "The change in operating cash is expected to recur."),
         ("JPM", "reserve_release", "A reserve release reduced credit loss provision."),
         ("BAC", "capital_loss", "Market losses reduced regulatory capital."),
         ("BAC", "capital_stress", "The stress test increased our required buffer."),

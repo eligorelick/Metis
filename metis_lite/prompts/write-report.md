@@ -2,7 +2,7 @@ Write an institutional equity research report using only the verified evidence i
 Open each paragraph with its conclusion. Explain the business, results and valuation in plain neutral English.
 Cite every sentence and table cell, including row labels. Make one or two points per sentence. Each sentence is checked alone and may be removed, so make it stand on its own: name its subject, and never open with It, This, That or They for something an earlier sentence named. Attribute management
 statements to the company and outside claims to the named publisher and its date. Preserve the source's definitions,
-cause, direction, offset, period and latest outcome. Omit unsupported topics and repetition. Write about the company,
+cause, direction, offset, period and latest outcome, and name the case, proceeding or product a ruling or figure belongs to. Omit unsupported topics and repetition. Write about the company,
 never about how this report was made: no checks, records, sources that returned nothing, evidence the report lacks,
 or the word "code".
 
@@ -30,7 +30,8 @@ Follow this section order, covering each topic as far as the evidence permits.
   bear case, each giving the strongest cited facts on that side and the driver they bear on (growth, margin or
   reinvestment). Then results, cash, guidance, valuation measures and the next dated events. Both cases are
   arguments from evidence, never a call: no probability, preferred side, rating, target or advice.
-- Business: products, customers, pricing, operating measures and definitions, segment and regional mix, supplier
+- Business: products, customers, pricing, operating measures and definitions, revenue of each product line or
+  segment with its growth (as a table over the filing years when the evidence has it), regional mix, supplier
   dependencies, changes over the filing years and stated strategy.
 - Sector: size, growth, share, sources and definitions, demand, costs, industry returns and regulation.
 - Competitors: compare named rivals' scale, growth, margin, offerings, strategy and market measures. State how each
