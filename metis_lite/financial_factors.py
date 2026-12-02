@@ -109,8 +109,9 @@ class Facts:
         self.use(rows)
         if not rows:
             raise Unavailable(f"No eligible {metric} for {end or 'the measurement date'}.")
-        selected = min(rows, key=lambda r: (figures._precision(r), r.get("authority", {}).get("filed", ""), r["id"]))
-        if len({self.scope(r) for r in rows}) > 1 or any(not _same_period_amount(selected, r) for r in rows):
+        tagged = [r for r in rows if self.scope(r)[0] != metric] or rows  # a reader's confirming row has no tag
+        selected = min(tagged, key=lambda r: (figures._precision(r), r.get("authority", {}).get("filed", ""), r["id"]))
+        if len({self.scope(r) for r in tagged}) > 1 or any(not _same_period_amount(selected, r) for r in rows):
             raise Unavailable(f"Conflicting {metric} scope or amount for {end}.")
         return selected
 
@@ -502,12 +503,7 @@ def _operating_profitability(
     return value, "Sector-normalized operating margin", anchors, details
 
 
-def _measure(
-    key: str,
-    bank: bool,
-    f: Facts,
-    features: dict[str, Any],
-) -> tuple[float, float | None]:
+def _measure(key: str, bank: bool, f: Facts, features: dict[str, Any]) -> tuple[float, float | None]:
     cap = None
     if key == "growth":
         if bank:
@@ -556,13 +552,16 @@ def _measure(
         approach = actual.get("regulatory_approach")
         if not approach or approach != minimum.get("regulatory_approach"):
             raise Unavailable("Same-date binding CET1 approach and buffered requirement are unavailable.")
-        if features.get("capital_loss"):
-            actual = f.pick("cet1_stressed_ratio", end, False)
-            if actual.get("regulatory_approach") != approach:
-                raise Unavailable("Material capital losses require a same-approach stress reconciliation.")
-            f.negatives.append("A separately reconciled stress ratio reflects disclosed capital losses.")
+        if features.get("capital_loss"):  # without a ratio that reflects the losses, the factor is capped
+            cap, note = 50, "Disclosed unrealized losses are not reflected in the regulatory capital ratio."
+            with suppress(Unavailable):
+                stressed = f.pick("cet1_stressed_ratio", end, False)
+                if stressed.get("regulatory_approach") == approach:
+                    actual, cap = stressed, None
+                    note = "A separately reconciled stress ratio reflects disclosed capital losses."
+            f.negatives.append(note)
         f.notes.append("Binding capital approach: " + approach)
-        return actual["value"] - minimum["value"], None
+        return actual["value"] - minimum["value"], cap
     if bank:
         ends = f.dates(3)
         allocated = f.board_allocations(ends)

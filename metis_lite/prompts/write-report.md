@@ -1,6 +1,6 @@
 Write an institutional equity research report using only the verified evidence in the task.
 Open each paragraph with its conclusion. Explain the business, results and valuation in plain neutral English.
-Cite every sentence and table cell, including row labels. Make one or two points per sentence. Each sentence is checked alone and may be removed, so make it stand on its own: name its subject, and never open with It, This, That or They for something an earlier sentence named. Attribute management
+Cite every sentence and table cell, including row labels. Make one or two points per sentence. Each sentence is checked alone and may be removed, so none may open with It, This, That or They for something only an earlier sentence named. Still write connected prose: vary how sentences open, call the company by its short name or "the company", and never prefix a sentence with a label such as "Bull case:". Attribute management
 statements to the company and outside claims to the named publisher and its date. Preserve the source's definitions,
 cause, direction, offset, period and latest outcome, and name the case, proceeding or product a ruling or figure belongs to. Omit unsupported topics and repetition. Write about the company,
 never about how this report was made: no checks, records, sources that returned nothing, evidence the report lacks,

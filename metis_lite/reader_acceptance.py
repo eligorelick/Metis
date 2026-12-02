@@ -27,7 +27,12 @@ _ACCRUED = r"(?:accrued (?:expenses|liabilities)|other current liabilities|accou
 _LIQUID = r"(?:short.term investments|(?:marketable|debt|trading) securities|time deposits|certificates of deposit)"
 FOOTED = "The dated balance sheet foots and shows no balance for this claim."
 _BALANCE_TOTAL = re.compile(r"^total liabilities and .*equity")
-_OUTFLOWS = MAGNITUDES | {"interest_expense", "statement_cash_interest", "income_tax_expense"}
+_OUTFLOWS = MAGNITUDES | {
+    "interest_expense",
+    "statement_cash_interest",
+    "income_tax_expense",
+    "common_cash_dividends_declared",
+}
 _GROSS_INTEREST = re.compile(
     r"(?:total )?(?:gross )?interest (?:expense(?: on (?:borrowings|debt))?|on (?:borrowings|debt))"
 )

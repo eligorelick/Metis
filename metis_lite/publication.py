@@ -67,7 +67,7 @@ def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: lis
 
 
 PUBLICATION = "publication.json"
-VERSION = 3  # raise when a change makes saved evidence replay differently: an earlier report then opens as saved
+VERSION = 4  # raise when a change makes saved evidence replay differently: an earlier report then opens as saved
 
 
 def publication(run_dir: Path) -> tuple[str, Path | None]:

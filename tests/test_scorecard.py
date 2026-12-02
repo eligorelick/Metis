@@ -1862,6 +1862,14 @@ def test_bank_cet1_requires_a_same_approach_and_buffered_requirement():
     data = build(company, [], [], sources=sources, claims=claims, fiscal_years=YEARS)
     capital = factors(data)["balance_sheet"]
     assert capital["value"] == 3 and capital["score"] == 75
+    # Disclosed capital losses with no ratio that reflects them cap the factor; they no longer withhold it.
+    losses = "Unrealized losses on held-to-maturity securities were $20 billion at December 31, 2025."
+    lossy = {sid: source(sid, "\n".join((actual, minimum, losses)))}
+    flagged = {**claims[0], "id": "9", "question": "scorecard.feature.capital_loss", "passage": losses, "text": losses}
+    capped = factors(build(company, [], [], sources=lossy, claims=[*claims, flagged], fiscal_years=YEARS))[
+        "balance_sheet"
+    ]
+    assert capped["score"] == capped["score_cap"] == 50, capped
     unbuffered = minimum.replace(" including all buffers", "")
     changed = {sid: source(sid, actual + "\n" + unbuffered)}
     data = build(
@@ -2351,3 +2359,20 @@ def test_a_family_is_graded_on_two_areas_or_on_one_adverse_area():
     assert families(retention=100) == {"moat": None, "leadership": None}
     assert families(retention=100, pricing=50)["moat"] == 75
     assert families(controls_audit=0)["leadership"] == 0  # a material weakness alone still counts
+
+
+def test_a_readers_confirming_row_shares_the_filed_rows_basis_and_must_agree_in_amount():
+    from metis_lite import financial_factors, reader_acceptance
+
+    day = YEARS[-1]
+    filed = fig("total_assets", day, 1000, stock=True, basis="us-gaap:Assets")
+    read = fig("total_assets", day, 1000, stock=True, basis="total_assets")  # the filing reader names only its metric
+    read["id"] = "reader:assets"
+    assert financial_factors.Facts(COMPANY, [filed, read], [day], {}).pick("total_assets", day, False) == filed
+    differs = {**fig("total_assets", day, 900, stock=True, basis="total_assets"), "id": "reader:assets"}
+    with pytest.raises(financial_factors.Unavailable, match="Conflicting total_assets"):
+        financial_factors.Facts(COMPANY, [filed, differs], [day], {}).pick("total_assets", day, False)
+    # Dividends declared are read as an amount, though the equity statement prints them as a deduction.
+    printed = {"value": "(12,055)", "scale": "millions"}
+    amount = reader_acceptance._amount(printed, "common_cash_dividends_declared")
+    assert amount is not None and amount[0] == 12_055_000_000

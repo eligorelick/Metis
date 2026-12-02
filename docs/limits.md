@@ -54,6 +54,7 @@ The cash generation grade uses one scale across industries. The scorecard has no
 - The model uses a constant tax rate. It can miss the effects of past losses that offset future taxable profit or changes in where the company earns its income.
 - The forecast holds year-one sales growth within 20% either way. Very fast growers can look expensive when their price reflects growth above that limit.
 - The discount rate adds a fixed 5% equity risk premium to the Treasury yield. With the yield above 5% in late 2026, large companies such as Apple, Costco and Amazon traded at prices that imply returns of about 7% to 8%, below the model's 9% to 11%, so their prices sit well above the base value.
+- For a bank, loans are the filed total of loans held at amortized cost, which can be smaller than the balance-sheet line that also counts loans held at fair value or for sale. When a bank discloses unrealized losses and no capital ratio that reflects them, its balance-sheet grade is capped at C.
 - Métis offers weak, middle and strong cases. It does not offer industry-specific scenarios.
 - The summary sets out the investment case and the strongest cited bull and bear arguments. It does not weigh them, rate the stock or give a price target.
 - Each web page outside U.S. government sites can supply at most 40 quoted words. Further facts must come from other pages or the original publisher, so some market-share and competitor figures can be missing.
