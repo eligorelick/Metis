@@ -16,7 +16,7 @@ Cash generation uses free cash flow: operating cash flow minus capital spending.
 
 - **Net sales.** When the filed amounts show that sales less excise taxes equals net sales, Métis uses net sales.
 - **Share classes.** Métis adds share counts one for one only when every outstanding class has equal, nonzero filed diluted earnings per share for the same period. Otherwise it withholds the combined count.
-- **Interest cover.** Métis divides operating profit by net interest expense. It leaves the figure blank when interest income exceeds interest expense.
+- **Interest cover.** Métis divides operating profit by gross interest expense, the interest on borrowings before any interest income is netted against it. It leaves the figure blank when the filings give no positive interest expense.
 - **Acquisitions.** Growth uses reported sales when the acquired sales a filing quantifies are under 5% of the year’s sales. A larger acquisition, or one the filing does not quantify, leaves the growth grade blank.
 - **Operating profit.** When the income statement prints no operating profit, Métis works it out from gross profit and the filed operating lines. It keeps the result only when it reconciles to profit before tax through the filed interest and other non-operating lines.
 - **Display precision.** Métis adds decimal places as needed to keep the displayed figure within 2% of its underlying value. Very small nonzero percentages can exceed that tolerance. [Precision limit](limits.md#why-a-grade-can-be-blank)

@@ -216,6 +216,7 @@ def test_cover_stock_pay_and_cash_returned_needs_both_cash_flow_lines() -> None:
             fig("dividends_paid", "2025-12-31", 6.0), fig("share_repurchases", "2025-12-31", -9.0)]  # fmt: skip
     found = {c.id: c for c in financial_history.history(figs, bank=False)}  # type: ignore[arg-type]
     assert found["interest_cover_2025-12-31"].value == pytest.approx(5.5)
+    assert "gross interest expense" in found["interest_cover_2025-12-31"].label  # what the code divides by
     assert found["fcf_after_stock_pay_2025-12-31"].value == pytest.approx(22.0)
     assert found["cash_returned_2025-12-31"].value == pytest.approx(15.0)
     for lone in (figs[:-1], [*figs[:-2], figs[-1]]):  # only dividends, then only buybacks

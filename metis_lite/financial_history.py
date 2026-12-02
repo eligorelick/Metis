@@ -514,8 +514,8 @@ def _annual_cash_and_profit(
             add("ebitda", "EBITDA (operating income before depreciation and amortization)",
                 op["value"] + abs(da["value"]), "usd", "operating income + depreciation and amortization", [op["id"], da["id"]])  # fmt: skip
         if op and interest and interest["value"] > 0 and not bank:
-            add("interest_cover", "Interest cover", op["value"] / interest["value"], "multiple",
-                "operating income / interest expense", [op["id"], interest["id"]])  # fmt: skip
+            add("interest_cover", "Interest cover: operating income / gross interest expense", op["value"] / interest["value"],
+                "multiple", "operating income / gross interest expense, before interest income", [op["id"], interest["id"]])  # fmt: skip
         stock_pay = fy["stock_based_compensation"].get(end)
         if ocf and capex and stock_pay and not bank:
             add("fcf_after_stock_pay", "Free cash flow after stock-based compensation",

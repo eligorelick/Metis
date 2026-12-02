@@ -125,7 +125,7 @@ HISTORICAL_CALCS = {
     "fcf_margin": "Free cash flow margin",
     "efficiency_ratio": "Efficiency ratio",
     "ebitda": "EBITDA",
-    "interest_cover": "Interest cover",
+    "interest_cover": "Interest cover (operating income / gross interest expense)",
     "fcf_after_stock_pay": "Free cash flow after stock-based compensation",
     "cash_returned": "Cash returned to shareholders",
 }
