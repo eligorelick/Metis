@@ -121,7 +121,8 @@ Copy the exact row label or a quote from a single line containing the number. Tr
 currency signs or commas. Use units, thousands, millions or billions as printed, and units for percentage points.
 Transcribe a filed zero or dash as located with value "0". Check liabilities and the notes for carrying borrowings.
 Return one entry per request, except one per component under the same request ID for components. Exclude duplicate
-subtotals, business acquisitions and financial investments. If missing, leave quote, value and scale empty. Never sum rows.
+subtotals, business acquisitions and financial investments. Never sum rows. If a measure is not there, set status
+"missing" and leave quote, value and scale empty. Return the JSON alone.
 """
 _TEXT = output_schema.STRING
 SCHEMA = output_schema.record(answers=output_schema.array(output_schema.record(
@@ -239,7 +240,7 @@ class _Batch:
         """Parse unique signed transcriptions for each requested measure or component."""
         try:
             if isinstance(output, str):
-                fenced = re.fullmatch(r"```(?:json)?\s*\n(.*?)\n```", output.strip(), re.I | re.S)
+                fenced = re.search(r"```(?:json)?\s*\n(.*?)\n```", output, re.I | re.S)  # notes may follow it
                 output = _read_json(fenced[1] if fenced else output)
         except (ValueError, TypeError):
             return []
