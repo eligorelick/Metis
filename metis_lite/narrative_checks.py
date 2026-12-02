@@ -81,8 +81,8 @@ def evidence(claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
                     )
         if source.get("kind") == "web" and source.get("published"):
             item["publication_date"] = source["published"]
-        if bound_passage and source.get("kind") == "sec" and not source.get("rival"):
-            item["filed_passage"] = claim["passage"]
+        if bound_passage:  # found word for word in its saved filing or page, whoever published it
+            item["quoted_passage"] = claim["passage"]
         ev[cid] = item
     for cid, calc in binding.calc_authorities(calcs, facts).items():
         ev[cid] = {
@@ -248,11 +248,15 @@ def typed_statement(item: dict[str, Any]) -> str:
     return binding.figure_phrase(item["atom"], item["issuer"])
 
 
+FISCAL_END = re.compile(r"(?:fiscal year ended|fiscal year from \S+ to|year to) ((?:19|20)\d\d)-(?:0[3-9]|1[0-2])-\d\d")
+
+
 def _without_bound_dates(text: str, cited: list[dict[str, Any]]) -> str:
     dates = {(day, day) for item in cited if (day := item.get("publication_date"))}
     for item in cited:
-        quote = item.get("filed_passage") or (item["claim"]["passage"] if item.get("dated_passage") else "")
-        quote = f"{item.get('text', '')} {typed_statement(item)} {quote}"
+        quote = f"{item.get('text', '')} {typed_statement(item)} {item.get('quoted_passage', '')}"
+        if "atom" in item:  # a fiscal year ending March to December is named for that calendar year
+            dates.update((m[1], "FY") for m in FISCAL_END.finditer(quote))
         # The checked statement names the period that its passage's column heading or bare year only implies.
         quote = re.sub(r"(\bfiscal \d{4} and )(?=\d{4}\b)", r"\1fiscal ", quote, flags=re.I)
         dates.update(window for m in DATE_TOKEN.finditer(quote) if (window := _date_window(m)))
@@ -310,7 +314,8 @@ def _check_bound_numbers(remaining: str, evidence: list[dict[str, Any]]) -> str:
         display = binding.calc_display(item["atom"]) if item["kind"] == "calc" else binding.display(item["atom"])
         unit = rf"(?![\w%]|[.,]\d|\s+(?:{'|'.join(SCALE_WORDS)}|shares?|per share)\b)"
         signed = r"(?<![\w.$\u20ac\u00a3\u2212\u2013-])"
-        rest = re.sub(rf"{signed}{re.escape(display)}{unit}", " ", rest).replace(item["issuer"], " ")
+        minus = "-?" if display.startswith("-") else ""  # "fell 2.8%" words a display of -2.8%
+        rest = re.sub(rf"{signed}{minus}{re.escape(display.lstrip('-'))}{unit}", " ", rest).replace(item["issuer"], " ")
         years |= {n for n in numbers_in(typed_statement(item)) if re.fullmatch(r"(19|20)\d\d", n)}
         shown |= numbers_in(display)
     # Only a bare four-digit token is a year: "2,025" and "$2025" are amounts.
@@ -318,9 +323,9 @@ def _check_bound_numbers(remaining: str, evidence: list[dict[str, Any]]) -> str:
     left, spelled = numbers_in(rest), [m[0].lower() for m in SPELLED_AMOUNT.finditer(rest)]
     if not left and not spelled:
         return ""
-    # A number or spelled amount from the issuer's own code-matched filing passage, or from the checked statement of
-    # it, passes. The independent checker still binds each such number to its period, unit and subject.
-    filed = " ".join(i["filed_passage"] + " " + i["text"] for i in evidence if i.get("filed_passage")).lower()
+    # A number or spelled amount from a cited claim's passage, found word for word in its saved source, or from the
+    # checked statement of it, passes. The independent checker still binds each one to its period, unit and subject.
+    filed = " ".join(i["quoted_passage"] + " " + i["text"] for i in evidence if i.get("quoted_passage")).lower()
     if not left & shown and filed and left <= numbers_in(filed) and all(word in filed for word in spelled):
         return ""
     return "numeric occurrence has no matching typed fact in its issuer, metric, period and unit scope"

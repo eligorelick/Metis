@@ -10,9 +10,9 @@ PASSAGES = {
 }
 
 
-def evidence(*, rival: bool = False) -> dict:
+def evidence(*, found: bool = True) -> dict:
     return {
-        cid: {"kind": "claim", "text": text, "label_text": text, **({} if rival else {"filed_passage": text})}
+        cid: {"kind": "claim", "text": text, "label_text": text, **({"quoted_passage": text} if found else {})}
         for cid, text in PASSAGES.items()
     }
 
@@ -25,15 +25,15 @@ def evidence(*, rival: bool = False) -> dict:
         ("eog.c4", "EOG repurchased 20.6 million shares for $2.5 billion in 2025."),
     ],
 )
-def test_a_number_quoted_from_the_issuers_own_checked_filing_passage_is_accepted(cid, sentence):
+def test_a_number_quoted_from_a_checked_passage_is_accepted(cid, sentence):
     assert check_sentence({"text": sentence, "cites": [cid]}, evidence()) == ""
 
 
 @pytest.mark.parametrize("cid", list(PASSAGES))
-def test_a_number_absent_from_the_passage_or_from_a_rival_filing_is_rejected(cid):
+def test_a_number_absent_from_the_passage_or_from_a_passage_not_found_in_its_source_is_rejected(cid):
     assert check_sentence({"text": "The amount was 9,999 million.", "cites": [cid]}, evidence())
     text = PASSAGES[cid]
-    assert check_sentence({"text": text, "cites": [cid]}, evidence(rival=True))
+    assert check_sentence({"text": text, "cites": [cid]}, evidence(found=False))
 
 
 def test_a_sentence_whose_only_number_is_a_year_needs_no_typed_fact():
@@ -45,9 +45,9 @@ def test_the_checked_statement_supplies_the_period_and_scale_its_passage_only_im
     # COST: the 10-K says "at the end of 2026" in thousands; the checked claim says FY2026 and 84.1M.
     passage = "Membership at the end of 2026 was made up of the following (in thousands): Paid members | 84,100"
     statement = "Total paid members were 84.1M at FY2026 year end."
-    ev = {"c": {"kind": "claim", "text": statement, "label_text": statement, "filed_passage": passage}}
+    ev = {"c": {"kind": "claim", "text": statement, "label_text": statement, "quoted_passage": passage}}
     sentence = "Paid members were 84.1M at the end of fiscal 2026."
     assert check_sentence({"text": sentence, "cites": ["c"]}, ev) == ""
     for old, changed in (("2026", "2025"), ("84.1M", "85.1M")):
         assert check_sentence({"text": sentence.replace(old, changed), "cites": ["c"]}, ev)
-    assert check_sentence({"text": sentence, "cites": ["c"]}, {"c": {**ev["c"], "filed_passage": ""}})  # a rival's
+    assert check_sentence({"text": sentence, "cites": ["c"]}, {"c": {**ev["c"], "quoted_passage": ""}})  # not found

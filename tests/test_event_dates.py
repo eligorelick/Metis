@@ -31,7 +31,7 @@ def test_scenario_driver_checks_exact_canonical_names_with_plural_and_spacing():
             "record": {"assumptions": {"assumption:operating_margin": {}}},
         },
         "assumption:operating_margin": {"kind": "assumption", "text": "operating margin"},
-        "source": {"kind": "claim", "dated_passage": True, "filed_passage": "Wages rise on November 13, 2026."},
+        "source": {"kind": "claim", "dated_passage": True, "quoted_passage": "Wages rise on November 13, 2026."},
     }
     text = "The lower scenario's OPERATING_MARGINS face higher wages on 2026-11-13."
     unit = {"text": text, "cites": list(ev)}
