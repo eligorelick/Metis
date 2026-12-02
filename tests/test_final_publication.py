@@ -177,6 +177,13 @@ def test_final_uses_the_rendered_report(tmp_path, monkeypatch, case):
     if case in ("complete", "rival-period"):
         assert all(checks.values())
         assert pipeline.publication(tmp_path) == ("verified", out)
+        # A report published by an earlier version opens as saved: this version cannot replay its filing reader.
+        saved = pipeline._read(tmp_path / "publication.json")
+        pipeline._write(tmp_path / "publication.json", {**saved, "reader_ids": ["gone"]})
+        assert pipeline.publication(tmp_path) == ("pending", None)
+        pipeline._write(tmp_path / "publication.json", {**saved, "reader_ids": ["gone"], "version": 2})
+        assert pipeline.publication(tmp_path) == ("verified", out)
+        pipeline._write(tmp_path / "publication.json", saved)
         page = out.read_text(encoding="utf8")
         if case == "rival-period":
             assert "latest fiscal year ended 2026-01-31" in page

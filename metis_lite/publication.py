@@ -67,6 +67,7 @@ def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: lis
 
 
 PUBLICATION = "publication.json"
+VERSION = 3  # raise when a change makes saved evidence replay differently: an earlier report then opens as saved
 
 
 def publication(run_dir: Path) -> tuple[str, Path | None]:
@@ -76,11 +77,11 @@ def publication(run_dir: Path) -> tuple[str, Path | None]:
         status = state["state"]
         if status == "failed":
             return "failed", None
-        if status not in ("verified", "partial") or state.get("version") != 2:
+        if status not in ("verified", "partial") or state.get("version") not in (2, VERSION):
             return "pending", None
         out = next((p for p in run_dir.glob("*-report.html") if p.name == state["file"]), None)
         if out and _published_files_match(run_dir, out, state):
-            if state.get("reader_ids"):
+            if state["version"] == VERSION and state.get("reader_ids"):
                 saved = _read(run_dir / "claims.json")
                 if sorted(c["id"] for c in saved if c.get("reader_verification")) != state["reader_ids"]:
                     return "pending", None
@@ -243,7 +244,7 @@ def _publish_report(
     _write(
         run_dir / PUBLICATION,
         {
-            "version": 2,
+            "version": VERSION,
             "state": status,
             "file": out.name,
             "size": len(payload),
