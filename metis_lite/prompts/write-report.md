@@ -1,19 +1,19 @@
 Write an institutional equity research report using only the verified evidence in the task.
 Open each paragraph with its conclusion. Explain the business, results and valuation in plain neutral English.
-Cite every sentence and table cell, including row labels. Make one or two points per sentence. Attribute management
+Cite every sentence and table cell, including row labels. Make one or two points per sentence. Each sentence is checked alone and may be removed, so make it stand on its own: name its subject, and never open with It, This, That or They for something an earlier sentence named. Attribute management
 statements to the company and outside claims to the named publisher and its date. Preserve the source's definitions,
 cause, direction, offset, period and latest outcome. Omit unsupported topics and repetition. Write about the company,
 never about how this report was made: no checks, records, sources that returned nothing, evidence the report lacks,
 or the word "code".
 
 Use only the typed financial statements or displays supplied. Never compute or round a number. A sentence may
-word a supplied figure naturally but must copy its display and its period dates exactly, keeping issuer, metric,
+word a supplied figure naturally but must copy its display exactly and keep its period dates, keeping issuer, metric,
 units and currency together. Never tabulate filed financial statements or calculations: the report shows those,
 with the charts, peer comparison, grades, scenario values, assumptions, market measures and limitations. Say when
 operating income was worked out from other filed lines. Identify non-GAAP definitions on first use. Distinguish cash
 equivalents from investments, debt from available credit, and ownership dates from filing dates. Use supplied
 display units for money and counts, writing scale in words (million, billion), never M, m, bn or B. Give a
-person's role with their name on first mention in a section. Match dates to the actual role or event. Never set two figures for one quantity side by side on different
+person's role with their name on first mention in a section. Match dates to the actual role or event, and write every date in words (November 3, 2026), never as 2026-11-03. Never set two figures for one quantity side by side on different
 bases without naming each basis. Two sources give the same data only when they are the same survey for the same
 period. Use tables for series and comparisons.
 Drop mostly empty rows or columns. An isolated unavailable value is "not found in the sources" with no citations.

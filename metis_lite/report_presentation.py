@@ -306,11 +306,9 @@ def factor_block(factor: Factor, sources: dict[str, Row], ev: dict[str, Row]) ->
             reason = reason.replace(scorecard_evidence.BALANCE, "Scored on the balance of the findings below.")
             reason = readable_text(reason) if slot["score"] is not None else _plain_reason([reason], grade=False)
             result.append(f"<p>{esc(reason)}</p>")
-            findings = {
-                f["fingerprint"]: f for f in [*slot["findings"], *slot["adverse"], *slot.get("checked_resolutions", [])]
-            }
+            findings = _distinct([*slot["findings"], *slot["adverse"], *slot.get("checked_resolutions", [])])
             if findings:
-                result.append("<ul>" + "".join(finding(f, sources, ev) for f in findings.values()) + "</ul>")
+                result.append("<ul>" + "".join(finding(f, sources, ev) for f in findings) + "</ul>")
             result.append(items(slot["inventory_gaps"], "Evidence problems"))
             for source in slot["searches"]:
                 if sources.get(source["source"], {}).get("form") == "DEF 14A":
@@ -352,6 +350,11 @@ def plain_measure(factor: Mapping[str, Any]) -> str:
     return f"{measure_name(factor)} was {observation(factor)}" if observation(factor) else measure_name(factor)
 
 
+def _distinct(findings: list[Row]) -> list[Row]:
+    """One finding per quoted passage: a finding carried from an earlier report quotes the same words again."""
+    return list({" ".join(f["passage"].split())[:80]: f for f in findings}.values())
+
+
 def explain(score: CalculatedScorecard, company: Row, sources: dict[str, Row], ev: dict[str, Row]) -> str:
     """Put the issuer's main observed economics and qualitative evidence next to the headline."""
     factors: list[Mapping[str, Any]] = list(score["factors"])
@@ -361,7 +364,7 @@ def explain(score: CalculatedScorecard, company: Row, sources: dict[str, Row], e
     for f in factors:  # only findings that count in the grade stand beside it
         for s in (s for s in f.get("slots", []) if s["score"] is not None and f["score"] is not None):
             findings.extend(s["adverse"] or [x for x in s["findings"] if x["stance"] in ("favorable", "mixed")])
-    head = sorted({f["fingerprint"]: f for f in findings}.values(), key=lambda f: f["stance"] != "adverse")[:2]
+    head = sorted(_distinct(findings), key=lambda f: f["stance"] != "adverse")[:2]
     if measured:
         best, weakest = max(measured, key=lambda f: f["score"]), min(measured, key=lambda f: f["score"])
         text = (

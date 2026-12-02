@@ -15,13 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from . import share_reconciliation
-from .figures import (
-    MAGNITUDES,
-    METRICS,
-    _precision,
-    cik,
-    one_year_apart,
-)
+from .figures import MAGNITUDES, METRICS, _precision, cik, one_year_apart
 from .reference_data import FILING_REFERENCE
 
 AGENT = "sec_data"  # the "agent" named on figures code read from the structured data

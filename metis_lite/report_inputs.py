@@ -110,10 +110,7 @@ class Inputs:
             display: DisplayScorecard = {**saved, "market": market_rows}
             return display
         except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError, StopIteration):
-            return {
-                "status": "unbound",
-                "reason": "Saved scorecard could not be bound to this run's evidence.",
-            }
+            return {"status": "unbound", "reason": "Saved scorecard could not be bound to this run's evidence."}
 
 
 def _matched_market_rows(saved: Scorecard, expected: Scorecard) -> dict[str, MarketGrade | UnboundMarketGrade]:

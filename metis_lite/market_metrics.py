@@ -229,6 +229,7 @@ def cost_of_capital(figs: list[dict[str, Any]], tax: Calc | None, equity: float,
             f"Equity beta, {beta['observations'][0]['start_date']} to {beta['end']} ({beta['weeks']} pairs). "
             f"Raw slope {rounded(raw, 2, grouping=False)}, adjusted beta {rounded(shrunk, 2, grouping=False)}{bound}."
         )
+        b.display = rounded(adjusted, 2, grouping=False)
         b.formula = f"0.67 × raw slope + 0.33, bounded between 0.4 and 2.0. {beta['source']} split-only returns vs SPY."
     ke = Calc("cost_of_equity", "Cost of equity", rf.value + b.value * EQUITY_RISK_PREMIUM, "percent",
               f"risk-free rate + beta x an equity risk premium of {EQUITY_RISK_PREMIUM:g}% (the premium is a stated "
