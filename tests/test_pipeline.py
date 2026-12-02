@@ -27,8 +27,8 @@ def make_run(tmp: Path) -> Path:
         "id": "sources/web/abc.txt", "kind": "web", "url": "https://news.example/w", "title": "News",
         "host": "news.example"}), encoding="utf-8")  # fmt: skip
     claims = [
-        {"id": "c1", "question": "G01.03", "text": "The company sells widgets to retailers.",
-         "source": "sources/sec/10-K_item-8.txt", "passage": "The company sells widgets to retailers in North America"},
+        {"id": "c1", "question": "G01.03", "text": "The company sells widgets to retailers.",  # DUK: a described source
+         "source": "sources/sec/10-K_item-8.txt (Annual report, Item 8)", "passage": "The company sells widgets to retailers in North America"},
         {"id": "c2", "question": "G01.03", "text": "Made up.", "source": "sources/sec/10-K_item-8.txt",
          "passage": "The company sells gadgets to retailers"},
         {"id": "c3", "question": "G07.02", "text": "A trade survey put the market at 50 billion dollars in 2025.",
@@ -56,6 +56,7 @@ def test_code_check_drops_bad_passages_and_enforces_web_cap(tmp_path: Path) -> N
     verify.code_check(items, verify.load_sources(run), run)
     status = {it["id"]: (it["status"], it.get("reason", "")) for it in items}
     assert status["business.c1"][0] == "passage ok"
+    assert {it["id"]: it["source"] for it in items}["business.c1"] == "sources/sec/10-K_item-8.txt"
     assert "word for word" in status["business.c2"][1]
     assert status["business.c3"][0] == "passage ok"
     assert "quotation limit" in status["business.c4"][1]  # 15 + 26 words from one page

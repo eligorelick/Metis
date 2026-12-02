@@ -239,6 +239,8 @@ def code_check(items: list[dict[str, Any]], sources: SourceIndex, run_dir: Path)
     accepted: dict[tuple[str, str], bool] = {}  # passage -> whether it fitted the quotation cap
     pages = page_groups(sources)
     for it in items:
+        if (sid := str(it.get("source", "")).split(" ")[0]) in sources:  # a model may append a description
+            it["source"] = sid
         src = sources.get(it.get("source", ""))
         if it.get("duplicate"):
             it["status"], it["reason"] = "dropped", "the agent used the same id for two items"
