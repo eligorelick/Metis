@@ -594,11 +594,8 @@ def _narrative(run: dict[str, Any], sections: list[dict[str, Any]]) -> list[str]
         if sec["key"] == "competitors":
             body.append(rival_block(run.get("rival_table", [])))
         if sec["key"] == "financials":
-            body.append(
-                "<h3>Key figures</h3>"
-                + charts(run["figures"], calcs, c.get("playbook") == "banks")
-                + figures_table(run["figures"], calcs, ticker=c.get("ticker", ""))
-            )
+            table = figures_table(run["figures"], calcs, ticker=c.get("ticker", ""))
+            body.append("<h3>Key figures</h3>" + charts(run["figures"], calcs, c.get("playbook") == "banks") + table)
         if meaning := sec.get("meaning", {}).get("sentences"):
             body.append(
                 f"<h3 class='mean'>What this means <span class='note'>(judgment)</span></h3>"

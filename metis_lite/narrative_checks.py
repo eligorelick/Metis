@@ -62,9 +62,8 @@ def evidence(claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
                 continue
             issuer = claim.get("company") or (company or {}).get("name") or f"CIK {facts[cid]['cik']}"
             item.update(atom=facts[cid], issuer=issuers.get(issuer, issuer))
-        # A source's own date (a page's publication or a filing's filed date) may be named with the claim.
         day = _iso_day({"web": source.get("published"), "sec": source.get("filed")}.get(source.get("kind", "")))
-        if day:
+        if day:  # a page's publication or a filing's filed date may be named with the claim
             item["publication_date"] = day
         # No look-ahead: a source dated after the cutoff or an excluded filing supports nothing, and an undated source
         # supports no scenario or grade sentence. A filed figure's own filing is held to both by its binding.
@@ -252,6 +251,12 @@ def _without_bound_dates(text: str, cited: list[dict[str, Any]]) -> str:
     return DATE_TOKEN.sub(lambda m: "" if _date_window(m) in dates else m[0], text)
 
 
+COMPARISON = re.compile(
+    r"\b(higher|lower|greater|bigger|top|leading|than|larger|smaller|largest|smallest|rank\w*|exceed\w*|ahead|behind|surpass\w*)\b",
+    re.I,
+)
+
+
 def check_sentence(s: dict[str, Any], ev: dict[str, dict[str, Any]], allow_empty: bool = False,
                    label: list[str] | None = None) -> str:  # fmt: skip
     """Check a sentence or table cell against its evidence and return any rejection reason."""
@@ -282,14 +287,7 @@ def check_sentence(s: dict[str, Any], ev: dict[str, dict[str, Any]], allow_empty
         return _check_bound_numbers(remaining, cited)
     currencies = {ev[c].get("currency", "") for c in s["cites"] if re.fullmatch("[A-Z]{3}", ev[c].get("currency", ""))}
     foreign = currencies - {"USD"}
-    if foreign and (
-        len(currencies) > 1
-        or re.search(
-            r"\b(higher|lower|greater|bigger|top|leading|than|larger|smaller|largest|smallest|rank\w*|exceed\w*|ahead|behind|surpass\w*)\b",
-            text,
-            re.I,
-        )
-    ):
+    if foreign and (len(currencies) > 1 or COMPARISON.search(text)):
         return "not comparable: different reporting currencies"
     if foreign and any(currency not in text for currency in foreign):
         return "name the reporting currency"
@@ -297,8 +295,7 @@ def check_sentence(s: dict[str, Any], ev: dict[str, dict[str, Any]], allow_empty
 
 
 def _displays(item: dict[str, Any]) -> list[str]:
-    """The values a cited item shows the writer: a figure's or calculation's display, an assumption's case values,
-    or a scenario's value per share and assumption values."""
+    """The values a cited item shows the writer, each of which may be copied into a sentence."""
     if "atom" in item:
         return [binding.calc_display(item["atom"]) if item["kind"] == "calc" else binding.display(item["atom"])]
     if item["kind"] == "assumption":
@@ -331,9 +328,7 @@ def _check_bound_numbers(remaining: str, evidence: list[dict[str, Any]]) -> str:
             rest = rest.replace(item["issuer"], " ")
             years |= {n for n in numbers_in(typed_statement(item)) if re.fullmatch(r"(19|20)\d\d", n)}
         if item["kind"] == "calc":
-            labelled |= {
-                n for n in numbers_in(DATE_TOKEN.sub(" ", item["text"])) if not re.fullmatch(r"(19|20)\d\d", n)
-            }
+            labelled |= numbers_in(re.sub(r"\b(?:19|20)\d\d\b", " ", DATE_TOKEN.sub(" ", item["text"])))
     # Only a bare four-digit token is a year: "2,025" and "$2025" are amounts.
     rest = re.sub(r"(?<![\w.,$])(?:19|20)\d\d(?![\w%]|[.,]\d)", lambda m: " " if m[0] in years else m[0], rest)
     left, spelled = numbers_in(rest) - labelled, [m[0].lower() for m in SPELLED_AMOUNT.finditer(rest)]

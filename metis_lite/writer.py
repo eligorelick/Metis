@@ -147,11 +147,9 @@ def draft_judgments(
     score: Mapping[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Legacy and code-only drafts do not require writer judgment evidence."""
-    return (
-        judgment_context(run_dir, company, val, score=score)
-        if draft.get("judgment_version") == JUDGMENT_VERSION
-        else {}
-    )
+    if draft.get("judgment_version") != JUDGMENT_VERSION:
+        return {}
+    return judgment_context(run_dir, company, val, score=score)
 
 
 SENTENCE_RULES = stage_instructions("check-sentences")
@@ -307,12 +305,8 @@ def apply_repairs(
         if target["kind"] in ("paragraph", "ending"):
             # A restatement of existing prose or an abstention cannot make a missing paragraph complete.
             seen = existing_prose.setdefault(key, set())
-            sentences = [
-                x
-                for x in fragment["sentences"]
-                if normalize(style_amounts(x["text"])) not in seen
-                and not BLANK_CELL.fullmatch(x["text"].strip().rstrip("."))
-            ]
+            sentences = [x for x in fragment["sentences"] if normalize(style_amounts(x["text"])) not in seen]
+            sentences = [x for x in sentences if not BLANK_CELL.fullmatch(x["text"].strip().rstrip("."))]
             if not sentences:
                 continue
             seen.update(normalize(style_amounts(x["text"])) for x in sentences)

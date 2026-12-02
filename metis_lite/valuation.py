@@ -194,11 +194,8 @@ def bank_rows(
 
 
 def present_value(rows: list[dict[str, float]], rate: float, growth: float, measure: str) -> tuple[float, float]:
-    """Return discounted forecast and terminal values for the selected cash flow and rates.
-
-    Firm cash flows arrive through each year, so the perpetuity of year-eleven flows is discounted from half a year
-    before the end of year ten, as each explicit year is from its middle. Residual income is earned on book value held
-    for the whole year and is discounted from the year's end."""
+    """Return discounted forecast and terminal values. Firm cash flows arrive through each year, so the perpetuity is
+    discounted from mid-year like each explicit year; residual income, earned on book held all year, from year end."""
     explicit = sum(row["present_value"] for row in rows[:-1])
     years = rows[-2]["time"] - (0.5 if measure == "fcff" else 0)
     terminal = rows[-1][measure] / ((rate - growth) / 100) / (1 + rate / 100) ** years

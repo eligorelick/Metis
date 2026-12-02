@@ -286,24 +286,12 @@ def factor_block(factor: Factor, sources: dict[str, Row], ev: dict[str, Row]) ->
         f"<p>{_grade_label(details['id'], grade_text(grade))}"
         + (f" · {graded_on(details['slots'], 'evidence areas')}</p>" if "slots" in details else "</p>"),
     ]
-    details_link = detail(
-        ev,
-        "report:factor:" + details["id"],
-        "Factor evidence",
-        "\n".join(
-            [
-                grade_stats(grade),
-                *(f"{k}: {details[k]}" for k in ("value", "unit", "score", "weight") if k in details),
-                *dict.fromkeys([details["reason"], *details.get("unavailable", [])]),
-                *(str(details[k]) for k in ("notes", "positive", "negative") if k in details),
-                *(
-                    f"{slot['id']}: {slot['score']} points; {slot['inventory_gaps']}"
-                    for slot in details.get("slots", [])
-                ),
-            ]
-        ),
-        [*details.get("calculation_ids", []), *(i["id"] for i in details.get("inputs", []))],
-    )
+    audit = [grade_stats(grade), *(f"{k}: {details[k]}" for k in ("value", "unit", "score", "weight") if k in details)]
+    audit += dict.fromkeys([details["reason"], *details.get("unavailable", [])])
+    audit += [str(details[k]) for k in ("notes", "positive", "negative") if k in details]
+    audit += [f"{slot['id']}: {slot['score']} points; {slot['inventory_gaps']}" for slot in details.get("slots", [])]
+    refs = [*details.get("calculation_ids", []), *(i["id"] for i in details.get("inputs", []))]
+    details_link = detail(ev, "report:factor:" + details["id"], "Factor evidence", "\n".join(audit), refs)
     result.append(f"<p class='note'>{details_link}</p>")
     if grade["status"] != "graded":
         reasons = details.get("unavailable") or [details["reason"]]
@@ -373,9 +361,7 @@ def explain(score: CalculatedScorecard, company: Row, sources: dict[str, Row], e
     for f in factors:  # only findings that count in the grade stand beside it
         for s in (s for s in f.get("slots", []) if s["score"] is not None and f["score"] is not None):
             findings.extend(s["adverse"] or [x for x in s["findings"] if x["stance"] in ("favorable", "mixed")])
-    head = list({f["fingerprint"]: f for f in findings}.values())
-    head.sort(key=lambda f: f["stance"] != "adverse")
-    head = head[:2]
+    head = sorted({f["fingerprint"]: f for f in findings}.values(), key=lambda f: f["stance"] != "adverse")[:2]
     if measured:
         best, weakest = max(measured, key=lambda f: f["score"]), min(measured, key=lambda f: f["score"])
         text = (
@@ -451,18 +437,12 @@ def _market_grade_block(market: Mapping[str, MarketGrade | UnboundMarketGrade], 
                     f"{link(quote.get('source_url') or quote['source'], 'Price source')}</p>"
                     f"<p>Estimated values per share as of {esc(info['model_date'])}: {values}.</p>"
                 )
-                if comparison := info.get("bridge_comparability"):
+                if info.get("bridge_comparability") == "Estimated":
+                    timing = "before" if info["model_date"] < row["price_date"] else "after"
                     out.append(
-                        f"<p>Filed measurement confidence {esc(info['measurement_confidence'])}. "
-                        f"Bridge comparability {esc(comparison)}. Model assumptions Estimated. "
-                        f"Market-value cross-check {esc(info['capitalization_check'])}.</p>"
+                        f"<p>The balance sheet is dated {esc(info['model_date'])}, "
+                        f"{info['balance_to_close_days']} days {timing} the close on {esc(row['price_date'])}.</p>"
                     )
-                    if comparison == "Estimated":
-                        timing = "before" if info["model_date"] < row["price_date"] else "after"
-                        out.append(
-                            f"<p>The balance sheet is dated {esc(info['model_date'])}, "
-                            f"{info['balance_to_close_days']} days {timing} the close on {esc(row['price_date'])}.</p>"
-                        )
             else:
                 out.append(grade)
             out.extend(f"<p>{esc(reason)}</p>" for reason in row["unavailable"])
@@ -570,17 +550,13 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
     bridge_ids = bridge.get("inputs", [])
     # The bridge is built in the valuation's currency; one with problems has no value.
     bridge_bound = bridge.get("period_end") == anchor and bridge.get("value") is not None
-    enterprise = (
-        equity - bridge["value"]
-        if equity is not None and bridge_bound and bridge_ids and all(i in ev for i in bridge_ids)
-        else None
-    )
-    if enterprise is not None:
+    enterprise = None
+    if equity is not None and bridge_bound and bridge_ids and all(i in ev for i in bridge_ids):
+        enterprise = equity - bridge["value"]
         formula = f"Common equity market value ({equity!r}) − signed common equity bridge ({bridge['value']!r}). "
         formula += bridge["formula"] + ". " + " ".join(bridge.get("treatments", {}).values())
-        _calculated_cell(
-            ev, enterprise_id, "Estimated enterprise value", enterprise, currency, formula, [equity_id, *bridge_ids]
-        )
+        refs = [equity_id, *bridge_ids]
+        _calculated_cell(ev, enterprise_id, "Estimated enterprise value", enterprise, currency, formula, refs)
     eps = annual.get(("diluted_eps", year), {}) if len(shares.get("classes", [])) <= 1 else {}
     revenue = annual.get(("revenue", year), {})
     ebitda, fcf = (calcs.get(f"{key}_{year}", {}) for key in ("ebitda", "free_cash_flow"))
@@ -616,12 +592,9 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
         rows.append(f"<tr><th scope='row'>{title}</th><td{numeric}>{result}</td></tr>")
     if quote_bound:
         filed_later = any((f.get("authority") or {}).get("filed", "") > price["date"] for f in (eps, revenue))
-        heading += (
-            f"<p>Closing price {amount(close, 'usd_per_share')} on {esc(price['date'])}. "
-            f"Financials for the fiscal year ended {esc(year)}. "
-            + ("Retrospective comparison. The annual figures were filed after the price date. " if filed_later else "")
-            + "</p>"
-        )
+        heading += f"<p>Closing price {amount(close, 'usd_per_share')} on {esc(price['date'])}. "
+        later = "Retrospective comparison. The annual figures were filed after the price date. " if filed_later else ""
+        heading += f"Financials for the fiscal year ended {esc(year)}. {later}</p>"
     return heading + _analyst_table(["Measure", "Value or reason withheld"], rows)
 
 
@@ -631,13 +604,8 @@ def analyst_tables(val: Row, figures: list[Row], calcs: list[Row], ev: dict[str,
     currency = val.get("currency") or next((f.get("currency") for f in figures if f.get("currency")), "USD")
     annual: dict[tuple[str, str], Row] = {}
     for f in figures:
-        if (
-            f["period_type"] == "fiscal_year"
-            and f.get("currency") == currency
-            and f["period_end"] <= cutoff
-            and f["id"] in ev
-            and not f.get("confidence_blocker")
-        ):
+        usable = f["id"] in ev and not f.get("confidence_blocker") and f["period_end"] <= cutoff
+        if usable and f["period_type"] == "fiscal_year" and f.get("currency") == currency:
             annual.setdefault((f["metric"], f["period_end"]), f)
     by_id = {k["id"]: k for k in calcs if "calc:" + k["id"] in ev}
     forecast = _annual_forecast({**val, "currency": currency}, annual, by_id, ev)
@@ -735,11 +703,8 @@ def _modeled_cases(val: ScenarioResult, ev: dict[str, Row]) -> str:
 
 
 def _assumptions_table(val: ScenarioResult, ev: dict[str, Row]) -> str:
-    out = [
-        "<h3>Assumptions and rates</h3><div class='wrap'><table><thead><tr><th scope='col'>Assumption</th>"
-        + "".join(f"<th scope='col' class='n'>{CASE_NAMES[case]}</th>" for case in SCENARIOS)
-        + "</tr></thead>"
-    ]
+    head = "<h3>Assumptions and rates</h3><div class='wrap'><table><thead><tr><th scope='col'>Assumption</th>"
+    out = [head + "".join(f"<th scope='col' class='n'>{CASE_NAMES[c]}</th>" for c in SCENARIOS) + "</tr></thead>"]
     for name, assumption in val["assumptions"].items():
         title = name.replace("_", " ").capitalize()
         out.append(f"<tbody class='assumption'><tr><th scope='row'>{esc(title)}</th>")
