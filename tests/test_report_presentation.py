@@ -64,9 +64,11 @@ def test_case_sales_use_the_last_explicit_year_before_the_perpetuity() -> None:
 
 def test_prose_keeps_small_share_counts_and_the_punctuation_after_an_amount() -> None:
     text = "Awards of up to 63,743 shares vest. A grant of $1,605,345, gross of tax. Cash was $1,605,345."
-    assert report_presentation.readable_text(text) == (
-        "Awards of up to 63,743 shares vest. A grant of $1.6 million, gross of tax. Cash was $1.6 million."
-    )
+    assert report_presentation.readable_text(text) == text  # an amount as a source wrote it keeps its digits
+    # AAPL, 2026-12-01: the filing's coupons and the MD&A's total printed as "0.5%–4.8%" and "$136.90 billion".
+    quoted = "Notes at 0.500%–4.850%, 4.650% notes due 2028, about 60% of sales and $136.9 billion of cash."
+    assert report_presentation.readable_text(quoted) == quoted
+    assert report_presentation.readable_text("A margin of 33.0412345%.") == "A margin of 33.0%."  # a machine value
     assert report_presentation.amount(6_300, "shares") == "6,300 shares"
 
 

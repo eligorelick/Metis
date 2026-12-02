@@ -9,6 +9,7 @@ from calendar import month_abbr, month_name, monthrange
 from collections.abc import Iterator
 from copy import deepcopy
 from datetime import date
+from decimal import Decimal
 from typing import Any
 
 from . import binding
@@ -495,12 +496,16 @@ AMOUNT_RE = re.compile(
 
 
 def style_amounts(text: str) -> str:
-    """Money in one style: "$3,219,500 thousand" becomes "$3.22 billion". The checks ran on the original."""
+    """Money in one style: "$3,219,500 thousand" becomes "$3.2195 billion", keeping every digit the source gave and
+    adding none. An amount already in its largest scale is left as written. The checks ran on the original."""
 
     def one(m: re.Match[str]) -> str:
-        """Format a single scaled amount for report prose."""
+        """Restate a single scaled amount in the largest scale it reaches."""
         currency, digits, scale = m.group(1, 2, 3) if m[1] else ("", m["count"], "thousand")
-        value = float(digits.replace(",", "")) * SCALE_WORDS[scale.lower()]
-        return currency.strip() + fmt(value, "usd").lstrip("$") if value >= 1e6 else m[0]
+        value = Decimal(digits.replace(",", "")) * Decimal(SCALE_WORDS[scale.lower()])
+        word = next((word for word in ("trillion", "billion", "million") if value >= Decimal(SCALE_WORDS[word])), "")
+        if not word or word == scale.lower().removesuffix("s"):
+            return m[0]
+        return f"{currency.strip()}{value / Decimal(SCALE_WORDS[word]):,f} {word}"
 
     return AMOUNT_RE.sub(one, text)

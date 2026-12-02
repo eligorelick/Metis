@@ -20,15 +20,15 @@ SAMPLES = json.loads(Path(__file__).with_name("fixtures").joinpath("analyst_pres
     [
         (
             "FY2026 capital spending of $6,435 million was within the filed $6,000–$6,500 million plan.",
-            "$6.00 billion–$6.50 billion",
+            "$6 billion–$6.5 billion",
         ),
         (
             "FY2026 capex plans of $6,000–6,500m set in the FY2025 annual report were narrowed to about $6,500m "
             "in the third-quarter report, and actual FY2026 capex was $6,435m.",
-            "$6.00 billion–$6.50 billion",
+            "$6 billion–$6.5 billion",
         ),
-        ("Cash investments were $1,200 to $1,500 million.", "$1.20 billion to $1.50 billion"),
-        ("Capital spending was $1,200-$1,500 million.", "$1.20 billion-$1.50 billion"),
+        ("Cash investments were $1,200 to $1,500 million.", "$1.2 billion to $1.5 billion"),
+        ("Capital spending was $1,200-$1,500 million.", "$1.2 billion-$1.5 billion"),
     ],
 )
 def test_prose_formats_both_ends_of_a_shared_currency_unit(text, expected):

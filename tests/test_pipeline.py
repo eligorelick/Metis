@@ -259,7 +259,9 @@ def test_heading_rows_and_source_facts() -> None:
 
 
 def test_amounts_in_one_style() -> None:
-    assert writer.style_amounts("Revenue was $3,219,500 thousand.") == "Revenue was $3.22 billion."
+    assert (
+        writer.style_amounts("Revenue was $3,219,500 thousand.") == "Revenue was $3.2195 billion."
+    )  # every digit given, none added
     assert writer.style_amounts("It spent $412.5 million.") == "It spent $412.5 million."
     assert writer.style_amounts("It had 3,500 thousand shares.") == "It had 3.5 million shares."  # a count
     assert writer.style_amounts("It had 84,100 thousand paid members.") == "It had 84.1 million paid members."

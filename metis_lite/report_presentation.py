@@ -92,6 +92,8 @@ def readable_text(text: str) -> str:
     def replace(match: re.Match[str]) -> str:
         """Normalize a matched figure while preserving readable dollar amounts."""
         unit = match["unit"].strip()
+        if unit in ("%", "") and len(match["number"].partition(".")[2]) <= 3 and "e" not in match["number"]:
+            return match[0]  # a percentage or dollar amount as a source wrote it keeps its digits
         value = float(match["number"].replace(",", ""))
         if match["dollar"] == "-$":
             value = -value
