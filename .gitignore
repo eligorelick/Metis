@@ -5,8 +5,11 @@ __pycache__/
 .pytest_cache/
 .venv/
 *.egg-info/
+build/
+dist/
 cache/
 runs/
 .playwright-mcp/
 settings.json
 .env
+.claude/

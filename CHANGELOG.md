@@ -1,5 +1,68 @@
 # Changelog
 
+## Unreleased
+
+## 0.3.0 (December 2, 2026)
+
+### Upgrading
+
+- Reports made with an earlier version open as they were saved. A report that was started but not finished on an earlier version should be started again.
+- The sample reports are now Amazon and JPMorgan Chase from December 2, 2026. The Costco sample was removed.
+
+### Research and forecasts
+
+- Competitive advantage and leadership are graded from checked findings in the company's filings and dated web sources such as news, regulators, courts and industry data. A competitive-advantage area needs at least two findings. A leadership area takes its worst finding. Findings carried from an earlier report can lower a leadership grade but no longer sink a competitive-advantage area.
+- Forecasts are built from the company's own latest years: growth, margin, tax and reinvestment. The discount rate comes from the dated Treasury yield and the share's beta. An input with no supporting evidence shows no value. Cash flows are discounted from the middle of each year.
+- A dated price and trading block, a price-trend grade and peer P/E ratios.
+- A bank is graded on all seven factors and valued on residual income: return on equity fades to the cost of equity by year ten, and all three cases use the median payout. Its pages show price to book and a forecast of equity, return on equity and residual income.
+- A company that returns cash only through buybacks is no longer capped on capital allocation.
+- A missing valuation range is listed under the report's limits, with the reason.
+
+### Reading the filings
+
+- About one filing-reader answer in seven was discarded because the reader added notes after it. These answers are now kept.
+- A borrowing printed in brackets is read as an amount, not a negative number.
+- A share count that both readers confirm keeps its stock listing.
+- Exhibits of a filing a company made jointly with its subsidiaries are saved under the company's own address.
+- A cited source with a description appended still matches its saved file.
+- The Federal Reserve backup for the ten-year Treasury yield is retried when it fails.
+
+### The app and the report
+
+- The evidence panel separates a source's origin and title with a dot instead of a question mark.
+- A finished report's progress page says the report is ready, shows its status once, and shows the cost without gaps in the number.
+- Plain wording, dates in words, and the cover's closing price always shown.
+
+### Reports and grades
+
+- More reports get a full set of grades. Growth is graded on reported revenue when an acquisition added under 5% of the year's revenue. Operating income is worked out from the filed lines when a filing prints no total, and kept only when it reconciles to pretax income.
+- Working-capital changes are read from more cash-flow statement layouts. In a check of fifteen large companies, ten now have all five years, up from five.
+- A year in which depreciation and released working capital exceed capital spending counts as no reinvestment. Such years were discarded before, which left most asset-light companies without a valuation letter.
+- A figure that a filing states exactly and also repeats in rounded form is read once, from the exact statement. The two were treated as a conflict and both discarded, which lost Amazon's tax figures.
+- Return on equity is left blank when year-end equity is not positive.
+- A share listed on several exchanges keeps its price, valuation letter and price trend when the price source uses one of them.
+- A report says when its values per share predate a stock split.
+- The code checks no longer delete sound sentences and table cells. Day-first dates, a period or scale implied by the cited passage, a table title that names its subject and "FY ended" headings are now accepted. Research agents are told the 40-word limit on web quotations.
+- A report whose table says "Not found in the sources" is published. The capitalized phrase used to fail the whole report.
+
+### Running a report
+
+- One failed request to the SEC no longer stops a report. Server errors, timeouts and dropped connections are retried, and a document that arrives cut off is requested again and never saved.
+- A report no longer freezes while recording long AI output.
+- A report can be resumed after Claude Code signs out during a stage. Sign in with the same account and resume.
+- A report finishes when a market data source was down during the run. The affected grade is left blank with the reason.
+- An empty Claude Code remote-settings file no longer stops the app from starting.
+
+### The app
+
+- Dark workspace across All reports, progress, Settings and the reader. Choose Dark, Light or Auto from the header. Printed reports use white paper.
+- Sign in with ChatGPT inside Métis as an alternative to Claude. Choose the provider, model and effort separately for Research, Writing and Checking, and for the two optional filing roles. A report keeps its original choices and account when resumed.
+
+### Project
+
+- Added third-party notices, contributing and security notes, and license details in the package metadata.
+- The README screenshots were taken again from the current app.
+
 ## 0.2.1
 
 - Redesigned the report: a dark page with a cover panel showing the business grade, valuation letter, price trend, and the bear, base and bull values beside the dated closing price.

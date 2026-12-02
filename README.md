@@ -1,32 +1,40 @@
 # Métis
 
-Métis is an app that reads a public company's SEC filings and writes a research report on it. It grades the company's finances, competitive position and leadership, and separately grades its valuation and share-price trend. Every grade comes with the evidence behind it, and a grade the evidence cannot support is left blank with the reason.
+Métis is an app that writes a research report on a US-listed company. It reads the company's SEC filings, researches the company and its leaders on the web, and checks the share price and its trend. It grades the company's finances, competitive position and leadership, and separately grades its valuation and share-price trend. Every grade comes with the evidence behind it, and a grade the evidence cannot support is left blank with the reason.
 
-## Sample report
+## Sample reports
 
-![The Costco report cover with the company name, business grade, market grades, bear, base and bull values, and closing price.](docs/screens/report.png)
+![The Amazon report in Métis, with the evidence panel open beside a revenue growth figure.](docs/screens/report.png)
 
-**Costco, November 28, 2026**, marked Final. Download the HTML file and open it in your browser. No sign-in is required. [Report HTML](docs/samples/costco-2026-11-28.html) · [Grades and audit](docs/results.md#costco)
+Two reports from December 2, 2026, both marked Final and both checked figure by figure by an independent reviewer. Download an HTML file and open it in your browser. No sign-in is required.
+
+- **Amazon:** [Report HTML](docs/samples/amazon-2026-12-02.html)
+- **JPMorgan Chase**, which is valued as a bank: [Report HTML](docs/samples/jpmorgan-2026-12-02.html)
+
+[Grades and audits](docs/results.md#verification-runs-december-2-2026)
 
 ## What a report contains
 
-- Seven factor grades: growth, profitability, cash generation, balance sheet, capital allocation, competitive advantage and leadership, combined into one business grade.
-- A valuation with bear, base and bull cases, and the sales growth implied by today's share price.
-- A price-trend grade, with a dated price and trading block and peer P/E ratios.
-- Dated catalysts and risks.
-- A link from every filed figure to the filing it came from, and a source and date for every market price.
+- The business, its sector and competitors, its leadership and governance, its financial results, its outlook and valuation, and dated risks and upcoming events.
+- Seven factor grades: growth, profitability, cash generation, balance sheet, capital allocation, competitive advantage and leadership, combined into one business grade. Competitive advantage and leadership are graded from checked findings in filings and dated web sources such as news, regulators and courts.
+- A valuation with bear, base and bull cases built from the company's own record: its growth, margins, tax and reinvestment, discounted at a rate set from the dated Treasury yield and the share's beta. A bank is valued on its returns on equity instead.
+- A price-trend grade, a dated price and trading block, and peer P/E ratios.
+- A link from every filed figure to the filing it came from, and a source and date for every web finding and market price.
 
 ## How it works
 
+- Research agents gather claims from the filings and the web. A separate checker accepts a claim only when its source contains the quoted passage and supports it.
 - Two AI models read the filing tables and notes independently. A figure they find is used only when both agree on what it measures and where it appears.
-- A separate checker compares the written claims with their sources.
-- Nothing is shown that cannot be traced to its source, and model estimates are labeled. Missing or uncertain evidence leaves a grade blank, and the report says why.
+- Code calculates every ratio, forecast and value. Every written sentence is checked against its sources before the report is published.
+- Nothing is shown that cannot be traced to its source, and model estimates are labeled. Missing or uncertain evidence leaves a grade blank, and the report says why. A report is not investment advice and gives no rating or price target.
 
 [Methodology](docs/methodology.md)
 
 ## Results
 
-Round 6 was a blind test on 10 companies Métis had never run, registered before the test.
+On December 2, 2026, after the last round of fixes, Métis wrote reports on JPMorgan Chase and Amazon. Both passed all 13 publication checks and were marked Final. An independent reviewer checked each against its saved sources: no wrong number in JPMorgan's 172 figures and 187 table cells, and Amazon's figures, valuation and grades all reproduced. [Verification runs](docs/results.md#verification-runs-december-2-2026)
+
+Before those fixes, round 6 was a blind test on 10 companies Métis had never run, registered before the test.
 
 | Measure | Round 6 | Target |
 | --- | ---: | ---: |
@@ -76,4 +84,10 @@ Open [the local app](http://127.0.0.1:8642/). Enter your SEC contact name and em
 
 Choose the provider, model, and effort separately for Research, Writing, and Checking. Set the two optional filing roles to distinct models at low effort. A report keeps its original choices and subscription account on resume. If Claude Code signs out during a research, writing, or checking stage, sign in again with the same account and run the same command to resume. [Research and checking limits](docs/limits.md#ai-research-and-writing)
 
-[Methodology](docs/methodology.md) · [Limits](docs/limits.md) · [License](LICENSE)
+## License
+
+Métis is free to use, change and share under the [Metis No-Sale Attribution License 1.0](LICENSE). You may not sell it or charge for access to it, and copies must keep the attribution to Eli Gorelick. The license text sets the exact terms. It is not an OSI-approved open source license.
+
+The bundled typefaces and time zone data keep their own licenses, listed in the [third-party notices](THIRD_PARTY_NOTICES.md).
+
+[Methodology](docs/methodology.md) · [Limits](docs/limits.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)

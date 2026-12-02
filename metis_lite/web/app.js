@@ -434,7 +434,7 @@ function progress(id) {
     serial++;
     lost = true;
     enable(false);
-    say(status, disconnected + (current ? " Showing the last known status." : ""));
+    status.className = "hint"; say(status, disconnected + (current ? " Showing the last known status." : ""));
   }
   async function refresh() {
     clearTimeout(timer);
@@ -449,7 +449,7 @@ function progress(id) {
         heading.textContent = subtitle.textContent = box.textContent = last = "";
         current = null;
         enable(true);
-        say(status, r.error);
+        status.className = "hint"; say(status, r.error);
         return;
       }
       current = r;
@@ -476,7 +476,7 @@ function progress(id) {
       if (focused && button.hidden) (link.hidden ? main : link).focus();
 
       if (lost) { message = "Reconnected. " + message; lost = false; }
-      say(status, [message, r.label].filter(Boolean).join(" "));
+      status.className = message ? "hint" : "sr"; say(status, [message, r.label].filter(Boolean).join(" ")); // the heading already shows the label
     } catch {
       if (box.isConnected && read === serial) offline();
     } finally {
@@ -491,7 +491,7 @@ function progress(id) {
     serial++;
     clearTimeout(timer);
     enable(true);
-    say(status, action === "cancel" ? "Cancelling…" : "Resuming…");
+    status.className = "hint"; say(status, action === "cancel" ? "Cancelling…" : "Resuming…");
     try { message = (await api(`${path}/${action}`, { revision })).error || ""; }
     catch { message = "Check the current status before trying the action again."; offline(); }
     finally { busy = false; if (box.isConnected) timer = setTimeout(refresh, online ? 0 : 300); }
@@ -525,7 +525,7 @@ function renderRun(r) {
   const notice = r.integrity === "failed" ? "The report failed its integrity checks and cannot be opened. Resume to retry." : "Resume continues with this run’s saved settings and finished work.";
   return `<div class="stage-heading"><h2>${esc(phase)}</h2><span>${count}</span></div><ol class="steps" aria-label="Report stages">${steps}</ol>
     ${r.state === "stopped" ? `<div class="note-box"><strong>Why it stopped</strong><p>${esc(r.error || r.label)}</p><p>${notice}</p></div>` : ""}
-    <div class="run-body"><section class="run-evidence"><h3>Latest update</h3><p class="latest">${esc(events.length ? activityText(events[0]) : done ? `${done.name} research finished.` : "No activity recorded yet.")}</p>
+    <div class="run-body"><section class="run-evidence"><h3>Latest update</h3><p class="latest">${esc(events.length ? activityText(events[0]) : r.action === "open" ? "The report is ready to open." : done ? `${done.name} research finished.` : "No activity recorded yet.")}</p>
       ${events.length > 1 ? `<details id="recent-activity"><summary>Earlier activity</summary><ul class="activity">${events.slice(1).map((a) => `<li>${esc(activityText(a))}</li>`).join("")}</ul></details>` : ""}
       <details id="research-coverage"><summary>Research coverage<span>${r.agents.filter((a) => a.state === "done").length} of ${r.agents.length} complete</span></summary><ul class="agents">${agents}</ul></details></section>
       <section><h3>Run details</h3><dl class="stats"><div><dt>Claims found</dt><dd>${r.found}</dd></div><div><dt>Claims kept</dt><dd>${r.checked ? r.kept : "Awaiting checks"}</dd></div>

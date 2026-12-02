@@ -88,11 +88,15 @@ Each audit led to fixes before the next report. The bank fixes covered the case 
 
 ## Sample reports
 
-The Costco sample is dated November 28, 2026. Download the HTML file and open it in your browser. No sign-in is required.
+The current samples are the Amazon and JPMorgan Chase reports from the [verification runs](#verification-runs-december-2-2026). Download an HTML file and open it in your browser. No sign-in is required.
+
+[Amazon report HTML](samples/amazon-2026-12-02.html) · [JPMorgan Chase report HTML](samples/jpmorgan-2026-12-02.html)
+
+The two reports below were made with version 0.2 and are kept as a record. Their HTML files are no longer included.
 
 ### Costco
 
-Métis marked the Costco report **Final**. The report layout was refreshed from saved evidence, and its grades and valuation stayed the same.
+Métis marked the Costco report of November 28, 2026 **Final**. The report layout was refreshed from saved evidence, and its grades and valuation stayed the same.
 
 | Grade | Letter | Grade | Letter |
 | --- | :---: | --- | :---: |
@@ -106,8 +110,6 @@ Métis marked the Costco report **Final**. The report layout was refreshed from 
 - The first review found 1,389 correct items, 101 incorrect and 1 unverifiable out of 1,491. The recheck found 1,398 correct, 63 incorrect and 1 unverifiable out of 1,462. The report still falls short of full reconciliation.
 - The remaining errors include 35 run times whose rounding exceeded the audit's tolerance, 15 figures shown with too little precision and 9 historical rows missing 16 values from company filings. The report's new Errata explains when the outdated board roster was current and who could choose a vesting period for restricted stock units. The reviewer still counted the original claims as errors where they appear in the report and its source details.
 - All 42 source links opened in the recheck. The shareholder-return and financial tables now print in full. The revised report removes some repeated headings and sentences. Some repeated passages and unexplained forecasting terms remain.
-
-[Costco report HTML](samples/costco-2026-11-28.html)
 
 Grades for competitive advantage and leadership can vary from run to run because an independent checker must accept the evidence each time. Some Costco runs showed a competitive advantage grade and some left it blank. Leadership was blank in earlier runs and received an A in the November 28 report.
 
