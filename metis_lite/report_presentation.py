@@ -269,7 +269,7 @@ def items(values: list[str], heading: str = "") -> str:
 def financial_input(row: Row, sources: dict[str, Row], ev: dict[str, Row]) -> str:
     """Render a financial input with its period and source."""
     a = row.get("authority") or {}
-    name = METRICS.get(row["metric"], row["metric"].replace("_", " ").capitalize())
+    name = METRICS.get(row["metric"], row["metric"].replace("_", " ").capitalize().replace("Cet1", "CET1"))
     origin = row.get("confidence", "Standard")
     if sources.get(a.get("source", ""), {}).get("reader_inventory"):
         origin += " · " + reader.LABEL
