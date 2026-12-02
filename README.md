@@ -76,4 +76,10 @@ Open [the local app](http://127.0.0.1:8642/). Enter your SEC contact name and em
 
 Choose the provider, model, and effort separately for Research, Writing, and Checking. Set the two optional filing roles to distinct models at low effort. A report keeps its original choices and subscription account on resume. If Claude Code signs out during a research, writing, or checking stage, sign in again with the same account and run the same command to resume. [Research and checking limits](docs/limits.md#ai-research-and-writing)
 
-[Methodology](docs/methodology.md) · [Limits](docs/limits.md) · [License](LICENSE)
+## License
+
+Métis is free to use, change and share under the [Metis No-Sale Attribution License 1.0](LICENSE). You may not sell it or charge for access to it, and copies must keep the attribution to Eli Gorelick. The license text sets the exact terms. It is not an OSI-approved open source license.
+
+The bundled typefaces and time zone data keep their own licenses, listed in the [third-party notices](THIRD_PARTY_NOTICES.md).
+
+[Methodology](docs/methodology.md) · [Limits](docs/limits.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)

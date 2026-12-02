@@ -1,9 +1,24 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "metis-lite"
 version = "0.2.1"
 description = "Writes a sourced research report on a US-listed company."
+readme = "README.md"
 requires-python = ">=3.11"
+license = "LicenseRef-Metis-No-Sale-Attribution-1.0"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "metis_lite/web/*-OFL.txt"]
+authors = [{ name = "Eli Gorelick" }]
+keywords = ["equity research", "SEC EDGAR", "financial analysis", "valuation"]
 dependencies = []
+
+[project.urls]
+Repository = "https://github.com/eligorelick/Metis"
+Documentation = "https://github.com/eligorelick/Metis/blob/main/docs/methodology.md"
+Changelog = "https://github.com/eligorelick/Metis/blob/main/CHANGELOG.md"
+Issues = "https://github.com/eligorelick/Metis/issues"
 
 [project.optional-dependencies]
 dev = ["ruff>=0.6", "mypy>=1.10", "pytest>=8", "playwright>=1.45"]

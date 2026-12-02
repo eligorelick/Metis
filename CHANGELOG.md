@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+### Reports and grades
+
+- More reports get a full set of grades. Growth is graded on reported revenue when an acquisition added under 5% of the year's revenue. Operating income is worked out from the filed lines when a filing prints no total, and kept only when it reconciles to pretax income.
+- Working-capital changes are read from more cash-flow statement layouts. In a check of fifteen large companies, ten now have all five years, up from five.
+- A year in which depreciation and released working capital exceed capital spending counts as no reinvestment. Such years were discarded before, which left most asset-light companies without a valuation letter.
+- A figure that a filing states exactly and also repeats in rounded form is read once, from the exact statement. The two were treated as a conflict and both discarded, which lost Amazon's tax figures.
+- Return on equity is left blank when year-end equity is not positive.
+- A share listed on several exchanges keeps its price, valuation letter and price trend when the price source uses one of them.
+- A report says when its values per share predate a stock split.
+- The code checks no longer delete sound sentences and table cells. Day-first dates, a period or scale implied by the cited passage, a table title that names its subject and "FY ended" headings are now accepted. Research agents are told the 40-word limit on web quotations.
+- A report whose table says "Not found in the sources" is published. The capitalized phrase used to fail the whole report.
+
+### Running a report
+
+- One failed request to the SEC no longer stops a report. Server errors, timeouts and dropped connections are retried, and a document that arrives cut off is requested again and never saved.
+- A report no longer freezes while recording long AI output.
+- A report can be resumed after Claude Code signs out during a stage. Sign in with the same account and resume.
+- A report finishes when a market data source was down during the run. The affected grade is left blank with the reason.
+- An empty Claude Code remote-settings file no longer stops the app from starting.
+
+### The app
+
+- Dark workspace across All reports, progress, Settings and the reader. Choose Dark, Light or Auto from the header. Printed reports use white paper.
+- Sign in with ChatGPT inside Métis as an alternative to Claude. Choose the provider, model and effort separately for Research, Writing and Checking, and for the two optional filing roles. A report keeps its original choices and account when resumed.
+
+### Project
+
+- Added third-party notices, contributing and security notes, and license details in the package metadata.
+
 ## 0.2.1
 
 - Redesigned the report: a dark page with a cover panel showing the business grade, valuation letter, price trend, and the bear, base and bull values beside the dated closing price.
