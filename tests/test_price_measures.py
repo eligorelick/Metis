@@ -6,7 +6,7 @@ import json
 import pytest
 from test_market_yahoo import payload, stamp
 
-from metis_lite import binding, market_metrics, market_yahoo, publication, report, report_presentation
+from metis_lite import binding, market_metrics, market_yahoo, narrative_checks, publication, report, report_presentation
 from metis_lite.narrative_checks import BANNED
 
 COMPANY = {"ticker": "TEST", "cik": 1, "name": "Test Co"}
@@ -123,6 +123,17 @@ def test_saved_closes_bind_the_calculations_and_render_the_block_and_rival_colum
         ev["calc:" + k["id"]] = {"label": k["label"], "display": k["display"]}
     html = report_presentation._market_grade_block({}, ev) + report_presentation._price_block(ev)
     assert "Month-end closes" in html and "<svg" in html and "calc:price_drawdown" in html and "to_earnings" not in html
+    # A number in a calculation's own label ("50 sessions", "52-week") is not a new number; its dates are not numbers.
+    checked = narrative_checks.evidence([], rows, facts=facts)
+    average, high = (binding.calc_display(checked[f"calc:price_{k}"]["atom"]) for k in ("average_50", "high"))
+    sentence = f"The 50-session average close to January 30, 2026 was {average.removesuffix(' per share')}."
+    assert narrative_checks.check_sentence({"text": sentence, "cites": ["calc:price_average_50"]}, checked) == ""
+    assert narrative_checks.check_sentence({"text": sentence, "cites": ["calc:price_high"]}, checked)
+    assert "January 30, 2026" in checked["calc:price_high"]["text"]
+    sentence = f"The 52-week closing high was {high}."
+    assert narrative_checks.check_sentence({"text": sentence, "cites": ["calc:price_high"]}, checked) == ""
+    sentence = f"The 52-week closing high was {high}, 30% above the low."  # 30 is only in the label's date
+    assert narrative_checks.check_sentence({"text": sentence, "cites": ["calc:price_high"]}, checked)
     kept = [{"id": r["claim"], "agent": "peers"} for r in RIVALS]
     table = publication.rival_table({**COMPANY, "name": "Test Co"}, RIVALS, kept, rows, [])
     assert [r["pe"]["text"] for r in table] == ["38.1x", "15.0x", "—"]

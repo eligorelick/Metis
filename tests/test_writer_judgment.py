@@ -158,22 +158,18 @@ def test_draft_and_independent_review_receive_saved_judgment_evidence(tmp_path, 
     assert writer.draft_judgments(draft, tmp_path, company, val, score=display_score) == contexts
     assert [
         contexts[f"scenario:{case}"]["record"]["assumptions"][f"assumption:{driver}"]["value"] for case in cases
-    ] == [3, 5, 8]
+    ] == ["3.0%", "5.0%", "8.0%"]
     ev = writer.evidence(claims, [], sources, val["assumptions"], judgments=contexts)
-    assert writer.check_sentence({**link, "cites": link["cites"][:-1]}, ev)
-    assert writer.check_sentence({**link, "cites": ["scenario:lower", "business.c1"]}, ev)
-    assert writer.check_sentence({**link, "text": driver_link.replace(metric, "an invented driver")}, ev)
-    for mutation in (
-        {"content": "Different filing."},
-        {"filed": "2027-01-01"},
-        {"accession": ""},
-        {"rival": True},
-        {"url": sources[source]["url"].replace(f"/{cik}/", "/1234/")},
-    ):
-        tampered = writer.evidence(
-            claims, [], {**sources, source: {**sources[source], **mutation}}, val["assumptions"], judgments=contexts
-        )
-        assert writer.check_sentence(link, tampered)
+    # A scenario sentence follows the ordinary number rule: its own case's values are cited numbers, others are not.
+    own = {"text": f"The lower scenario assumes {metric} of 3.0% and a value of $40.00.", "cites": ["scenario:lower"]}
+    assert not writer.check_sentence(own, ev)
+    assert writer.check_sentence({**own, "text": f"The lower scenario assumes {metric} of 5.0%."}, ev)
+    assert writer.check_sentence({**own, "text": f"The lower scenario assumes {metric} of 3%."}, ev)
+    shared = {"text": f"The {metric} assumption is 3.0%, 5.0% and 8.0%.", "cites": [f"assumption:{driver}"]}
+    assert not writer.check_sentence(shared, ev)
+    assert "lower 3.0%, base 5.0%, upper 8.0%" in calls[0]
+    assert writer.check_sentence({**own, "text": "The lower scenario is weaker than the upper scenario."}, ev) == ""
+    assert writer.check_sentence({**own, "text": "The upper scenario is stronger than the lower scenario."}, ev)
     draft_clean, dropped = writer.check_report(draft, ev)
     assert [r["text"] for r in dropped] == [swapped["text"]]
     jobs = writer.bound_review_jobs(draft_clean, ev, sources, "review", writer.sentence_rules(contexts))

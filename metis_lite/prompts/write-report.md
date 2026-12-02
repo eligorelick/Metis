@@ -12,7 +12,8 @@ units and currency together. Never tabulate filed financial statements or calcul
 with the charts, peer comparison, grades, scenario values, assumptions, market measures and limitations. Say when
 operating income was worked out from other filed lines. Identify non-GAAP definitions on first use. Distinguish cash
 equivalents from investments, debt from available credit, and ownership dates from filing dates. Use supplied
-display units for money and counts. Match dates to the actual role or event. Use tables for series and comparisons.
+display units for money and counts, writing scale in words (million, billion), never M, m, bn or B. Give a
+person's role with their name on first mention in a section. Match dates to the actual role or event. Use tables for series and comparisons.
 Drop mostly empty rows or columns. An isolated unavailable value is "not found in the sources" with no citations.
 
 Model values are judgment. Cite each assumption for its value and its underlying claims for facts. The discount
@@ -44,8 +45,8 @@ Follow this section order, covering each topic as far as the evidence permits.
   and consensus; each scenario in business terms; market cross-checks.
 - Risks: the mechanisms, exposures, responses and status of legal, regulatory and tax matters and of material
   non-financial factors (workforce, environment, data privacy, product safety). Tabulate events within twelve
-  months after the report date: first the next results release (its announced date, or "not yet announced" citing
-  the same quarter's release date a year earlier), then the annual meeting, debt maturities, dividend dates, and
+  months after the report date: first a row labelled exactly "Next results release" (its announced date, or "not
+  yet announced" citing the same quarter's release date a year earlier), then the annual meeting, debt maturities, dividend dates, and
   court and regulatory dates. Omit insider trading-plan expiries unless the plan exceeds 1% of shares outstanding.
 
 For substantial evidence aim for 4,500 to 6,500 words overall. Outside the summary use four to eight paragraphs

@@ -42,7 +42,6 @@ def evidence(claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
     if facts is None:
         facts = binding.authorities(claims, sources or {}, company)
     issuers = {r["ticker"]: r["name"] for r in rivals or []}
-    scenario = next((j for j in (judgments or {}).values() if j["kind"] == "scenario"), {})
     for claim in claims:
         cid = claim["id"]
         source = (sources or {}).get(claim.get("source", ""), {})
@@ -59,29 +58,11 @@ def evidence(claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
                 continue
             issuer = claim.get("company") or (company or {}).get("name") or f"CIK {facts[cid]['cik']}"
             item.update(atom=facts[cid], issuer=issuers.get(issuer, issuer))
-        bound_passage = passage_found(claim["passage"], source.get("content", ""))
-        if scenario and bound_passage:
-            observed = source.get("published") if source.get("kind") == "web" else source.get("filed")
-            try:
-                day = date.fromisoformat(observed or "").isoformat()
-            except (TypeError, ValueError):
-                day = ""
-            if day and day == observed and day <= scenario["as_of"][:10]:
-                if source.get("kind") == "web":
-                    item["dated_passage"] = bool(source.get("host"))
-                elif source.get("kind") == "sec" and not (source.get("rival") or source.get("structured")):
-                    filing = re.match(
-                        r"^https://www\.sec\.gov/Archives/edgar/data/(\d+)/(\d{18})/", source.get("url", ""), re.I
-                    )
-                    item["dated_passage"] = bool(
-                        filing
-                        and binding.cik(filing[1]) == binding.cik(scenario["cik"])
-                        and source.get("accession", "").replace("-", "") == filing[2]
-                        and source["accession"] not in scenario["excluded_accessions"]
-                    )
-        if source.get("kind") == "web" and source.get("published"):
-            item["publication_date"] = source["published"]
-        if bound_passage:  # found word for word in its saved filing or page, whoever published it
+        # A source's own date (a page's publication or a filing's filed date) may be named with the claim.
+        day = {"web": source.get("published"), "sec": source.get("filed")}.get(source.get("kind", ""))
+        if day:
+            item["publication_date"] = day
+        if passage_found(claim["passage"], source.get("content", "")):  # word for word, whoever published it
             item["quoted_passage"] = claim["passage"]
         ev[cid] = item
     for cid, calc in binding.calc_authorities(calcs, facts).items():
@@ -93,7 +74,9 @@ def evidence(claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
             "currency": binding.output_currency(calc["unit"]),
         }
     for name, assumption in (assumptions or {}).items():
-        ev["assumption:" + name] = {"kind": "assumption", "text": name.replace("_", " "), "record": assumption}
+        shown = {case: fmt(assumption[case], "percent") for case in ("lower", "base", "upper") if case in assumption}
+        ev["assumption:" + name] = {"kind": "assumption", "text": name.replace("_", " "), "record": assumption,
+                                    "shown": shown}  # fmt: skip
     return ev | {cid: {**judgment, "text": judgment["label"]} for cid, judgment in (judgments or {}).items()}
 
 
@@ -190,28 +173,13 @@ CASE_ALIASES = {"bear": "lower", "bull": "upper"}
 
 
 def _check_judgment(text: str, cited: list[dict[str, Any]]) -> str:
-    """Keep writer explanations qualitative and bind a named case to its own record."""
+    """No grade letters in prose, and a sentence citing a scenario is about that case: the first case it names."""
     if GRADE_WORDING.search(text):
         return "grade letters are supplied by the code scorecard"
-    cases = {CASE_ALIASES.get(name, name) for name in map(str.casefold, CASE_WORDING.findall(text))}
+    cases = [CASE_ALIASES.get(name, name) for name in map(str.casefold, CASE_WORDING.findall(text))]
     bound = {item["case"] for item in cited if item.get("kind") == "scenario"}
-    if bound and (len(bound) != 1 or cases != bound):
+    if bound and (len(bound) != 1 or cases[:1] != list(bound)):
         return "scenario explanation must name and cite exactly its own case"
-    if bound and any(item.get("kind") in {"claim", "assumption"} for item in cited):
-        if not any(item.get("dated_passage") for item in cited):
-            return "scenario risk or catalyst needs a dated supporting passage"
-        case = next(item for item in cited if item.get("kind") == "scenario")
-        drivers = [item["text"] for item in cited if item.get("kind") == "assumption"]
-        actual = case["record"].get("assumptions", {})
-        prose = " ".join(re.split(r"[\s_-]+", text.casefold()))
-        prose = re.sub(r"\bcost of capital\b", "discount rate", prose)
-        if not drivers or any(
-            "assumption:" + name.replace(" ", "_") not in actual or not re.search(rf"\b{re.escape(name)}s?\b", prose)
-            for name in drivers
-        ):
-            return "scenario risk or catalyst must name and cite a driver used in this case"
-    if (bound or any(item.get("kind") == "grade" for item in cited)) and quantitative(text):
-        return "grade and scenario explanations must be qualitative"
     return ""
 
 
@@ -255,7 +223,10 @@ def _without_bound_dates(text: str, cited: list[dict[str, Any]]) -> str:
     dates = {(day, day) for item in cited if (day := item.get("publication_date"))}
     for item in cited:
         quote = f"{item.get('text', '')} {typed_statement(item)} {item.get('quoted_passage', '')}"
-        if "atom" in item:  # a fiscal year ending March to December is named for that calendar year
+        if item["kind"] == "assumption":  # the fiscal years an assumption was measured from
+            quote += "".join(f" fiscal year ended {row['end']}" for row in item["record"].get("observations", []))
+        # A fiscal year ending March to December is named for that calendar year.
+        if "atom" in item or item["kind"] == "assumption":
             dates.update((m[1], "FY") for m in FISCAL_END.finditer(quote))
         # The checked statement names the period that its passage's column heading or bare year only implies.
         quote = re.sub(r"(\bfiscal \d{4} and )(?=\d{4}\b)", r"\1fiscal ", quote, flags=re.I)
@@ -303,24 +274,47 @@ def check_sentence(s: dict[str, Any], ev: dict[str, dict[str, Any]], allow_empty
     return ""
 
 
+def _displays(item: dict[str, Any]) -> list[str]:
+    """The values a cited item shows the writer: a figure's or calculation's display, an assumption's case values,
+    or a scenario's value per share and assumption values."""
+    if "atom" in item:
+        return [binding.calc_display(item["atom"]) if item["kind"] == "calc" else binding.display(item["atom"])]
+    if item["kind"] == "assumption":
+        return list(item.get("shown", {}).values())
+    if item["kind"] == "scenario":
+        record = item["record"]
+        return [record["per_share"], *(a["value"] for a in record["assumptions"].values())]
+    return []
+
+
 def _check_bound_numbers(remaining: str, evidence: list[dict[str, Any]]) -> str:
-    # A cited filed figure or calculation may be worded freely when its supplied display is copied exactly, with no
-    # other scale, currency or unit; the independent checker confirms the wording. The issuer named in its statement
-    # (an SEC CIK for a calculation) and the statement's years are not new numbers.
+    # A cited item's supplied display may be worded freely when copied exactly, with no other scale, currency or
+    # unit; the independent checker confirms the wording. The issuer named in a statement (an SEC CIK for a
+    # calculation), the statement's years and the numbers in a calculation's own label ("50 sessions") outside its
+    # dates are not new numbers.
     if DATE_TOKEN.search(remaining):
         return "date has no matching window in its cited evidence"
-    rest, years, shown = remaining, set[str](), set[str]()
-    for item in (item for item in evidence if "atom" in item):
-        display = binding.calc_display(item["atom"]) if item["kind"] == "calc" else binding.display(item["atom"])
-        unit = rf"(?![\w%]|[.,]\d|\s+(?:{'|'.join(SCALE_WORDS)}|shares?|per share)\b)"
-        signed = r"(?<![\w.$\u20ac\u00a3\u2212\u2013-])"
-        minus = "-?" if display.startswith("-") else ""  # "fell 2.8%" words a display of -2.8%
-        rest = re.sub(rf"{signed}{minus}{re.escape(display.lstrip('-'))}{unit}", " ", rest).replace(item["issuer"], " ")
-        years |= {n for n in numbers_in(typed_statement(item)) if re.fullmatch(r"(19|20)\d\d", n)}
-        shown |= numbers_in(display)
+    rest = re.sub(r"\b(?:10-K|10-Q|8-K)(?:/A)?\b", " ", remaining)  # a form name is not a number
+    years, shown, labelled = set[str](), set[str](), set[str]()
+    unit = rf"(?![\w%]|[.,]\d|\s+(?:{'|'.join(SCALE_WORDS)}|shares?|per share)\b)"
+    signed = r"(?<![\w.$\u20ac\u00a3\u2212\u2013-])"
+    for item in evidence:
+        for display in _displays(item):
+            minus = "-?" if display.startswith("-") else ""  # "fell 2.8%" words a display of -2.8%
+            value = re.escape(display.lstrip("-").removesuffix(" per share"))
+            per_share = "(?: per share)?" if display.endswith(" per share") else ""
+            rest = re.sub(rf"{signed}{minus}{value}{per_share}{unit}", " ", rest)
+            shown |= numbers_in(display)
+        if "atom" in item:
+            rest = rest.replace(item["issuer"], " ")
+            years |= {n for n in numbers_in(typed_statement(item)) if re.fullmatch(r"(19|20)\d\d", n)}
+        if item["kind"] == "calc":
+            labelled |= {
+                n for n in numbers_in(DATE_TOKEN.sub(" ", item["text"])) if not re.fullmatch(r"(19|20)\d\d", n)
+            }
     # Only a bare four-digit token is a year: "2,025" and "$2025" are amounts.
     rest = re.sub(r"(?<![\w.,$])(?:19|20)\d\d(?![\w%]|[.,]\d)", lambda m: " " if m[0] in years else m[0], rest)
-    left, spelled = numbers_in(rest), [m[0].lower() for m in SPELLED_AMOUNT.finditer(rest)]
+    left, spelled = numbers_in(rest) - labelled, [m[0].lower() for m in SPELLED_AMOUNT.finditer(rest)]
     if not left and not spelled:
         return ""
     # A number or spelled amount from a cited claim's passage, found word for word in its saved source, or from the

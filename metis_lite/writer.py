@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import agents, scorecard, verify
+from .figures import fmt
 from .narrative_checks import (
     BLANK_CELL,
     SECTIONS,
@@ -121,17 +122,15 @@ def judgment_context(
             parameters[f"assumption:{name}"] = {
                 **_selected(assumption, "reason", "convention", "evidence_gap"),
                 **(case_basis or {"inputs": assumption.get("evidence", [])}),
-                "value": assumption[case],
+                "value": fmt(assumption[case], "percent"),
             }
         result[f"scenario:{case}"] = {
             "kind": "scenario",
-            "cik": company.get("cik"),
-            "as_of": min(company.get("cutoff") or company["as_of"], company["as_of"]),
-            "excluded_accessions": company.get("excluded_accessions", []),
             "case": case,
             "label": f"{case.title()} scenario",
             "record": {
-                **_selected(outcome, "per_share", "primary_driver", "driver_delta_from_base", "invalidation"),
+                "per_share": fmt(outcome["per_share"], "usd_per_share"),
+                **_selected(outcome, "primary_driver", "driver_delta_from_base"),
                 "assumptions": parameters,
                 "limitations": _selected(val, "method", "problems", "assumption_coverage", "market_status"),
             },
@@ -172,7 +171,7 @@ def _evidence_text(cid: str, item: dict[str, Any], sources: SourceIndex, *, chec
         return f"{cid} (precomputed by code): {json.dumps(judgment, sort_keys=True)}"
     if kind == "assumption":
         a = item["record"]
-        values = ", ".join(f"{case} {a[case]}%" for case in ("lower", "base", "upper"))
+        values = ", ".join(f"{case} {value}" for case, value in item["shown"].items())
         basis = "stated convention" if a.get("convention") else "analyst judgment"
         return (
             f"{cid} ({basis}): {values}. Rationale (judgment): {a.get('reason', '')}. Inputs: {a.get('evidence', [])}"

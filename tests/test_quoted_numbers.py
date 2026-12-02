@@ -1,6 +1,7 @@
 import pytest
 
 from metis_lite.narrative_checks import check_sentence
+from metis_lite.narrative_checks import evidence as bound
 
 # Passages taken from three issuers' own 10-K text in saved development and trial runs.
 PASSAGES = {
@@ -39,6 +40,17 @@ def test_a_number_absent_from_the_passage_or_from_a_passage_not_found_in_its_sou
 def test_a_sentence_whose_only_number_is_a_year_needs_no_typed_fact():
     sentence = "An open question is how much of fiscal 2026 sales growth came from gasoline prices."
     assert check_sentence({"text": sentence, "cites": ["cost.c37"]}, evidence()) == ""
+
+
+def test_a_cited_filing_may_be_named_by_its_filed_date_and_form_but_not_by_an_unstated_fiscal_year():
+    passage = "The Vanguard Group 1,415,826,462 9.63%"
+    claim = {"id": "c", "text": "Vanguard held 1,415,826,462 shares (9.63%).", "passage": passage, "source": "proxy"}
+    ev = bound([claim], [], {"proxy": {"kind": "sec", "filed": "2026-01-08", "content": passage}})
+    sentence = "In the proxy filed January 8, 2026, Vanguard held 1,415,826,462 shares (9.63%)."
+    assert check_sentence({"text": sentence, "cites": ["c"]}, ev) == ""
+    assert check_sentence({"text": sentence.replace("January 8", "January 9"), "cites": ["c"]}, ev)
+    assert check_sentence({"text": "Its 10-K lists Vanguard at 9.63%.", "cites": ["c"]}, ev) == ""
+    assert check_sentence({"text": "Its FY2025 10-K lists Vanguard at 9.63%.", "cites": ["c"]}, ev)
 
 
 def test_the_checked_statement_supplies_the_period_and_scale_its_passage_only_implies():
