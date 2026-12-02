@@ -62,13 +62,15 @@ def evidence(claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
             issuer = claim.get("company") or (company or {}).get("name") or f"CIK {facts[cid]['cik']}"
             item.update(atom=facts[cid], issuer=issuers.get(issuer, issuer))
         # A source's own date (a page's publication or a filing's filed date) may be named with the claim.
-        day = {"web": source.get("published"), "sec": source.get("filed")}.get(source.get("kind", ""))
+        day = _iso_day({"web": source.get("published"), "sec": source.get("filed")}.get(source.get("kind", "")))
         if day:
             item["publication_date"] = day
-        # No look-ahead: a source dated after the cutoff or an excluded filing supports nothing, and an undated page
-        # supports no scenario or grade sentence.
-        item["late"] = (day or "")[:10] > cutoff or (source.get("accession") or "").replace("-", "") in excluded
-        item["undated"] = source.get("kind") == "web" and not re.fullmatch(r"\d{4}-\d\d-\d\d", (day or "")[:10])
+        # No look-ahead: a source dated after the cutoff or an excluded filing supports nothing, and an undated source
+        # supports no scenario or grade sentence. A filed figure's own filing is held to both by its binding.
+        filing = re.search(r"/Archives/edgar/data/\d+/(\d{18})/", source.get("url", ""))
+        accession = (source.get("accession") or (filing[1] if filing else "")).replace("-", "")
+        item["late"] = day > cutoff or accession in excluded
+        item["undated"] = not day and "atom" not in item
         if passage_found(claim["passage"], source.get("content", "")):  # word for word, whoever published it
             item["quoted_passage"] = claim["passage"]
         ev[cid] = item
@@ -85,6 +87,14 @@ def evidence(claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
         ev["assumption:" + name] = {"kind": "assumption", "text": name.replace("_", " "), "record": assumption,
                                     "shown": shown}  # fmt: skip
     return ev | {cid: {**judgment, "text": judgment["label"]} for cid, judgment in (judgments or {}).items()}
+
+
+def _iso_day(value: Any) -> str:
+    """A source's date as an ISO day, or "" when it is missing or malformed."""
+    try:
+        return date.fromisoformat(str(value)[:10]).isoformat()
+    except ValueError:
+        return ""
 
 
 SCALE_WORDS = {"thousand": 1e3, "thousands": 1e3, "million": 1e6, "millions": 1e6, "billion": 1e9,
@@ -263,7 +273,7 @@ def check_sentence(s: dict[str, Any], ev: dict[str, dict[str, Any]], allow_empty
     if any(item.get("late") for item in cited):
         return "cites a source dated after the report cutoff or a filing excluded from it"
     if any(item.get("undated") for item in cited) and any(item["kind"] in ("scenario", "grade") for item in cited):
-        return "an undated web page cannot support a scenario or grade sentence"
+        return "a source without a valid date cannot support a scenario or grade sentence"
     remaining = _without_bound_dates(text, cited) if DATE_TOKEN.search(text) else text
     if why := _check_judgment(remaining, cited):
         return why

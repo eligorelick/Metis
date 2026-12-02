@@ -65,14 +65,20 @@ def test_the_checked_statement_supplies_the_period_and_scale_its_passage_only_im
     assert check_sentence({"text": sentence, "cites": ["c"]}, {"c": {**ev["c"], "quoted_passage": ""}})  # not found
 
 
-def test_a_page_dated_after_the_cutoff_or_an_excluded_filing_never_reaches_the_report():
+def test_a_late_excluded_or_undated_source_fails_closed():
     text = "The review remains open."
     company = {"name": "Co", "as_of": "2026-11-26", "excluded_accessions": ["0000000001-26-000009"]}
+    sec = {"kind": "sec", "filed": "2026-11-20", "content": text}
+    url = "https://www.sec.gov/Archives/edgar/data/1/000000000126000009/x.htm"
     sources = {
         "early": {"kind": "web", "host": "news.example", "published": "2026-11-14", "content": text},
+        "filing": sec,
         "late": {"kind": "web", "host": "news.example", "published": "2026-11-27", "content": text},
+        "excluded": {**sec, "accession": "0000000001-26-000009"},
+        "excluded-by-url": {**sec, "url": url},  # no accession field: it is read from the filing address
         "undated": {"kind": "web", "host": "news.example", "content": text},
-        "excluded": {"kind": "sec", "filed": "2026-11-20", "accession": "0000000001-26-000009", "content": text},
+        "unfiled": {"kind": "sec", "content": text},
+        "malformed": {**sec, "filed": "20 November 2026"},
     }
     claims = [{"id": sid, "text": text, "passage": text, "source": sid} for sid in sources]
     ev = bound(claims, [], sources, company=company, judgments={"scenario:lower": {
@@ -80,8 +86,11 @@ def test_a_page_dated_after_the_cutoff_or_an_excluded_filing_never_reaches_the_r
     sentences = [{"text": text, "cites": [sid]} for sid in sources]
     draft = {"sections": [{"key": "risks", "paragraphs": [{"sentences": sentences}], "tables": []}]}
     clean, dropped = check_report(draft, ev)
-    assert [x["cites"] for x in clean["sections"][0]["paragraphs"][0]["sentences"]] == [["early"], ["undated"]]
-    assert {d["text"] for d in dropped} == {text} and len(dropped) == 2
+    kept = [x["cites"][0] for x in clean["sections"][0]["paragraphs"][0]["sentences"]]
+    assert kept == ["early", "filing", "undated", "unfiled", "malformed"]  # undated sources may support prose
+    assert len(dropped) == 3
     scenario = {"text": "The lower scenario assumes the review stays open.", "cites": ["scenario:lower"]}
     assert check_sentence({**scenario, "cites": ["scenario:lower", "early"]}, ev) == ""
-    assert check_sentence({**scenario, "cites": ["scenario:lower", "undated"]}, ev)
+    assert check_sentence({**scenario, "cites": ["scenario:lower", "filing"]}, ev) == ""
+    for sid in ("late", "excluded", "excluded-by-url", "undated", "unfiled", "malformed"):
+        assert check_sentence({**scenario, "cites": ["scenario:lower", sid]}, ev), sid
