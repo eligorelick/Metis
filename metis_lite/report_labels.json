@@ -92,6 +92,14 @@
       "The research found too little checked evidence for this grade"
     ],
     [
+      "fewer than two checked findings",
+      "The research found fewer than two checked findings, and one item cannot decide this area"
+    ],
+    [
+      "fewer than two of its three evidence areas",
+      "Fewer than two of its three evidence areas could be graded"
+    ],
+    [
       "previously checked findings|conflicting evidence prevents",
       "Evidence that could change this grade is missing or conflicts with other findings"
     ],

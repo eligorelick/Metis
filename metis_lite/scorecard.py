@@ -395,11 +395,18 @@ def _financial_factor(
     return FinancialFactor(**factor, grade=_summary([factor], allowed=route_name != "research_only"))
 
 
+FAMILY_TOO_FEW = "Fewer than two of its three evidence areas could be graded."
+
+
 def _qualitative_families(qual: dict[str, QualitativeSlot]) -> list[QualitativeFamily]:
     factors: list[QualitativeFamily] = []
     for family in ("moat", "leadership"):
         slots = [qual[s] for s, f in scorecard_evidence.SLOTS.items() if f == family]
-        grade = _summary(slots)
+        # A family is graded on at least two of its three areas; otherwise it is left out of the business grade.
+        enough = sum(s["score"] is not None for s in slots) >= 2
+        grade = _summary(slots, allowed=enough)
+        if not enough:
+            grade["score"] = None
         factors.append(
             {
                 "id": family,
@@ -408,7 +415,7 @@ def _qualitative_families(qual: dict[str, QualitativeSlot]) -> list[QualitativeF
                 "score": grade["score"],
                 "grade": grade,
                 "slots": slots,
-                "reason": "Three five-point evidence slots.",
+                "reason": "Three five-point evidence slots." if enough else FAMILY_TOO_FEW,
                 "positive": [f["reason"] for s in slots for f in s["findings"] if f["stance"] == "favorable"],
                 "negative": [f["reason"] for s in slots for f in s["adverse"]],
                 "unavailable": [s["reason"] for s in slots if s["score"] is None],
@@ -454,7 +461,10 @@ def build(
     ]
     families = _qualitative_families(qual)
     factors: list[FinancialFactor | QualitativeFamily] = [*financial, *families]
-    all_slots: list[WeightedScore] = [*financial, *(slot for family in families for slot in family["slots"])]
+    # An ungraded family's areas count as missing parts of the business grade.
+    slots = [WeightedScore(score=s["score"] if f["score"] is not None else None, weight=s["weight"],
+                           confidence=s.get("confidence")) for f in families for s in f["slots"]]  # fmt: skip
+    all_slots: list[WeightedScore] = [*financial, *slots]
     observed_fundamentals = sum(f["score"] is not None for f in financial)
     aggregate = _summary(all_slots, allowed=route_name != "research_only" and observed_fundamentals >= 4)
     reason = "Scored on the factors and evidence areas that could be graded, over the weight they cover."

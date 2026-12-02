@@ -99,7 +99,7 @@ def test_qualitative_factors_explain_their_slots_without_internal_wording() -> N
     assert "</h4><p>The research found too little checked evidence for this grade.</p>" in html
 
 
-def test_business_note_says_in_one_sentence_what_could_not_be_graded() -> None:
+def test_business_note_says_in_plain_sentences_what_could_not_be_graded() -> None:
     none, hit = "No substantiated economic finding.", "One or more adverse checklist candidates remain unclassified."
     moat = [_slot("retention", None, none), _slot("pricing", None, hit), _slot("cost_distribution", 100, "")]
     lead = [_slot(slot, None, none) for slot in ("controls_audit", "rights_related", "delivery")]
@@ -115,10 +115,18 @@ def test_business_note_says_in_one_sentence_what_could_not_be_graded() -> None:
     ]
     card = {"business": {"status": "graded", "letter": "B", "reason": ""}, "factors": factors}
     assert report_presentation.business_note(card) == (  # type: ignore[arg-type]
-        "Graded on 5 of 7 factors; growth could not be graded because sales figures are missing or cover different "
-        "parts of the company across years; customer retention and switching costs and leadership and governance "
-        "could not be graded because the research found too little checked evidence for this grade; pricing "
-        "durability could not be graded because a filing passage that may show a weakness has not been reviewed."
+        "Graded on 5 of 7 factors. Growth was not graded: sales figures are missing or cover different parts of the "
+        "company across years. Leadership and governance was not graded: the research found too little checked "
+        "evidence for this grade. Within moat, customer retention and switching costs was not graded: the research "
+        "found too little checked evidence for this grade. Within moat, pricing durability was not graded: a filing "
+        "passage that may show a weakness has not been reviewed."
+    )
+    full = [_factor(f["id"], "graded", f.get("slots"), score=60.0, label=f["label"]) for f in factors]
+    full[-1]["slots"] = [_slot(slot, 100, "") for slot in ("controls_audit", "rights_related", "delivery")]
+    assert report_presentation.business_note({**card, "factors": full}) == (  # type: ignore[arg-type]
+        "Graded on all 7 factors. Within moat, customer retention and switching costs was not graded: the research "
+        "found too little checked evidence for this grade. Within moat, pricing durability was not graded: a filing "
+        "passage that may show a weakness has not been reviewed."
     )
     withheld = {"status": "withheld", "letter": None, "reason": "Only 3 of the 5 financial factors could be measured."}
     assert report_presentation.business_note({**card, "business": withheld}) == withheld["reason"]  # type: ignore[arg-type]

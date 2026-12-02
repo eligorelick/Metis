@@ -34,6 +34,8 @@ ANCHORS = {"adverse": 0, "mixed": 50, "favorable": 100}
 ACTIVE_ADVERSE = "A previously checked adverse finding remains active."
 WORST_ANCHOR = "Worst applicable anchor from the dated findings."
 CONFLICT = "Checked findings read the same event both ways, so the slot takes the adverse reading."
+BALANCE = "Average of the checked findings' anchors, each event counted once at its lowest reading."
+TOO_FEW = "Fewer than two checked findings, so one item cannot decide this area."
 
 
 def assess(
@@ -43,10 +45,13 @@ def assess(
     resolved: set[str] | None = None,
     *,
     carried: Sequence[dict[str, Any]] = (),
+    balance: bool = False,
 ) -> dict[str, Any]:
     """Grade current and carried findings against the dated retirements and search coverage.
 
-    ``incomplete`` says why the search or its review is incomplete, and is empty when it is complete.
+    ``incomplete`` says why the search or its review is incomplete, and is empty when it is complete. A ``balance``
+    area (moat) averages two or more checked events; otherwise the worst finding decides, so a material weakness or a
+    regulator's order dominates. A carried-forward adverse finding decides either kind.
     """
 
     def key(finding: dict[str, Any]) -> str:
@@ -58,26 +63,35 @@ def assess(
     missing = [f for f in prior if key(f) not in active]
     retained = {key(f): f for f in [*current, *missing, *carried] if key(f) not in retired}
     adverse = [f for f in retained.values() if f["stance"] == "adverse"]
-    stances = {f["stance"] for f in [*current, *adverse]}
-    # Opposite readings of one economic event conflict; separate events are graded at the worst anchor.
+    # Opposite readings of one economic event conflict; each event counts once, at its lowest reading.
     events = {s: {f.get("event", key(f)) for f in [*current, *adverse] if f["stance"] == s} for s in ANCHORS}
-    # An adverse finding is the lowest anchor, so missing or unreviewed evidence cannot lower the slot further.
-    if conflict := bool(events["adverse"] & events["favorable"]):
+    readings: dict[str, int] = {}
+    for f in [*current, *adverse]:
+        event = f.get("event", key(f))
+        readings[event] = min(ANCHORS[f["stance"]], readings.get(event, 100))
+    missing_reason = "Previously checked findings are missing or revised without dated resolution."
+    conflict = bool(events["adverse"] & events["favorable"])
+    if conflict and not balance:
         reason = CONFLICT
     elif carried and adverse:
         reason = ACTIVE_ADVERSE
+    elif balance:  # a withdrawn adverse finding still counts; other missing or unreviewed evidence could move it
+        withdrawn = any(f["stance"] != "adverse" for f in missing)
+        reason = missing_reason if withdrawn else incomplete or (BALANCE if len(readings) >= 2 else TOO_FEW)
+    # An adverse finding is the lowest anchor, so missing or unreviewed evidence cannot lower the slot further.
     elif adverse:
         reason = WORST_ANCHOR
     elif missing:
-        reason = "Previously checked findings are missing or revised without dated resolution."
+        reason = missing_reason
     elif incomplete:
         reason = incomplete
     elif not current:
         reason = "No substantiated economic finding."
     else:
         reason = WORST_ANCHOR
+    score = sum(readings.values()) / len(readings) if reason == BALANCE else None
     return {
-        "score": min(ANCHORS[s] for s in stances) if reason in (CONFLICT, ACTIVE_ADVERSE, WORST_ANCHOR) else None,
+        "score": min(readings.values()) if reason in (CONFLICT, ACTIVE_ADVERSE, WORST_ANCHOR) else score,
         "adverse": adverse,
         "conflict": conflict,
         "reason": reason,
@@ -540,7 +554,7 @@ def _assess_slot(
         incomplete = "Previously checked findings or sources changed, or one event was classified in two slots."
     elif unresolved:
         incomplete = "One or more adverse checklist candidates remain unclassified."
-    result = assess(current, prior, incomplete, resolved, carried=carried)
+    result = assess(current, prior, incomplete, resolved, carried=carried, balance=SLOTS[slot] == "moat")
     event_groups: dict[str, list[str]] = {}
     for f in result["retained_findings"]:
         group = event_groups.setdefault(f["event"], [])

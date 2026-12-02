@@ -251,7 +251,10 @@ def test_scorecard_research_repairs_a_finding_quoted_from_another_issuers_filing
     assert len(seen) == 1 and f"Cited source ID: {current}" in seen[0]
     assert verified["source"] == current and verified["status"] == "kept"
     slot = qualitative(company, filings, [verified], {}, {})["retention"]
-    assert slot["score"] == 0 and slot["findings"][0]["passage"] == passage
+    assert slot["findings"][0]["passage"] == passage
+    assert (
+        slot["score"] is None and slot["reason"] == scorecard_evidence.TOO_FEW
+    )  # one finding cannot decide a moat area
 
 
 @pytest.mark.parametrize(
@@ -294,9 +297,9 @@ def test_dated_attributed_web_research_can_fill_a_slot_and_pull_it_down(page, co
     items = [{**found, "status": "passage ok"}]
     scorecard_evidence.bind_claims(items, COMPANY, sources, {})
     assert (items[0]["status"] == "passage ok") is counted
-    assert qualitative(COMPANY, sources, [filed], {})["retention"]["score"] == 100
+    assert qualitative(COMPANY, sources, [filed], {})["retention"]["score"] is None  # one finding cannot decide
     slot = qualitative(COMPANY, sources, [filed, found], {})["retention"]
-    assert slot["score"] == (0 if counted else 100)
+    assert slot["score"] == (50 if counted else None)  # the balance of a favorable and an adverse finding
     if counted:
         [adverse] = slot["adverse"]
         assert (adverse["filed"], adverse["url"], adverse["source"]) == ("2026-01-15", sources[web]["url"], web)
@@ -490,7 +493,8 @@ def test_repaired_research_requires_a_verdict_on_the_original_classification(
     monkeypatch.setattr(verify, "judge", judge)
     [checked], _ = verify.verify(tmp_path, company["name"], scorecard_company=company)
     assert ("scorecard_verdict" in checked) == (expected is not None)
-    assert qualitative(company, filings, [checked], {}, {})[slot]["score"] == expected
+    found = qualitative(company, filings, [checked], {}, {})[slot]["findings"]  # one finding alone grades no moat area
+    assert [scorecard_evidence.ANCHORS[f["stance"]] for f in found] == ([] if expected is None else [expected])
 
 
 def test_saved_adverse_evidence_crosses_report_directories(tmp_path, monkeypatch):
@@ -1478,7 +1482,7 @@ def source(sid, content, filed="2026-02-01"):
     }
 
 
-def test_a_withdrawn_adverse_finding_or_a_removed_source_still_scores_the_slot_at_zero():
+def test_a_withdrawn_adverse_finding_stays_in_the_balance_and_a_removed_source_leaves_the_area_ungraded():
     sids = [f"_item-{item}.txt" for item in ("1", "1A", "8")]
     passages = [
         "Customer switching costs preserve renewals.",
@@ -1502,13 +1506,13 @@ def test_a_withdrawn_adverse_finding_or_a_removed_source_still_scores_the_slot_a
     _attach_candidate_ids(COMPANY, sources, claims, "retention")
     old = build(COMPANY, [], [], sources=sources, claims=claims)
     slot = factors(old)["moat"]["slots"][0]
-    assert slot["score"] == 0 and not slot["conflict"]
+    assert slot["score"] == 50 and not slot["conflict"]  # the balance of a favorable and an adverse event
     revised = build(COMPANY, [], [], sources=sources, claims=claims[:1], previous=old)
     revised_slot = factors(revised)["moat"]["slots"][0]
-    # A withdrawn adverse finding stays, and as the lowest anchor it still scores the slot.
-    assert revised_slot["score"] == 0 and revised_slot["adverse"][0]["id"] == "1"
+    # A withdrawn adverse finding stays in the balance.
+    assert revised_slot["score"] == 50 and revised_slot["adverse"][0]["id"] == "1"
     gone = qualitative(COMPANY, {sids[0]: sources[sids[0]]}, claims, old)["retention"]
-    assert gone["score"] == 0 and "Previously checked source" in " ".join(gone["inventory_gaps"])
+    assert gone["score"] is None and "Previously checked source" in " ".join(gone["inventory_gaps"])
 
 
 @pytest.mark.parametrize(("ticker", "cik"), [("TEST", 1), ("WMT", 104169)])
@@ -1780,10 +1784,11 @@ def test_synthetic_research_grades_reach_published_report(tmp_path, monkeypatch,
     card = scorecard.load(tmp_path)
     grades = factors(card)
     assert grades["profitability"]["measurement"]["method"] == "operating_margin"
-    assert grades["moat"]["grade"]["letter"] == ("B" if variant == "adverse" else "A")
+    # One finding per moat area cannot decide it, so moat is left out of the business grade.
+    assert grades["moat"]["score"] is None and grades["moat"]["reason"] == scorecard.FAMILY_TOO_FEW
     assert grades["leadership"]["grade"]["letter"] == {"complete": "A", "adverse": "B", "missing": "A"}[variant]
     assert card["business"]["letter"] == "B"
-    assert card["business"]["coverage"] == (95 if variant == "missing" else 100)
+    assert card["business"]["coverage"] == (80 if variant == "missing" else 85)
     out = pipeline.layout(tmp_path)
     assert pipeline.publication(tmp_path) == ("partial", out)
     page = out.read_text(encoding="utf8")
@@ -1792,8 +1797,10 @@ def test_synthetic_research_grades_reach_published_report(tmp_path, monkeypatch,
     grade_label = grade["letter"]
     assert f'<strong data-grade="business">{grade_label}</strong>' in lead
     note = report_presentation.business_note(card)
-    assert note.startswith("Graded on 7 of 7 factors") and report_presentation.esc(note) in lead
-    assert ("shareholder rights and related parties could not be graded" in note) == (variant == "missing")
+    assert note.startswith("Graded on 6 of 7 factors. Moat was not graded: the research found fewer than two")
+    assert report_presentation.esc(note) in lead
+    rights = "Within leadership and governance, shareholder rights and related parties was not graded"
+    assert (rights in note) == (variant == "missing")
     assert "weighted coverage" not in page and " to B<" not in page
     assert "points out of 100" not in lead
     appendix = page.split('id="appendix"', 1)[1].split('<script type="application/json"', 1)[0]
@@ -1941,7 +1948,7 @@ def test_resolution_must_be_later_and_keeps_the_search_record():
     sources["_item-7.txt"] = source("_item-7.txt", "Management discussion.")
     _attach_candidate_ids(COMPANY, sources, claims, "retention")
     old = build({**COMPANY, "as_of": "2026-02-18"}, [], [], sources=sources, claims=claims)
-    assert factors(old)["moat"]["slots"][0]["score"] == 0
+    assert factors(old)["moat"]["slots"][0]["score"] == 50
     history = {"adverse": {"retention": factors(old)["moat"]["slots"][0]["adverse"]}}
     claims[-1]["score_candidate"] = history["adverse"]["retention"][0]["resolution_id"]
     scorecard_evidence.bind_claims(claims, COMPANY, sources, history)
@@ -1950,7 +1957,8 @@ def test_resolution_must_be_later_and_keeps_the_search_record():
         claim["scorecard_verdict"] = scorecard_evidence.verdict_digest(claim, sources[claim["source"]])
     updated = build(COMPANY, [], [], sources=sources, claims=claims, previous=old, evidence_history=history)
     slot = factors(updated)["moat"]["slots"][0]
-    assert slot["score"] == 100 and len(slot["resolved_findings"]) == 1 and len(slot["dispositions"]) == 1
+    assert slot["reason"] == scorecard_evidence.TOO_FEW  # the resolved adverse event leaves one finding
+    assert slot["score"] is None and len(slot["resolved_findings"]) == 1 and len(slot["dispositions"]) == 1
 
 
 def test_adverse_checklist_excludes_hypotheticals_and_preserves_actual_exceptions():
@@ -2298,3 +2306,20 @@ def test_saved_structured_inputs_cannot_revive_a_value_the_paired_reader_withhel
     monkeypatch.setattr(scorecard, "build", lambda company, rows, *a, **k: seen.setdefault("rows", rows))
     scorecard.from_run(tmp_path, {"name": "X", "cik": 1}, [], [], [], Sources(), {}, {}, {}, None)
     assert other in seen["rows"] and withheld not in seen["rows"]
+
+
+def test_a_moat_area_takes_the_balance_of_two_or_more_events_and_a_leadership_area_its_worst():
+    def finding(stance, event):
+        return {"id": event + stance, "fingerprint": event + stance, "stance": stance, "event": event}
+
+    def moat(*found, **kwargs):
+        return scorecard_evidence.assess(list(found), [], "", balance=True, **kwargs)
+
+    loyal, churn, supply = finding("favorable", "loyalty"), finding("mixed", "churn"), finding("adverse", "supply")
+    assert moat(supply)["score"] is None and moat(supply)["reason"] == scorecard_evidence.TOO_FEW
+    assert moat(loyal, {**loyal, "id": "again", "fingerprint": "again"})["score"] is None  # one event, twice
+    assert moat(loyal, churn, supply)["score"] == 50 and moat(loyal, churn)["score"] == 75
+    assert moat(loyal, finding("adverse", "loyalty"), churn)["score"] == 25  # an event read both ways is adverse
+    assert scorecard_evidence.assess([loyal, churn, supply], [], "")["score"] == 0  # leadership: the worst decides
+    carried = moat(loyal, churn, carried=[supply])
+    assert carried["score"] == 0 and carried["reason"] == scorecard_evidence.ACTIVE_ADVERSE

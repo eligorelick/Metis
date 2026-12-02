@@ -163,21 +163,37 @@ def business_note(score: CalculatedScorecard) -> str:
     business = score["business"]
     if business["status"] != "graded":
         return business["reason"]
-    gaps: dict[str, list[str]] = {}
-    for factor in cast(list[Mapping[str, Any]], score["factors"]):
-        parts = {}
-        for part in (p for p in factor.get("slots", [factor]) if p["score"] is None):
-            why = _plain_reason(part.get("unavailable") or [part["reason"]], grade=False).rstrip(".")
-            parts[SLOT_NAMES.get(part["id"]) or factor_name(cast(Factor, factor))] = why[:1].lower() + why[1:]
-        if factor["score"] is None and len(set(parts.values())) == 1:  # a whole family missing for one reason
-            parts = {factor_name(cast(Factor, factor)): next(iter(parts.values()))}
-        for name, why in parts.items():
-            gaps.setdefault(why, []).append(name.lower())
-    missing = "".join(
-        f"; {', '.join(names[:-1])}{' and ' if len(names) > 1 else ''}{names[-1]} could not be graded because {why}"
-        for why, names in gaps.items()
-    )
-    return graded_on(score["factors"], "factors") + missing + "."
+
+    def why(part: Mapping[str, Any]) -> str:
+        """The plain reason a factor or evidence area was not graded, lower-cased to follow a colon."""
+        text = _plain_reason(part.get("unavailable") or [part["reason"]], grade=False).rstrip(".")
+        return text[:1].lower() + text[1:]
+
+    def names(parts: list[str]) -> str:
+        return ", ".join(parts[:-1]) + (" and " if len(parts) > 1 else "") + parts[-1]
+
+    factors = cast(list[Mapping[str, Any]], score["factors"])
+    graded = sum(f["score"] is not None for f in factors)
+    out = [f"Graded on all {len(factors)} factors." if graded == len(factors) else graded_on(factors, "factors") + "."]
+    gaps: dict[str, list[str]] = {}  # one sentence per reason for whole factors left out
+    for factor in factors:
+        name = factor_name(cast(Factor, factor))
+        if factor["score"] is None:
+            slots = factor.get("slots", [])
+            reasons = {why(s) for s in slots if s["score"] is None}
+            shared = len(reasons) == 1 and all(s["score"] is None for s in slots)
+            reason = reasons.pop() if shared else why({"reason": factor["reason"]} if slots else factor)
+            gaps.setdefault(reason, []).append(name.lower())
+            continue
+        within: dict[str, list[str]] = {}
+        for slot in (s for s in factor.get("slots", []) if s["score"] is None):
+            within.setdefault(why(slot), []).append(SLOT_NAMES[slot["id"]].lower())
+        out.extend(f"Within {name.lower()}, {names(n)} {'was' if len(n) == 1 else 'were'} not graded: {w}."
+                   for w, n in within.items())  # fmt: skip
+    for w, n in reversed(gaps.items()):
+        sentence = f"{names(n)} {'was' if len(n) == 1 else 'were'} not graded: {w}."
+        out.insert(1, sentence[:1].upper() + sentence[1:])
+    return " ".join(out)
 
 
 WITHHELD_MARK = '<span class="withheld-mark" aria-hidden="true"></span>'
@@ -293,13 +309,16 @@ def factor_block(factor: Factor, sources: dict[str, Row], ev: dict[str, Row]) ->
     )
     result.append(f"<p class='note'>{details_link}</p>")
     if grade["status"] != "graded":
-        result.append(f"<p>{esc(_plain_reason(details.get('unavailable') or [details['reason']]))}</p>")
+        reasons = details.get("unavailable") or [details["reason"]]
+        reasons = [details["reason"], *reasons] if "slots" in details else reasons  # a family's own reason first
+        result.append(f"<p>{esc(_plain_reason(reasons))}</p>")
     if value:
         result.append(f"<p>{cite(details['calculation_ids'], esc(plain_measure(details)), ev)}</p>")
     if details.get("slots"):
         for slot in details["slots"]:
             result.append(f"<h4>{esc(SLOT_NAMES[slot['id']])}</h4>")
             reason = slot["reason"].replace(scorecard_evidence.WORST_ANCHOR, "Scored on the weakest finding below.")
+            reason = reason.replace(scorecard_evidence.BALANCE, "Scored on the balance of the findings below.")
             reason = readable_text(reason) if slot["score"] is not None else _plain_reason([reason], grade=False)
             result.append(f"<p>{esc(reason)}</p>")
             findings = {
