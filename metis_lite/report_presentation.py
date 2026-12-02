@@ -489,11 +489,16 @@ def _annual_forecast(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[s
     heading = "<h3>Annual results and base-case forecast</h3>"
     currency = val.get("currency", "USD")
     model = val.get("scenarios", {}).get("base", {})
-    projected = [r for r in model.get("rows", []) if r.get("end") and "revenue" in r]
-    fields = ("revenue", "operating_margin", "fcff")
+    fields, names = (
+        ("revenue", "operating_margin", "fcff"),
+        ("Revenue", "Operating margin", "Free cash flow to the firm"),
+    )
+    if bank := "residual" in val.get("method", ""):  # a bank's forecast is of its equity, not of sales and cash flow
+        fields = ("common_equity", "effective_annual_return_on_opening_equity", "residual_income")
+        names = ("Common equity", "Return on opening equity", "Residual income")
+    projected = [r for r in model.get("rows", []) if r.get("end") and fields[0] in r]
     units = (currency, "percent", currency)
-    names = ("Revenue", "Operating margin", "Free cash flow to the firm")
-    dates = sorted(end for metric, end in annual if metric == "revenue")[-3:]
+    dates = [] if bank else sorted(end for metric, end in annual if metric == "revenue")[-3:]
     rows = []
     for end in dates:
         rev = annual["revenue", end]
@@ -508,12 +513,12 @@ def _annual_forecast(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[s
         period = "Remainder of fiscal year (forecast)" if row["duration"] < 0.99 else "Base-case forecast"
         cells = [
             _calculated_cell(ev, f"forecast:{key}:{end}", f"Base case {title.lower()} through {end}",
-                             row[key], unit, "Saved base-case discounted cash flow projection", model_inputs)
+                             row[key], unit, "Saved base-case projection", model_inputs)
             for key, unit, title in zip(fields, units, names, strict=True)
         ]  # fmt: skip
         rows.append(_forecast_row(end, period, cells))
     start = val.get("starting_state", {}).get("end", val.get("valuation_date", ""))
-    note = "An annual discounted cash flow forecast is unavailable for this report."
+    note = "An annual base-case forecast is unavailable for this report."
     if projected and model_inputs:
         note = f"Forecast rows show base-case estimates using financials dated {esc(start)}."
     if dates:
@@ -563,17 +568,22 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
     revenue = annual.get(("revenue", year), {})
     ebitda, fcf = (calcs.get(f"{key}_{year}", {}) for key in ("ebitda", "free_cash_flow"))
     rows = []
-    ratios = (
+    ratios = [
         ("pe", "P/E", close, close_id, eps, "Diluted earnings per share", "Closing share price ÷ diluted earnings per share"),
         ("ev_ebitda", "EV/EBITDA", enterprise, enterprise_id, ebitda, "EBITDA", "Estimated enterprise value ÷ EBITDA"),
         ("ev_sales", "EV/sales", enterprise, enterprise_id, revenue, "Revenue", "Estimated enterprise value ÷ revenue"),
         ("fcf_yield", "Free cash flow yield", equity, equity_id, fcf, "Free cash flow",
          "100 × (cash from operations − capital spending) ÷ common equity market value"),
-    )  # fmt: skip
+    ]  # fmt: skip
+    if "residual" in val.get("method", ""):  # a bank is priced against its book value, not its cash flow
+        book = {**val.get("starting_state", {}), "id": "issuer_book"}
+        ratios[1:] = [("pb", "Price to book", equity, equity_id, book, "Common equity", "Common equity market value ÷ common equity")]  # fmt: skip
+        if book.get("inputs") and all(i in ev for i in book["inputs"]):
+            _calculated_cell(ev, "calc:issuer_book", "Common equity", book["value"], currency, book["formula"], book["inputs"])  # fmt: skip
     for key, title, top, top_id, bottom, measure, formula in ratios:
         is_yield = key == "fcf_yield"
         numeric = ""
-        bottom_id = ("calc:" if key in ("ev_ebitda", "fcf_yield") else "") + bottom.get("id", "")
+        bottom_id = ("calc:" if key in ("ev_ebitda", "fcf_yield", "pb") else "") + bottom.get("id", "")
         if not quote_bound:
             result = "The discount rate could not be derived, so the dated close is not used." if comparable and rate.get("status") == "unavailable" else "A comparable dated closing price is unavailable."  # fmt: skip
         elif top is None and equity is None:

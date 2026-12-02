@@ -399,6 +399,24 @@ def test_issuer_multiples_leave_out_enterprise_value_when_the_bridge_has_no_valu
     assert "calc:issuer_equity" in ev and "calc:issuer_enterprise" not in ev
 
 
+def test_a_bank_is_shown_against_its_book_value_and_its_forecast_is_of_equity():
+    # JPM, December 2026: a bank's tables offered EV/EBITDA and an operating margin, each marked unavailable.
+    quote = dict(price=330.83, date="2026-09-30", ticker="JPM", currency="USD", as_of="2026-09-30", source="s",
+                 share_basis="JPM:economic-common:2026-09-30", basis="as_traded_close", security_type="common_share",
+                 instrument="XNYS:JPM", equivalence_source="e")  # fmt: skip
+    row = dict(end="2027-09-30", duration=1, common_equity=380e9, residual_income=24e9,
+               effective_annual_return_on_opening_equity=17.3)  # fmt: skip
+    val = dict(ticker="JPM", currency="USD", valuation_date="2026-09-30", fiscal_anchor="2025-12-31",
+               method="residual income on opening common equity", knowledge_cutoff="2026-12-01",
+               share_basis=quote["share_basis"], shares=dict(value=2_655_609_509, period_end="2026-09-30", inputs=["shares"]),
+               starting_state=dict(value=351.328e9, inputs=["equity"], formula="parent equity less preferred", end="2026-09-30"),
+               scenarios={"base": {"per_share": 188.0, "rows": [row]}}, market_rate=dict(status="derived", quote=quote))  # fmt: skip
+    ev: dict = {"calc:fiscal_close_price": {}, "shares": {}, "equity": {}, "calc:value_per_share_base": {}}
+    html = view.analyst_tables(val, [], [], ev)
+    assert "Price to book" in html and "2.5×" in html and "EV/EBITDA" not in html and "Free cash flow" not in html
+    assert "Return on opening equity" in html and "17.3%" in html and "Operating margin" not in html
+
+
 def test_diluted_valuation_denominator_is_labelled_as_period_average():
     sample = next(iter(SAMPLES.values()))
     val, figs, calcs = (sample[key] for key in ("valuation", "figures", "calcs"))

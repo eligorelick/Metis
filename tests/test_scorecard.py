@@ -2345,6 +2345,7 @@ def test_a_moat_area_takes_the_balance_of_two_or_more_events_and_a_leadership_ar
     # JPM, December 2026: a second report the same day fell from B to F, because the first one's adverse findings
     # were carried into the moat and zeroed an area. Carried findings decide leadership only.
     assert moat(loyal, churn, carried=[supply])["score"] == 75
+    assert moat(loyal, churn, supply, carried=[supply])["score"] == 50  # found again, it is weighed like any other
     carried = scorecard_evidence.assess([loyal, churn], [], "", carried=[supply])
     assert carried["score"] == 0 and carried["reason"] == scorecard_evidence.ACTIVE_ADVERSE
     retired = scorecard_evidence.assess([loyal], [], "", carried=[finding("adverse", "old")], resolved={"oldadverse"})

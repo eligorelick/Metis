@@ -52,9 +52,8 @@ def assess(
     ``incomplete`` says why the search or its review is incomplete, and is empty when it is complete. A ``balance``
     area (moat) averages two or more of this report's checked events; otherwise the worst finding decides, so a
     material weakness or a regulator's order dominates, as does an adverse finding carried from an earlier report.
+    Carried findings are all adverse, so counting them in a balance would sink a moat area a little more each run.
     """
-    if balance:  # carried findings are all adverse, so counting them would sink a moat area a little more each run
-        carried = ()
 
     def key(finding: dict[str, Any]) -> str:
         """Identify a retained finding across saves."""
@@ -63,7 +62,7 @@ def assess(
     retired = resolved or set()
     active = {key(f) for f in current} | retired
     missing = [f for f in prior if key(f) not in active]
-    retained = {key(f): f for f in [*current, *missing, *carried] if key(f) not in retired}
+    retained = {key(f): f for f in [*current, *missing, *(() if balance else carried)] if key(f) not in retired}
     adverse = [f for f in retained.values() if f["stance"] == "adverse"]
     # Opposite readings of one economic event conflict; each event counts once, at its lowest reading.
     events = {s: {f.get("event", key(f)) for f in [*current, *adverse] if f["stance"] == s} for s in ANCHORS}
@@ -75,7 +74,7 @@ def assess(
     conflict = bool(events["adverse"] & events["favorable"])
     if conflict and not balance:
         reason = CONFLICT
-    elif adverse and any(key(f) in retained for f in carried):
+    elif adverse and not balance and any(key(f) in retained for f in carried):
         reason = ACTIVE_ADVERSE
     elif balance:  # a withdrawn adverse finding still counts; other missing or unreviewed evidence could move it
         withdrawn = any(f["stance"] != "adverse" for f in missing)
