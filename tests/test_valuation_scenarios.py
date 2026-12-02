@@ -328,6 +328,12 @@ def test_the_trailing_year_replaces_the_fiscal_year_it_overlaps():
     assert [margin["operating_margin"][case] for case in SCENARIOS] == pytest.approx([10.0, 11.0, 12.3])
     assert ("latest 3 periods (the years ended 2024-02-03 and 2025-02-01 and the twelve months ended 2026-08-01)"
             in margin["operating_margin"]["reason"])  # fmt: skip
+    # Amazon: the twelve months ended 2026-09-30 share only three months with fiscal 2025, so they are the newest year.
+    model.start.update(start="2025-11-01", end="2026-10-31")
+    margins = scenario_model._with_trailing_margin(history, model)["operating_margin"]
+    assert [o["end"] for o in margins] == [*ends, "2026-10-31"]
+    margin = scenario_drivers.scenario_assumptions({"operating_margin": margins}, False, "2026-11-30", None)
+    assert [margin["operating_margin"][case] for case in SCENARIOS] == pytest.approx([11.0, 12.0, 12.3])
 
 
 def test_thin_tax_evidence_prefers_the_basis_with_more_years_then_the_filed_effective_rate():

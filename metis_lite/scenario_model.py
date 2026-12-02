@@ -252,14 +252,16 @@ def _dated_opening(
 
 
 def _with_trailing_margin(history: drivers.History, model: OpeningModel | None) -> drivers.History:
-    """Count the trailing year the forecast starts from in place of the fiscal year it overlaps."""
+    """Count the trailing year the forecast starts from: in place of a fiscal year that shares half or more of its
+    months, and as the newest year when most of it is new."""
     start = model.start if model else {}
     margins = history.get("operating_margin", [])
     if "margin" not in start or any(o["end"] >= start["end"] for o in margins):
         return history
     trailing = DriverObservation(value=100 * start["margin"], inputs=start["inputs"], end=start["end"],
                                  start=start["start"], formula="operating profit / revenue", trailing=True)  # fmt: skip
-    return {**history, "operating_margin": [*(o for o in margins if o["end"] < start["start"]), trailing]}
+    shared = (dt.date.fromisoformat(start["start"]) + dt.timedelta(days=180)).isoformat()
+    return {**history, "operating_margin": [*(o for o in margins if o["end"] < shared), trailing]}
 
 
 def _run_case(

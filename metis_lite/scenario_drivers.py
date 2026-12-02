@@ -341,7 +341,7 @@ def _company_cases(name: str, obs: list[DriverObservation]) -> tuple[tuple[float
     low, middle, high = sample[0], median(sample), sample[-1]
     worse = name == "tax_rate"  # a higher rate lowers the value, so the bear case takes the highest
     span = f"{len(obs)} year{'s' if len(obs) > 1 else ''} (ended {_listed([o['end'] for o in obs])})"
-    if any(o.get("trailing") for o in obs):  # the trailing twelve months stand in for the fiscal year they overlap
+    if any(o.get("trailing") for o in obs):  # name the trailing twelve months as such
         fiscal = [o["end"] for o in obs if not o.get("trailing")]
         named = [f"the year{'s' if len(fiscal) > 1 else ''} ended {_listed(fiscal)}"] if fiscal else []
         named += [f"the twelve months ended {o['end']}" for o in obs if o.get("trailing")]
