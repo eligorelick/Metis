@@ -352,7 +352,7 @@ def plain_measure(factor: Mapping[str, Any]) -> str:
 
 def _distinct(findings: list[Row]) -> list[Row]:
     """One finding per quoted passage: a finding carried from an earlier report quotes the same words again."""
-    return list({" ".join(f["passage"].split())[:80]: f for f in findings}.values())
+    return list({" ".join(f["passage"].split()): f for f in findings}.values())
 
 
 def explain(score: CalculatedScorecard, company: Row, sources: dict[str, Row], ev: dict[str, Row]) -> str:
