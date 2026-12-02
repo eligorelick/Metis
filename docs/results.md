@@ -70,6 +70,22 @@ The fixes changed seven displays across Bel Fuse and ESCO. The later independent
 
 An error was material when the displayed amount differed from the matching filing amount by more than 2%, when a nonzero amount was shown for a filed zero, or when the issuer, period, scope or unit was wrong. Forecast assumptions were checked for whether the cited evidence supported them.
 
+## Verification runs (December 2, 2026)
+
+After the final round of fixes, Métis wrote fresh reports one at a time, and each was audited before the next began. Each report was read at phone width. An independent AI reviewer checked its figures against the saved filings and web pages and re-derived its valuation and grades.
+
+| Company | Integrity | Business | Valuation | Price trend | Cost at list prices |
+| --- | --- | :---: | --- | :---: | ---: |
+| JPMorgan Chase (bank) | Final, all 13 checks passed | B | D: $182.31 / $186.92 / $191.69 against a $324.11 close | C | $46.80 |
+| Amazon | Final, all 13 checks passed | C | F: $64.39 / $74.00 / $112.59 against a $262.48 close | B | $37.73 |
+| Duke Energy (utility, cheapest model) | Partial, see below | D | Not offered for utilities, and the report says why | C | $3.44 |
+
+- **JPMorgan Chase.** It was the first bank report to grade all seven factors and give a valuation. The reviewer checked 172 figures in the text and 187 table cells, and found no wrong number. The valuation, the price-to-book and P/E ratios, the D letter and all five financial measures reproduced. Nine statements were stale or loosely worded, such as a December 2025 rate-sensitivity figure where a September 2026 filing had a newer one. The leadership grade still counts a 2024 consent order that a saved news page reported as ended in 2026.
+- **Amazon.** The reviewer checked about 210 figures in the text and 265 table cells. The valuation, its discount rate and every financial measure reproduced to the cent. Problems were in what the model leaves out and how a few figures were described, and these are now listed in [Limits](limits.md). The model leaves out about $299 billion of stakes in Anthropic and OpenAI. It does not use guidance for the first forecast quarter. Historical and forecast cash flow treat stock pay differently. A moat source was counted twice. A first attempt stopped when one research agent timed out. It resumed with only that agent re-run, which tested the failure-and-resume path on a live report.
+- **Duke Energy.** It ran on the cheapest model at about a tenth of the cost. Its first attempt was refused at publication because exhibits of a filing Duke made jointly with its subsidiaries were saved under a subsidiary's address. After that fix the same evidence published, Partial: the cheapest model wrote its sources with a description appended, so 65 claims and every rival were dropped. That is fixed too, and covered by tests. A clean re-run could not be made because the Claude subscription reached its weekly usage limit during the filing readers.
+
+Each audit led to fixes before the next report. The bank fixes covered the case order, the share listing, the loans requirement and the cover price. The other fixes covered the filing readers' answers that were being discarded, a borrowing printed in brackets, a joint filing's exhibits and sources with descriptions appended. Run-to-run variation in the AI-judged moat and leadership grades remains, as described in [Limits](limits.md).
+
 ## Sample reports
 
 The Costco sample is dated November 28, 2026. Download the HTML file and open it in your browser. No sign-in is required.
@@ -97,7 +113,7 @@ Grades for competitive advantage and leadership can vary from run to run because
 
 ### JPMorgan Chase
 
-Métis ran JPMorgan Chase once and marked the report **Partial**. Price trend received a **C**. Here is why it withheld each other grade.
+This is the v0.2 report. The December 2, 2026 report is under [Verification runs](#verification-runs-december-2-2026). Métis ran JPMorgan Chase once and marked the report **Partial**. Price trend received a **C**. Here is why it withheld each other grade.
 
 | Withheld grade | Reason |
 | --- | --- |
