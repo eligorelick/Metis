@@ -94,6 +94,8 @@ def readable_text(text: str) -> str:
         unit = match["unit"].strip()
         if unit in ("%", "") and len(match["number"].partition(".")[2]) <= 3 and "e" not in match["number"]:
             return match[0]  # a percentage or dollar amount as a source wrote it keeps its digits
+        if unit == "shares" and re.fullmatch(r"(?:19|20)\d\d", match["number"]):
+            return match[0]  # "2025 shares of 11.8%" names a year, not a count of shares
         value = float(match["number"].replace(",", ""))
         if match["dollar"] == "-$":
             value = -value

@@ -380,3 +380,9 @@ def test_a_finding_carried_from_an_earlier_report_is_listed_once():
     carried = {"fingerprint": "b", "passage": "The Commission fined the Company 500 million and issued an order."}
     other = {"fingerprint": "c", "passage": "The District Court found the Company in violation of the injunction."}
     assert report_presentation._distinct([current, carried, other]) == [carried, other]
+
+
+def test_a_year_before_the_word_shares_is_not_restyled_as_a_share_count() -> None:
+    text = "JPMorganChase reported 2025 shares of 11.8% in Markets revenue."
+    assert report_presentation.readable_text(text) == text
+    assert report_presentation.readable_text("It bought back 296699 shares.") == "It bought back 296,699 shares."
