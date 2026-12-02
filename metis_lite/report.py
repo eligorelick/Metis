@@ -32,7 +32,7 @@ h4{margin:1em 0 .35em}p,main ul,blockquote{max-width:70ch}main ul{padding-left:1
 .cover-label{margin:0 0 .35em;color:var(--muted);font-size:.8em;font-weight:600}.cover-data .cover-label+dl dt{font-weight:400}
 .cover-data{display:grid;grid-template-columns:3fr 4fr;gap:16px 24px;margin:0;padding:16px;
 background:var(--surface);border-top:2px solid var(--accent);font-variant-numeric:tabular-nums lining-nums}
-.cover-data dt{color:var(--muted);font-weight:600;font-size:.8em}.cover-data dd{margin:.35em 0 0;font-weight:600}
+.cover-data dl>div{display:flex;flex-direction:column;justify-content:space-between}.cover-data dt{color:var(--muted);font-weight:600;font-size:.8em}.cover-data dd{margin:.35em 0 0;font-weight:600}
 .cover-data dd small{display:block;font-weight:400;color:var(--muted)}
 .badge,[data-grade],.withheld-mark{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;
 min-width:1.75em;height:1.75em;padding:0 .15em;border:1px solid var(--muted);border-radius:2px;color:var(--ink);font:600 1em/1 var(--sans)}
@@ -46,11 +46,11 @@ sup,.origin,main a,.panel a{font-size:.78em;color:var(--muted)}sup,.origin{margi
 main a,.panel a{color:var(--accent);text-decoration:underline 1px currentColor;text-underline-offset:2px}
 main a:is(:hover,:focus),.panel a:is(:hover,:focus){color:var(--accent);text-decoration-color:var(--accent)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-.wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;margin:.6em 0;font:.875rem/1.45 var(--sans)}
-table,.chart,.case-value{font-variant-numeric:tabular-nums lining-nums}
+.wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;margin:.6em 0;font:.875rem/1.45 var(--sans);overflow-wrap:normal}
+.n,.chart,.case-value{font-variant-numeric:tabular-nums lining-nums}
 th,td{border-bottom:1px solid var(--line);padding:.5em .65em;text-align:left;vertical-align:top}
 th{font-weight:600}thead th{color:var(--muted);font-size:.9em;border-bottom-color:var(--rule)}
-.n,.analyst thead th:nth-child(n+3){text-align:right}td.n,.analyst tbody th{white-space:nowrap}.n .origin{white-space:normal}
+.n,.analyst thead th:nth-child(n+3){text-align:right}td.n,.analyst tbody th{white-space:nowrap}.n .origin,.n small{white-space:normal}
 .panel{position:fixed;inset:auto 0 0;width:auto;max-width:none;max-height:62vh;margin:0;overflow:auto;background:var(--bg);color:var(--ink);
 border:0;border-top:1px solid var(--rule);padding:16px 20px;font-size:.9rem;overflow-wrap:anywhere}
 .panel::backdrop{background:transparent}.panel .x{float:right;border:1px solid var(--muted);background:var(--bg);color:inherit;
@@ -68,7 +68,7 @@ details{margin:.7em 0}summary{cursor:pointer;font-weight:600;font-size:.95em}
 .case-value{display:block;text-align:right;font-size:1.15em;font-weight:600}
 @media(min-width:900px){.panel{left:auto;right:20px;bottom:20px;width:460px;border:1px solid var(--rule)}}
 @media screen and (max-width:680px), print and (max-width:760px){.cover-data{grid-template-columns:1fr}.cards,.cases{grid-template-columns:1fr}}
-@media screen and (max-width:480px){table{font-size:.8rem}th,td{padding:.45em .3em}}
+@media screen and (max-width:480px){table{font-size:.8rem}th,td{padding:.45em .3em}.assumption .origin{display:block}}
 @page{size:auto;margin:18mm 16mm;font:9pt 'Schibsted Grotesk',system-ui,sans-serif;color:#575a5e;
 @bottom-right{content:'Page ' counter(page) ' of ' counter(pages)}}
 @media print{
