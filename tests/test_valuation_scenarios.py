@@ -201,6 +201,19 @@ def test_reinvestment_without_a_matched_year_is_not_available():
     assert REINVESTMENT not in assumptions and LONG_RUN not in assumptions
 
 
+def test_a_bank_pays_out_the_same_share_in_every_case_so_the_cases_run_from_bear_to_bull():
+    # JPM, December 2026: the bear case took the lowest payout, kept the most equity compounding above the cost of
+    # equity, and came out above the bull case, so the report had no valuation at all.
+    years = [dict(value=v, inputs=["x"], formula="payout", end=f"{y}-12-31") for y, v in ((2022, 41.9), (2025, 85.6))]
+    (bear, base, bull), rule = scenario_drivers._company_cases("payout_rate", years)  # type: ignore[arg-type]
+    assert bear == base == bull == pytest.approx(63.75) and rule.startswith("All three cases take the median")
+    values = []
+    for roe in (17.15, 18.03, 18.93):
+        a = dict(return_on_equity=roe, cost_of_equity=10.3, long_term_growth=5.29, payout_rate=base, starting_roe=17.15)
+        values.append(351.3 + sum(present_value(bank_rows(351.3, a), 10.3, 5.29, "residual_income")))
+    assert values == sorted(values) and values[0] < values[2]
+
+
 @pytest.mark.parametrize(
     ("bank", "years", "problem"),
     [
@@ -233,7 +246,7 @@ def test_a_driver_without_evidence_leaves_the_valuation_unavailable(monkeypatch,
         assert driver["cases"]["base"]["source_type"] == "company"
         assert f"latest {years} year{'s' if years > 1 else ''} (ended 2023-12-31" in driver["reason"]
         assert driver["base"] == pytest.approx(10.0 + (years - 1) / 2)
-        assert (driver["lower"] == driver["upper"]) is (years == 1)
+        assert (driver["lower"] == driver["upper"]) is (years == 1 or bank)  # a bank's payout is one rate
 
 
 def test_end_to_end_valuation_matches_a_hand_computed_forecast(monkeypatch):

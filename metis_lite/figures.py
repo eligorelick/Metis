@@ -178,11 +178,6 @@ def _series(figs: list[dict[str, Any]], metric: str, ptype: str) -> dict[str, di
     return out
 
 
-def _latest(figs: list[dict[str, Any]], metric: str) -> dict[str, Any] | None:
-    cands = (f for f in figs if f["metric"] == metric and f["period_type"] in ("balance_sheet_date", "fiscal_year"))
-    return max(cands, key=lambda f: (f["period_end"], f["period_type"] == "balance_sheet_date"), default=None)
-
-
 PERIOD_RANK = {"quarter": 3, "year_to_date": 2, "fiscal_year": 1}
 
 

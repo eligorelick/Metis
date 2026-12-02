@@ -94,7 +94,6 @@ def test_bank_history() -> None:
         fig("noninterest_income", "2024-12-31", 18.0),
         fig("revenue", "2023-12-31", 10.0), fig("revenue", "2025-12-31", 500.0),
         fig("revenue", "2025-09-30", 50.0, "year_to_date"), fig("revenue", "2026-09-30", 100.0, "year_to_date"),
-        fig("total_loans", "2025-12-31", 900.0, "balance_sheet_date"),
         fig("total_deposits", "2025-12-31", 1200.0, "balance_sheet_date"),
     ]  # fmt: skip
     v = by_id(financial_history.history(figs, bank=True))  # type: ignore[arg-type]
@@ -102,7 +101,6 @@ def test_bank_history() -> None:
     assert v["total_revenue_2025-12-31"] == 100.0
     assert v["revenue_growth_2025-12-31"] == pytest.approx(100 / 90 * 100 - 100)
     assert v["efficiency_ratio_2025-12-31"] == pytest.approx(55.0)
-    assert v["loans_to_deposits"] == pytest.approx(75.0)
 
 
 def test_growth_needs_consecutive_years() -> None:

@@ -15,8 +15,9 @@ from .verify import write_json as _write
 
 KEY_METRICS = {"general": ["revenue", "operating_income", "net_income", "diluted_eps", "operating_cash_flow",
                            "cash_and_equivalents", "long_term_debt", "diluted_shares"],
+               # Loans are left out: banks file that line gross, net or part at fair value, so no one tag fills it.
                "banks": ["net_interest_income", "noninterest_income", "noninterest_expense", "net_income",
-                         "total_loans", "total_deposits", "total_equity", "diluted_shares"]}  # fmt: skip
+                         "total_deposits", "total_equity", "diluted_shares"]}  # fmt: skip
 
 
 def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: list[dict[str, Any]],

@@ -50,9 +50,11 @@ def assess(
     """Grade current and carried findings against the dated retirements and search coverage.
 
     ``incomplete`` says why the search or its review is incomplete, and is empty when it is complete. A ``balance``
-    area (moat) averages two or more checked events; otherwise the worst finding decides, so a material weakness or a
-    regulator's order dominates. A carried-forward adverse finding decides either kind.
+    area (moat) averages two or more of this report's checked events; otherwise the worst finding decides, so a
+    material weakness or a regulator's order dominates, as does an adverse finding carried from an earlier report.
     """
+    if balance:  # carried findings are all adverse, so counting them would sink a moat area a little more each run
+        carried = ()
 
     def key(finding: dict[str, Any]) -> str:
         """Identify a retained finding across saves."""

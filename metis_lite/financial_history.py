@@ -11,7 +11,6 @@ from .figures import (
     TRAILING_FORMULA,
     BridgeTotal,
     Calc,
-    _latest,
     _reconcile,
     _scope,
     _series,
@@ -551,10 +550,6 @@ def _leverage_and_deposits(
             out.append(Calc("net_debt_to_ebitda", f"Net debt at {end} over EBITDA for {period}",
                             net.value / ebitda.value, "multiple", "net debt / EBITDA",
                             ["calc:net_debt", "calc:" + ebitda.id]))  # fmt: skip
-    loans, deps = _latest(figs, "total_loans"), _latest(figs, "total_deposits")
-    if loans and deps and deps["value"] and loans["period_end"] == deps["period_end"]:
-        out.append(Calc("loans_to_deposits", "Loans to deposits", loans["value"] / deps["value"] * 100, "percent",
-                        "total loans / total deposits", [loans["id"], deps["id"]]))  # fmt: skip
 
 
 def history(figs: list[dict[str, Any]], bank: bool) -> list[Calc]:

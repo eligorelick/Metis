@@ -324,7 +324,7 @@ USES = {
     "five, so a single unusual year neither sets the base case nor is ignored",
     "return_on_equity": "Return on equity starts at the latest year's and moves to the case value by year five, then "
     "to the cost of equity by year ten, as competition erodes returns above it",
-    "payout_rate": "Payout is common dividends plus buybacks less issuance proceeds, divided by common earnings",
+    "payout_rate": "Payout is a policy rather than a result, so the cases differ by return on equity instead",
 }
 
 
@@ -348,6 +348,9 @@ def _company_cases(name: str, obs: list[DriverObservation]) -> tuple[tuple[float
         span = f"{len(obs)} period{'s' if len(obs) > 1 else ''} ({' and '.join(named)})"
     rule = (f"The bear, base and bull cases take the {'highest' if worse else 'lowest'}, median and "
             f"{'lowest' if worse else 'highest'} of the latest {span} of {obs[-1]['formula']}")  # fmt: skip
+    if name == "payout_rate":  # a policy, not a result: retaining more adds value only above the cost of equity
+        low = high = middle
+        rule = f"All three cases take the median of the latest {span} of {obs[-1]['formula']}"
     if any("per week" in o["formula"] for o in obs):
         rule += ", comparing 52- and 53-week years per week"
     rule += "." + (f" {USES[name]}." if name in USES else "")

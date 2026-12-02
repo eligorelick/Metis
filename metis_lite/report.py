@@ -683,6 +683,8 @@ def _cover_data(score: ScorecardView, val: dict[str, Any]) -> str:
     price = date = None
     if cases and comparison.get("value") is not None:
         price, date = presentation.amount((quote := comparison["inputs"][0]["price"])["price"], "usd_per_share"), quote.get("date")  # fmt: skip
+    elif trend := market.get("technicals", {}).get("inputs"):  # with no valuation, the price trend's latest close
+        price, date = presentation.amount(trend[0]["closing"], "usd_per_share"), trend[0]["end"]
     close = f"<div><dt>Closing price</dt><dd>{esc(price or '—')}{f'<small> on {esc(date)}</small>' if price and date else ''}</dd></div>"  # fmt: skip
     return ('<div class="cover-data"><dl class="cover-grades">' + "".join(cells[:3])
             + '</dl><div class="cover-values"><p class="cover-label">Model value per share</p><dl>' + "".join(cells[3:])

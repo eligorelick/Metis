@@ -2342,12 +2342,13 @@ def test_a_moat_area_takes_the_balance_of_two_or_more_events_and_a_leadership_ar
     assert moat(loyal, churn, supply)["score"] == 50 and moat(loyal, churn)["score"] == 75
     assert moat(loyal, finding("adverse", "loyalty"), churn)["score"] == 25  # an event read both ways is adverse
     assert scorecard_evidence.assess([loyal, churn, supply], [], "")["score"] == 0  # leadership: the worst decides
-    carried = moat(loyal, churn, carried=[supply])
+    # JPM, December 2026: a second report the same day fell from B to F, because the first one's adverse findings
+    # were carried into the moat and zeroed an area. Carried findings decide leadership only.
+    assert moat(loyal, churn, carried=[supply])["score"] == 75
+    carried = scorecard_evidence.assess([loyal, churn], [], "", carried=[supply])
     assert carried["score"] == 0 and carried["reason"] == scorecard_evidence.ACTIVE_ADVERSE
-    retired = moat(supply, carried=[finding("adverse", "old")], resolved={"oldadverse"})
-    assert (
-        retired["score"] is None and retired["reason"] == scorecard_evidence.TOO_FEW
-    )  # a retired finding decides nothing
+    retired = scorecard_evidence.assess([loyal], [], "", carried=[finding("adverse", "old")], resolved={"oldadverse"})
+    assert retired["score"] == 100  # a retired finding decides nothing
 
 
 def test_a_family_is_graded_on_two_areas_or_on_one_adverse_area():

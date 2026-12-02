@@ -145,7 +145,6 @@ def _reporting_basis(raw: dict[str, Any], as_of: str) -> tuple[bool, str]:
     return foreign, units.pop() if len(units) == 1 else ""
 
 
-CONFIRM_ONLY = {"total_loans"}  # filers tag loans gross or net of allowances: confirmed, never filled
 # Lines used only to work out operating income where the income statement prints none.
 HELPERS: dict[str, str] = _CATALOG["helpers"]
 YEARS_KEPT = 6

@@ -26,7 +26,6 @@ from .xbrl_facts import (
     AGENT,
     ANNUAL_TAX_TAGS,
     CHECKER,
-    CONFIRM_ONLY,
     DERIVED,
     FLOWS,
     FLOWS_BANK,
@@ -267,8 +266,6 @@ def _select_rows(
     selected = []
     year_tag: dict[str, str] = {}
     for metric, period_type, end in dict.fromkeys(wanted):
-        if metric in CONFIRM_ONLY:
-            continue
         tags = [*TAGS[metric], *([DERIVED] if metric == "operating_income" else [])]
         if metric == "preferred_equity":
             tags.append("NoPreferredSharesOutstanding")

@@ -344,6 +344,10 @@ def test_cover_shows_case_values_only_beside_a_valuation_grade_and_the_case_page
              "market_rate": {"status": "derived", "quote": {"date": "2026-09-25"}}}  # fmt: skip
     cover = report._cover_data({"status": "withheld"}, model)  # type: ignore[typeddict-item]
     assert "$250" not in cover and "$201.97" not in cover and cover.count("<dd>—</dd>") == 4
+    # JPM, December 2026: with no valuation the cover showed no price at all, though the price trend had the close.
+    trend = {"letter": "C", "inputs": [{"closing": 324.11, "end": "2026-12-01"}]}
+    cover = report._cover_data({"status": "withheld", "market": {"technicals": trend}}, model)  # type: ignore[typeddict-item]
+    assert "$250" not in cover and "$324.11<small> on 2026-12-01</small>" in cover and cover.count("<dd>—</dd>") == 3
     quote = {"price": 201.97, "date": "2026-11-27"}
     graded = {
         "status": "withheld",
