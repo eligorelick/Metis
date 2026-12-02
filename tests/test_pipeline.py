@@ -266,6 +266,7 @@ def test_amounts_in_one_style() -> None:
     assert writer.style_amounts("It had 3,500 thousand shares.") == "It had 3.5 million shares."  # a count
     assert writer.style_amounts("It had 84,100 thousand paid members.") == "It had 84.1 million paid members."
     assert writer.style_amounts("It had 950 thousand members.") == "It had 950 thousand members."
+    assert writer.style_amounts("It owed $0.75 billion.") == "It owed $750 million."
 
 
 def test_units_stated_once_for_a_section_reach_the_checker() -> None:

@@ -134,6 +134,12 @@ def test_saved_closes_bind_the_calculations_and_render_the_block_and_rival_colum
     assert narrative_checks.check_sentence({"text": sentence, "cites": ["calc:price_high"]}, checked) == ""
     sentence = f"The 52-week closing high was {high}, 30% above the low."  # 30 is only in the label's date
     assert narrative_checks.check_sentence({"text": sentence, "cites": ["calc:price_high"]}, checked)
+    # A label's number passes only inside the label's own phrase, never as a value of something else.
+    for wrong in (f"Shares rose 50% and averaged {average}.", f"The average was {average} on $50 billion of sales."):
+        assert narrative_checks.check_sentence({"text": wrong, "cites": ["calc:price_average_50"]}, checked), wrong
+    assert narrative_checks.check_sentence(
+        {"text": f"The stock gained 52% to {high}.", "cites": ["calc:price_high"]}, checked
+    )
     kept = [{"id": r["claim"], "agent": "peers"} for r in RIVALS]
     table = publication.rival_table({**COMPANY, "name": "Test Co"}, RIVALS, kept, rows, [])
     assert [r["pe"]["text"] for r in table] == ["38.1x", "15.0x", "—"]

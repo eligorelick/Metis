@@ -73,7 +73,7 @@ def assess(
     conflict = bool(events["adverse"] & events["favorable"])
     if conflict and not balance:
         reason = CONFLICT
-    elif carried and adverse:
+    elif adverse and any(key(f) in retained for f in carried):
         reason = ACTIVE_ADVERSE
     elif balance:  # a withdrawn adverse finding still counts; other missing or unreviewed evidence could move it
         withdrawn = any(f["stance"] != "adverse" for f in missing)

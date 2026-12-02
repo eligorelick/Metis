@@ -204,8 +204,8 @@ def _yahoo_snapshot(
     peers = peers or {}
     for key in ("SPY", *(peer for peer in peers if not peer.startswith("CIK"))):  # a failure leaves out one measure
         # A rival's closes reach back before its fiscal year end, so a later stock split can be ruled out.
-        begin = min(start, _day(peers[key]) - dt.timedelta(days=7)) if peers.get(key) else start
         try:
+            begin = min(start, _day(peers[key]) - dt.timedelta(days=7)) if peers.get(key) else start
             other = market_yahoo.chart(key, begin, instrument_type="ETF" if key == "SPY" else "EQUITY")
             record = {"source_url": other.source_url, "splits": sorted(s.date().isoformat() for s in other.splits),
                       "closes": {day.isoformat(): other.on_basis(close, limit) for day, close in other.through(limit).items()}}  # fmt: skip

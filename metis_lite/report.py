@@ -623,7 +623,7 @@ def _report_limits(run: dict[str, Any]) -> list[str]:
     ]  # fmt: skip
     if run["valuation"].get("schema_version"):
         limits.append(
-            "Scenario values use dated common shares and assumptions measured from the company's filings and dated market data."
+            "Scenario values use dated common shares and assumptions measured from the company's filings and dated market data; the equity risk premium is a fixed convention."
         )
     if checks and "filled" not in checks:
         limits.append("Structured filing data was not read for this report.")

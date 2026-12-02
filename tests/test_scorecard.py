@@ -2323,3 +2323,18 @@ def test_a_moat_area_takes_the_balance_of_two_or_more_events_and_a_leadership_ar
     assert scorecard_evidence.assess([loyal, churn, supply], [], "")["score"] == 0  # leadership: the worst decides
     carried = moat(loyal, churn, carried=[supply])
     assert carried["score"] == 0 and carried["reason"] == scorecard_evidence.ACTIVE_ADVERSE
+    retired = moat(supply, carried=[finding("adverse", "old")], resolved={"oldadverse"})
+    assert (
+        retired["score"] is None and retired["reason"] == scorecard_evidence.TOO_FEW
+    )  # a retired finding decides nothing
+
+
+def test_a_family_is_graded_on_two_areas_or_on_one_adverse_area():
+    def families(**scores):
+        qual = {s: {"id": s, "score": scores.get(s), "weight": 5, "findings": [], "adverse": [], "reason": "r",
+                    "confidence": "Standard"} for s in scorecard_evidence.SLOTS}  # fmt: skip
+        return {f["id"]: f["score"] for f in scorecard._qualitative_families(qual)}
+
+    assert families(retention=100) == {"moat": None, "leadership": None}
+    assert families(retention=100, pricing=50)["moat"] == 75
+    assert families(controls_audit=0)["leadership"] == 0  # a material weakness alone still counts

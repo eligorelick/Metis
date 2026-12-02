@@ -402,8 +402,8 @@ def _qualitative_families(qual: dict[str, QualitativeSlot]) -> list[QualitativeF
     factors: list[QualitativeFamily] = []
     for family in ("moat", "leadership"):
         slots = [qual[s] for s, f in scorecard_evidence.SLOTS.items() if f == family]
-        # A family is graded on at least two of its three areas; otherwise it is left out of the business grade.
-        enough = sum(s["score"] is not None for s in slots) >= 2
+        # A family is graded on two of its three areas, or one graded adverse; otherwise the grade leaves it out.
+        enough = sum(s["score"] is not None for s in slots) >= 2 or any(s["score"] == 0 for s in slots)
         grade = _summary(slots, allowed=enough)
         if not enough:
             grade["score"] = None
