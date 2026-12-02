@@ -217,6 +217,19 @@ def test_common_company_cap_requires_independent_comparable_market_observation()
         assert check(bad) == "unavailable"
 
 
+def test_a_share_count_the_readers_confirmed_keeps_the_listing_on_its_filing_cover():
+    # JPM, December 2026: once both readers confirmed a bank's share count, their row came first, had no listing, and
+    # the price could no longer be matched to the shares, so the report lost its valuation.
+    day = "2026-09-30"
+    tagged = _class_row("", 100, classes=(), day=day)
+    tagged["common_listings"] = [dict(symbol="JPM", security_class="common", title="Common stock")]
+    read = {**tagged, "id": "reader:1", "authority": {**tagged["authority"], "basis": "common_shares_outstanding"}}
+    del read["common_listings"]
+    shares = input_confidence.valuation_share_counts([tagged, read], day, bank=True, ticker="JPM")
+    assert shares["id"] == "reader:1" and shares["common_listings"][0]["symbol"] == "JPM"
+    assert shares["comparisons"][0]["value"] == 100 and "confidence" not in shares
+
+
 @pytest.mark.parametrize("ticker", ["LEN", "UHAL", "HEI"])
 def test_a_complete_multiclass_count_requires_filed_eps(ticker):
     day = "2026-10-03"

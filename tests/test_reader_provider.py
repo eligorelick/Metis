@@ -39,6 +39,9 @@ def test_responses_require_one_transcription_per_field(bad):
     batch, answer = fixture()
     output = {"answers": [answer]}
     assert batch.answers("reader", " ```json\n" + json.dumps(output) + "\n```", None)[0][0] == answer
+    # JPM and AAPL, December 2026: a reader that explained itself after the block had its whole filing thrown away.
+    noted = "```json\n" + json.dumps(output) + "\n```\n\n- **CET1 ratio:** the Standardized approach binds."
+    assert batch.answers("reader", noted, None)[0][0] == answer
     invalid = {
         "malformed": "...",
         "extra": {"answers": [{**answer, "table_cell": "1"}]},

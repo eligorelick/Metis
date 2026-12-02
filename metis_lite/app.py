@@ -19,6 +19,7 @@ from typing import Any
 
 from . import agents, brand, codex_auth, pipeline, run_settings, runlock, runner
 from .reader_provider import validate_policy
+from .text import company_name, display_name
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = Path(__file__).resolve().parent / "web"
@@ -250,7 +251,7 @@ class App:
                 continue
             scored.append((score, len(title), t, title))
         scored.sort()
-        return {"matches": [{"ticker": t, "name": nice_name(title)} for _, _, t, title in scored[:6]]}
+        return {"matches": [{"ticker": t, "name": display_name(title)} for _, _, t, title in scored[:6]]}
 
     def run_dir(self, name: str) -> Path | None:
         """Resolve a run name to its directory, or return None if invalid or missing."""
@@ -323,7 +324,7 @@ class App:
         ):
             return {"report": ""}
         label = "Completed" if marker["state"] == "verified" else "Partial report"
-        return {"name": nice_name(_label(company.get("name"), ticker)), "ticker": ticker, "label": label,
+        return {"name": company_name(company) or ticker, "ticker": ticker, "label": label,
                 "date": d.name[-10:], "report": f"/runs/{d.name}/{ticker}-report.html"}  # fmt: skip
 
     def _state(self, d: Path) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -359,7 +360,7 @@ class App:
         labels = {"verified": "Completed", "partial": "Partial report", "failed": "Integrity failed"}
         label = "In progress" if alive else labels.get(integrity, "Cancelled" if cancelled else "Stopped")
         updated = max(_modified(d / name) for name in ("", "app_run.json", "usage.json", "acceptance.json"))
-        return {"id": d.name, "ticker": _label(company.get("ticker"), ticker), "name": nice_name(_label(company.get("name"), ticker)),
+        return {"id": d.name, "ticker": _label(company.get("ticker"), ticker), "name": company_name(company) or ticker,
                 "date": date, "state": state, "label": label, "claims": len(claims), "kept": kept, "checked": checked,
                 "can_cancel": bool(pid), "integrity": "pending" if alive else integrity,
                 "report": f"/runs/{d.name}/{report.name}" if report and state == "finished" else "",
@@ -515,21 +516,6 @@ class App:
             if not current["can_cancel"]:
                 return {"error": "This run is no longer available to cancel."}
             return self.cancel(d, current["revision"][1:])
-
-
-def nice_name(title: str) -> str:
-    """Turn an SEC company name into a display name with conventional capitalization."""
-    title = re.sub(r"\s*/[A-Z]{2,}/?$", "", title.strip())
-    if title != title.upper():
-        return title
-    small = {"OF", "AND", "THE", "FOR"}
-
-    def word(m: re.Match[str]) -> str:
-        """Convert the matched name word to its display capitalization."""
-        w = m.group(0)
-        return w.lower() if w in small and m.start() else w.capitalize()
-
-    return re.sub(r"[A-Z][A-Z']*", word, title)
 
 
 def kill_tree(pid: int) -> str:

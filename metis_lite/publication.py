@@ -10,13 +10,14 @@ from . import figures as filing_figures
 from .filing_types import archive_cik
 from .report_inputs import read as _read
 from .source_records import SourceIndex
-from .text import normalize, word_count
+from .text import company_name, normalize, word_count
 from .verify import write_json as _write
 
 KEY_METRICS = {"general": ["revenue", "operating_income", "net_income", "diluted_eps", "operating_cash_flow",
                            "cash_and_equivalents", "long_term_debt", "diluted_shares"],
+               # Loans are left out: banks file that line gross, net or part at fair value, so no one tag fills it.
                "banks": ["net_interest_income", "noninterest_income", "noninterest_expense", "net_income",
-                         "total_loans", "total_deposits", "total_equity", "diluted_shares"]}  # fmt: skip
+                         "total_deposits", "total_equity", "diluted_shares"]}  # fmt: skip
 
 
 def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: list[dict[str, Any]],
@@ -25,16 +26,10 @@ def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: lis
     by_calc = {k["id"]: k for k in calcs}
     ids = {it["id"] for it in kept}
 
-    def calc_cell(cid: str | None) -> dict[str, Any]:
+    def calc_cell(cid: str | None, missing: str = "") -> dict[str, Any]:
         """Render a rival table cell from a bound calculation ID."""
         k = by_calc.get(cid or "")
-        return {"text": k["display"], "cites": ["calc:" + k["id"]]} if k else {"text": "", "cites": []}
-
-    def claim_cell(*tags: str) -> dict[str, Any]:
-        """Render a rival table cell from the first matching claim tag."""
-        questions = {tag.casefold() for tag in tags}
-        c = next((c for c in kept if c["agent"] == "rivals" and c.get("question", "").casefold() in questions), None)
-        return {"text": c["text"], "cites": [c["id"]]} if c else {"text": "", "cites": []}
+        return {"text": k["display"], "cites": ["calc:" + k["id"]]} if k else {"text": missing, "cites": []}
 
     bank = company.get("playbook") == "banks"  # a bank: revenue is net interest plus noninterest income
     margin = "net_margin" if bank else "operating_margin"
@@ -45,13 +40,12 @@ def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: lis
     last = rev[-1] if rev else ""
     own_rev = next((f for f in figs if f["metric"] == "revenue" and f["period_type"] == "fiscal_year"
                     and f["period_end"] == last), None)  # fmt: skip
-    rows = [{"name": company["name"], "basis": {"text": "the company", "cites": []},
-             "sells": {"text": "see Business", "cites": []},
+    rows = [{"name": company_name(company), "basis": {"text": "the company", "cites": []},
              "revenue": calc_cell(f"total_revenue_{last}") if bank
              else {"text": filing_figures.fmt(own_rev["value"], own_rev.get("currency") or "usd"), "cites": [own_rev["id"]]} if own_rev
              else {"text": "", "cites": []},
-             "growth": calc_cell(f"revenue_growth_{last}"), "margin": calc_cell(f"{margin}_{last}"),
-             "strategy": {"text": "see Business", "cites": []}, "year": last, "pe": calc_cell("price_to_earnings"),
+             "growth": calc_cell(f"revenue_growth_{last}"), "margin": calc_cell(f"{margin}_{last}"), "year": last,
+             "pe": calc_cell("price_to_earnings", "—"),
              "margin_kind": "Net margin" if bank else "Operating margin"}]  # fmt: skip
     for r in rivals:
         t = r["ticker"]
@@ -59,11 +53,10 @@ def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: lis
         label = f" (SEC CIK {t[3:]})" if t.startswith("CIK") else f" ({t})" if t else ""
         row = {"name": r["name"] + label,
                "basis": {"text": r["basis"], "cites": [r["claim"]] if r["claim"] in ids else []},
-               "sells": claim_cell(f"sells:{t or r['name']}", f"sells:{r['name']}"), "strategy": claim_cell(f"strategy:{t or r['name']}"),
                "revenue": calc_cell(f"rival_{t}_revenue_{year}" if year else None),
                "growth": calc_cell(f"rival_{t}_revenue_growth_{year}" if year else None),
                "margin": calc_cell(f"rival_{t}_{margin}_{year}" if year else None),
-               "pe": calc_cell(f"rival_{t}_price_to_earnings"), "year": year}  # fmt: skip
+               "pe": calc_cell(f"rival_{t}_price_to_earnings", "—"), "year": year}  # fmt: skip
         if row["revenue"]["cites"]:
             unit = by_calc[f"rival_{t}_revenue_{year}"].get("unit", "usd")
             own_unit = company.get("reporting_currency") or (own_rev or {}).get("currency")
@@ -75,6 +68,7 @@ def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: lis
 
 
 PUBLICATION = "publication.json"
+VERSION = 6  # raise when a change makes saved evidence replay differently: an earlier report then opens as saved
 
 
 def publication(run_dir: Path) -> tuple[str, Path | None]:
@@ -84,11 +78,11 @@ def publication(run_dir: Path) -> tuple[str, Path | None]:
         status = state["state"]
         if status == "failed":
             return "failed", None
-        if status not in ("verified", "partial") or state.get("version") != 2:
+        if status not in ("verified", "partial") or state.get("version") not in range(2, VERSION + 1):
             return "pending", None
         out = next((p for p in run_dir.glob("*-report.html") if p.name == state["file"]), None)
         if out and _published_files_match(run_dir, out, state):
-            if state.get("reader_ids"):
+            if state["version"] == VERSION and state.get("reader_ids"):
                 saved = _read(run_dir / "claims.json")
                 if sorted(c["id"] for c in saved if c.get("reader_verification")) != state["reader_ids"]:
                     return "pending", None
@@ -158,7 +152,6 @@ def _layout_coverage(
     sources: SourceIndex,
     figs: list[dict[str, Any]],
     val: dict[str, Any],
-    named_rivals: int,
     comparable_rows: int,
 ) -> tuple[list[str], bool]:
     playbook = company.get("playbook")
@@ -174,17 +167,9 @@ def _layout_coverage(
         if _read(run_dir / "agents" / f"{spec.name}.json", {}).get("failed"):
             missing.append(f"the {spec.title.lower()} research (the agent failed)")
     if val.get("problems"):
-        missing.append(("the valuation letter (" if val.get("scenarios") else "the valuation range (") + "; ".join(val["problems"]) + ")")  # fmt: skip
+        missing.append(("the valuation letter (" if val.get("scenarios") else "the valuation range (") + "; ".join((p[:1].lower() + p[1:] if p[1:2].islower() else p).rstrip(".") for p in val["problems"]) + ")")  # fmt: skip
     if comparable_rows < 5:
-        missing.append(
-            f"a comparison table of at least five rows: the research named {named_rivals} rival(s) and "
-            f"{comparable_rows - 1} had evidence that passed the checks"
-            + (
-                " (no named rival was found in the annual report, the proxy statement or other filings)"
-                if not named_rivals
-                else ""
-            )
-        )
+        missing.append("a comparison table of at least five rows")
     return missing, set(key) <= have
 
 
@@ -199,9 +184,9 @@ def _issuer_matches(run: dict[str, Any], ev: dict[str, Any], html: str) -> bool:
         source = sources.get(source_id, {})
         authority = record.get("atom") or claim.get("authority") or record
         issuer = archive_cik(source.get("url", ""))
-        rival = source.get("rival") if claim.get("agent") == "rivals" else claim.get("company")
+        rival = source.get("rival") or claim.get("company")  # any agent may cite a rival's own filing about it
         expected = peers.get(rival, "") if rival else own
-        if key.startswith("calc:rival_"):
+        if key.startswith(("calc:rival_", "market:peer_")):
             expected = peers.get(key.split("_")[1], "")
         if source_id.startswith("sources/web/") and not claim.get("authority"):
             # Contextual web citations retain their own public source label.
@@ -211,7 +196,8 @@ def _issuer_matches(run: dict[str, Any], ev: dict[str, Any], html: str) -> bool:
             return False
     fiscal_label = report.esc(report.fiscal_year_label(company, sources, run["figures"]))
     header = html.partition('<p class="meta">')
-    return f"<h1>{report.esc(company['name'])}</h1>" in header[0] and header[2].partition("</p>")[0].endswith(
+    names = (company_name(company), company["name"])  # a report laid out before display names shows the SEC name
+    return any(f"<h1>{report.esc(n)}</h1>" in header[0] for n in names) and header[2].partition("</p>")[0].endswith(
         fiscal_label
     )
 
@@ -230,7 +216,7 @@ def _publish_report(
     results = acceptance(report_data, items, ev, html)
     coverage = {
         "every section is present",
-        "the company and at least four named rivals side by side",
+        "the company and at least four verified named rivals",
         "every section ends with a What this means paragraph",
         "valuation range computed in three scenarios",
     }
@@ -259,7 +245,7 @@ def _publish_report(
     _write(
         run_dir / PUBLICATION,
         {
-            "version": 2,
+            "version": VERSION,
             "state": status,
             "file": out.name,
             "size": len(payload),
@@ -299,7 +285,7 @@ def acceptance(run: dict[str, Any], items: list[dict[str, Any]], ev: dict[str, A
     pages = verify.page_groups(sources)
     web_words: dict[str, int] = {}
     for it in {(pages.get(it["source"], it["source"]), normalize(it["passage"])): it for it in kept
-               if it.get("source_kind") != "sec"}.values():  # fmt: skip
+               if verify.capped(sources.get(it["source"], {}))}.values():  # fmt: skip
         page = pages.get(it["source"], it["source"])
         web_words[page] = web_words.get(page, 0) + word_count(it["passage"])
     return {
@@ -312,8 +298,10 @@ def acceptance(run: dict[str, Any], items: list[dict[str, Any]], ev: dict[str, A
             and normalize(it["passage"]) in normalize(sources.get(it["source"], {}).get("content", ""))
             for it in kept
         ),  # fmt: skip
-        "at most 40 words quoted from any non-SEC source": all(v <= verify.WEB_WORD_CAP for v in web_words.values()),
-        "the company and at least four named rivals side by side": len(run["rival_table"]) >= 5,
+        "at most 40 words quoted from any web page outside SEC and U.S. government sites": all(
+            v <= verify.WEB_WORD_CAP for v in web_words.values()
+        ),
+        "the company and at least four verified named rivals": len(run["rival_table"]) >= 5,
         "every section ends with a What this means paragraph": endings >= required,
         "every written sentence was read by the checker against what it cites": all(
             verdicts.get(writer.unit_key(x, where), {}).get("verdict") == "supported" for x, where in units
@@ -327,7 +315,7 @@ def acceptance(run: dict[str, Any], items: list[dict[str, Any]], ev: dict[str, A
             if val.get("research_only")
             else {"valuation range computed in three scenarios": len(val.get("scenarios", {})) == 3}
         ),
-        "counts, checker and notice shown": "claims kept of" in html
+        "counts, checker and notice shown": "claims checked" in html
         and "Checker:" in html
         and "Not investment advice" in html,  # fmt: skip
     }

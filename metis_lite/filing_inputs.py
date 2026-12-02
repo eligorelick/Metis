@@ -21,12 +21,7 @@ from .text import html_to_text
 COVER_SHARES = "dei:EntityCommonStockSharesOutstanding"
 SHARE_COUNTS = {COVER_SHARES, "us-gaap:CommonStockSharesOutstanding"}
 INLINE_FIELDS = ("column", "dimensions", "decimals", "printed", "exponent")
-SHARE_FIELDS = {
-    "security_class": "",
-    "share_classes": [],
-    "consolidated_treasury": "",
-    "share_components": [],
-}
+SHARE_FIELDS = {"security_class": "", "share_classes": [], "consolidated_treasury": "", "share_components": []}
 
 CURRENCY_NAMES: dict[str, str] = FILING_REFERENCE["currency_names"]
 _CURRENCY_NAME = re.compile(r"\b(?:" + "|".join(CURRENCY_NAMES) + r"|(?:u\.?s\.?|united states) dollars)\b", re.I)

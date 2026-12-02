@@ -32,11 +32,7 @@ def _external_debt(
 ) -> tuple[int, int, list[str]] | None:
     industrial_debt = finance_debt = 0
     debt_passages = []
-    for label in (
-        "Short-term borrowings",
-        "Long-term debt due within one year",
-        "Long-term debt due after one year",
-    ):
+    for label in ("Short-term borrowings", "Long-term debt due within one year", "Long-term debt due after one year"):
         block = re.search(rf"^{label}:\n((?:(?:{columns}) \| [^\n]+\n)+)", primary, re.M)
         if not block:
             return None

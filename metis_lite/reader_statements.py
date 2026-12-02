@@ -26,7 +26,7 @@ BANK_FLOW = [metric for metric in xbrl_facts.FLOWS_BANK if metric not in FLOW an
     "net_chargeoffs",
     "common_cash_dividends_declared",
 ]
-BANK_BALANCE = ("gross_loans", "total_deposits", "cet1_ratio", "cet1_minimum")
+BANK_BALANCE = ("total_deposits", "cet1_ratio", "cet1_minimum")  # loans: the filed tag, a narrower total than the line
 DISPOSALS = "asset_disposal_proceeds"
 CASH_FLOW = {
     "operating_cash_flow", "capital_expenditures", "dividends_paid", "share_repurchases", "statement_cash_interest", DISPOSALS,

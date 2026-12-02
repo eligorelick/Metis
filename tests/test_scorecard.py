@@ -201,11 +201,11 @@ def test_structured_leadership_finding_requires_its_own_checker_verdict(tmp_path
     assert [f["id"] for f in slot["findings"]] == (["leadership.audit"] if expected is not None else [])
 
 
-def test_scorecard_research_repairs_a_filed_passage_outside_the_slot(tmp_path, monkeypatch):
+def test_scorecard_research_repairs_a_finding_quoted_from_another_issuers_filing(tmp_path, monkeypatch):
     from metis_lite import research
 
     company = {**COMPANY, "name": "Fixture"}
-    prior = "sources/sec/prior_item-7.txt"
+    prior = "sources/sec/rival_item-7.txt"
     current = "sources/sec/current_item-7.txt"
     passage = "Member renewal rates were negatively affected by a growing share of online sign-ups."
     filings = {
@@ -215,7 +215,7 @@ def test_scorecard_research_repairs_a_filed_passage_outside_the_slot(tmp_path, m
             current: passage,
         }.items()
     }
-    filings[prior] = {**source(prior, passage, "2025-02-01"), "accession": "prior", "period": "2024-12-31"}
+    filings[prior] = {**source(prior, passage), "accession": "rival", "rival": "RIV"}
     for name, filing in filings.items():
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -242,7 +242,7 @@ def test_scorecard_research_repairs_a_filed_passage_outside_the_slot(tmp_path, m
 
     def repair(run, _company, agent, failed, *_):
         [old] = failed
-        assert old["source"] == prior and current in old["reason"]
+        assert old["source"] == prior and old["reason"] == scorecard_evidence.INELIGIBLE
         verify.write_json(run / f"agents/repairs/{agent}.json", {"claims": [{**claim, "source": current}]})
 
     monkeypatch.setattr(verify, "judge", judge)
@@ -251,7 +251,60 @@ def test_scorecard_research_repairs_a_filed_passage_outside_the_slot(tmp_path, m
     assert len(seen) == 1 and f"Cited source ID: {current}" in seen[0]
     assert verified["source"] == current and verified["status"] == "kept"
     slot = qualitative(company, filings, [verified], {}, {})["retention"]
-    assert slot["score"] == 0 and slot["findings"][0]["passage"] == passage
+    assert slot["findings"][0]["passage"] == passage
+    assert (
+        slot["score"] is None and slot["reason"] == scorecard_evidence.TOO_FEW
+    )  # one finding cannot decide a moat area
+
+
+@pytest.mark.parametrize(
+    ("page", "counted"),
+    [
+        ({}, True),
+        ({"published": ""}, False),
+        ({"published": "2026-03-01"}, False),
+        ({"published": "15 January 2026"}, False),
+        ({"host": ""}, False),
+        ({"kind": "sec", "url": "https://www.sec.gov/Archives/edgar/data/2/0002/x.htm"}, False),
+    ],
+    ids=["dated-named", "undated", "after-cutoff", "unparsed-date", "no-publisher", "other-issuer-filing"],
+)
+def test_dated_attributed_web_research_can_fill_a_slot_and_pull_it_down(page, counted):
+    web = "sources/web/survey.txt"
+    churn = "Member churn doubled after the fee increase, according to the survey."
+    sources = {
+        web: {
+            "id": web,
+            "kind": "web",
+            "host": "www.example-news.com",
+            "published": "2026-01-15",
+            "url": "https://www.example-news.com/survey",
+            "content": churn,
+            **page,
+        },
+        "_item-7.txt": source("_item-7.txt", "Renewal rates stayed at 93%."),
+    }
+    filed = {
+        "id": "filed",
+        "question": "scorecard.retention.favorable",
+        "source": "_item-7.txt",
+        "passage": "Renewal rates stayed at 93%.",
+        "text": "Renewal rates of 93% show members stay.",
+        "status": "kept",
+    }
+    found = {**filed, "id": "web", "question": "scorecard.retention.adverse", "source": web, "passage": churn}
+    found["text"] = "Churn doubled after a price rise, which shows weak retention."
+    items = [{**found, "status": "passage ok"}]
+    scorecard_evidence.bind_claims(items, COMPANY, sources, {})
+    assert (items[0]["status"] == "passage ok") is counted
+    assert qualitative(COMPANY, sources, [filed], {})["retention"]["score"] is None  # one finding cannot decide
+    slot = qualitative(COMPANY, sources, [filed, found], {})["retention"]
+    assert slot["score"] == (50 if counted else None)  # the balance of a favorable and an adverse finding
+    if counted:
+        [adverse] = slot["adverse"]
+        assert (adverse["filed"], adverse["url"], adverse["source"]) == ("2026-01-15", sources[web]["url"], web)
+        html = report_presentation.finding(adverse, sources, {})
+        assert ">www.example-news.com, published 2026-01-15</a>" in html
 
 
 def test_checked_financial_finding_renders_from_new_and_legacy_scorecards(tmp_path):
@@ -309,7 +362,7 @@ def test_checked_financial_finding_renders_from_new_and_legacy_scorecards(tmp_pa
     assert writer.judgment_context(tmp_path, company, {}, score=replayed)[context_id] == prior_judgment
     ev = {}
     html = report_presentation.factor_block(factors(replayed)["cash_generation"], sources, ev)
-    assert "Filed passage" in html and filing["url"] in html and claim["text"] in html
+    assert "Quoted passage" in html and filing["url"] in html and claim["text"] in html
     assert ev["report:finding:" + fingerprint]["text"] == passage
     assert archive.read_bytes() == before
     for invalid in ({"fingerprint": "altered"}, {"passage": ""}, {"passage": "different passage"}):
@@ -440,7 +493,8 @@ def test_repaired_research_requires_a_verdict_on_the_original_classification(
     monkeypatch.setattr(verify, "judge", judge)
     [checked], _ = verify.verify(tmp_path, company["name"], scorecard_company=company)
     assert ("scorecard_verdict" in checked) == (expected is not None)
-    assert qualitative(company, filings, [checked], {}, {})[slot]["score"] == expected
+    found = qualitative(company, filings, [checked], {}, {})[slot]["findings"]  # one finding alone grades no moat area
+    assert [scorecard_evidence.ANCHORS[f["stance"]] for f in found] == ([] if expected is None else [expected])
 
 
 def test_saved_adverse_evidence_crosses_report_directories(tmp_path, monkeypatch):
@@ -524,12 +578,12 @@ def test_saved_adverse_evidence_crosses_report_directories(tmp_path, monkeypatch
     later = {**COMPANY, "as_of": "2027-02-20"}
     annual = {key: {**value, "filed": "2027-02-01", "accession": "new"} for key, value in filings.items() if key != sid}
     aged = save("TEST-2027-02-20", later, annual)
-    for key in ("lower", "upper", "letter"):
+    for key in ("score", "letter"):
         assert aged["business"][key] == first["business"][key]
     assert controls(aged)["adverse"][0]["accession"] == "update"
     sparse = save("sparse", later, {"_item-8.txt": annual["_item-8.txt"]})
-    assert controls(sparse)["score"] is None
-    assert sparse["business"]["upper"] == first["business"]["upper"]
+    assert controls(sparse)["score"] == 0  # an active adverse finding is the floor, whatever else is missing
+    assert sparse["business"]["score"] == first["business"]["score"]
     isolated = save("validation", later, annual, history_root=None)
     assert isolated["qualitative_history"]["status"] == "disabled"
     assert not controls(isolated)["adverse"]
@@ -540,7 +594,7 @@ def test_saved_adverse_evidence_crosses_report_directories(tmp_path, monkeypatch
     repeat = {**filings[sid], "filed": "2027-02-10", "accession": "repeat"}
     repeated = save("repeat", later, {**annual, sid: repeat}, [{**claims[0], "id": "repeat"}])
     assert len(controls(repeated)["event_groups"]) == 1
-    assert repeated["business"]["upper"] == aged["business"]["upper"]
+    assert repeated["business"]["score"] == aged["business"]["score"]
     assert {f["accession"] for f in controls(repeated)["adverse"]} == {"update", "repeat"}
 
     def resolve(name, text, filed="2027-02-12", candidate=target):
@@ -732,7 +786,7 @@ def factors(result):
     return {f["id"]: f for f in result["factors"]}
 
 
-def test_rubric_08_selects_one_total_revenue_concept_before_filing_dates():
+def test_selects_one_total_revenue_concept_before_filing_dates():
     total = [fig("revenue", y, v, basis="us-gaap:Revenues") for y, v in zip(YEARS, (100, 109, 118, 130), strict=True)]
     contracts = [
         fig("revenue", y, 85, basis="us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax") for y in YEARS
@@ -740,7 +794,7 @@ def test_rubric_08_selects_one_total_revenue_concept_before_filing_dates():
     revision = fig("revenue", YEARS[-2], 119, basis="us-gaap:Revenues", filed="2026-02-10", accession="revision")
     result = build(COMPANY, total + contracts + [revision, fig("operating_income", YEARS[-1], 13)], [])
     growth = factors(result)["growth"]
-    assert result["rubric_version"] == "0.8"
+    assert result["rubric_version"] == "1.0"
     assert growth["value"] == pytest.approx(100 * (1.3 ** (1 / 3) - 1))
     assert [row["value"] for row in growth["inputs"]] == [100, 109, 119, 130]
     assert "revision" in " ".join(growth["notes"])
@@ -748,19 +802,19 @@ def test_rubric_08_selects_one_total_revenue_concept_before_filing_dates():
 
 
 @pytest.mark.parametrize(("opening", "ending", "expected"), [(100, 0, -100), (100, -1, None), (0, 120, None)])
-def test_rubric_08_growth_domain(opening, ending, expected):
+def test_growth_domain(opening, ending, expected):
     rows = [fig("revenue", y, v) for y, v in zip(YEARS, (opening, 0, 110, ending), strict=True)]
     assert factors(build(COMPANY, rows, []))["growth"]["value"] == expected
 
 
-def test_rubric_08_rejects_a_change_in_business_perimeter():
+def test_rejects_a_change_in_business_perimeter():
     rows = [fig("revenue", y, 100) for y in YEARS]
     rows[0]["scope"] = "includes discontinued operations"
     rows[1]["scope"] = rows[2]["scope"] = rows[3]["scope"] = "continuing operations"
     assert factors(build(COMPANY, rows, []))["growth"]["score"] is None
 
 
-def test_rubric_08_cash_margin_counts_total_or_disjoint_parts_and_requires_capex():
+def test_cash_margin_counts_total_or_disjoint_parts_and_requires_capex():
     rows = [
         fig(metric, end, value)
         for end in YEARS[1:]
@@ -789,7 +843,7 @@ def test_rubric_08_cash_margin_counts_total_or_disjoint_parts_and_requires_capex
         "issuer:PaymentsToAcquirePropertyAndEquipment",
     ],
 )
-def test_rubric_08_accepts_preexisting_filed_property_purchases(capex):
+def test_accepts_preexisting_filed_property_purchases(capex):
     rows = [
         fig(metric, day, value, basis=basis)
         for day in YEARS[1:]
@@ -802,7 +856,7 @@ def test_rubric_08_accepts_preexisting_filed_property_purchases(capex):
     assert factors(build(COMPANY, rows, []))["cash_generation"]["value"] == 10
 
 
-def test_rubric_08_profitability_uses_sector_margin_and_grades_an_operating_loss():
+def test_profitability_uses_sector_margin_and_grades_an_operating_loss():
     rows = [fig("revenue", YEARS[-1], 100), fig("operating_income", YEARS[-1], -5)]
     margin = factors(build(COMPANY, rows, []))["profitability"]
     assert margin["value"] == -5 and margin["score"] == 0
@@ -811,7 +865,7 @@ def test_rubric_08_profitability_uses_sector_margin_and_grades_an_operating_loss
     assert general["score"] == 12.5 and "general" in general["label"].lower()
 
 
-def test_rubric_08_exposes_borrowing_and_capex_concepts_from_saved_facts():
+def test_exposes_borrowing_and_capex_concepts_from_saved_facts():
     from metis_lite.scorecard_inputs import typed_rows
     from metis_lite.xbrl_facts import paired_statement_tags
 
@@ -850,7 +904,7 @@ def test_rubric_08_exposes_borrowing_and_capex_concepts_from_saved_facts():
     )
 
 
-def test_rubric_08_supplemental_flows_exclude_rolling_twelve_months(tmp_path):
+def test_supplemental_flows_exclude_rolling_twelve_months(tmp_path):
     import json
 
     from metis_lite.scorecard_inputs import SOURCE, saved_inputs
@@ -1033,7 +1087,7 @@ def test_return_on_equity_needs_positive_equity():
     assert "return_on_equity_2025-12-31" in calcs[500]
 
 
-def test_rubric_08_requires_positive_debt_evidence_and_counts_a_revolver():
+def test_requires_positive_debt_evidence_and_counts_a_revolver():
     day = YEARS[-1]
     rows = [
         fig("total_assets", day, 1000, stock=True),
@@ -1053,7 +1107,7 @@ def test_rubric_08_requires_positive_debt_evidence_and_counts_a_revolver():
     assert factors(build(COMPANY, rows + [zero, revolver, lease], []))["balance_sheet"]["value"] == 12.5
 
 
-def test_rubric_08_uses_two_intervals_of_diluted_counts_in_one_annual_report():
+def test_uses_two_intervals_of_diluted_counts_in_one_annual_report():
     rows = [
         fig("diluted_shares", day, value, unit="shares") for day, value in zip(YEARS[1:], (100, 105, 110), strict=True)
     ]
@@ -1080,7 +1134,7 @@ def test_rubric_08_uses_two_intervals_of_diluted_counts_in_one_annual_report():
         ("We have finance leases.", 28),
     ],
 )
-def test_rubric_08_reconciles_finance_lease_placement_from_the_same_filing(filing, ratio):
+def test_reconciles_finance_lease_placement_from_the_same_filing(filing, ratio):
     day = YEARS[-1]
     rows = [
         fig("total_assets", day, 1000, stock=True),
@@ -1092,7 +1146,7 @@ def test_rubric_08_reconciles_finance_lease_placement_from_the_same_filing(filin
     assert factors(build(COMPANY, rows, [], sources=sources))["balance_sheet"]["value"] == ratio
 
 
-def test_rubric_08_checks_finance_lease_overlap_for_each_debt_term():
+def test_checks_finance_lease_overlap_for_each_debt_term():
     day = YEARS[-1]
     rows = [
         fig("total_assets", day, 1000, stock=True),
@@ -1106,7 +1160,7 @@ def test_rubric_08_checks_finance_lease_overlap_for_each_debt_term():
     assert factor["score"] is None and "crosses a factor letter" in factor["reason"]
 
 
-def test_rubric_08_prefers_reconciled_face_carrying_debt_to_note_amounts():
+def test_prefers_reconciled_face_carrying_debt_to_note_amounts():
     day = YEARS[-1]
     rows = [
         fig("total_assets", day, 1000, stock=True),
@@ -1123,12 +1177,28 @@ def test_rubric_08_prefers_reconciled_face_carrying_debt_to_note_amounts():
     assert any(r["metric"] == "statement_debt" for r in f["inputs"])
 
 
-def test_rubric_08_scores_flat_shares_at_neutral_and_caps_unfunded_shrinkage():
+def test_scores_flat_shares_at_neutral_and_caps_unfunded_shrinkage():
     rows = [fig("common_shares_outstanding", day, 100, stock=True, unit="shares") for day in (YEARS[0], YEARS[-1])]
     assert factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]["score"] == 50
     rows[-1] = fig("common_shares_outstanding", YEARS[-1], 90, stock=True, unit="shares")
     change = factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]
     assert change["score"] == change["score_cap"] == 50
+    # Filed free cash flow that covered the dividends and buybacks lifts the cap; a shortfall keeps it.
+    # A company that pays no dividend files no dividend line, and its buybacks are judged on their own.
+    for buybacks, dividends, capped in ((30, 10, False), (90, 10, True), (30, 0, False)):
+        flows = [
+            fig(metric, end, value, basis="us-gaap:" + basis)
+            for end in YEARS[-3:]
+            for metric, value, basis in (
+                ("operating_cash_flow", 100, "NetCashProvidedByUsedInOperatingActivities"),
+                ("capital_expenditures", 20, "PaymentsToAcquirePropertyPlantAndEquipment"),
+                ("dividends_paid", dividends, "PaymentsOfDividendsCommonStock"),
+                ("share_repurchases", buybacks, "PaymentsForRepurchaseOfCommonStock"),
+            )
+            if value
+        ]
+        funded = factors(build(COMPANY, [*rows, *flows], [], fiscal_years=YEARS))["capital_allocation"]
+        assert (funded["score_cap"] == 50) == capped and (funded["score"] > 50) != capped, funded
 
 
 def test_payout_cannot_replace_share_counts():
@@ -1159,17 +1229,18 @@ def test_profitability_uses_only_matched_operating_income_and_revenue():
     conflict = fig("operating_income", day, 21, accession="different")
     result = build(COMPANY, rows + [conflict], [])
     assert factors(result)["profitability"]["conflict"]
-    assert result["business"]["band_range"] is None
+    assert result["business"]["letter"] is None
 
 
-def test_thin_business_bounds_have_fixed_weight_and_conflict_blocks_publication():
+def test_business_grade_needs_four_financial_factors_and_an_applicable_route():
     rows = [fig("operating_income", YEARS[-1], 12), fig("revenue", YEARS[-1], 100)]
     grade = build(COMPANY, rows, [])["business"]
-    assert grade["coverage"] == 15
-    assert grade["band_range"] == ["F", "A"]
-    assert grade["upper"] - grade["lower"] == pytest.approx(85)
-    assert build(COMPANY, [], [])["business"]["band_range"] is None
-    assert build({**COMPANY, "sic": "6798"}, rows, [])["business"]["band_range"] is None
+    assert grade["coverage"] == 15 and grade["score"] is not None
+    assert grade["status"] == "withheld" and grade["letter"] is None
+    assert grade["reason"].startswith("Only 1 of the 5 financial factors could be measured")
+    assert build(COMPANY, [], [])["business"]["letter"] is None
+    research_only = build({**COMPANY, "sic": "6798"}, rows, [])["business"]
+    assert research_only["letter"] is None and "different grading method" in research_only["reason"]
 
 
 def test_cash_margin_interpolates_above_ten_percent():
@@ -1181,8 +1252,8 @@ def test_cash_margin_interpolates_above_ten_percent():
 def test_defect_8_withdrawal_of_adverse_evidence_cannot_award_favorable_points():
     adverse = {"id": "risk", "stance": "adverse"}
     favorable = {"id": "strength", "stance": "favorable"}
-    result = assess([favorable], [adverse, favorable], True)
-    assert result["score"] is None
+    result = assess([favorable], [adverse, favorable], "")
+    assert result["score"] == 0
     assert result["adverse"] == [adverse]
     assert not result["conflict"]
 
@@ -1190,9 +1261,9 @@ def test_defect_8_withdrawal_of_adverse_evidence_cannot_award_favorable_points()
 def test_only_one_event_judged_both_ways_is_conflicting_evidence():
     adverse = {"id": "risk", "stance": "adverse", "event": "modem supply to one customer"}
     favorable = {"id": "strength", "stance": "favorable", "event": "licence renewals"}
-    separate = assess([adverse, favorable], [], True)
+    separate = assess([adverse, favorable], [], "")
     assert separate["score"] == 0 and not separate["conflict"]
-    same = assess([adverse, {**favorable, "event": adverse["event"]}], [], True)
+    same = assess([adverse, {**favorable, "event": adverse["event"]}], [], "")
     assert same["score"] == 0 and same["conflict"]
     grades = scorecard._summary([{"score": separate["score"], "weight": 5}, {"score": 100, "weight": 95}])
     assert grades["status"] == "graded" and grades["letter"] == "A"
@@ -1234,8 +1305,7 @@ def test_general_growth_and_margin_keep_upper_range(factor, knot, observations):
     missing_metric = "revenue" if factor == "growth" else "operating_income"
     unknown = build(COMPANY, [row for row in rows if row["metric"] != missing_metric], [])
     assert factors(unknown)[factor]["score"] is None
-    assert unknown["business"]["observed_points"] < result["business"]["observed_points"]
-    assert unknown["business"]["lower"] < result["business"]["lower"]
+    assert unknown["business"]["observed_weight"] < result["business"]["observed_weight"]
 
 
 def test_costco_growth_and_profitability_scores():
@@ -1313,8 +1383,7 @@ def test_fixed_weights_and_consecutive_years():
     assert entries["profitability"]["value"] == 10
     grade = result["business"]
     assert grade["observed_weight"] == 45
-    assert grade["upper"] - grade["lower"] == pytest.approx(55)
-    assert grade["letter"] is None and grade["band_range"] == ["F", "A"]
+    assert grade["letter"] is None and grade["status"] == "withheld"
     assert result["fundamentals"]["weight"] == 70
     missing = build(COMPANY, [r for r in rows if r["period_end"] != YEARS[1]], [])
     assert factors(missing)["growth"]["score"] is None
@@ -1429,7 +1498,7 @@ def source(sid, content, filed="2026-02-01"):
     }
 
 
-def test_filing_inventory_removal_and_future_resolution():
+def test_a_withdrawn_adverse_finding_stays_in_the_balance_and_a_removed_source_leaves_the_area_ungraded():
     sids = [f"_item-{item}.txt" for item in ("1", "1A", "8")]
     passages = [
         "Customer switching costs preserve renewals.",
@@ -1453,10 +1522,11 @@ def test_filing_inventory_removal_and_future_resolution():
     _attach_candidate_ids(COMPANY, sources, claims, "retention")
     old = build(COMPANY, [], [], sources=sources, claims=claims)
     slot = factors(old)["moat"]["slots"][0]
-    assert slot["score"] == 0 and not slot["conflict"]
+    assert slot["score"] == 50 and not slot["conflict"]  # the balance of a favorable and an adverse event
     revised = build(COMPANY, [], [], sources=sources, claims=claims[:1], previous=old)
     revised_slot = factors(revised)["moat"]["slots"][0]
-    assert revised_slot["score"] is None and revised_slot["adverse"][0]["id"] == "1"
+    # A withdrawn adverse finding stays in the balance.
+    assert revised_slot["score"] == 50 and revised_slot["adverse"][0]["id"] == "1"
     gone = qualitative(COMPANY, {sids[0]: sources[sids[0]]}, claims, old)["retention"]
     assert gone["score"] is None and "Previously checked source" in " ".join(gone["inventory_gaps"])
 
@@ -1531,7 +1601,7 @@ def test_missing_and_saved_market_are_separate(tmp_path):
     result = build(COMPANY, [], [], market_history=history)
     assert result["market"]["technicals"]["score"] == pytest.approx(75)
     assert result["market"]["valuation"]["score"] is None
-    assert result["business"]["observed_points"] == 0
+    assert result["business"]["observed_weight"] == 0
     assert build(COMPANY, [], [], market_history=history[25:])["market"]["technicals"]["score"] is None
 
 
@@ -1730,49 +1800,54 @@ def test_synthetic_research_grades_reach_published_report(tmp_path, monkeypatch,
     card = scorecard.load(tmp_path)
     grades = factors(card)
     assert grades["profitability"]["measurement"]["method"] == "operating_margin"
-    assert grades["moat"]["grade"]["letter"] == ("B" if variant == "adverse" else "A")
-    assert grades["leadership"]["grade"]["letter"] == {"complete": "A", "adverse": "B", "missing": None}[variant]
-    assert (
-        card["business"]["band_range"]
-        == {
-            "complete": ["B", "B"],
-            "adverse": ["B", "B"],
-            "missing": ["B", "B"],
-        }[variant]
-    )
-    assert card["business"]["coverage"] == (95 if variant == "missing" else 100)
+    # One finding per moat area cannot decide it, so moat is left out of the business grade.
+    assert grades["moat"]["score"] is None and grades["moat"]["reason"] == scorecard.FAMILY_TOO_FEW
+    assert grades["leadership"]["grade"]["letter"] == {"complete": "A", "adverse": "B", "missing": "A"}[variant]
+    assert card["business"]["letter"] == "B"
+    assert card["business"]["coverage"] == (80 if variant == "missing" else 85)
     out = pipeline.layout(tmp_path)
     assert pipeline.publication(tmp_path) == ("partial", out)
     page = out.read_text(encoding="utf8")
     lead = page.split('id="business-grade"', 1)[1].split("<h2 id='fundamentals'>", 1)[0]
     grade = card["business"]
-    grade_label = grade["letter"] or " to ".join(grade["band_range"])
+    grade_label = grade["letter"]
     assert f'<strong data-grade="business">{grade_label}</strong>' in lead
-    assert f"{grade['coverage']:.1f}% weighted coverage" in lead
+    note = report_presentation.business_note(card)
+    assert note.startswith("Graded on 6 of 7 factors. Moat was not graded: the research found too little checked")
+    assert report_presentation.esc(note) in lead
+    rights = "Within leadership and governance, shareholder rights and related parties was not graded"
+    assert (rights in note) == (variant == "missing")
+    assert "weighted coverage" not in page and " to B<" not in page
     assert "points out of 100" not in lead
     appendix = page.split('id="appendix"', 1)[1].split('<script type="application/json"', 1)[0]
     assert "Grading methodology" not in lead and "Grading methodology" in appendix
     cover = page.split('class="cover-data"', 1)[1].split("</dl>", 1)[0]
     assert f'<dt>Business grade</dt><dd><span class="badge">{grade_label}</span></dd>' in cover
-    assert f"{grade['lower']!r} to {grade['upper']!r} points" in page
+    assert f"{grade['score']!r} points out of 100" in page
     assert "For Synthetic Retail" in lead and "AI judgment" in lead
     assert "<h3>Moat</h3>" in page and "<h3>Leadership and governance</h3>" in page
-    assert "Filed passage" in lead
+    assert "Quoted passage" in lead
     quote = (
         "material weakness in inventory reporting"
         if variant == "adverse"
         else "continued to renew after membership fees increased"
     )
     assert quote in page.split('<script type="application/json"', 1)[1]
-    assert page.index('id="business-grade"') < page.index('id="scenarios"') < page.index("Key figures")
+    assert (
+        page.index("Key figures")
+        < page.index('id="model"')
+        < page.index('id="business-grade"')
+        < page.index('id="scenarios"')
+    )
 
 
-def test_review_bands_use_unrounded_bounds_and_conflict_blocks_label():
-    slots = [{"score": 99.999, "weight": 80}, {"score": None, "weight": 20}]
-    grade = scorecard._summary(slots, minimum=0.75)
-    assert grade["band_range"] == ["B", "A"] and grade["letter"] is None
-    slots[0]["conflict"] = True
-    assert scorecard._summary(slots)["status"] == "conflict"
+def test_grades_score_the_observed_weight_with_unrounded_bands():
+    slots = [{"score": 79.999, "weight": 80}, {"score": None, "weight": 20}]
+    grade = scorecard._summary(slots)
+    assert grade["score"] == pytest.approx(79.999) and grade["coverage"] == 80
+    assert grade["letter"] == "B" and grade["status"] == "graded"
+    assert scorecard._summary(slots, allowed=False)["letter"] is None
+    assert scorecard._summary([{"score": None, "weight": 5}])["status"] == "withheld"
     assert scorecard_evidence.ANCHORS["mixed"] == 50
 
 
@@ -1789,6 +1864,14 @@ def test_bank_cet1_requires_a_same_approach_and_buffered_requirement():
     data = build(company, [], [], sources=sources, claims=claims, fiscal_years=YEARS)
     capital = factors(data)["balance_sheet"]
     assert capital["value"] == 3 and capital["score"] == 75
+    # Disclosed capital losses with no ratio that reflects them cap the factor; they no longer withhold it.
+    losses = "Unrealized losses on held-to-maturity securities were $20 billion at December 31, 2025."
+    lossy = {sid: source(sid, "\n".join((actual, minimum, losses)))}
+    flagged = {**claims[0], "id": "9", "question": "scorecard.feature.capital_loss", "passage": losses, "text": losses}
+    capped = factors(build(company, [], [], sources=lossy, claims=[*claims, flagged], fiscal_years=YEARS))[
+        "balance_sheet"
+    ]
+    assert capped["score"] == capped["score_cap"] == 50, capped
     unbuffered = minimum.replace(" including all buffers", "")
     changed = {sid: source(sid, actual + "\n" + unbuffered)}
     data = build(
@@ -1834,10 +1917,11 @@ def test_saved_base_case_price_requires_same_date_currency_and_share_basis():
     ):
         result = build(COMPANY, [row], [], valuation={**valuation, **changed}, price=price)
         grade = result["market"]["valuation"]
-        assert grade["letter"] == "A" and grade["inputs"][0]["measurement_confidence"] == "Estimated"
-    for ratio, at_or_above in ((1, 15), (1.4, 11), (1.7, 9), (1.8, 6), (2, 4), (3, 1)):
+        # With only a base case, the bear value counts as zero and the bull value as the base value.
+        assert grade["letter"] == "B" and grade["inputs"][0]["measurement_confidence"] == "Estimated"
+    for ratio, letter in ((1, "B"), (1.4, "D"), (2, "D"), (3, "F")):
         observed = build(COMPANY, [row], [], valuation=valuation, price={**price, "price": 100 * ratio})
-        assert observed["market"]["valuation"]["score"] == pytest.approx(100 * at_or_above / 15)
+        assert observed["market"]["valuation"]["letter"] == letter
     for mismatch in (
         {"currency": "EUR"},
         {"basis": "split_adjusted"},
@@ -1888,7 +1972,7 @@ def test_resolution_must_be_later_and_keeps_the_search_record():
     sources["_item-7.txt"] = source("_item-7.txt", "Management discussion.")
     _attach_candidate_ids(COMPANY, sources, claims, "retention")
     old = build({**COMPANY, "as_of": "2026-02-18"}, [], [], sources=sources, claims=claims)
-    assert factors(old)["moat"]["slots"][0]["score"] == 0
+    assert factors(old)["moat"]["slots"][0]["score"] == 50
     history = {"adverse": {"retention": factors(old)["moat"]["slots"][0]["adverse"]}}
     claims[-1]["score_candidate"] = history["adverse"]["retention"][0]["resolution_id"]
     scorecard_evidence.bind_claims(claims, COMPANY, sources, history)
@@ -1897,10 +1981,11 @@ def test_resolution_must_be_later_and_keeps_the_search_record():
         claim["scorecard_verdict"] = scorecard_evidence.verdict_digest(claim, sources[claim["source"]])
     updated = build(COMPANY, [], [], sources=sources, claims=claims, previous=old, evidence_history=history)
     slot = factors(updated)["moat"]["slots"][0]
-    assert slot["score"] == 100 and len(slot["resolved_findings"]) == 1 and len(slot["dispositions"]) == 1
+    assert slot["reason"] == scorecard_evidence.TOO_FEW  # the resolved adverse event leaves one finding
+    assert slot["score"] is None and len(slot["resolved_findings"]) == 1 and len(slot["dispositions"]) == 1
 
 
-def test_adverse_checklist_is_section_specific_and_preserves_actual_exceptions():
+def test_adverse_checklist_excludes_hypotheticals_and_preserves_actual_exceptions():
     actual = "We identified a material weakness in internal control over financial reporting."
     generic = "A material weakness could adversely affect our reporting and results."
     sources = {
@@ -1967,7 +2052,6 @@ def test_walmart_style_prospective_control_disclosure_is_excluded():
         ("JPM", "tax", "A discrete tax benefit reduced the effective tax rate."),
         ("BAC", "capital_needs", "We expect higher regulatory capital needs."),
         ("JPM", "split", "The board declared a split of the common stock."),
-        ("JPM", "recurring_fcf", "The change in operating cash is expected to recur."),
         ("JPM", "reserve_release", "A reserve release reduced credit loss provision."),
         ("BAC", "capital_loss", "Market losses reduced regulatory capital."),
         ("BAC", "capital_stress", "The stress test increased our required buffer."),
@@ -2026,30 +2110,14 @@ def test_an_acquisition_withholds_growth_only_when_its_filed_revenue_is_material
         assert f"{share}% of revenue" in " ".join(growth["notes"])
 
 
-@pytest.mark.parametrize(
-    ("proxy_days", "selected"),
-    [
-        (("2025-12-04", "2026-12-04"), "2025-12-04"),
-        (("2025-12-04", "2026-11-02", "2026-11-20"), "2026-11-02"),
-        (("2025-08-27", "2026-12-04"), "2025-08-27"),
-        (("2025-08-26", "2026-12-04"), None),
-    ],
-    ids=["costco-fallback", "current-annual-proxy", "inclusive-15-months", "stale-or-future-only"],
-)
-def test_incorporated_rights_uses_the_eligible_proxy_and_displays_its_date(proxy_days, selected):
+def test_rights_findings_count_from_own_proxies_filed_by_the_cutoff():
     company = {**COMPANY, "as_of": "2026-12-06", "cutoff": "2026-11-27T23:59:59+00:00"}
-    annual = {
-        f"_item-{i}.txt": source(
-            f"_item-{i}.txt", "Incorporated by reference to our forthcoming proxy statement.", "2026-10-07"
-        )
-        for i in (5, 10, 12, 13)
-    }
-    claims = []
-    for day in proxy_days:
+    passage = "Each share of common stock has one vote."
+    sources, claims = {}, []
+    for day in ("2025-08-26", "2026-12-04"):
         sid = f"DEF14A_{day}_main.txt"
-        meeting = "Special meeting of shareholders." if day == "2026-11-20" else "Annual meeting of shareholders."
-        passage = "Each share of common stock has one vote."
-        annual[sid] = {**source(sid, f"{meeting}\n{passage}", day), "form": "DEF 14A", "accession": day}
+        text = f"Annual meeting of shareholders.\n{passage}"
+        sources[sid] = {**source(sid, text, day), "form": "DEF 14A", "accession": day}
         claim = {
             "id": day,
             "question": "scorecard.rights_related.mixed",
@@ -2060,20 +2128,12 @@ def test_incorporated_rights_uses_the_eligible_proxy_and_displays_its_date(proxy
             "checker": "fixture",
             "check_reason": "The filed voting rule is stated.",
         }
-        claim["scorecard_verdict"] = scorecard_evidence.verdict_digest(claim, annual[sid])
+        claim["scorecard_verdict"] = scorecard_evidence.verdict_digest(claim, sources[sid])
         claims.append(claim)
-    card = build(company, [], [], sources=annual, claims=claims)
-    leadership = factors(card)["leadership"]
+    leadership = factors(build(company, [], [], sources=sources, claims=claims))["leadership"]
     slot = next(s for s in leadership["slots"] if s["id"] == "rights_related")
-    page = report_presentation.factor_block(leadership, annual, {})
-    if selected:
-        assert not slot["inventory_gaps"]
-        assert [r["filed"] for r in slot["searches"] if r["source"].startswith("DEF14A_")] == [selected]
-        assert slot["score"] == 50 and [f["filed"] for f in slot["findings"]] == [selected]
-        assert f"Form DEF 14A filed {selected}" in page
-    else:
-        assert slot["score"] is None and not slot["findings"]
-        assert "15 months" in page
+    assert slot["score"] == 50 and [f["filed"] for f in slot["findings"]] == ["2025-08-26"]
+    assert "Form DEF 14A filed 2025-08-26" in report_presentation.factor_block(leadership, sources, {})
 
 
 def _attach_candidate_ids(company, sources, claims, slot):
@@ -2104,13 +2164,14 @@ def test_checklist_requires_exact_checked_candidate_with_trigger_and_deduplicate
     }
     result = qualitative(COMPANY, sources, [claim], {})["controls_audit"]
     assert result["score"] == 0 and result["event_groups"] == {event: ["1"]}
-    for changed in (
-        {**claim, "score_candidate": "wrong"},
-        {**claim, "passage": "Last year we identified"},
-        {**claim, "status": "dropped"},
+    for changed, score in (
+        ({**claim, "score_candidate": "wrong"}, 0),
+        ({**claim, "passage": "Last year we identified"}, 0),
+        ({**claim, "status": "dropped"}, None),
     ):
+        # An unbound candidate stays open, but a checked adverse finding still sets the floor.
         slot = qualitative(COMPANY, sources, [changed], {})["controls_audit"]
-        assert slot["score"] is None and slot["unresolved_hits"] == [candidate["id"]]
+        assert slot["score"] == score and slot["unresolved_hits"] == [candidate["id"]]
 
 
 def test_control_exception_in_same_sentence_as_risk_disclaimer_is_kept():
@@ -2120,29 +2181,18 @@ def test_control_exception_in_same_sentence_as_risk_disclaimer_is_kept():
     assert len(output["controls_audit"]["candidates"]) == 1
 
 
-def test_annual_statement_pointer_requires_substantive_same_accession_continuation():
+def test_adverse_search_reads_the_latest_annual_report_and_later_filings_in_full():
+    weakness = "Management identified a material weakness in inventory reporting."
     sources = {
-        "_item-7.txt": source("_item-7.txt", "Management's discussion and analysis appears on pages 46–160."),
-        "_item-8.txt": source("_item-8.txt", "The financial statements appear on pages 162–306."),
-        "_item-9.txt": source("_item-9.txt", "None."),
-        "_item-9A.txt": source("_item-9A.txt", "Controls evaluated."),
+        "old_item-9A.txt": {**source("old_item-9A.txt", weakness, "2025-02-01"), "accession": "old"},
+        "_item-1A.txt": source("_item-1A.txt", "We have a classified board of directors."),
+        "update_main.txt": {**source("update_main.txt", weakness, "2026-02-10"), "form": "8-K", "accession": "8k"},
     }
-    gap = scorecard_evidence.checklist(COMPANY, sources)["controls_audit"]["inventory_gaps"]
-    assert gap == ["Unresolved Item 8 body in current"]
-    sources["_item-15.txt"] = source(
-        "_item-15.txt",
-        "\n".join(
-            [
-                "No matching item above the actual body.",
-                "Management's discussion and analysis",
-                "This discussion did not contain a control event.",
-                "Report of Independent Registered Public Accounting Firm",
-                "Management identified a material weakness in inventory reporting.",
-            ]
-        ),
-    )
-    output = scorecard_evidence.checklist(COMPANY, sources)["controls_audit"]
-    assert not output["inventory_gaps"] and len(output["candidates"]) == 1
+    output = scorecard_evidence.checklist(COMPANY, sources)
+    assert [r["source"] for r in output["controls_audit"]["searches"]] == ["_item-1A.txt", "update_main.txt"]
+    [weak] = output["controls_audit"]["candidates"]
+    assert [s["source"] for s in weak["sightings"]] == ["update_main.txt"]
+    assert len(output["rights_related"]["candidates"]) == 1
 
 
 def test_research_prompt_contains_each_exact_candidate_for_the_assigned_family():
@@ -2159,8 +2209,8 @@ def test_research_prompt_contains_each_exact_candidate_for_the_assigned_family()
     business = research.task_prompt(specs["business"], company, None, list(src.values()), scorecard_inventory=inventory)
     assert candidate["id"] in lead and quote in lead and f"{sid}:1" in lead
     assert candidate["id"] not in business
-    assert f"Eligible sources: {sid}" in lead
-    assert f"Eligible sources: {sid}" not in business
+    assert scorecard_evidence.GUIDES["controls_audit"] in lead and scorecard_evidence.GUIDES["retention"] in business
+    assert scorecard_evidence.GUIDES["controls_audit"] not in business
     assert research._selected_filings(specs["leadership"], list(src.values())) == list(src.values())
     schema = research.schema_for(specs["leadership"])
     assert "scorecard_findings" in schema["required"]
@@ -2185,26 +2235,6 @@ def test_growth_uses_primary_revenue_as_filed_and_requires_four_years():
     assert factors(build(COMPANY, rows + new[1:], []))["growth"]["value"] == growth["value"]
     assert factors(build(COMPANY, rows[1:] + new[1:], []))["growth"]["score"] is None
     assert factors(build(COMPANY, rows[:1] + new, []))["growth"]["score"] == growth["score"]
-
-
-def test_a_missing_factor_never_raises_or_changes_a_shown_grade():
-    import itertools
-    import random
-
-    rng = random.Random(20261126)
-    weights = (15, 15, 15, 15, 10)
-    for _ in range(2000):
-        scores = [rng.uniform(0, 100) for _ in weights]
-        full = scorecard._summary([{"weight": w, "score": s} for w, s in zip(weights, scores, strict=True)])
-        for hidden in itertools.chain.from_iterable(itertools.combinations(range(5), n) for n in (1, 2)):
-            slots = [
-                {"weight": w, "score": None if i in hidden else s}
-                for i, (w, s) in enumerate(zip(weights, scores, strict=True))
-            ]
-            partial = scorecard._summary(slots)
-            # A grade with missing inputs is either withheld or the same letter the full data earns.
-            assert partial["letter"] in (None, full["letter"])
-            assert partial["lower"] <= full["lower"] + 1e-9 and partial["upper"] >= full["upper"] - 1e-9
 
 
 @pytest.mark.parametrize("sic", ["6710", "6711", "6712"])
@@ -2272,7 +2302,7 @@ def test_unresolved_senior_claim_withholds_the_valuation_grade(metric, label):
         )["valuation"]
 
     complete = scenario_model._bridge(rows + balance, end)
-    assert market(complete)["letter"] == "A"
+    assert market(complete)["letter"] == "B"
     if metric == "long_term_debt":
         rows.append(fig("long_term_debt", end, 0, "balance_sheet_date"))
         metric = "statement_debt"
@@ -2299,3 +2329,57 @@ def test_saved_structured_inputs_cannot_revive_a_value_the_paired_reader_withhel
     monkeypatch.setattr(scorecard, "build", lambda company, rows, *a, **k: seen.setdefault("rows", rows))
     scorecard.from_run(tmp_path, {"name": "X", "cik": 1}, [], [], [], Sources(), {}, {}, {}, None)
     assert other in seen["rows"] and withheld not in seen["rows"]
+
+
+def test_a_moat_area_takes_the_balance_of_two_or_more_events_and_a_leadership_area_its_worst():
+    def finding(stance, event):
+        return {"id": event + stance, "fingerprint": event + stance, "stance": stance, "event": event}
+
+    def moat(*found, **kwargs):
+        return scorecard_evidence.assess(list(found), [], "", balance=True, **kwargs)
+
+    loyal, churn, supply = finding("favorable", "loyalty"), finding("mixed", "churn"), finding("adverse", "supply")
+    assert moat(supply)["score"] is None and moat(supply)["reason"] == scorecard_evidence.TOO_FEW
+    assert moat(loyal, {**loyal, "id": "again", "fingerprint": "again"})["score"] is None  # one event, twice
+    assert moat(loyal, churn, supply)["score"] == 50 and moat(loyal, churn)["score"] == 75
+    assert moat(loyal, finding("adverse", "loyalty"), churn)["score"] == 25  # an event read both ways is adverse
+    assert scorecard_evidence.assess([loyal, churn, supply], [], "")["score"] == 0  # leadership: the worst decides
+    # JPM, December 2026: a second report the same day fell from B to F, because the first one's adverse findings
+    # were carried into the moat and zeroed an area. Carried findings decide leadership only.
+    assert moat(loyal, churn, carried=[supply])["score"] == 75
+    assert moat(loyal, churn, supply, carried=[supply])["score"] == 50  # found again, it is weighed like any other
+    carried = scorecard_evidence.assess([loyal, churn], [], "", carried=[supply])
+    assert carried["score"] == 0 and carried["reason"] == scorecard_evidence.ACTIVE_ADVERSE
+    retired = scorecard_evidence.assess([loyal], [], "", carried=[finding("adverse", "old")], resolved={"oldadverse"})
+    assert retired["score"] == 100  # a retired finding decides nothing
+
+
+def test_a_family_is_graded_on_two_areas_or_on_one_adverse_area():
+    def families(**scores):
+        qual = {s: {"id": s, "score": scores.get(s), "weight": 5, "findings": [], "adverse": [], "reason": "r",
+                    "confidence": "Standard"} for s in scorecard_evidence.SLOTS}  # fmt: skip
+        return {f["id"]: f["score"] for f in scorecard._qualitative_families(qual)}
+
+    assert families(retention=100) == {"moat": None, "leadership": None}
+    assert families(retention=100, pricing=50)["moat"] == 75
+    assert families(controls_audit=0)["leadership"] == 0  # a material weakness alone still counts
+
+
+def test_a_readers_confirming_row_shares_the_filed_rows_basis_and_must_agree_in_amount():
+    from metis_lite import financial_factors, reader_acceptance
+
+    day = YEARS[-1]
+    filed = fig("total_assets", day, 1000, stock=True, basis="us-gaap:Assets")
+    read = fig("total_assets", day, 1000, stock=True, basis="total_assets")  # the filing reader names only its metric
+    read["id"] = "reader:assets"
+    assert financial_factors.Facts(COMPANY, [filed, read], [day], {}).pick("total_assets", day, False) == filed
+    differs = {**fig("total_assets", day, 900, stock=True, basis="total_assets"), "id": "reader:assets"}
+    with pytest.raises(financial_factors.Unavailable, match="Conflicting total_assets"):
+        financial_factors.Facts(COMPANY, [filed, differs], [day], {}).pick("total_assets", day, False)
+    # Dividends declared are read as an amount, though the equity statement prints them as a deduction.
+    printed = {"value": "(12,055)", "scale": "millions"}
+    amount = reader_acceptance._amount(printed, "common_cash_dividends_declared")
+    assert amount is not None and amount[0] == 12_055_000_000
+    # AMZN, December 2026: "Less: current portion of long-term debt (6,827)" is a borrowing, not a negative balance.
+    less = reader_acceptance._amount({"value": "-6827", "scale": "millions"}, "current_borrowings")
+    assert less is not None and less[0] == 6_827_000_000

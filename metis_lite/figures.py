@@ -161,6 +161,8 @@ def fmt(value: float, unit: str) -> str:
         return fmt(value, "usd").replace("$", unit + " ")
     a = abs(value)
     sign = "-" if value < 0 else ""
+    if a >= 1e12:
+        return f"{sign}${rounded(a / 1e12, 2)} trillion"
     if a >= 1e9:
         return f"{sign}${rounded(a / 1e9, 2)} billion"
     if a >= 1e6:
@@ -174,11 +176,6 @@ def _series(figs: list[dict[str, Any]], metric: str, ptype: str) -> dict[str, di
         if f["metric"] == metric and f["period_type"] == ptype and f["period_end"] not in out:
             out[f["period_end"]] = f
     return out
-
-
-def _latest(figs: list[dict[str, Any]], metric: str) -> dict[str, Any] | None:
-    cands = (f for f in figs if f["metric"] == metric and f["period_type"] in ("balance_sheet_date", "fiscal_year"))
-    return max(cands, key=lambda f: (f["period_end"], f["period_type"] == "balance_sheet_date"), default=None)
 
 
 PERIOD_RANK = {"quarter": 3, "year_to_date": 2, "fiscal_year": 1}
@@ -430,7 +427,7 @@ def debt_total(figs: list[dict[str, Any]]) -> BridgeTotal | None:
     result = _result([total, current, maturity], end)
     result["value"] = total["value"] + current["value"] - maturity["value"]
     result["formula"] = result["what"] = (
-        "long-term debt including current maturities + total current borrowings - current portion of debt"
+        "long-term debt including current maturities + total current borrowings - current portion of long-term debt"
     )
     return result
 

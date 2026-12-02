@@ -20,15 +20,15 @@ SAMPLES = json.loads(Path(__file__).with_name("fixtures").joinpath("analyst_pres
     [
         (
             "FY2026 capital spending of $6,435 million was within the filed $6,000–$6,500 million plan.",
-            "$6.00 billion–$6.50 billion",
+            "$6 billion–$6.5 billion",
         ),
         (
             "FY2026 capex plans of $6,000–6,500m set in the FY2025 annual report were narrowed to about $6,500m "
             "in the third-quarter report, and actual FY2026 capex was $6,435m.",
-            "$6.00 billion–$6.50 billion",
+            "$6 billion–$6.5 billion",
         ),
-        ("Cash investments were $1,200 to $1,500 million.", "$1.20 billion to $1.50 billion"),
-        ("Capital spending was $1,200-$1,500 million.", "$1.20 billion-$1.50 billion"),
+        ("Cash investments were $1,200 to $1,500 million.", "$1.2 billion to $1.5 billion"),
+        ("Capital spending was $1,200-$1,500 million.", "$1.2 billion-$1.5 billion"),
     ],
 )
 def test_prose_formats_both_ends_of_a_shared_currency_unit(text, expected):
@@ -112,7 +112,43 @@ def test_empty_figure_cell_only_describes_what_the_table_shows(metric):
             "unit": "USD",
         },
     ]
-    assert "Not shown" in report.figures_table(figs, [])
+    assert "<td class='n note'>—</td>" in report.figures_table(figs, [])
+
+
+def test_key_figures_cover_five_years_and_the_latest_interim_periods():
+    def fig(fid, kind, end, metric="revenue", value=10e9, start=""):
+        return {"id": fid, "period_type": kind, "period_end": end, "period_start": start, "metric": metric,
+                "value": value, "unit": "USD"}  # fmt: skip
+
+    years = [fig(f"fy{y}", "fiscal_year", f"{y}-12-31") for y in range(2019, 2026)]
+    # AMZN: six working-capital components share each period, so one cell would show only the first.
+    parts = [fig(f"wc{i}", "fiscal_year", "2025-12-31", "operating_capital_change", i * 1e9) for i in (8, 3)]
+    interim = [fig("q25", "quarter", "2025-09-30", start="2025-07-01"),
+               fig("q26", "quarter", "2026-09-30", start="2026-07-01"),
+               fig("ytd25", "year_to_date", "2025-09-30", start="2025-01-01"),
+               fig("ytd26", "year_to_date", "2026-09-30", start="2026-01-01")]  # fmt: skip
+    # AMZN: the 2026-09-30 balance sheet is filed, its 2025-09-30 comparative is not.
+    cash = fig("cash26", "balance_sheet_date", "2026-09-30", "cash_and_equivalents", 55.78e9)
+    table = report.figures_table(years + parts + interim + [cash], [])
+    assert "fy2019" not in table and "fy2020" not in table
+    assert all(f'data-c="fy{y}"' in table for y in range(2021, 2026))
+    assert "wc8" not in table and "Increase in a filed operating asset" not in table
+    annual, latest = table.split("Latest quarter and year to date")
+    assert "cash26" not in annual
+    heads = re.findall(r"<th class='n'>([^<]+)</th>", latest)
+    assert heads == ["Quarter ended 2025-09-30", "Quarter ended 2026-09-30",
+                     "Year to date ended 2025-09-30", "Year to date ended 2026-09-30"]  # fmt: skip
+    assert all(f'data-c="{f["id"]}"' in latest for f in [*interim, cash])
+    balance = re.search(r"<tr><th>Cash and cash equivalents.*?</tr>", latest)[0]
+    assert "(as of date shown)" in balance and "$55.78 billion" in balance
+    assert re.findall(r"<td class='n note'>([^<]+)</td>", balance) == ["—", "—", "—"]
+    # A first-quarter 10-Q: the year to date is the quarter itself, so one pair of columns is shown.
+    first = [fig(f"{k}{y}", kind, f"{y}-03-31", start=f"{y}-01-01") for k, kind in (("q", "quarter"), ("y", "year_to_date"))
+             for y in (2025, 2026)]  # fmt: skip
+    heads = re.findall(r"<th class='n'>([^<]+)</th>", report.figures_table(years + first, []).split("Latest")[1])
+    assert heads == ["Quarter ended 2025-03-31", "Quarter ended 2026-03-31"]
+    # COST: the latest 10-Q predates the latest 10-K, so no interim table is shown.
+    assert "Latest quarter" not in report.figures_table(years + [fig("q", "quarter", "2025-06-30")], [])
 
 
 def test_print_styles_fit_wide_tables_and_include_closed_source_list():
@@ -180,10 +216,12 @@ def test_structured_evidence_alias_uses_only_identical_bound_authority():
 
 def test_audited_web_links_use_open_versions_with_original_archive_intact():
     article = "https://mynorthwest.com/local/costco-child-forced-labor-oregon/4282409"
-    aggregator = "https://www.secform4.com/insider-trading/2087546.htm"
     assert view.source_url(article) == article
-    assert view.source_url(aggregator).endswith("000090983226000098/xslF345X06/form4.xml")
-    assert "SEC Form 4" in report._source_title({"url": aggregator}, "")
+
+
+def test_a_figure_as_filed_carries_no_tag():
+    assert view.label("Standard") == "" and view.label("Verified") == '<span class="origin">Verified</span>'
+    assert view.label("Standard · Located by AI") == '<span class="origin">Located by AI</span>'
 
 
 @pytest.mark.parametrize("supplement", ["filing_reader", "code", "sec_data"])
@@ -196,7 +234,7 @@ def test_verification_counts_only_research_agent_claims(supplement):
         ]
     }
     shown = report._verification_strip(run)
-    assert "<b>1</b> claims kept of 2 returned by the research agents" in shown
+    assert "2 research claims checked, 1 dropped." in shown
     assert "Checker: fixture." in shown
 
 
@@ -272,6 +310,116 @@ def test_annual_base_forecast_and_dated_multiples(ticker):
         {**val, "shares": {**val["shares"], "period_end": "2000-01-01"}}, figs, calcs, ev.copy()
     )
     assert "Dated common shares are unavailable" in unmatched and "calc:issuer_pe" in unmatched
+
+
+@pytest.mark.parametrize("ticker", SAMPLES)
+def test_multiples_use_the_saved_bridge_and_capital_quote_and_state_why_a_close_is_unused(ticker):
+    sample = SAMPLES[ticker]
+    val, figs, calcs = (sample[key] for key in ("valuation", "figures", "calcs"))
+    refs = {row["id"] for row in figs} | set(val["shares"]["inputs"]) | set(val["equity_bridge"]["inputs"])
+    ev = {key: {} for key in refs} | {"calc:" + row["id"]: {} for row in calcs + val["calcs"]}
+    # Saved valuations never record a bridge currency; the bridge is built in the valuation's own currency.
+    bridge = {k: v for k, v in val["equity_bridge"].items() if k != "currency"}
+    view.analyst_tables({**val, "equity_bridge": bridge}, figs, calcs, ev)
+    assert "calc:issuer_ev_sales" in ev
+    # Without a base case (EXP), the derived capital record still holds the bound model-date quote.
+    quote = val["market_relative"]["observation"]
+    capital = {k: v for k, v in val.items() if k != "market_relative"} | {
+        "market_rate": {"status": "derived", "quote": quote}
+    }
+    found = {key: {} for key in refs} | {"calc:fiscal_close_price": {}}
+    assert "A comparable dated closing price is unavailable" not in view.analyst_tables(capital, figs, calcs, found)
+    assert "calc:issuer_pe" in found
+    # Without a derived rate (AMZN), the captured close is not carried into the model, and the report says why.
+    unpriced = {**capital, "market_rate": {"status": "unavailable", "quote": quote}}
+    html = view.analyst_tables(unpriced, figs, calcs, {key: {} for key in refs})
+    assert "The discount rate could not be derived, so the dated close is not used." in html
+    assert "A comparable dated closing price is unavailable" not in html
+
+
+def test_cover_shows_case_values_only_beside_a_valuation_grade_and_the_case_page_names_shares_once():
+    # AMZN and QCOM, 2026-11-30: case values beside "Grade withheld" read as a valuation the report cannot stand behind.
+    close = {"id": "fiscal_close_price", "value": 201.97, "unit": "usd_per_share"}
+    model = {"scenarios": {"base": {"per_share": 250.0}}, "schema_version": 3, "calcs": [close],
+             "market_rate": {"status": "derived", "quote": {"date": "2026-09-25"}}}  # fmt: skip
+    cover = report._cover_data({"status": "withheld"}, model)  # type: ignore[typeddict-item]
+    assert "$250" not in cover and "$201.97" not in cover and cover.count("<dd>—</dd>") == 4
+    # JPM, December 2026: with no valuation the cover showed no price at all, though the price trend had the close.
+    trend = {"letter": "C", "inputs": [{"closing": 324.11, "end": "2026-12-01"}]}
+    cover = report._cover_data({"status": "withheld", "market": {"technicals": trend}}, model)  # type: ignore[typeddict-item]
+    assert "$250" not in cover and "$324.11<small> on 2026-12-01</small>" in cover and cover.count("<dd>—</dd>") == 3
+    quote = {"price": 201.97, "date": "2026-11-27"}
+    graded = {
+        "status": "withheld",
+        "market": {"valuation": {"status": "graded", "value": 1.2, "inputs": [{"price": quote}]}},
+    }
+    cover = report._cover_data(graded, model)  # type: ignore[arg-type]
+    assert "$250" in cover and "$201.97<small> on 2026-11-27</small>" in cover
+    case = {"per_share": 10, "rows": []}
+    model = {"method": "discounted cash flow", "valuation_date": "2026-09-30", "knowledge_cutoff": "2026-11-30",
+             "starting_state": {"value": 100, "inputs": [], "period": "2026-09-30"}, "assumptions": {},
+             "shares": {"value": 10_813_100_000, "inputs": [], "period_end": "2026-10-21"},
+             "scenarios": {key: case for key in ("lower", "base", "upper")}}  # fmt: skip
+    cases = view.case_block(model, {})
+    assert "10,813.1 million common shares outstanding at 2026-10-21." in cases and "shares common" not in cases
+
+
+def test_set_aside_figures_are_named_in_the_figure_checks(tmp_path):
+    from metis_lite import pipeline
+
+    figure = {"id": "sec_data.finance_lease_current_2025", "type": "figure", "metric": "finance_lease_current",
+              "period_end": "2025-12-31", "incompatible": "typed filing authority is missing or inconsistent"}  # fmt: skip
+    checks: dict = {}
+    pipeline._checked_history([], False, [figure], checks, lambda _: None)
+    note = "Current finance lease liabilities, 2025-12-31, not comparable: typed filing authority is missing or inconsistent"
+    assert checks["figure_checks"] == [note]
+    assert note not in report._verification_strip({"claims": [], "data_checks": {"figure_checks": [note]}})
+
+
+def test_untitled_web_source_is_listed_by_its_page_address():
+    src = {"url": "https://www.aboutamazon.com/md/news/retail/prime-membership-cost-benefits?ref=1#top"}
+    assert (
+        report._source_title(src, "sources/web/4256a61bf7d9.txt")
+        == "www.aboutamazon.com/md/news/retail/prime-membership-cost-benefits"
+    )
+    assert report._source_title({}, "sources/web/4256a61bf7d9.txt") == "sources/web/4256a61bf7d9.txt"
+
+
+def test_issuer_multiples_leave_out_enterprise_value_when_the_bridge_has_no_value():
+    quote = dict(price=50.0, date="2026-09-30", ticker="EXM", currency="USD", as_of="2026-09-30", source="s",
+                 share_basis="EXM:economic-common:2026-09-30", basis="as_traded_close", security_type="common_share",
+                 instrument="XNYS:EXM", equivalence_source="e")  # fmt: skip
+    val = dict(ticker="EXM", currency="USD", valuation_date="2026-09-30", fiscal_anchor="2025-12-31", scenarios={},
+               knowledge_cutoff="2026-11-17", share_basis=quote["share_basis"],
+               shares=dict(value=1e8, period_end="2026-09-30", inputs=["shares"]),
+               equity_bridge=dict(value=None, period_end="2026-09-30", inputs=["cash"], problems=["No filed debt."]),
+               market_rate=dict(status="derived", quote=quote))  # fmt: skip
+    ev: dict = {"calc:fiscal_close_price": {}, "shares": {}, "cash": {}}
+    assert "Issuer trading multiples" in view._issuer_multiples(val, {}, {}, ev)
+    assert "calc:issuer_equity" in ev and "calc:issuer_enterprise" not in ev
+
+
+def test_limits_list_a_missing_valuation_range_because_a_partial_cover_points_there():
+    run = {"company": {"as_of": "2026-12-02"}, "valuation": {}, "missing": ["the valuation range (no dated yield)"]}
+    assert "Unavailable in this report: the valuation range (no dated yield)." in report._report_limits(run)
+
+
+def test_a_bank_is_shown_against_its_book_value_and_its_forecast_is_of_equity():
+    # JPM, December 2026: a bank's tables offered EV/EBITDA and an operating margin, each marked unavailable.
+    quote = dict(price=330.83, date="2026-09-30", ticker="JPM", currency="USD", as_of="2026-09-30", source="s",
+                 share_basis="JPM:economic-common:2026-09-30", basis="as_traded_close", security_type="common_share",
+                 instrument="XNYS:JPM", equivalence_source="e")  # fmt: skip
+    row = dict(end="2027-09-30", duration=1, common_equity=380e9, residual_income=24e9,
+               effective_annual_return_on_opening_equity=17.3)  # fmt: skip
+    val = dict(ticker="JPM", currency="USD", valuation_date="2026-09-30", fiscal_anchor="2025-12-31",
+               method="residual income on opening common equity", knowledge_cutoff="2026-12-01",
+               share_basis=quote["share_basis"], shares=dict(value=2_655_609_509, period_end="2026-09-30", inputs=["shares"]),
+               starting_state=dict(value=351.328e9, inputs=["equity"], formula="parent equity less preferred", end="2026-09-30"),
+               scenarios={"base": {"per_share": 188.0, "rows": [row]}}, market_rate=dict(status="derived", quote=quote))  # fmt: skip
+    ev: dict = {"calc:fiscal_close_price": {}, "shares": {}, "equity": {}, "calc:value_per_share_base": {}}
+    html = view.analyst_tables(val, [], [], ev)
+    assert "Price to book" in html and "2.5×" in html and "EV/EBITDA" not in html and "Free cash flow" not in html
+    assert "Return on opening equity" in html and "17.3%" in html and "Operating margin" not in html
 
 
 def test_diluted_valuation_denominator_is_labelled_as_period_average():

@@ -222,6 +222,32 @@ def test_a_sign_in_that_ends_during_a_stage_leaves_the_report_resumable(fake_cli
     assert _stage(tmp_path).ok
 
 
+@pytest.mark.parametrize("fault", ["status timed out", "account file mid-write"])
+def test_an_account_check_that_could_not_run_after_a_stage_leaves_the_report_resumable(
+    fake_clis, tmp_path, monkeypatch, fault
+):
+    real_run, calls = provider_auth.subprocess.run, []
+    account_file = provider_auth.Path.home() / ".claude.json"
+    good = account_file.read_bytes()
+
+    def flaky(cmd, *args, **kwargs):
+        if cmd[-3:] == ["auth", "status", "--json"]:
+            calls.append(cmd)
+            if len(calls) == 2 and fault == "status timed out":  # the check made right after the stage
+                raise provider_auth.subprocess.TimeoutExpired(cmd, 10)
+            if len(calls) == 1 and fault == "account file mid-write":  # read again after the stage, half rewritten
+                account_file.write_bytes(good[: len(good) // 2])
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(provider_auth.subprocess, "run", flaky)
+    stopped = _stage(tmp_path)
+    assert not stopped.ok and not stopped.policy_violation and stopped.error == provider_auth.UNCHECKED
+    run_settings.write(tmp_path / "usage.json", [stopped.to_json()])
+    account_file.write_bytes(good)
+    assert agents.require_history(tmp_path, resume=True)
+    assert _stage(tmp_path).ok
+
+
 def test_validation_resume_allows_an_interrupted_unmetered_launch(validation, tmp_path):
     directory = _pin(tmp_path)
     logs = directory / "agents" / "logs"

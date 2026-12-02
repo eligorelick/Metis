@@ -9,23 +9,19 @@ class WeightedScore(TypedDict):
     score: float | None
     weight: int
     conflict: NotRequired[bool]
-    upper_score: NotRequired[float]
     confidence: NotRequired[str | None]
 
 
 class Grade(TypedDict):
-    """The calculated bounds and coverage of a weighted grade."""
+    """A weighted grade scored over the weight its observed evidence covers."""
 
     confidence: str | None
     weight: int
     observed_weight: int
     coverage: float
-    observed_points: float
-    lower: float
-    upper: float
-    band_range: list[str] | None
+    score: float | None
     letter: str | None
-    status: Literal["conflict", "graded", "withheld"]
+    status: Literal["graded", "withheld"]
 
 
 class BusinessGrade(Grade):
@@ -61,14 +57,13 @@ class FinancialFactor(FinancialMeasure):
 
 
 class QualitativeSlot(WeightedScore):
-    """A qualitative slot and the filing search and findings behind its grade."""
+    """A qualitative slot and the filing search and research findings behind its grade."""
 
     id: str
     reason: str
     adverse: list[dict[str, Any]]
     retained_findings: list[dict[str, Any]]
     anchors: dict[str, int]
-    required_inventory: list[str]
     searches: list[dict[str, Any]]
     candidates: list[dict[str, Any]]
     checklist_version: int

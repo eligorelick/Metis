@@ -11,7 +11,6 @@ from .figures import (
     TRAILING_FORMULA,
     BridgeTotal,
     Calc,
-    _latest,
     _reconcile,
     _scope,
     _series,
@@ -362,6 +361,9 @@ def _revenue_history(
             old, new = pair
             growth = (new["value"] / old["value"] - 1) * 100
             label = f"Revenue growth, year to {cur}"
+            days = () if bank else [(r.get("period_start") or r["period_end"], r["period_end"]) for r in pair]
+            if {scorecard_inputs.period_days(*span) for span in days} == {364, 371}:
+                label += ", comparing a 53-week year with a 52-week year"
             formula = "revenue this year / revenue prior year - 1"
             out.append(Calc(f"revenue_growth_{cur}", label, growth, "percent", formula, [new["id"], old["id"]]))
     for end in ends:
@@ -418,13 +420,15 @@ def _balance_history(figs: list[dict[str, Any]], out: list[Calc]) -> tuple[str, 
         and (cash["period_end"], cash["cik"], cash["currency"])
         == (adjusted["period_end"], adjusted["cik"], adjusted["currency"])
     ):
+        end = adjusted["period_end"]  # filed noncurrent marketable securities are liquid investments too
+        held = [f for f in figs if f["metric"] == "statement_marketable_debt" and f["period_end"] == end][:1]
         net = Calc(
             "net_debt",
-            f"Net debt at {adjusted['period_end']}",
-            adjusted["value"] - cash["value"],
+            f"Net debt at {end}",
+            adjusted["value"] - cash["value"] - sum(f["value"] for f in held),
             "usd",
-            f"({adjusted['what']}) - ({cash['what']})",
-            adjusted["ids"] + cash["ids"],
+            f"({adjusted['what']}) - ({cash['what']})" + (" - noncurrent marketable securities" if held else ""),
+            adjusted["ids"] + cash["ids"] + [f["id"] for f in held],
         )
         out.append(net)
         return adjusted["period_end"], net
@@ -514,8 +518,8 @@ def _annual_cash_and_profit(
             add("ebitda", "EBITDA (operating income before depreciation and amortization)",
                 op["value"] + abs(da["value"]), "usd", "operating income + depreciation and amortization", [op["id"], da["id"]])  # fmt: skip
         if op and interest and interest["value"] > 0 and not bank:
-            add("interest_cover", "Interest cover", op["value"] / interest["value"], "multiple",
-                "operating income / interest expense", [op["id"], interest["id"]])  # fmt: skip
+            add("interest_cover", "Interest cover: operating income / gross interest expense", op["value"] / interest["value"],
+                "multiple", "operating income / gross interest expense, before interest income", [op["id"], interest["id"]])  # fmt: skip
         stock_pay = fy["stock_based_compensation"].get(end)
         if ocf and capex and stock_pay and not bank:
             add("fcf_after_stock_pay", "Free cash flow after stock-based compensation",
@@ -546,10 +550,6 @@ def _leverage_and_deposits(
             out.append(Calc("net_debt_to_ebitda", f"Net debt at {end} over EBITDA for {period}",
                             net.value / ebitda.value, "multiple", "net debt / EBITDA",
                             ["calc:net_debt", "calc:" + ebitda.id]))  # fmt: skip
-    loans, deps = _latest(figs, "total_loans"), _latest(figs, "total_deposits")
-    if loans and deps and deps["value"] and loans["period_end"] == deps["period_end"]:
-        out.append(Calc("loans_to_deposits", "Loans to deposits", loans["value"] / deps["value"] * 100, "percent",
-                        "total loans / total deposits", [loans["id"], deps["id"]]))  # fmt: skip
 
 
 def history(figs: list[dict[str, Any]], bank: bool) -> list[Calc]:

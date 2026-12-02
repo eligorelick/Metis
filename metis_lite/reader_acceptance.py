@@ -10,7 +10,7 @@ from decimal import Decimal
 from functools import lru_cache
 from typing import Any
 
-from .figures import MAGNITUDES
+from .figures import DEBT_METRICS, MAGNITUDES
 from .same_date_claims import _ZERO_LINES
 from .text import normalize
 
@@ -27,7 +27,9 @@ _ACCRUED = r"(?:accrued (?:expenses|liabilities)|other current liabilities|accou
 _LIQUID = r"(?:short.term investments|(?:marketable|debt|trading) securities|time deposits|certificates of deposit)"
 FOOTED = "The dated balance sheet foots and shows no balance for this claim."
 _BALANCE_TOTAL = re.compile(r"^total liabilities and .*equity")
-_OUTFLOWS = MAGNITUDES | {"interest_expense", "statement_cash_interest"}
+# Amounts a filing prints in brackets where it subtracts them, such as "Less: current portion of long-term debt".
+_PAID = {"interest_expense", "statement_cash_interest", "income_tax_expense", "common_cash_dividends_declared"}
+_OUTFLOWS = MAGNITUDES | DEBT_METRICS | _PAID
 _GROSS_INTEREST = re.compile(
     r"(?:total )?(?:gross )?interest (?:expense(?: on (?:borrowings|debt))?|on (?:borrowings|debt))"
 )
@@ -213,8 +215,8 @@ def _filing_rows(sections: tuple[str, ...]) -> list[tuple[str, str, str, str, bo
 def _match_text(request: Row, row: Row, amount: Decimal, sections: list[str]) -> Reading:
     quote = normalize(row["quote"])
     scale, unit = row["scale"], request["unit"]
-    numeral = amount.scaleb(-SCALE[scale])
     magnitudes = request["metric"] in _OUTFLOWS
+    numeral = (abs(amount) if magnitudes else amount).scaleb(-SCALE[scale])
     zeros: set[str] = set()
     if not amount:
         for column in _columns(request["end"], tuple(sections)):
@@ -253,9 +255,14 @@ def evaluate(
     tag = tags[0] if tags else None
     if tag and any(not agrees(tag, other) for other in tags[1:]):
         return Reading(reason=TAG_CONFLICT)
+    tax = request["metric"] == "income_tax_expense"
+    sign = -1 if tax and tag and tag[0] < 0 else 1  # a tax benefit
+    tag = tag and (sign * tag[0], tag[1])
     located = [row for row in rows if row["status"] == "located"]
     if not located:
         return balance_zero(request, sections, tags) if len(rows) == 2 else Reading(reason=UNAVAILABLE)
+    if tax and not tag:  # a printed bracket marks an expense in some statements and a benefit in others
+        return Reading(reason="No comparable filing tag gives this income tax amount its sign.")
     same_period = (located[0]["start"], located[0]["end"]) == (request["start"], request["end"])
     votes = [_amount(row, request["metric"]) for row in located]
     if (vote := votes[0]) is None or None in votes:
@@ -270,5 +277,5 @@ def evaluate(
         return Reading(reason=NO_VOTES)
     if len(votes) == 1 and not same_period:
         return Reading(reason="The only located reading identified a different filing period.")
-    readings = [_match_text(request, row, vote[0], sections) for row in located]
+    readings = [_match_text(request, row, sign * vote[0], sections) for row in located]
     return next((read for read in readings if read.value is None), readings[0])

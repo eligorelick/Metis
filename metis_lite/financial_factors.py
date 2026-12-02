@@ -109,8 +109,9 @@ class Facts:
         self.use(rows)
         if not rows:
             raise Unavailable(f"No eligible {metric} for {end or 'the measurement date'}.")
-        selected = min(rows, key=lambda r: (figures._precision(r), r.get("authority", {}).get("filed", ""), r["id"]))
-        if len({self.scope(r) for r in rows}) > 1 or any(not _same_period_amount(selected, r) for r in rows):
+        tagged = [r for r in rows if self.scope(r)[0] != metric] or rows  # a reader's confirming row has no tag
+        selected = min(tagged, key=lambda r: (figures._precision(r), r.get("authority", {}).get("filed", ""), r["id"]))
+        if len({self.scope(r) for r in tagged}) > 1 or any(not _same_period_amount(selected, r) for r in rows):
             raise Unavailable(f"Conflicting {metric} scope or amount for {end}.")
         return selected
 
@@ -326,11 +327,14 @@ class Facts:
         """Use the dated inputs of the equity bridge for the net financial debt measure."""
         end = assets["period_end"]
         bridge = self.valuation.get("equity_bridge") or {}
-        names = {"cash and current liquid investments", "carrying borrowings", "finance leases"}
+        liquid = BRIDGE_BALANCES[-1]  # filed noncurrent marketable securities count as liquid investments when filed
+        names = {"cash and current liquid investments", "carrying borrowings", "finance leases", liquid[1]}
         claims = bridge.get("claims", {}) if bridge.get("period_end") == end else {}
         net, low, high = 0.0, 0.0, 0.0
-        for metric, name, sign in BRIDGE_BALANCES[:5]:
+        for metric, name, sign in (*BRIDGE_BALANCES[:5], liquid):
             claim = claims.get(name) or dated_balance(self.rows, metric, name, end, self.sources)
+            if name == liquid[1] and claim["value"] is None:
+                continue
             self.use([r for r in self.rows if r["id"] in claim["inputs"]])
             if note := claim.get("evidence"):
                 self.notes.append(note)
@@ -499,12 +503,7 @@ def _operating_profitability(
     return value, "Sector-normalized operating margin", anchors, details
 
 
-def _measure(
-    key: str,
-    bank: bool,
-    f: Facts,
-    features: dict[str, Any],
-) -> tuple[float, float | None]:
+def _measure(key: str, bank: bool, f: Facts, features: dict[str, Any]) -> tuple[float, float | None]:
     cap = None
     if key == "growth":
         if bank:
@@ -553,13 +552,16 @@ def _measure(
         approach = actual.get("regulatory_approach")
         if not approach or approach != minimum.get("regulatory_approach"):
             raise Unavailable("Same-date binding CET1 approach and buffered requirement are unavailable.")
-        if features.get("capital_loss"):
-            actual = f.pick("cet1_stressed_ratio", end, False)
-            if actual.get("regulatory_approach") != approach:
-                raise Unavailable("Material capital losses require a same-approach stress reconciliation.")
-            f.negatives.append("A separately reconciled stress ratio reflects disclosed capital losses.")
+        if features.get("capital_loss"):  # without a ratio that reflects the losses, the factor is capped
+            cap, note = 50, "Disclosed unrealized losses are not reflected in the regulatory capital ratio."
+            with suppress(Unavailable):
+                stressed = f.pick("cet1_stressed_ratio", end, False)
+                if stressed.get("regulatory_approach") == approach:
+                    actual, cap = stressed, None
+                    note = "A separately reconciled stress ratio reflects disclosed capital losses."
+            f.negatives.append(note)
         f.notes.append("Binding capital approach: " + approach)
-        return actual["value"] - minimum["value"], None
+        return actual["value"] - minimum["value"], cap
     if bank:
         ends = f.dates(3)
         allocated = f.board_allocations(ends)
@@ -578,9 +580,10 @@ def _measure(
         cap = 50
         with suppress(Unavailable):
             years = f.dates(2 if f.alternate_label else 3)
-            paid = sum(abs(v) for m in ("dividends_paid", "share_repurchases") for v in f.series(m, years))
-            if features.get("recurring_fcf") and paid > 0 and f.cash(years) >= paid:
+            lines = ("dividends_paid", "share_repurchases")  # a line the company never files is a payment not made
+            paid = sum(abs(v) for m in lines if f.consolidated(m) for v in f.series(m, years))
+            if paid > 0 and f.cash(years) >= paid:  # the filed free cash flow covered dividends and buybacks
                 cap = None
         if cap is not None:
-            f.notes.append("Share-reduction credit capped at neutral pending evidence of recurring FCF funding.")
+            f.notes.append("Buybacks earn no extra credit: free cash flow was not shown to cover them and dividends.")
     return change, cap

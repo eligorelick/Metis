@@ -103,11 +103,6 @@
       "ProvisionForCreditLosses",
       "ProvisionForLoanAndLeaseLosses"
     ],
-    "total_loans": [
-      "LoansAndLeasesReceivableNetOfDeferredIncome",
-      "LoansAndLeasesReceivableGrossCarryingAmount",
-      "FinancingReceivableExcludingAccruedInterestBeforeAllowanceForCreditLoss"
-    ],
     "total_deposits": [
       "Deposits"
     ],

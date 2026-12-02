@@ -11,7 +11,6 @@ from typing import Any
 
 from . import figures as filing_figures
 from . import market, scorecard, treasury
-from .assumptions import LEGACY_POLICY_VERSION
 from .scorecard_types import DisplayScorecard, MarketGrade, Scorecard, ScorecardView, UnboundMarketGrade
 from .source_records import EvidenceSource
 
@@ -62,7 +61,6 @@ class Inputs:
                 [r.copy() for r in self.calcs],
                 self.sources,
                 materialize=False,
-                legacy=saved.get("schema_version") == LEGACY_POLICY_VERSION,
             )
             actual = dict(saved)
             # A failed market capture saves no response, so this rebuild cannot repeat the failure's own wording.
@@ -87,9 +85,6 @@ class Inputs:
                 raise ValueError("Scorecard identity differs from run.")
             price, history = market.snapshot(self.run, self.company, valuation)
             journal = scorecard.prior_evidence(self.run, c, self.run.parent, replay=saved)
-            saved_inputs = saved["market"]["valuation"]["inputs"]
-            reference = saved_inputs[0].get("reference", {}) if saved_inputs else {}
-            legacy = scorecard.LEGACY_VALUATION_REFERENCE
             expected = scorecard.from_run(
                 self.run,
                 c,
@@ -102,13 +97,10 @@ class Inputs:
                 journal,
                 scorecard.previous_inventory(saved),
                 market_history=history,
-                reference=legacy
-                if reference.get("frozen_at") == legacy["frozen_at"]
-                else scorecard.VALUATION_REFERENCE,
             )
             business = {k: v for k, v in expected.items() if k not in ("market", "qualitative_history")}
             saved_business: Mapping[str, Any] = saved
-            market_rows = _matched_market_rows(saved, expected, history)
+            market_rows = _matched_market_rows(saved, expected)
             if any(canonical(saved_business.get(k)) != canonical(v) for k, v in business.items()):
                 return {
                     "status": "unbound",
@@ -118,33 +110,20 @@ class Inputs:
             display: DisplayScorecard = {**saved, "market": market_rows}
             return display
         except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError, StopIteration):
-            return {
-                "status": "unbound",
-                "reason": "Saved scorecard could not be bound to this run's evidence.",
-            }
+            return {"status": "unbound", "reason": "Saved scorecard could not be bound to this run's evidence."}
 
 
-def _matched_market_rows(
-    saved: Scorecard,
-    expected: Scorecard,
-    history: list[Row],
-) -> dict[str, MarketGrade | UnboundMarketGrade]:
-    market_rows: dict[str, MarketGrade | UnboundMarketGrade] = {}
+def _matched_market_rows(saved: Scorecard, expected: Scorecard) -> dict[str, MarketGrade | UnboundMarketGrade]:
+    """Keep each saved market grade that this run's evidence reproduces; mark the others as unbound."""
+    rows: dict[str, MarketGrade | UnboundMarketGrade] = {}
     for key, row in expected["market"].items():
         old = saved["market"][key]
-        if canonical(row) != canonical(old):
-            market_rows[key] = {
+        if canonical(row) == canonical(old):
+            rows[key] = old
+        else:
+            rows[key] = {
                 "status": "unavailable",
                 "reason": "Saved market evidence differs from this run.",
                 "unbound": True,
             }
-            continue
-        if key == "technicals" and history and old["status"] == "graded":
-            summary = old["inputs"][0]
-            fields = ("source", "adjustment_basis", "currency")
-            endpoint = next(
-                h for h in history if h["date"] == summary["end"] and all(h[k] == summary[k] for k in fields)
-            )
-            old = {**old, "source_url": endpoint.get("source_url"), "instrument": endpoint.get("instrument")}
-        market_rows[key] = old
-    return market_rows
+    return rows

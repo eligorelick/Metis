@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from pathlib import Path
 from tempfile import mkstemp
 from typing import Any
@@ -182,7 +183,13 @@ def write(path: Path, data: Any, *, immutable: bool = False, indent: int = 2, en
         if immutable:
             os.link(tmp, path)
         else:
-            tmp.replace(path)
+            for wait in (0.05, 0.1, 0.2, 0.4):  # Windows refuses the replace while another program reads the file
+                with contextlib.suppress(PermissionError):
+                    tmp.replace(path)
+                    break
+                time.sleep(wait)
+            else:
+                tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)
 

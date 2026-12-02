@@ -130,7 +130,26 @@ def test_market_snapshot_undoes_future_splits_and_preserves_ex_date_basis(tmp_pa
     assert [row["price"] for row in history] == [60, 66, 68]
     assert [row["raw_close"] for row in history] == [180, 66, 68]
     assert market.scorecard_price(tmp_path, COMPANY, VALUATION) == quote
-    assert len(requests) == 1
+    assert requests == ["/v8/finance/chart/COST", "/v8/finance/chart/SPY"]  # captured once, then replayed
+    saved = json.loads((tmp_path / "market_snapshot.json").read_bytes())
+    assert saved["dividends"] == [{"date": "2023-06-14", "amount": 4}]  # on the closes' basis before the later split
+    assert "did not match" in saved["comparisons"]["SPY"]["error"] and list(saved["comparisons"]) == ["SPY"]
+
+
+def test_a_rivals_closes_reach_back_before_its_fiscal_year_end(tmp_path, monkeypatch):
+    # AAPL, 2026-12-01: HP's P/E was a dash because its saved closes began after its October 31 fiscal year end.
+    starts = {}
+
+    def transport(request, **kwargs):
+        url = urlsplit(request.full_url)
+        starts[url.path.rsplit("/", 1)[1]] = int(parse_qs(url.query)["period1"][0])
+        return payload([("2023-06-12", 30, 30), ("2023-06-13", 33, 33), ("2023-06-14", 34, 34)])
+
+    monkeypatch.setattr(market_yahoo, "_open", transport)
+    rivals = [{"ticker": "HPQ", "report": {"period": "2021-10-31"}}, {"ticker": "LATE", "report": {"period": ""}}]
+    (tmp_path / "rivals.json").write_text(json.dumps(rivals), encoding="utf-8")
+    market.scorecard_price(tmp_path, COMPANY, VALUATION)
+    assert starts["HPQ"] < stamp("2021-10-31") < starts["COST"] == starts["SPY"] == starts["LATE"]
 
 
 def test_a_split_after_the_filed_share_count_is_stated_for_values_per_share(tmp_path, monkeypatch):
@@ -280,7 +299,7 @@ def test_utc_cutoff_and_exact_class_listing(tmp_path, monkeypatch):
                "exchanges": ["NYSE", "NYSE"], "cutoff": "2023-06-14T19:59:59Z"}  # fmt: skip
 
     def transport(request, **kwargs):
-        assert urlsplit(request.full_url).path.endswith("/BRK-B")
+        assert urlsplit(request.full_url).path.endswith(("/BRK-B", "/SPY"))
         return payload([("2023-06-13", 330, 330), ("2023-06-14", 331, 331)], symbol="BRK-B", exchange="NYQ")
 
     monkeypatch.setattr(market_yahoo, "_open", transport)
@@ -407,5 +426,5 @@ def test_one_retry_after_a_yahoo_server_error(tmp_path, monkeypatch, failures, e
     monkeypatch.setattr(market_yahoo, "_open", flaky)
     monkeypatch.setattr(market_yahoo.time, "sleep", lambda seconds: None)
     outcome = market.scorecard_price(tmp_path, COMPANY, VALUATION)
-    assert len(calls) == 2
+    assert len([url for url in calls if "/COST?" in url]) == 2
     assert ("(HTTP 500)" in outcome.get("error", "")) == bool(expected)

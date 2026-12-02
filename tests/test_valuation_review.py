@@ -6,19 +6,29 @@ import pytest
 from test_calc import fig
 
 from metis_lite import market, report, report_presentation, scenario_model, scorecard, valuation, verify
-from metis_lite.assumptions import SCENARIOS, parameter
+from metis_lite.assumptions import DRIVERS, LONG_RUN, REINVESTMENT, SCENARIOS, parameter
 
 DATE = "2024-12-29"
 COMPANY = {"ticker": "EX", "as_of": "2026-11-26"}
-DCF = dict(
-    revenue_growth=0.0,
-    operating_margin=10.0,
-    tax_rate=0.0,
-    reinvestment_rate=0.0,
-    discount_rate=10.0,
-    terminal_growth=0.0,
-    terminal_ronic=12.0,
-)
+DCF = {"revenue_growth": 0.0, "operating_margin": 10.0, "tax_rate": 0.0, REINVESTMENT: 0.0, LONG_RUN: 0.0,
+       "discount_rate": 10.0, "terminal_growth": 0.0}  # fmt: skip
+FILLED = {"revenue_growth": (-2.0, 3.0, 8.0), "operating_margin": (5.0, 10.0, 15.0), "tax_rate": (25.0,) * 3,
+          REINVESTMENT: (30.0,) * 3, LONG_RUN: (40.0, 30.0, 30.0), "discount_rate": (10.0,) * 3,
+          "terminal_growth": (2.0,) * 3, "return_on_equity": (8.0, 11.0, 14.0), "cost_of_equity": (10.0,) * 3,
+          "long_term_growth": (2.0,) * 3, "payout_rate": (50.0,) * 3}  # fmt: skip
+
+
+@pytest.fixture(autouse=True)
+def evidence_for_every_driver(monkeypatch):
+    """These regressions test dates, shares and the bridge, so a driver the short fixtures leave unsupported gets
+    fixed company evidence."""
+    chosen = scenario_model.drivers.scenario_assumptions
+
+    def filled(history, bank, as_of, rate):
+        found = chosen(history, bank, as_of, rate)
+        return {n: found.get(n) or parameter(n, FILLED[n], "company", "fixture", as_of, []) for n in DRIVERS[bank]}
+
+    monkeypatch.setattr(scenario_model.drivers, "scenario_assumptions", filled)
 
 
 def balance(metric, value, end=DATE):
@@ -393,8 +403,8 @@ def test_deficit_floors_cases_sensitivity_and_market_comparison():
         {"value": -763.8e6, "inputs": []},
     )
     case = scenario_model._run_case(model, DCF)
-    assert case["enterprise_value"] == pytest.approx(455.396e6)
-    assert case["enterprise_value"] + model.bridge["value"] == pytest.approx(-308.404e6)
+    assert case["enterprise_value"] == pytest.approx(455.396e6 * 1.1**0.5)  # cash arriving through each year
+    assert case["enterprise_value"] + model.bridge["value"] == pytest.approx(455.396e6 * 1.1**0.5 - 763.8e6)
     assert case["equity_value"] == 0
     assert case["per_share"] == 0
     result = dict(
@@ -443,24 +453,26 @@ def test_deficit_floors_cases_sensitivity_and_market_comparison():
 
 
 @pytest.mark.parametrize("failed", ["lower", "base"])
-def test_infeasible_terminal_margin_keeps_other_cases(monkeypatch, failed):
+def test_infeasible_terminal_margin_keeps_other_cases_only_beside_a_base_case(monkeypatch, failed):
     # NTCT, holdout-run-c221ff7: a negative mature margin would never support positive terminal cash flow.
+    # The price is compared with the base case, so without one no case value is published (SanDisk, 2026-11-30).
     vals = {name: parameter(name, (value,) * 3, "company", "fixture", DATE, []) for name, value in DCF.items()}
     margins = tuple(-18.063186067960288 if case == failed else 10.0 for case in SCENARIOS)
     vals["operating_margin"] = parameter("operating_margin", margins, "company", "fixture", DATE, [])
     monkeypatch.setattr(scenario_model.drivers, "scenario_assumptions", lambda *args, **kwargs: vals)
     periods, fraction = scenario_model.fiscal_periods(DATE, DATE, [])
     header = dict(ticker="EX", valuation_date=DATE, knowledge_cutoff=DATE, problems=[])
-    start = dict(revenue=100.0, margin=0.1, inputs=["sales"], period=DATE, end=DATE)
+    start = dict(revenue=100.0, margin=0.1, inputs=["sales"], period=DATE, start=DATE, end=DATE)
     shares = dict(value=10.0, inputs=["shares"], period_end=DATE)
     opening = scenario_model.OpeningModel(
         False, periods, fraction, shares, start, dict(value=0, inputs=[], treatments={})
     )
     result = scenario_model.build(scenario_model.ModelBasis([], {**header, "shares": shares}, opening), COMPANY, None)
-    assert list(result["scenarios"]) == [case for case in SCENARIOS if case != failed]
+    assert list(result["scenarios"]) == ([] if failed == "base" else ["base", "upper"])
     assert [r["id"] for r in result["calcs"]] == [f"value_per_share_{case}" for case in result["scenarios"]]
-    reason = f"{'Bear' if failed == 'lower' else 'Base'} case unavailable. The mature operating margin is -18.06%."
+    reason = f"{'Bear' if failed == 'lower' else 'Base'} case unavailable. The case operating margin is -18.06%."
     assert reason in report_presentation.case_block(result, {})
+    assert any(reason in problem for problem in result["problems"]) is (failed == "base")
     grades = scorecard._market_score(COMPANY, dict(result), {}, [], "general", {"sales", "shares"})
     assert reason in grades["valuation"]["reason"]
     assert grades["valuation"]["letter"] is None
@@ -549,7 +561,8 @@ def test_stub_sales_reconcile_to_full_year_with_filed_ytd():
     assert rows[0]["revenue"] == 60
     assert rows[0]["fcff"] == 6
     assert rows[0]["time"] == 0.25
-    assert explicit + terminal == pytest.approx(103.5, abs=0.01)
+    # The stub's 6 arrives over its quarter year; then 10 a year forever, each from the middle of its year.
+    assert explicit + terminal == pytest.approx(6 / 1.1**0.125 + 100 * 1.1**0.5 / 1.1**0.25)
 
 
 def test_sensitivity_prices_center_with_unrounded_drivers():
@@ -560,7 +573,7 @@ def test_sensitivity_prices_center_with_unrounded_drivers():
     grid = valuation.sensitivity(enterprise_value, drivers, "discount_rate", "terminal_growth", 1)
     assert grid["rates"][2] == 10.0
     assert grid["per_share"][2][1] == enterprise_value(drivers)
-    assert grid["per_share"][2][1] == pytest.approx(99.9600159936)
+    assert grid["per_share"][2][1] == pytest.approx(99.9600159936 * 1.10004**0.5)
 
 
 def test_bank_stub_distinguishes_period_return_from_effective_annual_rate():

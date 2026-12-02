@@ -135,6 +135,30 @@ def test_matching_number_on_an_unquoted_row_is_withheld():
     assert reading.value is None and "quoted" in reading.reason
 
 
+def test_a_bracketed_tax_provision_agrees_with_its_tag_and_a_benefit_stays_negative():
+    from metis_lite import figures, financial_history
+
+    # AMZN FY2025 prints the provision as (19,087); FY2022 prints a benefit of 3,217. Each tag is expense-positive.
+    printed = [("2025-12-31", "Provision for income taxes", "(19,087)", "-19087", "19087", 90_000),
+               ("2022-12-31", "Benefit (provision) for income taxes", "3,217", "3217", "-3217", 10_000)]  # fmt: skip
+    figs = []
+    for end, label, cell, vote, tagged, pretax in printed:
+        q = {**request("income_tax_expense", start=end[:4] + "-01-01"), "end": end}
+        tag = (Decimal(tagged).scaleb(6), Decimal(1).scaleb(6))
+        votes = [answer(label, vote, start=q["start"], end=end)] * 2
+        read = reader_acceptance.evaluate(q, votes, [f"In millions\n{label} | {cell}"], tags=[tag])
+        assert read.value == tag[0]
+        untagged = reader_acceptance.evaluate(q, votes, [f"In millions\n{label} | {cell}"])
+        assert untagged.value is None and "sign" in untagged.reason  # the bracket alone does not say which
+        tax = float(read.value)
+        figs += [dict(id=f"{m}-{end}", metric=m, period_type="fiscal_year", period_end=end, value=v)
+                 for m, v in (("income_tax_expense", tax), ("pretax_income", pretax * 1e6),
+                              ("net_income", pretax * 1e6 - tax), ("revenue", 500e9))]  # fmt: skip
+    rates = {c.id: c.value for c in financial_history.history(figs, bank=False)}  # type: ignore[arg-type]
+    assert rates["tax_rate_2025-12-31"] > 0 > rates["tax_rate_2022-12-31"]
+    assert figures.tax_signs(figs) == {}  # type: ignore[arg-type]
+
+
 def test_each_reader_can_quote_a_different_supported_row():
     # NEOG 0001193125-26-416954, balance-sheet and debt-note presentations of $774.2m.
     rows = [answer("Non-current debt (note 7)", "774.2"), answer("Total non-current debt, net", "774.2")]

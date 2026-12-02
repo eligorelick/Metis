@@ -10,7 +10,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 from importlib.resources import files
 from typing import Any
@@ -141,6 +141,8 @@ class Chart:
     regular_close: dt.datetime | None
     source_url: str
     fetched_at: dt.datetime
+    traded: dict[dt.date, float] = field(default_factory=dict)  # close x shares traded, in dollars
+    dividends: dict[dt.date, float] = field(default_factory=dict)  # by ex-dividend date
 
     def available_at(self, day: dt.date) -> dt.datetime:
         """Return the closing timestamp for a session in Eastern time."""
@@ -177,6 +179,7 @@ def _parse(data: Any, key: str, start: dt.date, fetched: dt.datetime, url: str, 
             raise MarketError("Yahoo Finance symbol, exchange, currency or instrument metadata did not match the run.")
         (quote,) = result["indicators"]["quote"]
         closes: dict[dt.date, float] = {}
+        traded, volumes = {}, dict(zip(result["timestamp"], quote.get("volume") or [], strict=False))
         for ts, close in zip(result["timestamp"], quote["close"], strict=True):
             stamp = _epoch(ts)
             day = stamp.date()
@@ -186,6 +189,10 @@ def _parse(data: Any, key: str, start: dt.date, fetched: dt.datetime, url: str, 
             if closes.get(day, value) != value:
                 raise ValueError
             closes[day] = value
+            if type(volume := volumes.get(ts)) is int and volume > 0:
+                traded[day] = value * volume
+        dividends = {_epoch(e["date"]).date(): float(e["amount"]) for e in result.get("events", {}).get("dividends", {}).values()
+                     if type(e.get("date")) is int and type(e.get("amount")) in (int, float) and e["amount"] > 0}  # fmt: skip
         splits: dict[dt.datetime, float] = {}
         for event in result.get("events", {}).get("splits", {}).values():
             stamp = _epoch(event["date"])
@@ -207,7 +214,7 @@ def _parse(data: Any, key: str, start: dt.date, fetched: dt.datetime, url: str, 
         raise MarketError("Yahoo Finance returned missing or inconsistent daily bars or split events.") from None
     if not closes:
         raise MarketError("Yahoo Finance returned no daily closes for the listed symbol.")
-    return Chart(key, mic, closes, splits, end, url, fetched)
+    return Chart(key, mic, closes, splits, end, url, fetched, traded, dividends)
 
 
 def chart(ticker: str, start: dt.date, *, instrument_type: str = "EQUITY") -> Chart:

@@ -5,26 +5,21 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Literal
 
-from .reference_data import VALUATION_DEFAULTS
 from .scenario_records import AssumptionCoverage, CaseAssumption, DriverEvidence, ScenarioAssumption
 
 SCENARIOS: tuple[Literal["lower"], Literal["base"], Literal["upper"]] = ("lower", "base", "upper")
 YEARS = 10  # forecast years
-# Assumptions where a higher number lowers the model value; the lower scenario takes their highest value.
-HIGHER_IS_WORSE = {"tax_rate", "reinvestment_rate", "discount_rate", "cost_of_equity"}
 
 # Koller, Goedhart and Wessels, Valuation: growth above 20% typically fades rapidly.
 REVENUE_GROWTH_CAP = 20.0
-LEGACY_POLICY_VERSION = "m3-2"
-POLICY_VERSION = "m3-3"
-
-
-def _defaults(group: str) -> dict[str, tuple[tuple[float, float, float], str]]:
-    return {key: (tuple(row["values"]), row["reason"]) for key, row in VALUATION_DEFAULTS[group].items()}
-
-
-GENERAL_DEFAULTS = _defaults("general")
-BANK_DEFAULTS = _defaults("bank")
+POLICY_VERSION = "m4"
+REINVESTMENT = "reinvestment_per_added_sales"
+LONG_RUN = "long_run_reinvestment_per_added_sales"
+# Every driver of each method, in model order. Each comes from the company's filings or dated market evidence.
+DRIVERS = {
+    False: ("revenue_growth", "operating_margin", "tax_rate", REINVESTMENT, LONG_RUN, "discount_rate", "terminal_growth"),
+    True: ("return_on_equity", "cost_of_equity", "long_term_growth", "payout_rate"),
+}  # fmt: skip
 
 
 def parameter(
@@ -34,8 +29,6 @@ def parameter(
     formula: str,
     as_of: str,
     observations: Sequence[DriverEvidence],
-    *,
-    default: str = "",
 ) -> ScenarioAssumption:
     """Build a three-case assumption from rates, provenance and dated observations."""
     inputs = list(dict.fromkeys(ref for row in observations for ref in row["inputs"]))
@@ -47,7 +40,6 @@ def parameter(
             as_of=as_of,
             formula=formula,
             inputs=inputs,
-            default=default or None,
         )
         for case, value in zip(SCENARIOS, values, strict=True)
     }
@@ -59,7 +51,6 @@ def parameter(
         cases=cases,
         evidence=inputs,
         reason=formula,
-        plain=source_type == "default",
         observations=observations,
     )
 
@@ -74,7 +65,7 @@ def coverage(assumptions: dict[str, ScenarioAssumption]) -> AssumptionCoverage:
         for source_type in fields.values():
             counts[source_type] = counts.get(source_type, 0) + 1
     return AssumptionCoverage(
-        universe="three case fields per versioned driver, including shared rates and terminal policies",
+        universe="three case fields per versioned driver, including shared market rates",
         fields=sum(counts.values()),
         counts=counts,
         by_driver=by_driver,

@@ -1,6 +1,8 @@
 import datetime as dt
 
 from metis_lite import pipeline
+from metis_lite.assumptions import DRIVERS, LONG_RUN, REINVESTMENT, parameter
+from metis_lite.scenario_records import DriverEvidence
 
 
 def test_beta_requires_recent_returns_from_distinct_adjacent_weeks():
@@ -39,6 +41,64 @@ def test_treasury_selects_nominal_observation_at_or_before_model_date(tmp_path, 
     assert "home.treasury.gov" in selected["source"]
     monkeypatch.setattr(treasury, "_year", lambda year: None)
     assert treasury.model_yield(tmp_path, "2026-01-01") == selected
+
+
+def test_treasury_falls_back_to_the_federal_reserve_copy_when_the_treasury_is_down(tmp_path, monkeypatch):
+    from urllib.error import HTTPError
+
+    from metis_lite import treasury
+    from tools import release_validation
+
+    fetched = []
+
+    def down(request, timeout=None):
+        fetched.append(getattr(request, "full_url", request))
+        raise HTTPError(fetched[-1], 404, "Not Found", None, None)
+
+    header = '"Series Description","1-month","10-year"\n' * 5 + '"Time Period","RIFLGFCM01_N.B","RIFLGFCY10_N.B"\n'
+    csv_text = header + "2026-09-29,4.04,5.26\n2026-09-30,ND,ND\n2026-10-01,4.00,5.31\n"
+
+    class Response:
+        def __init__(self, request, timeout):
+            fetched.append(request.full_url)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, limit):
+            return csv_text.encode()
+
+    monkeypatch.setattr(treasury, "_year", down)
+    monkeypatch.setattr(treasury.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(treasury.urllib.request, "urlopen", Response)
+    selected = treasury.model_yield(tmp_path, "2026-09-30")
+    assert (selected["date"], selected["rate"]) == ("2026-09-29", 5.26)
+    assert fetched[0] == "2026" and selected["source"] == fetched[1]
+    assert selected["source"].startswith("https://www.federalreserve.gov/datadownload/Output.aspx?rel=H15&")
+    assert "from=09/16/2026&to=09/30/2026" in selected["source"]
+    path = tmp_path / "treasury-ten-year-2026-09-30.json"
+    assert release_validation._treasury_output(path, "2026-09-30")
+    monkeypatch.setattr(treasury.urllib.request, "urlopen", down)
+    assert treasury.model_yield(tmp_path, "2026-09-30", cached_only=True) == selected
+    assert treasury.model_yield(tmp_path, "2026-09-30") == selected
+    assert treasury.model_yield(tmp_path, "2026-10-01")["error"].endswith("could not be loaded (HTTPError).")
+    again = fetched[1].replace("09/16/2026&to=09/30/2026", "09/17/2026&to=10/01/2026")
+    assert fetched[2:] == ["2026", *[again] * 4]  # the Federal Reserve is asked four times before giving up
+    pipeline._write(path, {**selected, "source": "https://example.com/yields.csv"})
+    assert not release_validation._treasury_output(path, "2026-09-30")
+    assert "error" in treasury.model_yield(tmp_path, "2026-09-30", cached_only=True)
+    assert "error" in treasury.model_yield(tmp_path, "2026-09-30")
+    answers = iter([b"<html>Service unavailable</html>", b"", csv_text.encode()])  # seen live: an empty page, twice
+
+    class Flaky(Response):
+        def read(self, limit):
+            return next(answers)
+
+    monkeypatch.setattr(treasury.urllib.request, "urlopen", Flaky)
+    assert treasury._fed("https://www.federalreserve.gov/datadownload/Output.aspx")[0] == ("2026-09-29", 5.26)
 
 
 def test_estimate_records_missing_auto_market_rate_at_valuation_date(tmp_path, monkeypatch):
@@ -226,21 +286,20 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
     monkeypatch.setattr(treasury, "model_yield", treasury_fixture)
     monkeypatch.setattr(pipeline.writer, "write", lambda *args: None)
     monkeypatch.setattr(pipeline, "review", lambda *args: True)
-    gated = tmp_path / "GATED"  # one filed year leaves every company driver on its illustrative default
+    gated = tmp_path / "GATED"  # one filed year supports no revenue growth, so there is no valuation to show
     gated.mkdir()
     pipeline._write(gated / "company.json", company)
     pipeline._write(gated / "writer.json", {"sections": []})
     assert pipeline.finish(gated, company, claims, [], print, None)
     gated_val = json.loads((gated / "valuation.json").read_bytes())
-    assert gated_val["problems"][0].startswith("Fewer than three years") and len(gated_val["scenarios"]) == 3
+    growth = "No evidence supports the revenue growth, which needs two consecutive years of comparable filed revenue."
+    assert growth in gated_val["problems"] and not gated_val["scenarios"] and "range" not in gated_val
     assert pipeline.scorecard.load(gated)["market"]["valuation"]["status"] != "graded"
     page = pipeline.layout(gated).read_text(encoding="utf-8")
-    assert all(f'data-c="calc:value_per_share_{case}"' in page for case in ("lower", "base", "upper"))
-    assert "Illustrative value per common share, without a valuation letter" in page
-    assert "Estimated value per common share" not in page
-    assert "the valuation letter (Fewer than three years" in page
+    assert "calc:value_per_share_" not in page and "value per common share" not in page
+    assert "Valuation not available." in page and growth in page
     prompt = pipeline.writer.task(company, [], [], gated_val, {}, [])
-    assert "The valuation letter is withheld; present the case values only as illustrations" in prompt
+    assert "Valuation not available, so state no value per share: " + growth in prompt
     down = tmp_path / "DOWN"  # AMZN, December 2026: the Treasury feed was down, and no later step can repeat its error
     down.mkdir()
     pipeline._write(down / "company.json", company)
@@ -250,14 +309,19 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
     page = pipeline.layout(down).read_text(encoding="utf-8")
     assert "The Treasury feed is down." in page and "The saved model does not match the verified inputs." not in page
     monkeypatch.setattr(treasury, "model_yield", treasury_fixture)
-    starting = pipeline.scenario_model._starting_assumptions
+    chosen = pipeline.scenario_model.drivers.scenario_assumptions
+    evidence = [DriverEvidence(inputs=[rows[0]["id"]], value=1000.0, end=model_date)]
+    fixed = dict(revenue_growth=(-2.0, 3.0, 8.0), operating_margin=(4.0, 8.0, 12.0), tax_rate=(25.0,) * 3,
+                 return_on_equity=(8.0, 11.0, 14.0), payout_rate=(50.0,) * 3)  # fmt: skip
+    fixed.update({REINVESTMENT: (30.0,) * 3, LONG_RUN: (40.0, 30.0, 30.0), "terminal_growth": (3.0,) * 3})
 
-    def one_filed_year(result, *args, **kwargs):
-        """Set aside the default-driver gate, which has its own test, to grade this one-year fixture."""
-        starting(result, *args, **kwargs)
-        result["problems"] = [p for p in result["problems"] if not p.startswith("Fewer than three years")]
+    def one_filed_year(history, bank, as_of, rate):
+        """Give the company drivers fixed evidence: one filed year is thin, and the thin rules have their own tests."""
+        found = chosen(history, bank, as_of, rate)
+        return {n: parameter(n, fixed[n], "company", "fixture", as_of, evidence) if n in fixed else found[n]
+                for n in DRIVERS[bank]}  # fmt: skip
 
-    monkeypatch.setattr(pipeline.scenario_model, "_starting_assumptions", one_filed_year)
+    monkeypatch.setattr(pipeline.scenario_model.drivers, "scenario_assumptions", one_filed_year)
 
     for ticker, slope in (("LOW", 0.7), ("HIGH", 1.5)):
         run = tmp_path / ticker
@@ -281,10 +345,8 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
         assert grade["price_date"] == "2026-02-27"
         assert record["quote"]["date"] == "2025-12-30"
         html = pipeline.layout(run).read_text(encoding="utf-8")
-        assert ("The price requires revenue growth beyond the 20% forecast policy." in html) == (ticker == "HIGH")
-        assert html.index("Price versus base") < html.index(
-            "development sample built using the current valuation policy"
-        )
+        assert "The closing price assumes year-one sales growth of" in html
+        assert html.index("Price versus base") < html.index("The letter places the closing price against the case")
         for case in ("lower", "base", "upper"):
             assert f'data-c="calc:value_per_share_{case}"' in html
         for phrase in (
@@ -321,7 +383,7 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
             pipeline._write(score_file, score)
             page = pipeline.layout(run).read_text(encoding="utf8")
             assert "Saved scorecard could not be bound" in page
-            assert "Closing price divided by the reconciled base-case value" in page
+            assert "The letter places the closing price against the case values" in page
             assert 'data-c="calc:value_per_share_base"' in page
             score_file.write_bytes(original_score)
             snapshot_file = run / "market_snapshot.json"

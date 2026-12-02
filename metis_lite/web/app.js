@@ -520,11 +520,12 @@ function renderRun(r) {
     <span class="station" aria-hidden="true">${s.state === "done" ? "✓" : s.state === "stopped" ? "!" : ""}</span>
     <span>${esc(stageLabels[s.label] || s.label)}<span class="sr">, ${esc(s.state)}</span></span></li>`).join("");
   const events = (r.activity || []).slice().reverse();
+  const done = r.agents.findLast((a) => a.state === "done");
   const agents = r.agents.map((a) => `<li>${esc(a.name)}<span data-state="${esc(a.state)}">${esc(titleCase(a.state))}</span></li>`).join("");
   const notice = r.integrity === "failed" ? "The report failed its integrity checks and cannot be opened. Resume to retry." : "Resume continues with this run’s saved settings and finished work.";
   return `<div class="stage-heading"><h2>${esc(phase)}</h2><span>${count}</span></div><ol class="steps" aria-label="Report stages">${steps}</ol>
     ${r.state === "stopped" ? `<div class="note-box"><strong>Why it stopped</strong><p>${esc(r.error || r.label)}</p><p>${notice}</p></div>` : ""}
-    <div class="run-body"><section class="run-evidence"><h3>Latest update</h3><p class="latest">${esc(events.length ? activityText(events[0]) : "No activity recorded yet.")}</p>
+    <div class="run-body"><section class="run-evidence"><h3>Latest update</h3><p class="latest">${esc(events.length ? activityText(events[0]) : done ? `${done.name} research finished.` : "No activity recorded yet.")}</p>
       ${events.length > 1 ? `<details id="recent-activity"><summary>Earlier activity</summary><ul class="activity">${events.slice(1).map((a) => `<li>${esc(activityText(a))}</li>`).join("")}</ul></details>` : ""}
       <details id="research-coverage"><summary>Research coverage<span>${r.agents.filter((a) => a.state === "done").length} of ${r.agents.length} complete</span></summary><ul class="agents">${agents}</ul></details></section>
       <section><h3>Run details</h3><dl class="stats"><div><dt>Claims found</dt><dd>${r.found}</dd></div><div><dt>Claims kept</dt><dd>${r.checked ? r.kept : "Awaiting checks"}</dd></div>

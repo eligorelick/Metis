@@ -94,7 +94,6 @@ def test_bank_history() -> None:
         fig("noninterest_income", "2024-12-31", 18.0),
         fig("revenue", "2023-12-31", 10.0), fig("revenue", "2025-12-31", 500.0),
         fig("revenue", "2025-09-30", 50.0, "year_to_date"), fig("revenue", "2026-09-30", 100.0, "year_to_date"),
-        fig("total_loans", "2025-12-31", 900.0, "balance_sheet_date"),
         fig("total_deposits", "2025-12-31", 1200.0, "balance_sheet_date"),
     ]  # fmt: skip
     v = by_id(financial_history.history(figs, bank=True))  # type: ignore[arg-type]
@@ -102,7 +101,6 @@ def test_bank_history() -> None:
     assert v["total_revenue_2025-12-31"] == 100.0
     assert v["revenue_growth_2025-12-31"] == pytest.approx(100 / 90 * 100 - 100)
     assert v["efficiency_ratio_2025-12-31"] == pytest.approx(55.0)
-    assert v["loans_to_deposits"] == pytest.approx(75.0)
 
 
 def test_growth_needs_consecutive_years() -> None:
@@ -216,6 +214,7 @@ def test_cover_stock_pay_and_cash_returned_needs_both_cash_flow_lines() -> None:
             fig("dividends_paid", "2025-12-31", 6.0), fig("share_repurchases", "2025-12-31", -9.0)]  # fmt: skip
     found = {c.id: c for c in financial_history.history(figs, bank=False)}  # type: ignore[arg-type]
     assert found["interest_cover_2025-12-31"].value == pytest.approx(5.5)
+    assert "gross interest expense" in found["interest_cover_2025-12-31"].label  # what the code divides by
     assert found["fcf_after_stock_pay_2025-12-31"].value == pytest.approx(22.0)
     assert found["cash_returned_2025-12-31"].value == pytest.approx(15.0)
     for lone in (figs[:-1], [*figs[:-2], figs[-1]]):  # only dividends, then only buybacks
@@ -267,6 +266,7 @@ def test_cost_of_capital_from_market_data() -> None:
     assert found["cost_of_debt"].value == pytest.approx(5.0)  # interest of 1 on debt of 20
     weight = 260 / 280  # market value of the shares over that plus the debt
     assert found["cost_of_capital"].value == pytest.approx(weight * (4 + beta * 5) + (1 - weight) * 5 * 0.75)
+    assert "cost of equity x 92.9% + cost of debt x (1 - tax rate) x 7.1%" in found["cost_of_capital"].formula  # 100%
     rate = market_metrics.derived_rate(list(found.values()), bank=False)
     assert rate and rate["name"] == "discount_rate" and rate["lower"] == rate["base"] == rate["upper"] == 10.2
     assert rate["derived"] and "calc:cost_of_capital" in rate["evidence"] and "calc:equity_beta" in rate["evidence"]
@@ -394,3 +394,16 @@ def test_trailing_diluted_eps_weights_dated_diluted_shares():
     assert "ttm_diluted_eps" not in by_id(financial_history.history(rows[:-2], bank=False))
     rows[1]["authority"] = {"accession": "earlier-unreconciled-filing", "cik": "1"}
     assert "ttm_diluted_eps" not in by_id(financial_history.history(rows, bank=False))
+
+
+def test_growth_between_a_53_week_and_a_52_week_year_says_so():
+    figs = [
+        fig("revenue", "2023-09-30", 371.0),
+        fig("revenue", "2024-09-28", 380.0),
+        fig("revenue", "2025-09-27", 400.0),
+    ]
+    for row, start in zip(figs, ("2022-09-25", "2023-10-01", "2024-09-29"), strict=True):
+        row["period_start"] = start
+    labels = {c.id: c.label for c in financial_history.history(figs, bank=False)}  # type: ignore[arg-type]
+    assert labels["revenue_growth_2024-09-28"].endswith("comparing a 53-week year with a 52-week year")
+    assert labels["revenue_growth_2025-09-27"] == "Revenue growth, year to 2025-09-27"

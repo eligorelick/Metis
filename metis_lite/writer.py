@@ -10,7 +10,8 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from . import agents, binding, scorecard, verify
+from . import agents, scorecard, verify
+from .figures import fmt
 from .narrative_checks import (
     BLANK_CELL,
     SECTIONS,
@@ -22,6 +23,7 @@ from .narrative_checks import (
     check_sentence,
     evidence,
     style_amounts,
+    typed_statement,
     unit_key,
 )
 from .narrative_checks import MISSING as MISSING
@@ -61,28 +63,15 @@ def _grade_records(saved: Mapping[str, Any]) -> Iterator[tuple[str, str, dict[st
         ids = [f"grade:factor:{f['id']}" for f in factors if name == "business" or "slots" not in f]
         yield name, name.title(), {"grade": saved[name], "factors": ids}
     for factor in factors:
-        # Qualitative slots expose checked findings, excluding the raw candidate search.
+        # Qualitative slots expose their reason and checked findings, not the search and scoring behind them.
         record = {k: v for k, v in factor.items() if k not in ("label", "notes", "knots", "score_cap")}
         if "slots" in factor:
-            slots = []
-            for slot in factor["slots"]:
-                checked = _selected(
-                    slot,
-                    "id",
-                    "score",
-                    "weight",
-                    "reason",
-                    "conflict",
-                    "inventory_gaps",
-                    "unresolved_hits",
-                    "resolved_findings",
-                )
-                checked["findings"] = [
+            record["slots"] = [
+                {**_selected(slot, "id", "reason"), "findings": [
                     _selected(f, "id", "stance", "source", "filed", "passage", "reason")
-                    for f in [*slot["findings"], *slot["adverse"]]
-                ]
-                slots.append(checked)
-            record["slots"] = slots
+                    for f in [*slot["findings"], *slot["adverse"]]]}
+                for slot in factor["slots"]
+            ]  # fmt: skip
         elif "evidence" in record:
             record["evidence"] = [{k: v for k, v in row.items() if k != "fingerprint"} for row in record["evidence"]]
         yield "factor:" + factor["id"], factor["label"], record
@@ -133,17 +122,15 @@ def judgment_context(
             parameters[f"assumption:{name}"] = {
                 **_selected(assumption, "reason", "convention", "evidence_gap"),
                 **(case_basis or {"inputs": assumption.get("evidence", [])}),
-                "value": assumption[case],
+                "value": fmt(assumption[case], "percent"),
             }
         result[f"scenario:{case}"] = {
             "kind": "scenario",
-            "cik": company.get("cik"),
-            "as_of": min(company.get("cutoff") or company["as_of"], company["as_of"]),
-            "excluded_accessions": company.get("excluded_accessions", []),
             "case": case,
             "label": f"{case.title()} scenario",
             "record": {
-                **_selected(outcome, "per_share", "primary_driver", "driver_delta_from_base", "invalidation"),
+                "per_share": fmt(outcome["per_share"], "usd_per_share"),
+                **_selected(outcome, "driver_delta_from_base"),
                 "assumptions": parameters,
                 "limitations": _selected(val, "method", "problems", "assumption_coverage", "market_status"),
             },
@@ -160,11 +147,9 @@ def draft_judgments(
     score: Mapping[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Legacy and code-only drafts do not require writer judgment evidence."""
-    return (
-        judgment_context(run_dir, company, val, score=score)
-        if draft.get("judgment_version") == JUDGMENT_VERSION
-        else {}
-    )
+    if draft.get("judgment_version") != JUDGMENT_VERSION:
+        return {}
+    return judgment_context(run_dir, company, val, score=score)
 
 
 SENTENCE_RULES = stage_instructions("check-sentences")
@@ -184,14 +169,14 @@ def _evidence_text(cid: str, item: dict[str, Any], sources: SourceIndex, *, chec
         return f"{cid} (precomputed by code): {json.dumps(judgment, sort_keys=True)}"
     if kind == "assumption":
         a = item["record"]
-        values = ", ".join(f"{case} {a[case]}%" for case in ("lower", "base", "upper"))
+        values = ", ".join(f"{case} {value}" for case, value in item["shown"].items())
         basis = "stated convention" if a.get("convention") else "analyst judgment"
         return (
             f"{cid} ({basis}): {values}. Rationale (judgment): {a.get('reason', '')}. Inputs: {a.get('evidence', [])}"
         )
     if kind == "calc":
         k = item["atom"]
-        statement = f"{cid}: {binding.calc_phrase(k)}"
+        statement = f"{cid}: {typed_statement(item)}"
         if checking:
             statement += f"; formula: {k['formula']}; filed input IDs: {', '.join(k['lineage']['leaves'])}"
         return statement
@@ -202,7 +187,7 @@ def _evidence_text(cid: str, item: dict[str, Any], sources: SourceIndex, *, chec
         origin = f"{source.get('title', '')}, filed {source.get('filed') or 'date unavailable'}"
     else:
         origin = f"Web publisher: {source.get('host', '')}. Published: {source.get('published') or 'date unavailable'}"
-    statement = binding.figure_phrase(item["atom"], item["issuer"]) if "atom" in item else claim["text"]
+    statement = typed_statement(item) or claim["text"]
     display = f" [display: {claim['display']}]" if "atom" not in item and claim.get("display") else ""
     parts = [f"{cid} | {claim.get('agent', '')} | {origin} | {statement}{display}"]
     if checking:
@@ -320,12 +305,8 @@ def apply_repairs(
         if target["kind"] in ("paragraph", "ending"):
             # A restatement of existing prose or an abstention cannot make a missing paragraph complete.
             seen = existing_prose.setdefault(key, set())
-            sentences = [
-                x
-                for x in fragment["sentences"]
-                if normalize(style_amounts(x["text"])) not in seen
-                and not BLANK_CELL.fullmatch(x["text"].strip().rstrip("."))
-            ]
+            sentences = [x for x in fragment["sentences"] if normalize(style_amounts(x["text"])) not in seen]
+            sentences = [x for x in sentences if not BLANK_CELL.fullmatch(x["text"].strip().rstrip("."))]
             if not sentences:
                 continue
             seen.update(normalize(style_amounts(x["text"])) for x in sentences)
@@ -443,7 +424,7 @@ def task(company: dict[str, Any], claims: list[dict[str, Any]], calcs: list[dict
             + val["research_only"]
         )
     if val.get("problems"):
-        lines.append(("The valuation letter is withheld; present the case values only as illustrations: " if val.get("scenarios") else "The valuation could not be computed: ") + "; ".join(val["problems"]))  # fmt: skip
+        lines.append("Valuation not available, so state no value per share: " + "; ".join(val["problems"]))
     return "\n".join(lines) + "\n"
 
 

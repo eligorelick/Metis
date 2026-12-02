@@ -16,13 +16,13 @@ The report names the missing or uncertain input and explains why it could not us
 | The range of borrowing costs was too wide | The possible borrowing rates could change the middle estimate of value per share by more than 5%. |
 | The share count did not match the quoted shares | The report could not confirm a share count for the valuation date that matched the shares represented by the quoted price. |
 | Other owners’ claims could not be confirmed | Without the amount owed to owners outside the parent company, the report could not establish what was left for common shareholders. |
-| A forecast driver had fewer than three years of evidence | Sales growth, operating margin, tax rate or reinvestment (return on equity or payout for banks) would rest on an illustrative default. The report still shows the bear, base and bull values as illustrations. |
+| A forecast input had no supporting year | No filed year gave the sales growth, operating margin, tax rate or reinvestment matched with that year's sales growth (return on equity or payout for banks), or no market data gave the discount rate and Treasury yield. The valuation is Not available and the report shows no bear, base or bull value. |
 
-A blank can also result from an unconfirmed claim such as preferred stock or a guarantee. Missing or incompatible market data can block a grade too. That includes the share price, its currency, the price history or the Treasury yield. Yahoo Finance prices can be missing or incomplete. A historical comparison can use filings that became public after the price date. The report shows both dates.
+A blank can also result from an unconfirmed claim such as preferred stock or a guarantee. Missing or incompatible market data can block a grade too. That includes the share price, its currency, the price history or the Treasury yield. Yahoo Finance prices can be missing or incomplete. A missing SPY history, trading volume, dividend record or rival price leaves out only that measure. Yahoo Finance gives no separate signal for a dividend record it omitted, so a missing dividend reads as none paid. A historical comparison can use filings that became public after the price date. The report shows both dates.
 
-The model uses a year’s reinvestment only when it is at most 100% of after-tax operating profit. A company that invests more than it earns in most years can have fewer than three usable years, which leaves the valuation letter blank. Reinvestment is also unobserved when the cash flow statement lists working-capital changes without a “Changes in” heading, or when one of those lines carries a company-specific tag.
+Reinvestment is measured against the sales a company added in the same years, so it needs both figures for a year. Fewer than three years of evidence give a narrower range of cases than a longer history would. Reinvestment is unobserved when the cash flow statement lists working-capital changes without a “Changes in” heading, when one of those lines carries a company-specific tag (SanDisk’s refund liability), or in a year with an operating or pretax loss. A company that has never reported a profit therefore has no valuation.
 
-Each empty five-point moat or leadership evidence slot widens the range of possible business scores. The report shows a range such as C to B when that range crosses a grade boundary. Evidence that a company delivered on a dated plan is the slot most often empty.
+The business grade averages only the parts that could be graded. A leadership evidence slot with no checked finding, a moat slot with fewer than two, and a moat or leadership factor with fewer than two graded slots are left out, so the letter can be higher or lower than it would be with that evidence. The sentence under the letter names each part left out. Evidence that a company delivered on a dated plan is the slot most often empty. Web research counts only from saved pages that show a publication date and come from a known host, so a page without a date cannot fill a slot. The host is not vetted, so a dated page from any site can count once an independent checker accepts the finding.
 
 Métis withholds a combined share count when the filing gives different diluted earnings per share for the classes or lacks a separate matching figure for each class. This can affect companies such as Meta, Nike, Brown-Forman and HEICO, as well as Alphabet’s Class C listing. Hormel’s price-to-earnings ratio is blank because the filing shows zero shares in a second class.
 
@@ -32,7 +32,7 @@ After a stock split, values per share stay on the share count filed before the s
 
 Extremely small nonzero percentages can be rounded by more than 2%. The report preserves a nonzero digit.
 
-Bank analysis is limited in v0.2. Métis marked its one JPMorgan Chase report Partial. It withheld all five bank financial factors because the filing evidence conflicted or was incomplete. It also withheld the valuation because it could not match the listed shares to the common share count in the U.S.-dollar filings. [JPMorgan Chase results](results.md#jpmorgan-chase)
+Bank analysis was limited in v0.2: Métis marked its one JPMorgan Chase report Partial, with all five bank financial factors and the valuation withheld. After the fixes of December 2, 2026 a new JPMorgan Chase report graded all seven business factors, gave a valuation and passed every publication check. One bank is not a test of the method, and a bank's total loans are not a required figure, because banks file that line gross, net or partly at fair value. [JPMorgan Chase results](results.md#jpmorgan-chase)
 
 In v0.2, the report can miss a disclosure that the company has no finance leases or that reported debt already includes them. That can leave the balance-sheet grade blank even when the filing gives enough information to grade it.
 
@@ -42,12 +42,28 @@ The cash generation grade uses one scale across industries. The scorecard has no
 
 ## What the forecasts can miss
 
-- The model sets no upper or lower bound on the operating profit margin it takes from history. An unusual margin can carry into the forecast.
+- The cases look back three years. A cyclical company such as a memory-chip maker can have two strong years in a row, and then the base case carries a high margin. Its bear case still takes the weakest of the three years.
+- Year-one growth in the bear case can be a single bad year. For a cyclical company that year fades only slowly toward the long-run rate, so the bear value can be low.
+- Reinvestment is measured only over those of the latest three years with a reinvestment record in which sales grew. When a cyclical company grew in just one of them, that one year sets its record: of those years, Qualcomm in late 2026 grew only in fiscal 2025, in which depreciation and released working capital exceeded capital spending, so the forecast lets it grow without new capital. When sales grew in none of the three years, the model assumes new capital earns only the cost of capital.
+- Reinvestment excludes acquisitions, as free cash flow does. A company that grows by buying other companies looks as if growth needs little capital.
+- The base and bull cases let a company keep its record of returns on new capital after year ten. A company whose record shows no net new capital, such as Adobe, keeps growing without new capital in those cases, through year ten and after it. That fits an asset-light business whose investment in growth runs through operating costs rather than capital spending, but the long-run value is sensitive to it: for Adobe in late 2026, new capital earning only the cost of capital after year ten would lower the base value by about a quarter.
+- A record of new capital per added sales above the level at which new capital earns its cost means faster growth lowers value. The three cases then do not form a range and the valuation is Not available.
+- A case whose discount rate is within one percentage point of long-run growth, such as a low-beta, heavily indebted company when the Treasury yield is high, is unavailable, because its value after year ten would be unstable.
+- A year's cash taxes can include one-time payments. Apple's fiscal 2025 payments included the European State Aid charge it had expensed a year earlier, which set the bear case's tax rate at 32.7% and, through working capital, raised the capital per added sales used in all three cases.
+- Revenue growth in the tables is as filed. When one of two years has 53 weeks, the table says so, while the forecast and the growth grade compare the two years per week.
 - The model uses a constant tax rate. It can miss the effects of past losses that offset future taxable profit or changes in where the company earns its income.
-- The forecast caps annual sales growth at 20%. Very fast growers can look expensive when their price reflects growth above that cap.
-- The middle case can carry a sustained decline in sales from the company’s history into the forecast.
-- The valuation letter ranks the price relative to the middle estimate within a small, fixed development sample.
-- Métis offers weak, middle and strong cases. It does not offer industry-specific scenarios, valuation multiples for peer companies or a written investment thesis.
+- The forecast holds year-one sales growth within 20% either way. Very fast growers can look expensive when their price reflects growth above that limit.
+- The discount rate adds a fixed 5% equity risk premium to the Treasury yield. With the yield above 5% in late 2026, large companies such as Apple, Costco and Amazon traded at prices that imply returns of about 7% to 8%, below the model's 9% to 11%, so their prices sit well above the base value.
+- For a bank, loans are the filed total of loans held at amortized cost, which can be smaller than the balance-sheet line that also counts loans held at fair value or for sale. When a bank discloses unrealized losses and no capital ratio that reflects them, its balance-sheet grade is capped at C.
+- A bank's model moves return on equity to the cost of equity by year ten and values nothing earned after that, on common book value including goodwill. For a bank that earns well above its cost of equity the three values sit close together and well below the price: JPMorgan Chase's were $182 to $192 a share against a $324 close, and no return on equity gave the closing price. The three bank cases share one payout rate, the median of the latest years, and differ by return on equity.
+- The bridge from the firm's value to its shares adds cash and liquid investments and subtracts borrowings and leases. It does not add stakes in other companies carried among noncurrent assets. Amazon's September 2026 stakes in Anthropic and OpenAI, about $299 billion at fair value, were left out of its December 2026 values, about $28 a share before tax.
+- The first forecast period grows the trailing twelve months' sales at the case rate. It does not use the company's own guidance for that quarter, so it can fall short of guidance: Amazon's remaining 2026 sales were $235 billion to $237 billion in the three cases against guidance of $240 billion to $247 billion.
+- Free cash flow to the firm in the historical rows is cash from operations less capital spending, which adds back stock-based pay. The forecast rows treat stock-based pay as a cost, so the two are not directly comparable.
+- The cost of debt is the trailing year's interest over closing borrowings. When borrowings rose sharply during the year, as Amazon's nearly tripled in 2026, this understates the rate the company now pays.
+- Métis offers weak, middle and strong cases. It does not offer industry-specific scenarios.
+- The summary sets out the investment case and the strongest cited bull and bear arguments. It does not weigh them, rate the stock or give a price target.
+- Each web page outside U.S. government sites can supply at most 40 quoted words. Further facts must come from other pages or the original publisher, so some market-share and competitor figures can be missing.
+- Peer P/E ratios divide each company's latest close by its last fiscal year's diluted earnings per share. Fiscal years end on different dates, and one-off gains or losses are not removed.
 
 ## AI research and writing
 
@@ -55,4 +71,10 @@ Research, writing, and checking can each use Claude Code Max or an included Chat
 
 AI models write the reports. Métis checks reported figures and the filed inputs behind its calculations, but the checks can miss errors. Models can overlook disclosures or misread a table. The report links to its evidence and shows the assumptions behind its estimates.
 
-Grades for competitive advantage and leadership can vary from run to run because an independent checker must accept the evidence each time. [Costco example](results.md#costco)
+Grades for competitive advantage and leadership can vary from run to run because the research can find different filings and web pages, and an independent checker must accept the evidence each time. [Costco example](results.md#costco)
+
+A weakness reported in a company filing stays in the leadership grade until a later company filing reports it resolved. A news report or a regulator's release that it has ended appears in the text and does not change the grade. JPMorgan Chase's December 2026 report still counted a 2024 consent order that a saved news page reported as terminated in 2026.
+
+If the Claude subscription reaches a usage limit while the filing readers run, that report stops for good rather than spend beyond the subscription, and its research cannot be reused. Start it again after the limit resets. Other stages stopped by a limit resume normally.
+
+A report started on an earlier version of Métis and resumed on a later one can publish with its grades or valuation withheld, and pays for both filing readers again. Start such a report afresh. Finished reports from an earlier version open as they were saved.

@@ -8,7 +8,7 @@ import sqlite3
 from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from contextlib import closing
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Any, cast
 
@@ -35,10 +35,7 @@ from .scorecard_types import (
 
 FILENAME = "scorecard.json"
 HISTORY_FILENAME = ".scorecard-evidence.sqlite3"
-VERSION = "0.8"
-VALUATION_REFERENCE = json.loads(Path(__file__).with_name("valuation_reference.json").read_bytes())
-LEGACY_VALUATION_REFERENCE = json.loads(Path(__file__).with_name("valuation_reference_legacy.json").read_bytes())
-REFERENCE_RATIOS = tuple(VALUATION_REFERENCE["ratios"])
+VERSION = "1.0"
 TECHNICAL_CLOSE_TOLERANCE_DAYS = 7
 FINANCIAL_WEIGHTS = (15, 15, 15, 15, 10)
 BANDS = ((80, "A"), (65, "B"), (50, "C"), (35, "D"), (0, "F"))
@@ -81,20 +78,24 @@ def _band(score: float) -> str:
     return next(letter for minimum, letter in BANDS if score >= minimum)
 
 
-def valuation_percentile(ratio: float, ratios: Sequence[float] = REFERENCE_RATIOS) -> float:
-    """Share of frozen development ratios at or above the observed price/base ratio, in percent."""
-    return 100 * sum(other >= ratio for other in ratios) / len(ratios)
+VALUATION_RULE = (
+    "The letter places the closing price against the case values: A at or below the bear value, B up to the base "
+    "value, C up to the bull value, D up to twice the bull value, and F above that or when the base value is zero."
+)
 
 
-def _summary(slots: Sequence[WeightedScore], *, minimum: float = 0, allowed: bool = True) -> Grade:
+def price_position(close: float, bear: float, base: float, bull: float) -> str:
+    """Return the valuation letter for where the closing price sits against the bear, base and bull values."""
+    return next((letter for letter, top in zip("ABCD", (bear, base, bull, 2 * bull), strict=True) if close <= top), "F")
+
+
+def _summary(slots: Sequence[WeightedScore], *, allowed: bool = True) -> Grade:
+    """Score the observed evidence over the weight it covers; unobserved parts are left out, not guessed."""
     weight = sum(slot["weight"] for slot in slots)
     observed = [slot for slot in slots if slot["score"] is not None]
     covered = sum(slot["weight"] for slot in observed)
-    points = sum(cast(float, slot["score"]) * slot["weight"] / 100 for slot in observed)
-    unknown_max = sum(slot["weight"] * slot.get("upper_score", 100) / 100 for slot in slots if slot["score"] is None)
-    lower, upper = points / weight * 100, (points + unknown_max) / weight * 100
-    labels = [_band(lower), _band(upper)]
-    certified = allowed and covered > 0 and covered / weight >= minimum and not any(s.get("conflict") for s in slots)
+    score = sum(cast(float, slot["score"]) * slot["weight"] for slot in observed) / covered if covered else None
+    graded = allowed and score is not None
     return {
         "weight": weight,
         "confidence": input_confidence.weakest(s.get("confidence") or "Standard" for s in observed)
@@ -102,12 +103,9 @@ def _summary(slots: Sequence[WeightedScore], *, minimum: float = 0, allowed: boo
         else None,
         "observed_weight": covered,
         "coverage": 100 * covered / weight,
-        "observed_points": points,
-        "lower": lower,
-        "upper": upper,
-        "band_range": labels if certified else None,
-        "letter": labels[0] if certified and labels[0] == labels[1] else None,
-        "status": "conflict" if any(s.get("conflict") for s in slots) else "graded" if certified else "withheld",
+        "score": score,
+        "letter": _band(cast(float, score)) if graded else None,
+        "status": "graded" if graded else "withheld",
     }
 
 
@@ -126,24 +124,8 @@ def _grade_market(
     basis: str,
     inputs: list[dict[str, Any]],
     reason: str,
-    *,
-    reference_cutoff: str = "",
-    reference: dict[str, Any] = VALUATION_REFERENCE,
 ) -> None:
-    if reference_cutoff:
-        ratios = reference["ratios"]
-        score = valuation_percentile(result, ratios)
-        grade["formula"] = "100 × count(reference price/base ratios ≥ observed ratio) / reference size"
-        frozen = reference["frozen_at"]
-        cutoff = datetime.fromisoformat(reference_cutoff)
-        instant = cutoff if cutoff.tzinfo else cutoff.replace(tzinfo=UTC)
-        inputs[0]["reference"] = dict(
-            name=reference["name"], frozen_at=frozen, size=len(ratios),
-            evidence_cutoff=reference_cutoff, retrospective=instant < datetime.fromisoformat(frozen),
-        )  # fmt: skip
-        reason += " The percentile is the share of frozen development ratios at or above this price/base ratio."
-    else:
-        score = interpolate(result, tuple(x for x, _ in grade["knots"]))
+    score = interpolate(result, tuple(x for x, _ in grade["knots"]))
     grade.update({
         "score": score, "status": "graded", "letter": _band(score), "coverage": 100, "value": result,
         "price_date": day, "market_basis": basis, "inputs": inputs, "reason": reason, "unavailable": [],
@@ -221,7 +203,6 @@ def _market_score(
     history: list[dict[str, Any]],
     route_name: str,
     fact_ids: set[str],
-    reference: dict[str, Any] = VALUATION_REFERENCE,
 ) -> dict[str, MarketGrade]:
     cutoff = _date(company["as_of"][:10])
     ticker = company.get("ticker")
@@ -261,33 +242,30 @@ def _market_score(
         reason = valuation.get("research_only") or "Research-only valuation route."
         card.update({"reason": reason, "unavailable": [reason]})
     elif usable_base and base["per_share"] <= 0:
-        reason = "The base-case common equity value is zero or less. This earns an F without a price/base percentile."
+        reason = "The base-case common equity value is zero or less, which earns an F."
         card.update({"status": "graded", "letter": "F", "reason": reason, "negative": [reason], "unavailable": []})
     elif usable_base and comparable and rate.get("status") == "derived" and rate_usable and cap_check != "fail":
         days = abs((_date(quote_date) - _date(anchor)).days)
-        _grade_market(
-            card,
-            price["price"] / base["per_share"],
-            quote_date,
-            price["share_basis"],
-            [
-                dict(
-                    price=price,
-                    per_share=base["per_share"],
-                    model_date=anchor,
-                    figure_inputs=refs,
-                    capitalization_check=cap_check,
-                    balance_to_close_days=days,
-                    bridge_comparability="Estimated"
-                    if days > 120 or historical_shares.get("confidence") == "Estimated"
-                    else "Standard",
-                    measurement_confidence="Estimated" if valuation.get("estimates") else confidence,
-                )
-            ],
-            "Closing price divided by the reconciled base-case value per equivalent share.",
-            reference_cutoff=company.get("cutoff") or company["as_of"],
-            reference=reference,
-        )
+        # A missing bear case counts as worthless; a missing bull case gives no room above the base. The model
+        # publishes no cases out of bear-to-bull order, so the letter reads them as a range.
+        bear, bull = (valuation["scenarios"].get(c, {}).get("per_share") for c in ("lower", "upper"))
+        bear = 0.0 if bear is None else bear
+        bull = base["per_share"] if bull is None else bull
+        reason = VALUATION_RULE
+        letter = price_position(price["price"], bear, base["per_share"], bull)
+        stale_bridge = days > 120 or historical_shares.get("confidence") == "Estimated"
+        inputs = dict(price=price, per_share=base["per_share"], bear=bear, bull=bull, model_date=anchor,
+                      figure_inputs=refs, capitalization_check=cap_check, balance_to_close_days=days,
+                      bridge_comparability="Estimated" if stale_bridge else "Standard",
+                      measurement_confidence="Estimated" if valuation.get("estimates") else confidence)  # fmt: skip
+        card.update({
+            "status": "graded", "letter": letter, "coverage": 100, "value": price["price"] / base["per_share"],
+            "price_date": quote_date, "market_basis": price["share_basis"], "reason": reason, "unavailable": [],
+            "positive": [reason] if letter in "AB" else [],
+            "negative": [reason] if letter in "DF" else [],
+            "formula": "closing price against the bear, base and bull values per share",
+            "inputs": [inputs],
+        })  # fmt: skip
     else:
         reasons = list(problems)
         if cap_check == "fail":
@@ -310,8 +288,8 @@ def _market_score(
     for key, grade in market.items():
         confidence = "Estimated" if key == "valuation" else "Standard"
         summary = _summary([{"score": grade["score"], "weight": 100, "confidence": confidence}])
-        if grade["letter"] == "F" and grade["score"] is None:
-            summary.update({"letter": "F", "status": "graded", "band_range": ["F", "F"]})
+        if grade["status"] == "graded" and grade["score"] is None:  # a valuation letter is set by its rule
+            summary.update({"letter": grade["letter"], "status": "graded"})
         graded[key] = MarketGrade(**grade, grade=summary)
     return graded
 
@@ -417,20 +395,27 @@ def _financial_factor(
     return FinancialFactor(**factor, grade=_summary([factor], allowed=route_name != "research_only"))
 
 
+FAMILY_TOO_FEW = "Fewer than two of its three evidence areas could be graded."
+
+
 def _qualitative_families(qual: dict[str, QualitativeSlot]) -> list[QualitativeFamily]:
     factors: list[QualitativeFamily] = []
     for family in ("moat", "leadership"):
-        slots = [qual[s] for s, (f, _) in scorecard_evidence.SLOTS.items() if f == family]
-        grade = _summary(slots, minimum=1)
+        slots = [qual[s] for s, f in scorecard_evidence.SLOTS.items() if f == family]
+        # A family is graded on two of its three areas, or one graded adverse; otherwise the grade leaves it out.
+        enough = sum(s["score"] is not None for s in slots) >= 2 or any(s["score"] == 0 for s in slots)
+        grade = _summary(slots, allowed=enough)
+        if not enough:
+            grade["score"] = None
         factors.append(
             {
                 "id": family,
                 "label": "Leadership and governance" if family == "leadership" else "Moat",
                 "weight": 15,
-                "score": grade["lower"] if grade["status"] == "graded" else None,
+                "score": grade["score"],
                 "grade": grade,
                 "slots": slots,
-                "reason": "Three five-point evidence slots.",
+                "reason": "Three five-point evidence slots." if enough else FAMILY_TOO_FEW,
                 "positive": [f["reason"] for s in slots for f in s["findings"] if f["stance"] == "favorable"],
                 "negative": [f["reason"] for s in slots for f in s["adverse"]],
                 "unavailable": [s["reason"] for s in slots if s["score"] is None],
@@ -454,7 +439,6 @@ def build(
     evidence_history: dict[str, Any] | None = None,
     structured: dict[str, Any] | None = None,
     market_snapshot: dict[str, Any] | None = None,
-    reference: dict[str, Any] = VALUATION_REFERENCE,
 ) -> Scorecard:
     """Calculate business and market grades from archived financial and research inputs."""
     regulatory = scorecard_inputs.regulatory_inputs(company, sources or {}, claims or [])
@@ -477,16 +461,17 @@ def build(
     ]
     families = _qualitative_families(qual)
     factors: list[FinancialFactor | QualitativeFamily] = [*financial, *families]
-    all_slots: list[WeightedScore] = [*financial, *(slot for family in families for slot in family["slots"])]
+    # An ungraded family's areas count as missing parts of the business grade.
+    slots = [WeightedScore(score=s["score"] if f["score"] is not None else None, weight=s["weight"],
+                           confidence=s.get("confidence")) for f in families for s in f["slots"]]  # fmt: skip
+    all_slots: list[WeightedScore] = [*financial, *slots]
     observed_fundamentals = sum(f["score"] is not None for f in financial)
-    aggregate = _summary(all_slots, allowed=route_name != "research_only")
-    reason = {
-        "conflict": "Conflicting evidence prevents a business grade.",
-        "withheld": "No eligible observations for the applicable business rubric.",
-        "graded": "Bounds include all weighted factors and the still-possible contribution of unobserved evidence.",
-    }[aggregate["status"]]
+    aggregate = _summary(all_slots, allowed=route_name != "research_only" and observed_fundamentals >= 4)
+    reason = "Scored on the factors and evidence areas that could be graded, over the weight they cover."
     if route_name == "research_only":
-        reason = "This issuer requires a separate business rubric."
+        reason = "This type of company needs a different grading method."
+    elif observed_fundamentals < 4:
+        reason = f"Only {observed_fundamentals} of the 5 financial factors could be measured, and a business grade needs at least 4."
     business = BusinessGrade(**aggregate, reason=reason)
     annual = facts.annual[-1] if facts.annual else None
     starts = {
@@ -524,11 +509,10 @@ def build(
                 if r.get("confidence") in ("Verified", "Standard") and not r.get("confidence_blocker")
             }
             | scenario_model.bridge_authorities(valuation or {}).keys(),
-            reference,
         ),
         "rubric": {
             "bands": BANDS,
-            "business_bounds": "Any observed weight permits bounds when the route is applicable and evidence agrees.",
+            "business_basis": "Observed points over observed weight, given at least four financial factors.",
             "minimum_observed_fundamentals": 4,
             "reuse": {
                 "revenue": "Sales denominator for margins; independent endpoint changes for growth.",
@@ -685,8 +669,6 @@ def from_run(
     history: dict[str, Any],
     previous: Mapping[str, Any] | None,
     market_history: list[dict[str, Any]] | None = None,
-    *,
-    reference: dict[str, Any] = VALUATION_REFERENCE,
 ) -> Scorecard:
     """Calculate the run scorecard from the same inputs during generation and publication."""
     if not bank_method(company) and any(claim.get("type") == "figure" for claim in claims):
@@ -711,7 +693,6 @@ def from_run(
         if (run_dir / "structured.json").is_file()
         else {},
         market_snapshot=accepted_snapshot(run_dir),
-        reference=reference,
     )
 
 

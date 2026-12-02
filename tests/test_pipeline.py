@@ -27,8 +27,8 @@ def make_run(tmp: Path) -> Path:
         "id": "sources/web/abc.txt", "kind": "web", "url": "https://news.example/w", "title": "News",
         "host": "news.example"}), encoding="utf-8")  # fmt: skip
     claims = [
-        {"id": "c1", "question": "G01.03", "text": "The company sells widgets to retailers.",
-         "source": "sources/sec/10-K_item-8.txt", "passage": "The company sells widgets to retailers in North America"},
+        {"id": "c1", "question": "G01.03", "text": "The company sells widgets to retailers.",  # DUK: a described source
+         "source": "sources/sec/10-K_item-8.txt (Annual report, Item 8)", "passage": "The company sells widgets to retailers in North America"},
         {"id": "c2", "question": "G01.03", "text": "Made up.", "source": "sources/sec/10-K_item-8.txt",
          "passage": "The company sells gadgets to retailers"},
         {"id": "c3", "question": "G07.02", "text": "A trade survey put the market at 50 billion dollars in 2025.",
@@ -56,10 +56,17 @@ def test_code_check_drops_bad_passages_and_enforces_web_cap(tmp_path: Path) -> N
     verify.code_check(items, verify.load_sources(run), run)
     status = {it["id"]: (it["status"], it.get("reason", "")) for it in items}
     assert status["business.c1"][0] == "passage ok"
+    assert {it["id"]: it["source"] for it in items}["business.c1"] == "sources/sec/10-K_item-8.txt"
     assert "word for word" in status["business.c2"][1]
     assert status["business.c3"][0] == "passage ok"
     assert "quotation limit" in status["business.c4"][1]  # 15 + 26 words from one page
     assert not {"financials.f1", "financials.f2"} & status.keys()  # legacy model figures are ignored
+    assert status["business.c4"][1].startswith(pipeline.REPAIRABLE)  # the agent may quote a shorter passage
+    meta = run / "sources" / "web" / "abc.json"  # a U.S. government page carries no copyright quotation cap
+    meta.write_text(meta.read_text(encoding="utf-8").replace("news.example", "www.census.gov"), encoding="utf-8")
+    items = verify.collect(run)
+    verify.code_check(items, verify.load_sources(run), run)
+    assert {it["id"]: it["status"] for it in items}["business.c4"] == "passage ok"
 
 
 def test_writer_sentence_checks() -> None:
@@ -113,8 +120,16 @@ def test_layout_from_saved_files(tmp_path: Path) -> None:
     assert "Example Co" in page and "Not investment advice" in page
     assert "The company sells widgets to retailers." in page
     assert "99 percent" not in page  # removed: a number not in its cited claim
-    assert "Checking removed 1 drafted sentence." in page
     assert pipeline._read(run / "writer_checked.json")["dropped"][0]["text"] == "It earns 99 percent margins."
+
+
+def test_layout_refuses_a_run_saved_by_an_earlier_method_in_plain_words(tmp_path: Path) -> None:
+    run = make_run(tmp_path)
+    (run / "company.json").write_text(json.dumps({"ticker": "EXM", "as_of": "2026-11-17"}), encoding="utf-8")
+    (run / "valuation.json").write_text(json.dumps({"schema_version": "m3-3"}), encoding="utf-8")
+    (run / "scorecard.json").write_text(json.dumps({"status": "calculated", "rubric_version": "0.8"}), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="earlier valuation method. Use a new directory for a fresh report"):
+        pipeline.layout(run)
 
 
 def test_context_for_table_row_gives_headings() -> None:
@@ -206,8 +221,7 @@ def test_context_names_the_subheading_of_a_balance_sheet_row() -> None:
 
 def test_rival_table_keeps_rows_with_evidence() -> None:
     company = {"name": "Example Co", "ticker": "EXM"}
-    kept = [{"id": "peers.c1", "agent": "peers", "type": "claim", "question": "G08.01", "text": "x"},
-            {"id": "rivals.c1", "agent": "rivals", "type": "claim", "question": "sells:RVA", "text": "Rival A sells widgets."}]  # fmt: skip
+    kept = [{"id": "peers.c1", "agent": "peers", "type": "claim", "question": "G08.01", "text": "x"}]
     rivals = [{"name": "Rival A", "ticker": "RVA", "basis": "competitor named in the annual report", "claim": "peers.c1"},
               {"name": "Rival B", "ticker": "", "basis": "named as a competitor elsewhere", "claim": "peers.c9"}]  # fmt: skip
     calcs = [{"id": "rival_RVA_revenue_2025-12-31", "display": "$1.0 billion"},
@@ -215,7 +229,7 @@ def test_rival_table_keeps_rows_with_evidence() -> None:
     rivals[0]["report"] = {"period": "2025-12-31"}
     rows = pipeline.rival_table(company, rivals, kept, calcs, [])
     assert [r["name"] for r in rows] == ["Example Co", "Rival A (RVA)"]  # Rival B has no evidence that passed
-    assert rows[1]["sells"]["cites"] == ["rivals.c1"] and rows[1]["margin"]["text"] == "10.0%"
+    assert rows[1]["basis"]["cites"] == ["peers.c1"] and rows[1]["margin"]["text"] == "10.0%"
 
 
 def test_a_positive_amount_cannot_become_negative() -> None:
@@ -246,11 +260,14 @@ def test_heading_rows_and_source_facts() -> None:
 
 
 def test_amounts_in_one_style() -> None:
-    assert writer.style_amounts("Revenue was $3,219,500 thousand.") == "Revenue was $3.22 billion."
+    assert (
+        writer.style_amounts("Revenue was $3,219,500 thousand.") == "Revenue was $3.2195 billion."
+    )  # every digit given, none added
     assert writer.style_amounts("It spent $412.5 million.") == "It spent $412.5 million."
     assert writer.style_amounts("It had 3,500 thousand shares.") == "It had 3.5 million shares."  # a count
     assert writer.style_amounts("It had 84,100 thousand paid members.") == "It had 84.1 million paid members."
     assert writer.style_amounts("It had 950 thousand members.") == "It had 950 thousand members."
+    assert writer.style_amounts("It owed $0.75 billion.") == "It owed $750 million."
 
 
 def test_units_stated_once_for_a_section_reach_the_checker() -> None:
@@ -414,7 +431,7 @@ def test_a_table_row_with_nothing_found_is_removed() -> None:
     kept = clean["sections"][0]["tables"][0]["rows"]
     assert [[c["text"] for c in r["cells"]] for r in kept] == [["GAAP EPS", "Increased", writer.MISSING]]
     content = report._narrative({"company": {}, "calcs": [], "figures": []}, clean["sections"])
-    assert "Unverified in this report" in "".join(content) and writer.MISSING not in "".join(content)
+    assert "—" in "".join(content) and writer.MISSING not in "".join(content)
 
 
 def test_second_hand_sites_are_not_sources(tmp_path: Path) -> None:
@@ -448,7 +465,7 @@ def test_agents_are_asked_only_for_what_they_quote() -> None:
     assert "10-K_item-8.txt" in prompt and "structured-data.txt" not in prompt
 
 
-def test_report_states_what_code_found_in_the_figures(tmp_path: Path) -> None:
+def test_report_limits_state_how_figures_were_derived(tmp_path: Path) -> None:
     run = make_run(tmp_path)
     items = verify.collect(run)
     verify.code_check(items, verify.load_sources(run), run)
@@ -483,11 +500,9 @@ def test_report_states_what_code_found_in_the_figures(tmp_path: Path) -> None:
               "figure_checks": ["Gross profit is larger than revenue for the year to 2025-12-31."]}  # fmt: skip
     (run / "data_checks.json").write_text(json.dumps(checks), encoding="utf-8")
     page = pipeline.layout(run).read_text(encoding="utf-8")
-    assert "Code added 12 financial figures from SEC structured filings" in page
     assert (
         "prints no operating income line" in page and "Income tax shown in brackets was treated as an expense" in page
     )
-    assert "A check by code on the figures: Gross profit is larger than revenue" in page
     (run / "data_checks.json").write_text(json.dumps({"tax_signs_fixed": 0, "figure_checks": []}), encoding="utf-8")
     assert "was not read for this report" in pipeline.layout(run).read_text(encoding="utf-8")
 
@@ -665,3 +680,27 @@ def test_local_file_error_while_saving_a_rival_stops_the_run(tmp_path: Path, mon
     with pytest.raises(PermissionError):  # not a download failure: the rival must not be recorded as having no filing
         pipeline.pick_rivals(tmp_path, {"ticker": "EXM", "as_of": "2026-11-30"}, tmp_path, lambda *_: None)
     assert not (tmp_path / "rivals.json").exists()
+
+
+def test_only_research_that_did_work_counts_toward_failed_twice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    agent = pipeline.research.SPECS[0].name
+    attempts = []
+
+    def run_all(run_dir, cache, company, log, *, on_done, specs, **_):
+        tokens = {"input_tokens": 9, "output_tokens": 4} if attempts.count(agent) >= 2 else None  # a usage limit
+        attempts.extend(s.name for s in specs if not (run_dir / "agents" / f"{s.name}.json").exists())
+        result = pipeline.agents.RunResult(
+            agent, "m", False, 1.0, None, error="Claude exited with code 1.", tokens=tokens
+        )
+        on_done(result)
+        return {agent: result}
+
+    monkeypatch.setattr(pipeline.reader, "check_stop", lambda *a, **k: None)
+    monkeypatch.setattr(pipeline.agents, "require_history", lambda *a, **k: [])
+    monkeypatch.setattr(pipeline, "_prepare_filings", lambda *a: {"name": "Example Co", "playbook": None})
+    monkeypatch.setattr(pipeline.scorecard, "prior_evidence", lambda *a: {})
+    monkeypatch.setattr(pipeline.research, "run_all", run_all)
+    for _ in range(5):  # two usage-limit stops, then two runs that did work and failed, then the agent is left out
+        pipeline.run_held("EXM", tmp_path, log=lambda *_: None)
+    assert attempts.count(agent) == 4
+    assert pipeline._read(tmp_path / "agents" / f"{agent}.json")["notes"] == "failed twice"

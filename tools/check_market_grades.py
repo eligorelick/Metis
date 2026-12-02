@@ -7,16 +7,15 @@ from typing import Any
 
 
 def letter(grade: dict[str, Any]) -> str:
-    bounds = grade.get("band_range")
-    return grade.get("letter") or ("–".join(dict.fromkeys(bounds)) if bounds else "withheld")
+    return grade.get("letter") or "withheld"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runs", nargs="+", type=Path, help="One saved development report per issuer.")
     args = parser.parse_args()
-    scores: list[float] = []
-    strong: list[float] = []
+    letters: list[str] = []
+    strong: list[str] = []
     issuers: set[str] = set()
     print("| Company | Fundamentals | Coverage | Model date | Company rate | Price / base | Valuation | Technicals |")
     print("| --- | --- | ---: | --- | ---: | ---: | --- | --- |")
@@ -36,14 +35,13 @@ def main() -> int:
             rate_text = f"{rate_case['value']:.2f}%"
         ratio = "—"
         grade = valuation.get("letter") or "withheld"
-        if valuation.get("score") is not None:
+        if valuation.get("value") is not None:
             if rate_text == "unavailable":
                 raise ValueError(f"{ticker} received a market valuation grade without a company rate")
             ratio = f"{valuation['value']:.3f}"
-            grade += f" ({valuation['score']:.2f})"
-            scores.append(valuation["score"])
+            letters.append(grade)
             if fund["coverage"] == 100 and fund.get("letter") in {"A", "B"}:
-                strong.append(valuation["score"])
+                strong.append(grade)
         cells = (
             ticker,
             letter(fund),
@@ -55,14 +53,12 @@ def main() -> int:
             technical.get("letter") or "withheld",
         )
         print("| " + " | ".join(cells) + " |")
-    for label, values in (("All measured issuers", scores), ("Fully observed A or B fundamentals", strong)):
-        print(f"{label}: {len(values)} measured; {sum(s <= 10 for s in values)} scored 10/100 or less.")
-        if values:
-            print(f"Observed scores ranged from {min(values):.2f} to {max(values):.2f}.")
+    for label, values in (("All measured issuers", letters), ("Fully observed A or B fundamentals", strong)):
+        print(f"{label}: {len(values)} measured; {values.count('F')} graded F.")
     if len(strong) < 2:
         print("Too few strong companies with an observed price and value to test for a floor.")
         return 1
-    return int(max(strong) <= 10)
+    return int(all(grade == "F" for grade in strong))
 
 
 if __name__ == "__main__":

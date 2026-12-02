@@ -14,7 +14,7 @@ from .figures import MAGNITUDES, METRICS, SCALES, cik, filed_shape, fmt
 from .filing_recovery import PRIMARY_TAGS, REPORT_BASES, TABLE_PREFIX
 from .reference_data import FILING_REFERENCE
 from .same_date_claims import BASES as BRIDGE_BASES
-from .same_date_claims import NONCURRENT_MARKETABLE_DEBT_TAG
+from .same_date_claims import NONCURRENT_MARKETABLE_TAGS
 from .source_records import EvidenceSource, SourceIndex
 from .text import NUM_RE, normalize, parse_number
 from .xbrl_facts import FOREIGN_ANNUALS, TAGS, UNIT_WORDS, filed_statement, statement_unit, value_text
@@ -251,9 +251,9 @@ def _bridge_amount(claim: dict[str, Any], authority: dict[str, Any], source: Map
     metric = authority["metric"]
     if metric == "statement_marketable_equity" and tags != ["EquitySecuritiesFvNi"]:
         return None
-    if metric == "statement_cash" and {NONCURRENT_MARKETABLE_DEBT_TAG, "EquitySecuritiesFvNi"}.intersection(tags):
+    if metric == "statement_cash" and {*NONCURRENT_MARKETABLE_TAGS, "EquitySecuritiesFvNi"}.intersection(tags):
         return None
-    if metric == "statement_marketable_debt" and tags != [NONCURRENT_MARKETABLE_DEBT_TAG]:
+    if metric == "statement_marketable_debt" and (len(tags) != 1 or tags[0] not in NONCURRENT_MARKETABLE_TAGS):
         return None
     values = [
         parse_number(part[2].removesuffix(" " + unit))
@@ -464,14 +464,15 @@ def _valid_scenario_parameters(calc: dict[str, Any]) -> bool:
     case = model.get("case")
     if case not in ("lower", "base", "upper") or calc["id"] != f"value_per_share_{case}":
         return False
-    for name, field in model["parameters"].items():
+    for field in model["parameters"].values():
         if not isinstance(field, dict):
             return False
         value = field.get("value")
         refs = field.get("inputs")
-        kind = field.get("source_type")
         if (
-            not isinstance(value, int | float)
+            field.get("source_type") not in ("company", "market")
+            or not refs
+            or not isinstance(value, int | float)
             or isinstance(value, bool)
             or not math.isfinite(value)
             or field.get("unit") != "percent"
@@ -480,11 +481,6 @@ def _valid_scenario_parameters(calc: dict[str, Any]) -> bool:
             or not isinstance(refs, list)
             or any(ref not in calc["inputs"] for ref in refs)
         ):
-            return False
-        if kind == "default":
-            if refs or field.get("default") != f"{model['version']}:{name}":
-                return False
-        elif kind not in ("company", "market") or not refs or field.get("default"):
             return False
     return bool(model["parameters"])
 
@@ -502,6 +498,7 @@ def output_currency(unit: str) -> str | None:
 def calc_authorities(calcs: list[dict[str, Any]], figures: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Validate each calculation against the ultimate filing inputs of its arithmetic."""
     by_id = {"calc:" + c["id"]: c for c in calcs}
+    figures = {**{k: v for c in calcs for k, v in (c.get("market") or {}).items()}, **figures}  # saved market closes
     duplicate = {cid for cid, count in Counter("calc:" + c["id"] for c in calcs).items() if count > 1}
     valid: dict[str, dict[str, Any]] = {}
     resolved: dict[str, frozenset[str]] = {}
@@ -573,26 +570,16 @@ def calc_authorities(calcs: list[dict[str, Any]], figures: dict[str, dict[str, A
     return valid
 
 
-def _normalized(value: str) -> str:
-    return normalize(value).casefold().replace(",", "").rstrip(".")
-
-
-def _metric_labels(a: dict[str, Any]) -> tuple[str, ...]:
-    label = METRICS.get(a["metric"]) or reader_statements.LABELS[a["metric"]]
-    if a.get("security_class"):
-        return (f"{label} (class {a['security_class']})",)
-    return (label, a["metric"].replace("_", " "))
-
-
-def _period_label(a: dict[str, Any]) -> str:
-    if a["period_type"] == "year_to_date":
-        return f"year to date from {a['start']} to {a['end']}"
-    return f"{PERIODS[a['period_type']]} {a['end']}"
-
-
 def figure_phrase(a: dict[str, Any], issuer: str) -> str:
     """Format a sourced figure with the issuer, measure and period."""
-    return f"{issuer} {_metric_labels(a)[0]} for {_period_label(a)} was {display(a)}"
+    label = METRICS.get(a["metric"]) or reader_statements.LABELS[a["metric"]]
+    if a.get("security_class"):
+        label += f" (class {a['security_class']})"
+    if a["period_type"] == "year_to_date":
+        period = f"year to date from {a['start']} to {a['end']}"
+    else:
+        period = f"{PERIODS[a['period_type']]} {a['end']}"
+    return f"{issuer} {label} for {period} was {display(a)}"
 
 
 def calc_scope(atom: dict[str, Any]) -> tuple[str, str, str]:
@@ -617,30 +604,3 @@ def calc_phrase(atom: dict[str, Any]) -> str:
     """Format a calculation with its measured output and any scenario label."""
     issuer, label, periods = calc_scope(atom)
     return f"{issuer} {label} using {periods} was {calc_display(atom)}"
-
-
-def matches(text: str, atom: dict[str, Any], issuer: str, scope: tuple[str, str, str] | None) -> bool:
-    """Match a complete numeric statement or a numeric cell in an exact column scope."""
-    normalized = _normalized(text)
-    if "lineage" in atom:
-        if scope is None:
-            return normalized == _normalized(calc_phrase(atom))
-        wanted = (*calc_scope(atom), calc_display(atom))
-        return [*map(_normalized, scope), normalized] == [*map(_normalized, wanted)]
-    period, rendered = _period_label(atom), display(atom)
-    if scope is None:
-        phrases = (f"{issuer} {label} for {period} was {rendered}" for label in _metric_labels(atom))
-        return normalized in map(_normalized, phrases)
-    # A title may go on to name the table's subject; a row or column may add only a note.
-    return (
-        normalized == _normalized(rendered)
-        and _normalized(scope[0]).startswith(_normalized(issuer))
-        and _leads(scope[2], period)
-        and any(_leads(scope[1], label) for label in _metric_labels(atom))
-    )
-
-
-def _leads(heading: str, wording: str) -> bool:
-    """Whether a row or column heading is the exact wording, alone or with a note set off by punctuation."""
-    heading, wording = _normalized(heading).replace("fy ended", "fiscal year ended"), _normalized(wording)
-    return heading.startswith(wording) and not heading[len(wording) :].lstrip()[:1].isalnum()

@@ -6,23 +6,25 @@ import calendar
 import datetime as dt
 import math
 import re
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from functools import cache
 from itertools import pairwise
 from typing import Any, cast
 
 from . import scenario_drivers as drivers
-from .assumptions import LEGACY_POLICY_VERSION, POLICY_VERSION, REVENUE_GROWTH_CAP, SCENARIOS, coverage, parameter
+from .assumptions import DRIVERS, POLICY_VERSION, REVENUE_GROWTH_CAP, SCENARIOS, coverage, parameter
 from .figures import Calc, rounded, trailing_parts
 from .financial_history import BRIDGE_BALANCES, dated_balance
 from .input_confidence import GROUPS, valuation_share_counts, valuation_share_restriction, weakest
 from .market_metrics import price_calc
 from .research import bank_method
-from .scenario_records import DriverInvalidation, ScenarioOutcome, ScenarioResult
+from .scenario_records import DriverObservation, ScenarioOutcome, ScenarioResult
 from .scorecard_inputs import finite_number
 from .valuation import CASE_NAMES, bank_rows, dcf_rows, fiscal_anchor, present_value, sensitivity, solve
 
 Row = dict[str, Any]
+OUT_OF_ORDER = "At this company's record, faster growth lowers value, so the three cases do not form a range."
 
 
 @dataclass
@@ -44,8 +46,7 @@ def _project(
         rows = bank_rows(start["value"], vals, fraction)
         rates = vals["cost_of_equity"], vals["long_term_growth"]
     else:
-        margin = vals["operating_margin"] / 100 if start.get("forecast_margin_at_target") else start["margin"]
-        rows = dcf_rows(start["revenue"], margin, vals, fraction, revenue_ytd=start.get("revenue_ytd"))
+        rows = dcf_rows(start["revenue"], start["margin"], vals, fraction, revenue_ytd=start.get("revenue_ytd"))
         rates = vals["discount_rate"], vals["terminal_growth"]
     explicit, terminal = present_value(rows, *rates, "residual_income" if bank else "fcff")
     common = explicit + terminal + (start["value"] if bank else bridge)
@@ -106,7 +107,7 @@ def _bridge(figures: list[Row], end: str, sources: dict[str, Any] | None = None)
 
 def bridge_authorities(valuation: Row) -> dict[str, Row]:
     """Return supplemental numeric leaves from a freshly built or independently matched model."""
-    if valuation.get("schema_version") in (LEGACY_POLICY_VERSION, POLICY_VERSION):
+    if valuation.get("schema_version") == POLICY_VERSION:
         return dict(valuation.get("shares", {}).get("filed_inputs", {}))
     return {}
 
@@ -250,42 +251,17 @@ def _dated_opening(
     return OpeningModel(bank, periods, fraction, shares, start, bridge)
 
 
-def _starting_assumptions(result: ScenarioResult, bank: bool, as_of: str, *, legacy: bool = False) -> None:
-    assumptions = result["assumptions"]
-    starts = (
-        (("return_on_equity", "starting_roe"),)
-        if bank
-        else (("revenue_growth", "starting_growth"), ("reinvestment_rate", "starting_reinvestment"))
-    )
-    for name, starting_name in starts:
-        obs = result["history"].get(name, [])
-        if legacy and name == "reinvestment_rate":
-            obs = [o for o in obs if 0 <= o["value"] <= 100]
-        last = obs[-1] if obs else None
-        target = assumptions[name]
-        if not legacy and (not last or target["plain"] or drivers.rejection(name, last["value"])):
-            # Absent a separate seed, both forecast methods start at the case target.
-            continue
-        if last:
-            value = last["value"]
-            reason = "Latest comparable observation: " + last["formula"]
-            if name == "revenue_growth" and value > REVENUE_GROWTH_CAP:
-                value = REVENUE_GROWTH_CAP
-                reason += f", capped at {REVENUE_GROWTH_CAP:g}% a year"
-            assumptions[starting_name] = parameter(starting_name, (value,) * 3, "company", reason, as_of, [last])
-            continue
-        assumptions[starting_name] = parameter(
-            starting_name,
-            (target["base"],) * 3,
-            "default",
-            "Starting observation unavailable; hold the tier's default base driver",
-            as_of,
-            [],
-            default=f"{LEGACY_POLICY_VERSION}:{starting_name}",
-        )
-    result["assumption_coverage"] = coverage(assumptions)
-    thin = [n.replace("_", " ") for n, a in assumptions.items() if a.get("evidence_gap", "").startswith("Fewer than three")]  # fmt: skip
-    result.setdefault("problems", []).extend([] if legacy or not thin else [f"Fewer than three years of filed evidence support the {' and '.join(thin)}, so the forecast would rest on illustrative defaults."])  # fmt: skip
+def _with_trailing_margin(history: drivers.History, model: OpeningModel | None) -> drivers.History:
+    """Count the trailing year the forecast starts from: in place of a fiscal year that shares half or more of its
+    months, and as the newest year when most of it is new."""
+    start = model.start if model else {}
+    margins = history.get("operating_margin", [])
+    if "margin" not in start or any(o["end"] >= start["end"] for o in margins):
+        return history
+    trailing = DriverObservation(value=100 * start["margin"], inputs=start["inputs"], end=start["end"],
+                                 start=start["start"], formula="operating profit / revenue", trailing=True)  # fmt: skip
+    shared = (dt.date.fromisoformat(start["start"]) + dt.timedelta(days=180)).isoformat()
+    return {**history, "operating_margin": [*(o for o in margins if o["end"] < shared), trailing]}
 
 
 def _run_case(
@@ -322,15 +298,14 @@ def _publish_cases(
     bank, start, bridge, shares = model.bank, model.start, model.bridge, model.shares
     rate_name, growth_name = ("cost_of_equity", "long_term_growth") if bank else ("discount_rate", "terminal_growth")
     assumptions = result["assumptions"]
-    base = resolved.get("base")
-    comparison = base or min(resolved.values(), key=lambda row: row["equity_value"] or math.inf)
-    base_drivers = comparison["drivers"]
+    base = resolved["base"]
+    base_drivers = base["drivers"]
 
     def value(vals: dict[str, float]) -> float:
         """Reprice the base cash flows at the supplied sensitivity assumptions."""
         return _project(start, vals, model.fraction, bank, bridge["value"])[3]
 
-    equity = comparison["equity_value"]
+    equity = base["equity_value"]
     rate_effect = None
     if rate and rate.get("estimate"):
         shift = rate["uncertainty"]
@@ -342,7 +317,7 @@ def _publish_cases(
         except (ValueError, ArithmeticError):
             effect = math.inf
         rate_effect = (f"Uncertainty in borrowing cost at {result['valuation_date']}", effect)
-    problems, estimates = _materiality(bridge, shares, equity, rate_effect, case="base" if base else "modeled case")
+    problems, estimates = _materiality(bridge, shares, equity, rate_effect)
     if problems and bank:
         result["problems"].extend(problems)
         return
@@ -365,7 +340,6 @@ def _publish_cases(
     result["forecast_inputs"] = {k: start[k] for k in ("revenue", "margin", "value") if k in start}
     inputs = list(dict.fromkeys([*start["inputs"], *bridge["inputs"], *shares["inputs"],
                                  *(i for a in assumptions.values() for i in a["evidence"])]))  # fmt: skip
-    span_drivers = ("return_on_equity",) if bank else ("revenue_growth", "operating_margin")
     numerator = ("opening common book + discounted residual income and perpetuity" if bank
                  else "discounted FCFF and perpetuity + carrying-value equity bridge")  # fmt: skip
     denominator = (
@@ -375,27 +349,9 @@ def _publish_cases(
     )
     formula = f"max(0, {numerator}) / {denominator}"
     calcs = []
-    first, last = resolved[next(iter(resolved))]["drivers"], resolved[next(reversed(resolved))]["drivers"]
     for case, outcome in resolved.items():
-        direction = "above" if case == "lower" else "below" if case == "upper" else "outside"
-        invalidation = [
-            DriverInvalidation(
-                driver=name,
-                comparison=direction,
-                threshold=outcome["drivers"][name],
-                band=[first[name], last[name]],
-                unit="percent",
-                period_end=model.periods[4][1].isoformat(),
-                observation="comparable annual filing observation",
-            )
-            for name in span_drivers
-        ]
-        if base:
-            outcome["delta_from_base"] = outcome["per_share"] - base["per_share"]
-        outcome["invalidation"] = invalidation
-        outcome["primary_driver"] = span_drivers[0]
-        if base:
-            outcome["driver_delta_from_base"] = {k: v - base_drivers[k] for k, v in outcome["drivers"].items()}
+        outcome["delta_from_base"] = outcome["per_share"] - base["per_share"]
+        outcome["driver_delta_from_base"] = {k: v - base_drivers[k] for k, v in outcome["drivers"].items()}
         calc = Calc(f"value_per_share_{case}", f"Model value per share, {case} scenario (judgment)",
                     outcome["per_share"], "usd_per_share", formula, inputs)  # fmt: skip
         calc_row = asdict(calc)
@@ -407,50 +363,43 @@ def _publish_cases(
         calcs.append(calc_row)
     result["scenarios"] = resolved
 
-    if base is not None:
-        result["sensitivity"] = sensitivity(value, base_drivers, rate_name, growth_name, shares["value"])
-        result["implied_note"] = "Price-implied drivers require a dated comparable closing quote."
+    result["sensitivity"] = sensitivity(value, base_drivers, rate_name, growth_name, shares["value"])
+    result["implied_note"] = "Price-implied drivers require a dated comparable closing quote."
     result["calcs"] = calcs
 
 
-def build(
-    basis: ModelBasis,
-    company: Row,
-    rate: Row | None,
-    *,
-    legacy: bool = False,
-) -> ScenarioResult:
-    """Build a dated valuation record from company filings, rates, events, and fiscal dates."""
+def build(basis: ModelBasis, company: Row, rate: Row | None) -> ScenarioResult:
+    """Build a dated valuation record, publishing case values only when every input has evidence."""
     bank = bank_method(company)
     header = basis.header
-    observations = drivers.observations(basis.figures, header["valuation_date"], bank, company, legacy=legacy)
-    assumptions = drivers.scenario_assumptions(observations, bank, company["as_of"], rate, legacy=legacy)
+    observations = drivers.observations(basis.figures, header["valuation_date"], bank, company)
+    observations = _with_trailing_margin(observations, basis.opening)
+    assumptions = drivers.scenario_assumptions(observations, bank, company["as_of"], rate)
+    missing = [f"No evidence supports the {name.replace('_', ' ')}, which needs {drivers.GAPS[name]}."
+               for name in DRIVERS[bank] if name not in assumptions]  # fmt: skip
     result = cast(ScenarioResult, dict(
         header,
-        schema_version=LEGACY_POLICY_VERSION if legacy else POLICY_VERSION,
+        schema_version=POLICY_VERSION,
         method="residual income on opening common equity" if bank else "discounted cash flow to the firm",
         horizon="Ten fiscal forecast periods and a year-eleven perpetuity", report_date=company["as_of"],
         assumptions=assumptions,
-        assumption_coverage=coverage(assumptions), history=observations, problems=list(header["problems"]),
+        assumption_coverage=coverage(assumptions), history=observations, problems=[*header["problems"], *missing],
         scenarios={}, calcs=[], market_status="unavailable",
         valuation_grade=None,
     ))  # fmt: skip
     model = basis.opening
-    if model is None:
+    if model is None or result["problems"]:
         return result
     start, bridge = model.start, model.bridge
-    default_margin = not bank and assumptions["operating_margin"]["plain"]
-    if default_margin and start["margin"] <= 0:
-        result["problems"].append("loss-making baseline lacks company evidence for a profitable transition")
-        return result
     result["starting_state"] = start
     result["base_period"] = start["period"]
     result["bridge_treatments"] = bridge["treatments"]
     if not bank:
         result["equity_bridge"] = bridge
-        if not legacy and (default_margin or not math.isfinite(start["margin"])):
-            start["forecast_margin_at_target"] = True
-    _starting_assumptions(result, bank, company["as_of"], legacy=legacy)
+    if bank and (last := observations.get("return_on_equity", [])[-1:]):  # a bank starts from its latest return
+        assumptions["starting_roe"] = parameter("starting_roe", (last[0]["value"],) * 3, "company",
+                                                "Latest comparable observation: " + last[0]["formula"], company["as_of"], last)  # fmt: skip
+        result["assumption_coverage"] = coverage(assumptions)
 
     resolved: dict[str, ScenarioOutcome] = {}
     for case in SCENARIOS:
@@ -459,7 +408,12 @@ def build(
         except (ValueError, ArithmeticError) as exc:
             reason = str(exc) if isinstance(exc, ValueError) else "The forecast exceeded the model's numeric limits."
             result.setdefault("case_problems", {})[case] = f"{CASE_NAMES[case]} case unavailable. {reason}"
-    if resolved:
+    values = [outcome["per_share"] for outcome in resolved.values()]
+    if "base" not in resolved:  # the price is compared with the base case, so without it there is no valuation
+        result["problems"].append(result["case_problems"].pop("base"))
+    elif values != sorted(values):  # the letter reads the cases as a range, so they must run from bear to bull
+        result["problems"].append(OUT_OF_ORDER)
+    else:
         _publish_cases(result, model, resolved, rate)
     return result
 
@@ -510,8 +464,7 @@ def add_market_cross_checks(val: Row, price: Row, capital: list[Row] | None = No
     bank = "common_equity" in base
     fraction = base["rows"][0]["duration"]
     target = "return_on_equity" if bank else "revenue_growth"
-    seed = "starting_roe" if bank else "starting_growth"
-    vals = {seed: base["drivers"][target], **base["drivers"]}
+    vals = base["drivers"]
 
     bridge = 0.0 if bank else val["equity_bridge"]["value"]
 
@@ -553,9 +506,16 @@ def add_market_cross_checks(val: Row, price: Row, capital: list[Row] | None = No
                 "Earnings and book growth follow from ROE and retention, so the share price alone cannot identify "
                 "a standalone growth rate."
             )
-        elif val.get("schema_version") == POLICY_VERSION and roots[0] > REVENUE_GROWTH_CAP:
-            val["implied_note"] = "The price requires revenue growth beyond the 20% forecast policy."
         else:
-            val.pop("implied_note", None)
+            limit = f", beyond the {REVENUE_GROWTH_CAP:g}% the forecast allows" if roots[0] > REVENUE_GROWTH_CAP else ""
+            val["implied_note"] = (
+                f"The closing price assumes year-one sales growth of {rounded(roots[0], 1)}%{limit}, against "
+                f"{rounded(vals[target], 1)}% in the base case, with every other base assumption unchanged."
+            )
     else:
-        val["implied_note"] = "No unique admissible price-implied driver was found in the defined search interval."
+        driver = "return on equity" if bank else "year-one sales growth"
+        val["implied_note"] = f"No single {driver} from {low:g}% to {high:g}% gives the closing price."
+        with suppress(ValueError, ArithmeticError):
+            if not bank and gap(high) < 0:  # even the fastest growth leaves the value below the price
+                val["implied_note"] += (" The price assumes wider margins than the company has recorded, returns "
+                                        "above the cost of capital beyond year ten, or a lower cost of capital.")  # fmt: skip

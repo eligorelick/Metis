@@ -140,13 +140,23 @@ def test_scorecard_and_equity_bridge_use_the_same_filed_lease_placement(
         assert _bridge(inputs, end)["value"] == 20 - expected
 
 
-def test_filed_noncurrent_securities_are_separate_from_current_cash():
+@pytest.mark.parametrize(
+    ("current", "label", "tag", "amount"),
+    [
+        (("Short-term investments", "AvailableForSaleSecuritiesDebtSecuritiesCurrent", 5070),
+         "Long-term marketable investments", "AvailableForSaleSecuritiesDebtSecuritiesNoncurrent", 30019),
+        # AAPL's FY2026 balance sheet: $80.2 billion of noncurrent marketable securities beside $56.7 billion current.
+        (("Marketable securities", "MarketableSecuritiesCurrent", 5070),
+         "Marketable securities", "MarketableSecuritiesNoncurrent", 80213),
+    ],
+)  # fmt: skip
+def test_filed_noncurrent_securities_are_separate_from_current_cash(current, label, tag, amount):
     end = "2026-09-03"
     lines = [
         ("Cash and cash equivalents", "CashAndCashEquivalentsAtCarryingValue", 38364),
-        ("Short-term investments", "AvailableForSaleSecuritiesDebtSecuritiesCurrent", 5070),
+        current,
         ("Total current assets", "AssetsCurrent", 51600),
-        ("Long-term marketable investments", "AvailableForSaleSecuritiesDebtSecuritiesNoncurrent", 30019),
+        (label, tag, amount),
         ("Total assets", "Assets", 160000),
         ("Total liabilities and equity", "LiabilitiesAndStockholdersEquity", 160000),
     ]
@@ -164,8 +174,8 @@ def test_filed_noncurrent_securities_are_separate_from_current_cash():
     current = found["statement_cash"]
     assert current["number"] == 43_434e6
     long_term = found["statement_marketable_debt"]
-    assert long_term["number"] == 30_019e6
-    assert "AvailableForSaleSecuritiesDebtSecuritiesNoncurrent" not in current["context"]
+    assert long_term["number"] == amount * 1e6
+    assert tag not in current["context"]
     for claim in (current, long_term):
         saved = {**source, "bridge_table": True, "content": claim["passage"] + "\n" + claim["context"]}
         assert _bridge_amount(claim, claim["authority"], saved) == claim["number"]

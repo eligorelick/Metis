@@ -70,18 +70,7 @@ class SubscriptionStop(ReaderProviderError):
     """The included subscription or its registered account cannot be used for further calls."""
 
 
-_ACCOUNT_GUARD: ContextVar[Callable[[Provider, str], None] | None] = ContextVar("reader_account_guard", default=None)
 _REPORT_ENVIRONMENT: ContextVar[Mapping[str, str] | None] = ContextVar("reader_report_environment", default=None)
-
-
-@contextmanager
-def account_guard(check: Callable[[Provider, str], None]) -> Iterator[None]:
-    """Bind already-hashed authenticated account identities across a private validation series."""
-    token = _ACCOUNT_GUARD.set(check)
-    try:
-        yield
-    finally:
-        _ACCOUNT_GUARD.reset(token)
 
 
 def _object(value: Any) -> dict[str, Any]:
@@ -132,7 +121,8 @@ Copy the exact row label or a quote from a single line containing the number. Tr
 currency signs or commas. Use units, thousands, millions or billions as printed, and units for percentage points.
 Transcribe a filed zero or dash as located with value "0". Check liabilities and the notes for carrying borrowings.
 Return one entry per request, except one per component under the same request ID for components. Exclude duplicate
-subtotals, business acquisitions and financial investments. If missing, leave quote, value and scale empty. Never sum rows.
+subtotals, business acquisitions and financial investments. Never sum rows. If a measure is not there, set status
+"missing" and leave quote, value and scale empty. Return the JSON alone.
 """
 _TEXT = output_schema.STRING
 SCHEMA = output_schema.record(answers=output_schema.array(output_schema.record(
@@ -250,7 +240,7 @@ class _Batch:
         """Parse unique signed transcriptions for each requested measure or component."""
         try:
             if isinstance(output, str):
-                fenced = re.fullmatch(r"```(?:json)?\s*\n(.*?)\n```", output.strip(), re.I | re.S)
+                fenced = re.search(r"```(?:json)?\s*\n(.*?)\n```", output, re.I | re.S)  # notes may follow it
                 output = _read_json(fenced[1] if fenced else output)
         except (ValueError, TypeError):
             return []
@@ -318,8 +308,6 @@ def _generate(run: Path, state: Path, batch: _Batch, role: Role) -> dict[str, An
             identity = _digest(run_settings.account_key(run, identity, "codex"))
         if not _ACCOUNT_DIGEST.fullmatch(identity):
             raise SubscriptionStop("The subscription account was not verified.")
-        if guard := _ACCOUNT_GUARD.get():
-            guard(provider, identity)
         _pin(state.parent, provider, identity, fresh=True)
         account = identity
 

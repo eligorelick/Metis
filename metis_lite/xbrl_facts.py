@@ -15,13 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from . import share_reconciliation
-from .figures import (
-    MAGNITUDES,
-    METRICS,
-    _precision,
-    cik,
-    one_year_apart,
-)
+from .figures import MAGNITUDES, METRICS, _precision, cik, one_year_apart
 from .reference_data import FILING_REFERENCE
 
 AGENT = "sec_data"  # the "agent" named on figures code read from the structured data
@@ -151,7 +145,6 @@ def _reporting_basis(raw: dict[str, Any], as_of: str) -> tuple[bool, str]:
     return foreign, units.pop() if len(units) == 1 else ""
 
 
-CONFIRM_ONLY = {"total_loans"}  # filers tag loans gross or net of allowances: confirmed, never filled
 # Lines used only to work out operating income where the income statement prints none.
 HELPERS: dict[str, str] = _CATALOG["helpers"]
 YEARS_KEPT = 6

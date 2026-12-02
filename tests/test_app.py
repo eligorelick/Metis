@@ -22,6 +22,7 @@ from playwright import sync_api
 
 from metis_lite import app as app_mod
 from metis_lite import pipeline, runlock, runner, verify, writer
+from metis_lite.text import display_name
 
 FILING = (
     "Item 8. Financial Statements\n(In millions, except per share data) | 2025 | 2024\n"
@@ -315,9 +316,16 @@ def test_app_shell_uses_report_identity_at_each_supported_url(app: app_mod.App) 
 
 
 def test_names() -> None:
-    assert app_mod.nice_name("CULLEN/FROST BANKERS, INC.") == "Cullen/Frost Bankers, Inc."
-    assert app_mod.nice_name("COSTCO WHOLESALE CORP /NEW") == "Costco Wholesale Corp"
-    assert app_mod.nice_name("NIKE, Inc.") == "NIKE, Inc."
+    assert display_name("CULLEN/FROST BANKERS, INC.") == "Cullen/Frost Bankers, Inc."
+    assert display_name("COSTCO WHOLESALE CORP /NEW") == "Costco Wholesale Corp"
+    assert display_name("NIKE, Inc.") == "NIKE, Inc."
+    # The company's own filing settles punctuation and capitals the SEC's name index drops.
+    filing = "AMAZON.COM, INC.\nAmazon.com, Inc. was incorporated in 1994. References to Amazon.com, Inc. include"
+    assert display_name("AMAZON COM INC", filing) == "Amazon.com, Inc."
+    assert (
+        display_name("JPMORGAN CHASE & CO", "JPMorgan Chase & Co. is a financial holding company")
+        == "JPMorgan Chase & Co."
+    )
 
 
 class FakeProcess:

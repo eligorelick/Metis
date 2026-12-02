@@ -18,6 +18,7 @@ BILLING = {"claude": "claude-subscription"}
 CHATGPT_BILLING = "chatgpt"
 MAX_REQUIRED = "Claude Max sign-in could not be verified with extra usage disabled."
 SIGNED_OUT = "Claude Code is signed out. Sign in again, then run the same command to resume."
+UNCHECKED = "Claude Max sign-in could not be checked just now. Run the same command again to resume."
 
 
 def environment() -> dict[str, str]:
@@ -173,8 +174,8 @@ def validation_auth(cli: list[str], env: dict[str, str], cwd: Path) -> str:
                 settings = json.loads(path.read_text(encoding="utf-8"))
                 if not isinstance(settings, dict) or _unsafe_settings(settings):
                     raise IncludedUsageError(MAX_REQUIRED)
-    except (OSError, ValueError):
-        raise IncludedUsageError(MAX_REQUIRED) from None
+    except (OSError, ValueError):  # a file being rewritten or briefly locked
+        raise IncludedUsageError(UNCHECKED) from None
     account = state.get("oauthAccount")
     if not isinstance(account, dict) or account.get("hasExtraUsageEnabled") is not False:
         raise IncludedUsageError(MAX_REQUIRED)
@@ -183,7 +184,7 @@ def validation_auth(cli: list[str], env: dict[str, str], cwd: Path) -> str:
                                capture_output=True, timeout=10)  # fmt: skip
         status = json.loads(check.stdout)
     except (OSError, subprocess.SubprocessError, ValueError):
-        raise IncludedUsageError(MAX_REQUIRED) from None
+        raise IncludedUsageError(UNCHECKED) from None
     if isinstance(status, dict) and status.get("loggedIn") is False:
         raise IncludedUsageError(SIGNED_OUT)
     if check.returncode or not isinstance(status, dict) or not max_account_matches(status, account):

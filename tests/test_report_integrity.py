@@ -156,42 +156,39 @@ def test_narrative_cannot_restore_a_duplicate_figure_from_the_reviewed_subset(tm
     assert set(captured) == {"operating_income"}
 
 
-def test_cross_citation_cannot_swap_figures(tmp_path: Path) -> None:
+def test_a_cited_figure_keeps_its_display_and_date_in_natural_wording(tmp_path: Path) -> None:
     run = saved_run(tmp_path)
     sources = verify.load_sources(run)
-    claims = _filed_income_rows()
     company = pipeline._read(run / "company.json")
-    ev = writer.evidence(claims, [], sources, company=company)
+    ev = writer.evidence(_filed_income_rows(), [], sources, company=company)
     assert set(ev) == {"revenue", "operating_income"}
     revenue = binding.figure_phrase(ev["revenue"]["atom"], company["name"])
     operating = binding.figure_phrase(ev["operating_income"]["atom"], company["name"])
     assert not writer.check_sentence({"text": f"{revenue}; {operating}.", "cites": list(ev)}, ev)
+    # AMZN drafts: natural wording with the supplied display and date, in a sentence or a table cell.
+    natural = "Revenue for the fiscal year ended 2025-12-31 was $1.20 billion and operating income was $300.0 million."
+    assert not writer.check_sentence({"text": natural, "cites": list(ev)}, ev)
+    assert not writer.check_sentence({"text": "$1.20 billion", "cites": ["revenue"]}, ev)
+    assert writer.check_sentence({"text": "$300.0 million", "cites": ["revenue"]}, ev)  # a figure it does not cite
+    one = "Revenue for the fiscal year ended 2025-12-31 was $1.20 billion."
+    assert not writer.check_sentence({"text": one, "cites": ["revenue"]}, ev)
     for old, changed in (
-        ("Example Co", "Another Co"),
         ("2025-12-31", "2024-12-31"),
-        ("fiscal year ended", "quarter ended"),
-        ("$1.20 billion", "EUR 1.20 billion"),
         ("$1.20 billion", "$1.20 million"),
+        ("$1.20 billion", "$1.2 billion"),
+        ("$1.20 billion", "EUR 1.20 billion"),
         ("$1.20 billion", "1.20 billion shares"),
+        ("$1.20 billion", "$1.20 billion shares"),
+        ("$1.20 billion", "$11.20 billion"),
+        ("$1.20 billion", "−$1.20 billion"),  # a sign the figure does not carry
+        ("was $1.20 billion.", "was $1.20 billion in 2019."),  # a year outside the cited evidence
+        ("was $1.20 billion.", "was $1.20 billion and costs were $2,025 million."),  # an amount shaped like its year
+        ("was $1.20 billion", "tripled to $1.20 billion"),  # a spelled amount the filing does not state
     ):
-        assert writer.check_sentence({"text": revenue.replace(old, changed), "cites": list(ev)}, ev)
-    cell = {"text": "$1.20 billion", "cites": list(ev)}
-    assert not writer.check_sentence(cell, ev, scope=("Example Co", "Revenue", "fiscal year ended 2025-12-31"))
-    assert writer.check_sentence(cell, ev, scope=("Example Co", "Operating income", "fiscal year ended 2025-12-31"))
-    assert writer.check_sentence(cell, ev, scope=("Example Co", "Revenue", "fiscal year ended 2024-12-31"))
-    # AMZN, EXP and ADBE drafts: a title that names its subject, and a note after the exact row or column wording.
-    noted = ("Example Co annual results", "Revenue (as filed)", "Fiscal year ended 2025-12-31 (52 weeks)")
-    assert not writer.check_sentence(cell, ev, scope=noted)
-    assert not writer.check_sentence(cell, ev, scope=("Example Co", "Revenue", "FY ended 2025-12-31"))
-    for i, wording in enumerate(("Annual results", "Revenue growth", "Change from fiscal year ended 2025-12-31")):
-        assert writer.check_sentence(cell, ev, scope=(*noted[:i], wording, *noted[i + 1 :]))
-    sentence = {
-        "text": revenue.replace("$1.20 billion", "$300.0 million")
-        + "; "
-        + operating.replace("$300.0 million", "$1.20 billion"),
-        "cites": ["revenue", "operating_income"],
-    }
-    assert writer.check_sentence(sentence, ev)
+        assert writer.check_sentence({"text": one.replace(old, changed), "cites": ["revenue"]}, ev)
+    # Code no longer catches two cited figures swapped within one sentence; the independent checker reads it.
+    swapped = "Revenue for the fiscal year ended 2025-12-31 was $300.0 million and operating income was $1.20 billion."
+    assert not writer.check_sentence({"text": swapped, "cites": list(ev)}, ev)
 
 
 def test_saved_review_is_invalid_after_draft_edit() -> None:
@@ -334,8 +331,41 @@ def test_reports_progress_from_partial_to_verified(tmp_path: Path) -> None:
         f.write("\nAmended filing.")
     with pytest.raises(RuntimeError, match="has not read"):
         pipeline.layout(run)
-    assert pipeline.publication(run) == ("pending", None)
-    assert not out.exists()
+    assert pipeline.publication(run) == ("verified", out)  # a refused layout keeps the report already published
+
+
+def test_a_saved_model_that_no_longer_matches_lays_out_as_partial(tmp_path, monkeypatch):
+    run = saved_run(tmp_path)
+    company = pipeline._read(run / "company.json")
+    pipeline._write(run / "valuation.json", {"ticker": "EXM", "scenarios": {"base": {"per_share": 10.0}}})
+    draft = {
+        "input_sha": "same-input",
+        "judgment_version": writer.JUDGMENT_VERSION,
+        "sections": [
+            {
+                "key": "summary",
+                "paragraphs": [{"sentences": [{"text": "A.", "cites": ["scenario:base"]}]}],
+                "tables": [],
+            }
+        ],
+    }
+    pipeline._write(run / "writer.json", draft)
+    monkeypatch.setattr(writer.scorecard, "load", lambda run_dir: {})  # no saved grades in this fixture
+    val = pipeline._read(run / "valuation.json")
+    inputs = pipeline.review_context(company, [], val.get("calcs", []), val, verify.load_sources(run), [])
+    inputs = pipeline._judgment_review_context(inputs, draft, writer.draft_judgments(draft, run, company, val))
+    assert "scenario:base" in inputs[-2]
+    rv = {"complete": True, "version": pipeline.REVIEW_VERSION, "draft_sha": pipeline.review_digest(draft, *inputs)}
+    pipeline._write(run / "writer_review.json", {**rv, "rewrites": {}, "verdicts": {}})
+    monkeypatch.setattr(pipeline.report_inputs.Inputs, "model_matches", lambda self, val: False)
+    out = pipeline.layout(run)
+    assert pipeline.publication(run) == ("partial", out)
+    assert pipeline._read(run / "acceptance.json")["saved model matches report evidence"] is False
+    # Removing the draft afterwards is refused without touching the published report.
+    (run / "writer.json").unlink()
+    with pytest.raises(RuntimeError, match="has not read"):
+        pipeline.layout(run)
+    assert pipeline.publication(run) == ("partial", out)
 
 
 def test_empty_narrative_still_lays_out_financials_and_research_only_limit(tmp_path: Path) -> None:
@@ -463,19 +493,12 @@ def test_calculation_statement_keeps_issuer_and_multi_period_scope() -> None:
     period = "fiscal year from 2024-01-01 to 2024-12-31, fiscal year from 2025-01-01 to 2025-12-31"
     text = f"SEC CIK 1 Revenue growth using {period} was 20.0%."
     good = {"text": text, "cites": ["calc:growth"]}
-    assert writer.check_sentence({"text": "Revenue total was TWD 130.", "cites": ["calc:rival"]}, ev)
+    assert writer.check_sentence({"text": "Revenue total was $130.", "cites": ["calc:rival"]}, ev)
     assert writer.check_sentence(good, ev) == ""
     assert writer.check_sentence({**good, "text": text.replace("CIK 1", "CIK 2")}, ev)
     assert writer.check_sentence({**good, "text": text.replace("2024-01-01", "2023-01-01")}, ev)
-    assert (
-        writer.check_sentence(
-            {"text": "20.0%", "cites": good["cites"]}, ev, scope=("SEC CIK 1", "Revenue growth", period)
-        )
-        == ""
-    )
-    assert writer.check_sentence(
-        {"text": "20.0%", "cites": good["cites"]}, ev, scope=("SEC CIK 2", "Revenue growth", period)
-    )
+    assert writer.check_sentence({"text": "Revenue grew 20.0% in 2025.", "cites": good["cites"]}, ev) == ""
+    assert writer.check_sentence({"text": "Revenue grew 20.0% in 2023.", "cites": good["cites"]}, ev)
     draft = {
         "sections": [
             {
@@ -483,7 +506,7 @@ def test_calculation_statement_keeps_issuer_and_multi_period_scope() -> None:
                 "paragraphs": [],
                 "tables": [
                     {
-                        "title": "SEC CIK 1",
+                        "title": "Example growth",
                         "columns": ["Measure", period],
                         "rows": [
                             {
@@ -500,7 +523,7 @@ def test_calculation_statement_keeps_issuer_and_multi_period_scope() -> None:
     }
     clean, dropped = writer.check_report(draft, ev)
     assert clean["sections"][0]["tables"] and not dropped
-    draft["sections"][0]["tables"][0]["title"] = "SEC CIK 2"
+    draft["sections"][0]["tables"][0]["title"] = "SEC CIK 1"  # a number in a heading
     clean, dropped = writer.check_report(draft, ev)
     assert not clean["sections"][0]["tables"] and dropped
     firm = {"name": "Example", "ticker": "EXM", "cik": 1, "reporting_currency": "TWD", "as_of": "2026-11-17"}

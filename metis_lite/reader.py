@@ -30,7 +30,7 @@ from .source_records import SourceIndex
 POLICY = "reader-policy.json"
 QUESTIONS = "paired-statement-plan.json"
 DECISIONS = "reader-decisions.json"
-LABEL = "Located by AI \u00b7 verified"
+LABEL = "Located by AI"  # shown after a confidence level such as "Verified"
 CLAIM_PREFIX = "reader:"
 PERIOD_CONFLICT = "The same amount would be accepted for different filing periods."
 Row = dict[str, Any]
@@ -174,7 +174,7 @@ def _record(
         currency=a["currency"], unit=q["unit"], scale=result.scale, number=value, value=display(dict(a)),
         source=sid, passage=result.passage, filing=src["accession"], authority=a,
         text="", agent="code" if zero else "filing_reader", source_kind="sec", checker=second,
-        evidence_label="Reconciled balance sheet" if zero else LABEL,
+        evidence_label="Reconciled balance sheet" if zero else "Located by AI · verified",  # as sealed in saved claims
         check_reason=result.reason if zero else "Independent filing evidence agrees with the printed disclosure.",
         **({} if zero else {"reader_verification": {"request_id": q["id"], "reader": first, "checker": second}}),
         reader_evidence={"question": q, **proofs, **({"formula": formula} if operands else {}),
@@ -352,7 +352,7 @@ def _replay(run: Path, company: Row, *, generate: bool = False) -> tuple[list[Ro
     _derive(decisions, claims, inventory, {q["id"]: q for p in packets for q in p["requests"]})
     receipt = {"attempted": bool(packets), "questions": decisions, "usage": usage}
     if saved is not None and receipt != saved:
-        raise ValueError("The completed filing decisions differ from the sealed responses.")
+        raise ValueError("The completed filing decisions differ from the sealed responses. Start a new report.")
     if generate and saved is None:
         _load(run, company)
         run_settings.write(run / DECISIONS, receipt, immutable=True)
@@ -373,7 +373,7 @@ def _sources(sources: SourceIndex, inventory: dict[str, Row], claims: list[Row],
 
 def _error(run: Path, error: BaseException) -> ReaderOverlayError:
     path = run / ".reader-stop.json"
-    if not path.exists():
+    if not path.exists() and not isinstance(error, OSError):  # a file error may pass: fail this attempt only
         failure = {
             "fatal": str(error),
             "provider_stop": isinstance(error, reader_provider.ReaderProviderError),
@@ -404,8 +404,8 @@ def check_stop(run: Path, *, verify_existing: bool = False) -> None:
     if verify_existing and (run / QUESTIONS).is_file() and (run / DECISIONS).is_file():
         try:
             _replay(run, _read(run, "company.json"))
-        except (ValueError, RuntimeError, OSError, KeyError, TypeError) as error:
-            raise _error(run, error) from error
+        except (ValueError, RuntimeError, OSError, KeyError, TypeError) as error:  # not saved: a file lock passes
+            raise ReaderOverlayError(f"Filing reader stopped. {error}") from error
 
 
 def _core(row: Row) -> Row:

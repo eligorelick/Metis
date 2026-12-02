@@ -5,24 +5,14 @@
     "cost_distribution": "Cost and distribution advantage",
     "controls_audit": "Controls and audit",
     "rights_related": "Shareholder rights and related parties",
-    "delivery": "Delivery on commitments"
+    "delivery": "Commitments and compliance"
   },
   "financial_labels": {
     "Sector-normalized operating margin": "Operating margin",
+    "Three-year revenue CAGR": "Three-year annualized revenue growth",
+    "Three-year annualized economic share dilution": "Yearly change in share count over three years",
     "Three-year free cash flow margin": "Three-year free cash flow as a share of revenue",
     "Three-year (operating cash flow - cash capex) / common earnings": "Three-year free cash flow as a share of common earnings"
-  },
-  "filing_items": {
-    "1": "Business description",
-    "1A": "Risk factors",
-    "3": "Legal proceedings",
-    "5": "Shareholder and market information",
-    "7": "Management discussion",
-    "9": "Changes in accountants",
-    "9A": "Internal controls",
-    "10": "Directors and governance",
-    "12": "Beneficial ownership",
-    "13": "Related-party transactions and independence"
   },
   "plain_reasons": [
     [
@@ -31,11 +21,11 @@
     ],
     [
       "overlap with carrying borrowings|finance leases and borrowings|overlap between current borrowings|finance lease liabilities cannot",
-      "The filings do not show how lease payments fit into the reported debt{}"
+      "The filings do not show how lease payments fit into the reported debt on{}"
     ],
     [
       "conflicting .*borrowing components|borrowing and finance lease balances",
-      "The debt figures in the filings cannot be used together{}"
+      "The debt figures in the filings cannot be used together on{}"
     ],
     [
       "aligned operating profit and sales|starting revenue and margin",
@@ -43,7 +33,7 @@
     ],
     [
       "no comparable common share count|diluted share counts require|filed split multiplier",
-      "The share counts cannot be compared across reporting dates{}"
+      "The share counts cannot be compared across reporting dates on{}"
     ],
     [
       "diluted shares require|annual report's diluted share counts",
@@ -59,7 +49,7 @@
     ],
     [
       "unmatched fiscal-year|fiscal-year (start|gap)|consecutive filed fiscal year|fiscal calendar|verified comparable fiscal year",
-      "The filings lack a reliable set of matching reporting periods{}"
+      "The filings lack a reliable set of matching reporting periods for{}"
     ],
     [
       "common cash dividends|completed common buybacks",
@@ -71,15 +61,15 @@
     ],
     [
       "no filed cash and equivalents|cash and (short-term investment balances|current liquid investments)",
-      "The filings lack usable cash and short-term investment figures{}"
+      "The filings lack usable cash and short-term investment figures for{}"
     ],
     [
       "common book equity|nonfinite common equity",
-      "The filings do not establish the net assets belonging to common shareholders{}"
+      "The filings do not establish the net assets belonging to common shareholders on{}"
     ],
     [
       "filed .*could not be established|uncertainty in .*could move the base value",
-      "The filings lack a reliable balance for an item that affects share value{}"
+      "The filings lack a reliable balance for an item that affects share value on{}"
     ],
     [
       "binding cet1|same-approach stress",
@@ -91,15 +81,19 @@
     ],
     [
       "no eligible (?!observations)|changes accounting basis|conflicting (scope|or unsupported)|scope or amount",
-      "The financial figures needed for this grade are missing or cannot be compared{}"
+      "The financial figures needed for this grade are missing or cannot be compared for{}"
     ],
     [
-      "required saved filing inventory",
-      "Parts of the company's filings needed for this grade are missing"
+      "checklist candidates",
+      "A filing passage that may show a weakness has not been reviewed"
     ],
     [
-      "checklist candidates|no substantiated economic finding|no eligible observations",
-      "The filings provide too little confirmed evidence for this grade"
+      "no substantiated economic finding|no eligible observations|fewer than two checked findings",
+      "The research found too little checked evidence for this grade"
+    ],
+    [
+      "fewer than two of its three evidence areas",
+      "Fewer than two of its three evidence areas could be graded"
     ],
     [
       "previously checked findings|conflicting evidence prevents",

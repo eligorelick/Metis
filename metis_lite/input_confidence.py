@@ -566,6 +566,7 @@ def _share_class(member: str) -> str:
 def _filed_share_counts(figures: list[Row], anchor: str, *, cover_only: bool, ticker: str = "") -> Row | None:
     """Choose the latest complete filed count and collect alternatives relevant to the model date."""
     filings: dict[tuple[str, str, str, str], list[Row]] = defaultdict(list)
+    cover = {_authority(r).get("accession"): r["common_listings"] for r in figures if r.get("common_listings")}
     for row in figures:
         a = _authority(row)
         if row["metric"] not in GROUPS["shares"] or a.get("unit") != "shares":
@@ -579,7 +580,7 @@ def _filed_share_counts(figures: list[Row], anchor: str, *, cover_only: bool, ti
             classes = []
         listings = [dict(entry, security_class=entry["security_class"] if entry["security_class"] in classes
                          else _share_class(entry.get("class_member") or entry["security_class"]))
-                    for entry in row.get("common_listings", [])]  # fmt: skip
+                    for entry in row.get("common_listings") or cover.get(a["accession"], [])]  # fmt: skip
         if cover_only and member and security not in classes:
             security = next((entry["security_class"] for entry in listings if entry.get("class_member") == member
                              and entry["security_class"] in classes), security)  # fmt: skip

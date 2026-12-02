@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -154,7 +155,9 @@ def _identity(company: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def _yahoo_snapshot(company: dict[str, Any], valuation: dict[str, Any]) -> dict[str, Any]:
+def _yahoo_snapshot(
+    company: dict[str, Any], valuation: dict[str, Any], peers: Mapping[str, str] | None = None
+) -> dict[str, Any]:
     ticker = company["ticker"]
     shares = valuation.get("shares") or {}
     anchor = valuation.get("valuation_date") or shares.get("period_end")
@@ -185,6 +188,7 @@ def _yahoo_snapshot(company: dict[str, Any], valuation: dict[str, Any]) -> dict[
         result["history"] = [
             {**observation(day, chart.on_basis(price, limit)), "basis": "split_adjusted_close",
              "raw_close": chart.on_basis(price, chart.available_at(day)),
+             **({"traded_value": chart.traded[day]} if day in chart.traded else {}),
              "adjustment_basis": f"{instrument}:split-only:{limit.isoformat()}",
              "adjustment_available_at": limit.isoformat()}
             for day, price in sorted(completed_closes.items()) if day >= start
@@ -195,6 +199,19 @@ def _yahoo_snapshot(company: dict[str, Any], valuation: dict[str, Any]) -> dict[
         {"effective_at": stamp.isoformat(), "new_shares_per_old_share": ratio}
         for stamp, ratio in sorted(chart.splits.items())
     ]
+    result["dividends"] = [{"date": day.isoformat(), "amount": chart.on_basis(amount, limit)}  # on the closes' basis
+                           for day, amount in sorted(chart.dividends.items()) if start <= day <= limit.date()]  # fmt: skip
+    peers = peers or {}
+    for key in ("SPY", *(peer for peer in peers if not peer.startswith("CIK"))):  # a failure leaves out one measure
+        # A rival's closes reach back before its fiscal year end, so a later stock split can be ruled out.
+        try:
+            begin = min(start, _day(peers[key]) - dt.timedelta(days=7)) if peers.get(key) else start
+            other = market_yahoo.chart(key, begin, instrument_type="ETF" if key == "SPY" else "EQUITY")
+            record = {"source_url": other.source_url, "splits": sorted(s.date().isoformat() for s in other.splits),
+                      "closes": {day.isoformat(): other.on_basis(close, limit) for day, close in other.through(limit).items()}}  # fmt: skip
+        except (market_yahoo.MarketError, ValueError, OverflowError) as exc:
+            record = {"error": str(exc) or "Yahoo Finance returned an invalid close."}
+        result.setdefault("comparisons", {})[key] = record
 
     latest = _session_quote(result, company, valuation, limit)
     if latest.get("price") and (cap := market_yahoo.quarterly_cap(ticker, _day(latest["date"]))):
@@ -219,7 +236,7 @@ def snapshot(
     anchor = valuation.get("valuation_date") or (valuation.get("shares") or {}).get("period_end")
     retry = matches and market_yahoo.transient_failure(captured.get("history_error", ""))
     if materialize and (not path.exists() or retry):
-        captured = _yahoo_snapshot(company, valuation)
+        captured = _yahoo_snapshot(company, valuation, {r["ticker"]: (r.get("report") or {}).get("period", "") for r in json.loads((run_dir / "rivals.json").read_bytes()) if r.get("ticker")} if (run_dir / "rivals.json").exists() else {})  # fmt: skip
         transient = market_yahoo.transient_failure(captured.get("history_error", ""))
         run_settings.write(failed_path if transient else path, captured)
         write_json(history_path, captured["history"])

@@ -39,6 +39,148 @@ def price_calc(price: dict[str, Any]) -> Calc:
                 "usd_per_share", f"market data from {price.get('source', 'the price source')}; not from a filing", [])  # fmt: skip
 
 
+def _measure(latest: dict[str, Any], key: str, name: str, value: float, unit: str, formula: str, *inputs: str,
+             url: str = "", **leaf: Any) -> dict[str, Any]:  # fmt: skip
+    """One dated price measure; one with its own source address also carries that source as a market leaf."""
+    row = asdict(Calc(key, name, value, unit, formula, list(inputs)))
+    if url:
+        source = dict(t="calc", display=leaf.get("end"), formula=latest["source"], url=url, inputs=[], start="",
+                      currency="USD", period_type="balance_sheet_date", **leaf)  # fmt: skip
+        row["market"] = {inputs[0]: source}
+    return row
+
+
+def price_calcs(snap: dict[str, Any], price: dict[str, Any], val: dict[str, Any], figs: list[dict[str, Any]],
+                company: dict[str, Any], rivals: list[dict[str, Any]]) -> list[dict[str, Any]]:  # fmt: skip
+    """Describe the saved closes and each company's P/E as dated calculations; missing data leaves out one measure."""
+    saved = [] if price.get("history_error") else snap.get("history") or []
+    rows = [r for r in saved if r.get("basis") == "split_adjusted_close" and _number(r.get("price"))]
+    if not rows:
+        return []
+    end, close = rows[-1]["date"], rows[-1]["price"]
+    a_year_before = f"{int(end[:4]) - 1}{end[4:]}"
+    year = rows[max((i for i, r in enumerate(rows) if r["date"] <= a_year_before), default=len(rows)) :]
+    shares = val.get("shares") or {}
+    traded = [r["traded_value"] for r in rows[-50:] if "traded_value" in r]
+
+    month_ends = list({r["date"][:7]: [r["date"], r["price"]] for r in year}.values())
+    latest = _measure(rows[-1], "price_close", f"Latest close on {long_date(end)}", close, "usd_per_share",
+                      "daily close, split-adjusted", "market:history", url=rows[-1]["source_url"],
+                      label=f"{len(rows)} daily closes from {rows[0]['date']}", cik=str(company["cik"]), end=end,
+                      omitted=[], points=month_ends)  # fmt: skip
+    out = [latest]
+    omitted = ["Less than a year of closes was saved, so the 52-week measures and averages are left out."]
+    if year:
+        measures, omitted = _year_measures(rows, year, snap, company)
+        out += measures
+
+    if price.get("date") == end and shares.get("value"):
+        out.append(_measure(rows[-1], "price_market_value", f"Market value at the {long_date(end)} close",
+                            price["price"] * shares["value"], "usd", f"close x common shares outstanding at "
+                            f"{shares['period_end']}", "market:history", *shares["inputs"]))  # fmt: skip
+    else:
+        omitted.append(price.get("error") or "No filed share count matches the latest close.")
+
+    if len(traded) == 50:
+        out.append(_measure(rows[-1], "price_traded_value", f"Average daily traded value over the 50 sessions to "
+                            f"{long_date(end)}", sum(traded) / 50, "usd", "mean of close x shares traded in each "
+                            "session", "market:history"))  # fmt: skip
+    else:
+        omitted.append("Daily volume was not saved, so the average traded value is left out.")
+
+    for rival in [{"ticker": company["ticker"]}, *rivals]:
+        if multiple := _price_to_earnings(rival, rows, snap, figs, company):
+            out.append(multiple)
+    latest["market"]["market:history"]["omitted"] = omitted  # why each measure left out is missing, in order
+    return out
+
+
+def _year_measures(rows: list[dict[str, Any]], year: list[dict[str, Any]], snap: dict[str, Any],
+                   company: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:  # fmt: skip
+    """Return the measures that need a year of closes, and why any of them is left out."""
+    start, end, close = year[0]["date"], rows[-1]["date"], rows[-1]["price"]
+    out, omitted = [], []
+    high = max(year, key=lambda r: r["price"])
+    low = min(year, key=lambda r: r["price"])
+    out.append(_measure(rows[-1], "price_high", f"52-week closing high, on {long_date(high['date'])}", high["price"],
+                        "usd_per_share", f"highest close from {start} to {end}", "market:history"))  # fmt: skip
+    out.append(_measure(rows[-1], "price_low", f"52-week closing low, on {long_date(low['date'])}", low["price"],
+                        "usd_per_share", f"lowest close from {start} to {end}", "market:history"))  # fmt: skip
+    out.append(_measure(rows[-1], "price_below_high", "Latest close below the 52-week closing high",
+                        100 * (1 - close / high["price"]), "percent",
+                        f"100 x (1 - close on {end} / high on {high['date']})", "market:history"))  # fmt: skip
+
+    for n in (50, 200):
+        if len(rows) >= n:
+            out.append(_measure(rows[-1], f"price_average_{n}", f"Average close over the {n} sessions to "
+                                f"{long_date(end)}", sum(r["price"] for r in rows[-n:]) / n, "usd_per_share",
+                                f"mean of the closes from {rows[-n]['date']} to {end}", "market:history"))  # fmt: skip
+
+    out.append(_measure(rows[-1], "price_return", f"Price return from {long_date(start)} to {long_date(end)}",
+                        100 * (close / year[0]["price"] - 1), "percent",
+                        "100 x (close / close a year earlier - 1); split-adjusted, dividends excluded",
+                        "market:history"))  # fmt: skip
+
+    spy = (snap.get("comparisons") or {}).get("SPY") or {}
+    spy_closes = spy.get("closes") or {}
+    if {start, end} <= spy_closes.keys():
+        out.append(_measure(rows[-1], "price_spy_return", f"S&P 500 proxy (SPY) price return from {long_date(start)} "
+                            f"to {long_date(end)}", 100 * (spy_closes[end] / spy_closes[start] - 1), "percent",
+                            "100 x (SPY close / SPY close a year earlier - 1); split-adjusted, dividends excluded",
+                            "market:spy", url=spy["source_url"], label="SPY daily closes", cik=str(company["cik"]),
+                            end=end))  # fmt: skip
+    else:
+        omitted.append(spy.get("error") or "SPY closes on the same dates were not saved, so the market comparison "
+                       "is left out.")  # fmt: skip
+
+    # The largest fall from an earlier closing high: the trough and the highest close before it.
+    fall, trough = max((1 - r["price"] / max(x["price"] for x in year[: i + 1]), i) for i, r in enumerate(year))
+    peak = max(year[: trough + 1], key=lambda r: r["price"])["date"]
+    out.append(_measure(rows[-1], "price_drawdown", f"Largest fall from an earlier closing high, {long_date(peak)} "
+                        f"to {long_date(year[trough]['date'])}", 100 * fall, "percent",
+                        f"100 x (1 - close / highest earlier close), largest from {start} to {end}",
+                        "market:history"))  # fmt: skip
+
+    if paid := [d for d in snap.get("dividends", []) if start < d["date"] <= end]:
+        total = sum(d["amount"] for d in paid)
+        out.append(_measure(rows[-1], "price_dividend_yield", f"Dividend yield, twelve months to {long_date(end)}",
+                            100 * total / close, "percent", f"100 x the ${total:g} a share with ex-dates from "
+                            f"{paid[0]['date']} to {paid[-1]['date']} / latest close", "market:history"))  # fmt: skip
+    else:
+        omitted.append("No dividend went ex in the twelve months." if "dividends" in snap
+                       else "Dividends were not saved with these prices.")  # fmt: skip
+    return out, omitted
+
+
+def _price_to_earnings(rival: dict[str, Any], rows: list[dict[str, Any]], snap: dict[str, Any],
+                       figs: list[dict[str, Any]], company: dict[str, Any]) -> dict[str, Any] | None:  # fmt: skip
+    """Return the company's or a rival's P/E, or None (a dash) for a missing price or EPS, a loss or a later split."""
+    ticker = rival["ticker"]
+    mine = ticker == company["ticker"]
+    record: dict[str, Any] = (snap.get("comparisons") or {}).get(ticker) or {}
+    if mine:
+        splits = [s["effective_at"][:10] for s in snap.get("splits", [])]
+        record = {"closes": {r["date"]: r["price"] for r in rows}, "splits": splits}
+    key = ("diluted_eps", "fiscal_year", "USD/shares", "" if mine else ticker)
+    eps = [f for f in figs if (f["metric"], f["period_type"], f.get("unit"), f["company"]) == key]
+    eps.sort(key=lambda f: (f["period_end"], not f["id"].startswith("reader")))
+    closes = record.get("closes")
+    if not eps or eps[-1]["value"] <= 0 or not closes:
+        return None
+    latest, year_end = eps[-1], eps[-1]["period_end"]
+    if min(closes) > year_end or any(split > year_end for split in record["splits"]):
+        return None
+    if {f["value"] for f in eps if f["period_end"] == year_end} != {latest["value"]}:
+        return None
+    on = max(closes)
+    return _measure(rows[-1], "price_to_earnings" if mine else f"rival_{ticker}_price_to_earnings",
+                    f"{ticker} P/E: close on {long_date(on)} / diluted EPS for the fiscal year ended "
+                    f"{long_date(year_end)}", closes[on] / latest["value"], "multiple",
+                    "close / diluted earnings per share", "market:history" if mine else "market:peer_" + ticker,
+                    latest["id"], url="" if mine else record["source_url"], label=f"{ticker} daily closes",
+                    cik=str((rival.get("report") or {}).get("cik")), end=on)  # fmt: skip
+
+
 def _borrowing_rate(figs: list[dict[str, Any]], anchor: str) -> _EstimatedCapitalCost | None:
     observations: list[dict[str, Any]] = []
     for metric in ("interest_expense", "statement_interest"):
@@ -86,6 +228,7 @@ def cost_of_capital(figs: list[dict[str, Any]], tax: Calc | None, equity: float,
             f"Equity beta, {beta['observations'][0]['start_date']} to {beta['end']} ({beta['weeks']} pairs). "
             f"Raw slope {rounded(raw, 2, grouping=False)}, adjusted beta {rounded(shrunk, 2, grouping=False)}{bound}."
         )
+        b.display = rounded(adjusted, 2, grouping=False)
         b.formula = f"0.67 × raw slope + 0.33, bounded between 0.4 and 2.0. {beta['source']} split-only returns vs SPY."
     ke = Calc("cost_of_equity", "Cost of equity", rf.value + b.value * EQUITY_RISK_PREMIUM, "percent",
               f"risk-free rate + beta x an equity risk premium of {EQUITY_RISK_PREMIUM:g}% (the premium is a stated "
@@ -118,8 +261,11 @@ def cost_of_capital(figs: list[dict[str, Any]], tax: Calc | None, equity: float,
     )
     weight = equity / (equity + debt["value"])
     wacc = weight * ke.value + (1 - weight) * kd.value * (1 - tax_rate / 100)
+    # Both weights at one precision, enough to show the smaller one, so that they add to 100%.
+    places = len(rounded(min(weight, 1 - weight) * 100, 1, grouping=False).partition(".")[2])
+    shown = round(weight * 100, places)
     return [*out, kd, _EstimatedCapitalCost("cost_of_capital", "Cost of capital (weighted average)", wacc, "percent",
-                     f"cost of equity x {rounded(weight * 100, 0)}% + cost of debt x (1 - tax rate) x {rounded((1 - weight) * 100, 0)}%, "
+                     f"cost of equity x {shown:.{places}f}% + cost of debt x (1 - tax rate) x {100 - shown:.{places}f}%, "
                      f"weighted by market common equity and carrying borrowings (a market-debt proxy) at {debt['period_end']}, "
                      f"with {tax_note}",
                      ["calc:cost_of_equity", "calc:cost_of_debt", "calc:model_market_equity", *debt["ids"], *tax_ids],
