@@ -17,13 +17,7 @@ _IX = "http://www.xbrl.org/2013/inlineXBRL"
 _CURRENCY = "http://www.xbrl.org/2003/iso4217"
 _TRANSFORMS = {
     f"http://www.xbrl.org/inlineXBRL/transformation/{date}"
-    for date in (
-        "2010-04-20",
-        "2011-07-31",
-        "2015-02-26",
-        "2020-02-12",
-        "2022-02-16",
-    )
+    for date in ("2010-04-20", "2011-07-31", "2015-02-26", "2020-02-12", "2022-02-16")
 }
 _DOT_NUMBER = re.compile(r"(?:[0-9, \u00a0]+(?:\.[0-9 \u00a0]+)?|\.[0-9 \u00a0]+)")
 _COMMA_NUMBER = re.compile(r"(?:[0-9. \u00a0]+(?:,[0-9 \u00a0]+)?|,[0-9 \u00a0]+)")
@@ -130,8 +124,7 @@ def decode_number(token: str, attrs: dict[str, str | None], namespaces: dict[str
     if not _PLAIN_NUMBER.fullmatch(number):
         return None
     scale, sign = int(exponent), -1 if sign_attr == "-" else 1
-    value = Decimal(f"{sign_attr}{number}e{scale}")
-    return scale, sign, format(value, "f")
+    return scale, sign, format(Decimal(f"{sign_attr}{number}e{scale}"), "f")
 
 
 def resolve(raw: bytes, coordinates: dict[str, list[Mark]]) -> dict[str, list[dict[str, Any]]]:

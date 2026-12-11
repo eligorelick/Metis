@@ -25,6 +25,17 @@ REPORT_BASES: dict[str, str] = FILING_REFERENCE["report_bases"]
 
 SOURCE_FIELDS = ("url", "accession", "filed")
 LINEAGE_FIELDS = ("definition", "column", "signed", *SOURCE_FIELDS, "period_start", "period_end", "issuer", "unit", "row", "exponent")  # fmt: skip
+PRIMARY_FIELDS = (  # qualifiers carried from a primary statement cell onto its published figure
+    "scope",
+    "share_classes",
+    "common_listings",
+    "gross_sales",
+    "gross_sales_basis",
+    "unreconciled_excise",
+    "decimals",
+    "eps_equivalent",
+    "consolidated_treasury",
+)
 COMMON_INCOME = "us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic"
 COMMON_INCOME_LABEL = "net income available to common stockholders"
 TAGGED_INCOME = {
@@ -88,17 +99,10 @@ def _annual_table(
         return []
     out = []
     for line in lines:
-        match = next(
-            (
-                (metric, unit)
-                for metric, (pattern, unit) in ANNUAL_CAPTIONS.items()
-                if re.fullmatch(pattern, line[0].lower())
-            ),
-            None,
-        )
-        if not match:
+        metric = next((m for m, (pattern, _) in ANNUAL_CAPTIONS.items() if re.fullmatch(pattern, line[0].lower())), "")
+        if not metric:
             continue
-        metric, unit = match
+        unit = ANNUAL_CAPTIONS[metric][1]
         exponent = {"millions": 6, "thousands": 3}[unit] if f"in {unit}" in header else None
         if exponent is None and metric == "managed_net_interest_income":
             continue
@@ -284,21 +288,19 @@ def _class_eps(
     axis = share_reconciliation.CLASS_AXIS
     named = {r.get("class_member"): r["security_class"] for r in listings}
     provenance = _provenance(src)
+
+    def eps(fact: dict[str, Any], row: str, **qualifiers: Any) -> dict[str, Any]:
+        """Measure one diluted EPS fact from its printed row, followed by its class qualifiers."""
+        leaf = {**fact, **provenance, "row": row}
+        observation = _measure([leaf], "diluted_eps", fact["definition"], period_type=_period(fact, fiscal_ends))
+        return dict(observation, **qualifiers, decimals=fact.get("decimals"))
+
     for fact in facts.values():
         dimensions = fact["dimensions"]
         if set(dimensions) == {axis}:
             member = dimensions[axis]
-            yield dict(
-                _measure(
-                    [{**fact, **provenance, "row": fact["row_text"] or fact["printed"]}],
-                    "diluted_eps",
-                    fact["definition"],
-                    period_type=_period(fact, fiscal_ends),
-                ),
-                dimensions=dimensions,
-                security_class=named.get(member) or share_reconciliation.class_name(member),
-                decimals=fact.get("decimals"),
-            )
+            security_class = named.get(member) or share_reconciliation.class_name(member)
+            yield eps(fact, fact["row_text"] or fact["printed"], dimensions=dimensions, security_class=security_class)
     for table in meaning.table_rows(document.root):
         for tr in table:
             if tr.findall(".//{*}table"):
@@ -306,20 +308,11 @@ def _class_eps(
             caption = _text(tr[0]) if len(tr) else ""
             if not (label := _EPS_CLASS.search(caption)):
                 continue
+            security_class = (label[2] or label[3] or label[4]).upper()
             for fact in meaning.row_facts(tr, facts):
                 if fact["dimensions"]:
                     continue
-                yield dict(
-                    _measure(
-                        [{**fact, **provenance, "row": _text(tr)}],
-                        "diluted_eps",
-                        fact["definition"],
-                        period_type=_period(fact, fiscal_ends),
-                    ),  # fmt: skip
-                    security_class=(label[2] or label[3] or label[4]).upper(),
-                    eps_equivalent=bool(label[1]),
-                    decimals=fact.get("decimals"),
-                )
+                yield eps(fact, _text(tr), security_class=security_class, eps_equivalent=bool(label[1]))
 
 
 def primary_observations(
@@ -407,12 +400,11 @@ def primary_observations(
                 if investing and metric is None and tag.startswith("PaymentsTo") and "capital expenditures" in caption:
                     basis, metric = INVESTING_SPEND, "capital_expenditures"
                 if investing and metric == "capital_expenditures" or not capex_only and (income and (metric == "revenue" or recast and metric == "operating_income") or cash and metric == "operating_cash_flow"):  # fmt: skip
+                    scope = "continuing operations" if income and recast else "consolidated"
                     observation = _measure(
                         [{**r, **provenance, "row": _text(tr)}], metric, basis, period_type="fiscal_year"
                     )
-                    out.append(
-                        dict(observation, scope="continuing operations" if income and recast else "consolidated")
-                    )
+                    out.append(dict(observation, scope=scope))
     return out
 
 
@@ -454,23 +446,7 @@ def save_report_rows(
                      "Matched the filing row to its dated column and reporting unit",
                      f"{label} at {row['end']} was {printed} {scale} {f['currency']}."))  # fmt: skip
         if primary:
-            claim.update(
-                {
-                    k: f[k]
-                    for k in (
-                        "scope",
-                        "share_classes",
-                        "common_listings",
-                        "gross_sales",
-                        "gross_sales_basis",
-                        "unreconciled_excise",
-                        "decimals",
-                        "eps_equivalent",
-                        "consolidated_treasury",
-                    )
-                    if k in f
-                }
-            )
+            claim.update({k: f[k] for k in PRIMARY_FIELDS if k in f})
             if f["metric"] == "diluted_eps":
                 claim["filing_period"] = source["period"]
         recovered.append(claim)

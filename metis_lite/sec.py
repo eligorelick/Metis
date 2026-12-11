@@ -282,10 +282,8 @@ def parse_index(html: str) -> list[tuple[str, str, str]]:
         cells = re.findall(r"<td[^>]*>(.*?)</td>", row, flags=re.S | re.I)
         if len(cells) < 4 or not (href := re.search(r'href="([^"]+)"', cells[2])):
             continue
-        path = href.group(1).split("doc=")[-1]
-        kind = re.sub(r"<[^>]+>", "", cells[3]).strip()
-        desc = re.sub(r"<[^>]+>", "", cells[1]).strip()
-        rows.append((kind, desc, path))
+        kind, desc = (re.sub(r"<[^>]+>", "", cell).strip() for cell in (cells[3], cells[1]))
+        rows.append((kind, desc, href.group(1).split("doc=")[-1]))
     return rows
 
 
