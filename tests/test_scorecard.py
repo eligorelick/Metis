@@ -93,7 +93,7 @@ def test_checked_annual_capex_delivery_uses_the_same_filed_measure_and_period(va
         "accession": "prior",
         "period": "2024-12-31",
     }
-    sources[current] = source(current, f"(amounts in {scale})\n{actual.replace("'", "\u2019")}")
+    sources[current] = source(current, f"(amounts in {scale})\n{actual.replace("'", '\u2019')}")
     if variation == "same-date":
         sources[prior]["filed"] = sources[current]["filed"]
     checked = {"status": "kept", "checker": "fixture", "check_reason": "The filed figure agrees."}
@@ -2387,3 +2387,18 @@ def test_a_readers_confirming_row_shares_the_filed_rows_basis_and_must_agree_in_
     # AMZN, December 2026: "Less: current portion of long-term debt (6,827)" is a borrowing, not a negative balance.
     less = reader_acceptance._amount({"value": "-6827", "scale": "millions"}, "current_borrowings")
     assert less is not None and less[0] == 6_827_000_000
+
+
+@pytest.mark.parametrize(
+    ("section", "slot", "quote"),
+    [
+        ("8", "controls_audit", "No material weaknesses were identified during the fiscal year."),
+        ("8", "controls_audit", "Management has not identified any material weakness in internal control."),
+        ("13", "rights_related", "There have been no related party transactions in which any director entered into."),
+        ("7", "cost_distribution", "We do not depend on a single supplier for any of our products."),
+    ],
+)
+def test_negated_adverse_disclosures_are_excluded(section, slot, quote):
+    sid = f"_item-{section}.txt"
+    output = scorecard_evidence.checklist(COMPANY, {sid: source(sid, quote)})[slot]
+    assert not output["candidates"] and output["searches"][0]["generic_exclusions"] == 1

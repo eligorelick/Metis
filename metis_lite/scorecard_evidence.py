@@ -27,7 +27,7 @@ GUIDES = {key: row["evidence"] for key, row in _FACTORS.items()}
 TRIGGERS: dict[str, dict[str, str]] = {key: row["triggers"] for key, row in _FACTORS.items()}
 # A localized hypothetical or negation prevents a general warning from becoming a filed adverse event.
 HYPOTHETICAL = re.compile(
-    r"(?:\b(?:if|whether) (?:we|the company|our auditor|a regulator) (?:were to|were unable to|would)|\b(?:could|may|might|would) (?:be|have|identify|result in|constitute|lead to)|\b(?:no|not) (?:such |any |a )?(?:material weaknesses?|disagreements?|related party transactions?))",
+    r"(?:\b(?:if|whether) (?:we|the company|our auditor|a regulator) (?:were to|were unable to|would)|\b(?:could|may|might|would) (?:be|have|identify|result in|constitute|lead to)|\b(?:no|not)(?: identified)? (?:such |any |a )?(?:material weakness(?:es)?|disagreements?|related party transactions?)|\b(?:do|does|did) not (?:depend|rely))",
     re.I,
 )
 ANCHORS = {"adverse": 0, "mixed": 50, "favorable": 100}
@@ -221,7 +221,7 @@ def _checklist(company: dict[str, Any], filed: dict[str, Any]) -> dict[str, dict
                     for match in pattern.finditer(sentence):
                         prefix = sentence[max(0, match.start() - 65) : match.start()]
                         local = re.split(r"[;:]|\b(?:but|however|although)\b", prefix, flags=re.I)[-1]
-                        if HYPOTHETICAL.search(local + match[0].split()[0]) or (
+                        if HYPOTHETICAL.search(local + match[0]) or (
                             rule == "material_weakness" and re.search(r"assess\w* the risk that a\s*$", local, re.I)
                         ):
                             excluded += 1
