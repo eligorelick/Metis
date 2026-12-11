@@ -71,3 +71,22 @@ def test_a_scorecard_saved_under_an_older_rubric_is_recalculated_not_refused(tmp
     path.write_text(json.dumps({"status": "draft", "schema_version": 1, "rubric_version": scorecard.VERSION}))
     with pytest.raises(ValueError, match="Unsupported saved scorecard"):
         scorecard.load(tmp_path)  # a damaged current-rubric record still stops the run
+
+
+def test_short_environment_values_are_not_treated_as_secrets():
+    redact = claude_transport._redactor({"TOKENIZERS_PARALLELISM": "false", "API_KEY": "k" * 32})
+    assert redact(b'{"is_error": false, "key": "' + b"k" * 32 + b'"}') == b'{"is_error": false, "key": "[redacted]"}'
+
+
+def test_a_streamed_event_stays_readable_after_redaction(tmp_path):
+    import sys
+
+    event = {"type": "assistant", "text": "page\x0bir@example.com", "is_error": False}
+    cli = tmp_path / "cli.py"
+    cli.write_text(f"import json\nprint(json.dumps({event!r}))\n", encoding="utf-8")
+    log = tmp_path / "stage.jsonl"
+    env = {**claude_transport.os.environ, "TOKENIZERS_PARALLELISM": "false"}
+    stream = claude_transport.execute([sys.executable, str(cli)], "", env, tmp_path, 30, log, lambda _: "", "Claude")
+    assert not stream.policy and stream.code == 0
+    saved = json.loads(log.read_bytes())
+    assert saved == stream.events[0] == {"type": "assistant", "text": "page\x0b[redacted]", "is_error": False}
