@@ -80,28 +80,30 @@ def violation(event: dict[str, Any], *, reader: bool = False) -> str:
     return ""
 
 
+def _one_line(text: Any) -> str:
+    return " ".join(text.split())[:200].rstrip(".") if isinstance(text, str) else ""
+
+
 def _limit_detail(events: list[dict[str, Any]], rejected: dict[str, Any] | None) -> str:
     for event in reversed(events):
         info = event.get("rate_limit_info") if event.get("type") == "rate_limit_event" else None
         for obs in (event, info) if isinstance(info, dict) else (event,):
-            if isinstance(line := obs.get("plan_limit_line"), str) and line.strip():
-                return " ".join(line.split())[:200].rstrip(".")
+            if line := _one_line(obs.get("plan_limit_line")):
+                return line
     final = next((ev for ev in reversed(events) if ev.get("type") == "result"), {})
-    if final.get("is_error") and isinstance(text := final.get("result"), str) and text.strip():
-        clean = " ".join(text.split())[:200].rstrip(".")
-        if any(word in clean.casefold() for word in ("limit", "reset", "rate")):
-            return clean
-    if rejected:
-        parts: list[str] = []
-        if isinstance(kind := rejected.get("rateLimitType"), str) and kind.strip():
-            parts.append(kind.replace("_", " "))
-        resets = rejected.get("resetsAt")
-        if isinstance(resets, (int, float)) and not isinstance(resets, bool) and math.isfinite(resets) and resets > 0:
-            with contextlib.suppress(OSError, OverflowError, ValueError):
-                when = dt.datetime.fromtimestamp(resets, tz=dt.UTC).astimezone().strftime("%b %d, %I:%M %p %Z")
-                parts.append(f"resets {when}")
-        return ", ".join(parts)
-    return ""
+    text = _one_line(final.get("result")) if final.get("is_error") else ""
+    if any(word in text.casefold() for word in ("limit", "reset", "rate")):
+        return text
+    if not rejected:
+        return ""
+    kind = rejected.get("rateLimitType")
+    parts = [kind.replace("_", " ")] if isinstance(kind, str) and kind.strip() else []
+    resets = rejected.get("resetsAt")
+    if isinstance(resets, (int, float)) and not isinstance(resets, bool) and math.isfinite(resets) and resets > 0:
+        with contextlib.suppress(OSError, OverflowError, ValueError):
+            when = dt.datetime.fromtimestamp(resets, tz=dt.UTC).astimezone().strftime("%b %d, %I:%M %p %Z")
+            parts.append(f"resets {when}")
+    return ", ".join(parts)
 
 
 def rate_limit_message(events: list[dict[str, Any]], model: str, *, require_error: bool = False) -> str:
@@ -109,24 +111,21 @@ def rate_limit_message(events: list[dict[str, Any]], model: str, *, require_erro
     rejected: dict[str, Any] | None = None
     explicit = False
     for event in events:
-        if event.get("type") == "rate_limit_event":
-            info = event.get("rate_limit_info")
-            if isinstance(info, dict) and info.get("status") == "rejected":
-                rejected = info
+        info = event.get("rate_limit_info") if event.get("type") == "rate_limit_event" else None
+        if isinstance(info, dict) and info.get("status") == "rejected":
+            rejected = info
         code = event.get("error")
         code = code.get("type") if isinstance(code, dict) else code
-        if (
+        explicit = explicit or bool(
             code in ("rate_limit", "rate_limit_error")
             or event.get("api_error_type") == "rate_limit_error"
             or event.get("api_error") == "usage_limit_reached"
             or event.get("api_error_status") == 429
-            or (isinstance(event.get("plan_limit_line"), str) and event["plan_limit_line"].strip())
-        ):
-            explicit = True
+            or _one_line(event.get("plan_limit_line"))
+        )
     if not (rejected or explicit) or (require_error and not explicit):
         return ""
-    detail = _limit_detail(events, rejected)
-    if detail:
+    if detail := _limit_detail(events, rejected):
         return f"{model} reached its Claude usage limit ({detail})."
     return f"{model} reached its Claude included usage limit."
 

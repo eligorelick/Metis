@@ -122,12 +122,12 @@ def require_history(run_dir: Path, *, resume: bool = False) -> list[dict[str, An
     report = saved.get("report", {}) if not saved.get("validation_policy") else {}
     for row in usage:
         choice = report.get(row.get("validation_stage"), {})
-        if row.get("validation_stage") == "filing_reader" and (policy := saved.get("filing_reader")):
+        reader_policy = saved.get("filing_reader") if row.get("validation_stage") == "filing_reader" else None
+        role = "checker" if str(row.get("name", "")).endswith("checker") else "reader"
+        if reader_policy and role in reader_policy:
             from . import reader_provider
 
-            role = "checker" if str(row.get("name", "")).endswith("checker") else "reader"
-            if role in policy:
-                choice = {**policy[role], "provider": reader_provider.role_provider(policy, role)}
+            choice = {**reader_policy[role], "provider": reader_provider.role_provider(reader_policy, role)}
         if choice.get("provider") == "codex":
             policy = row.get("policy_violation")
             included = row.get("included_usage") is True and not policy
