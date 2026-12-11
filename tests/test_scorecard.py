@@ -97,7 +97,8 @@ def test_checked_annual_capex_delivery_uses_the_same_filed_measure_and_period(va
         "accession": "prior",
         "period": "2024-12-31",
     }
-    sources[current] = source(current, f"(amounts in {scale})\n{actual.replace("'", '\u2019')}")
+    filed_text = actual.replace("'", "\u2019")
+    sources[current] = source(current, f"(amounts in {scale})\n{filed_text}")
     if variation == "same-date":
         sources[prior]["filed"] = sources[current]["filed"]
     checked = {"status": "kept", "checker": "fixture", "check_reason": "The filed figure agrees."}

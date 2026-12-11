@@ -557,6 +557,10 @@ def tax_signs(figs: list[dict[str, Any]]) -> dict[str, float]:
     return out
 
 
+def _filed(row: dict[str, Any]) -> str:
+    return str((row.get("authority") or {}).get("filed", ""))
+
+
 def trailing_parts(figs: list[dict[str, Any]], metric: str) -> list[dict[str, Any]]:
     """Find the latest fiscal year, current interim, and corresponding prior interim figures."""
     fy, ytd = _series(figs, metric, "fiscal_year"), _series(figs, metric, "year_to_date")
@@ -570,6 +574,12 @@ def trailing_parts(figs: list[dict[str, Any]], metric: str) -> list[dict[str, An
     if prev_end is None:
         return []
     parts = [last, ytd[cur_end], ytd[prev_end]]
+    if _filed(parts[2]) > _filed(last) and any(  # restated after the fiscal year was filed: two different bases
+        f is not parts[2] and f["metric"] == metric and f["period_type"] == "year_to_date"
+        and f["period_end"] == prev_end and f["value"] != parts[2]["value"] and _filed(f) <= _filed(last)
+        for f in figs
+    ):  # fmt: skip
+        return []
     if any("period_start" in p for p in parts) and (
         not all(p.get("period_start") for p in parts)
         or ytd[prev_end]["period_start"] != last["period_start"]
