@@ -181,7 +181,7 @@ def _price_to_earnings(rival: dict[str, Any], rows: list[dict[str, Any]], snap: 
                     cik=str((rival.get("report") or {}).get("cik")), end=on)  # fmt: skip
 
 
-def _borrowing_rate(figs: list[dict[str, Any]], anchor: str) -> _EstimatedCapitalCost | None:
+def _borrowing_rate(figs: list[dict[str, Any]], anchor: str, floor: float) -> _EstimatedCapitalCost | None:
     observations: list[dict[str, Any]] = []
     for metric in ("interest_expense", "statement_interest"):
         if (ttm := trailing(figs, metric)) and ttm["period_end"] == anchor:
@@ -195,14 +195,14 @@ def _borrowing_rate(figs: list[dict[str, Any]], anchor: str) -> _EstimatedCapita
         end = paid["period_end"]
         closing = standard_balance(figs, "debt", end)
         if closing and closing["value"] > 0 and (rate := paid["value"] / closing["value"] * 100) > 0:
-            estimated = end != anchor or paid["window"] != "fiscal year"
-            return _EstimatedCapitalCost(
-                "cost_of_debt", "Cost of debt before tax", rate, "percent",
+            notes = [f"The cost of capital for {anchor} uses interest expense for the {paid['window']} ended {end} "
+                     f"and closing borrowings at {end}."] if end != anchor or paid["window"] != "fiscal year" else []  # fmt: skip
+            if rate < floor:  # Older fixed coupons, or borrowings that rose in the year, sit below what new debt costs.
+                notes.append(f"Interest over closing borrowings gives {rate:.2f}%, below the risk-free rate of "
+                             f"{floor:.2f}%, so every cost of debt from it to the risk-free rate was tested.")  # fmt: skip
+            return _EstimatedCapitalCost("cost_of_debt", "Cost of debt before tax", rate, "percent",
                 f"interest expense for the {paid['window']} to {end} / closing borrowings at {end}",
-                [*paid["ids"], *closing["ids"]],
-                estimate=(f"The cost of capital for {anchor} uses interest expense for the {paid['window']} "
-                          f"ended {end} and closing borrowings at {end}.") if estimated else "",
-            )  # fmt: skip
+                [*paid["ids"], *closing["ids"]], estimate=" ".join(notes), uncertainty=max(floor - rate, 1.0) if notes else 0.0)  # fmt: skip
     return None
 
 
@@ -248,7 +248,7 @@ def cost_of_capital(figs: list[dict[str, Any]], tax: Calc | None, equity: float,
         return [*out, Calc("cost_of_capital", "Cost of capital", ke.value, "percent",
                            f"the cost of equity because borrowings at {anchor} are zero and require no interest expense", ["calc:cost_of_equity", *debt["ids"]])]  # fmt: skip
     # Without comparable interest expense, test every cost of debt from the risk-free rate to the cost of equity.
-    kd = _borrowing_rate(figs, anchor) or _EstimatedCapitalCost(
+    kd = _borrowing_rate(figs, anchor, rf.value) or _EstimatedCapitalCost(
         "cost_of_debt",
         "Cost of debt before tax",
         ke.value,

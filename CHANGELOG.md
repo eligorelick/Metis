@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Fixes
+
+- A cost of debt below the Treasury yield, from older fixed coupons or borrowings that rose during the year, is labeled Estimated. The range up to that yield must pass the 5% materiality test.
+- A trailing-twelve-months total is withheld when its prior-year interim was restated after the fiscal year, so it no longer mixes two bases.
+- Statements in a 10-KT or 10-QT transition report are read.
+- Stock splits after the report's cutoff no longer adjust the saved prices.
+- A missing bear or bull case is shown as unavailable, with what it counts as, instead of as a value.
+- Scorecard evidence matches passages the way the checker does. A number cut from a larger one, such as 5 million from $1.5 million, no longer counts as found.
+- The report's number check no longer lets a year, such as 2025, vouch for a dollar amount such as $2,025.
+- Negated disclosures, such as "no material weaknesses", no longer count as adverse findings.
+- A filed figure is credited to the readers that located it.
+- An SEC contact that an HTTP header cannot carry is refused when it is saved, not on the first request.
+- Log redaction no longer corrupts the filing reader's event stream, and only secrets of 16 characters or more are redacted.
+- The report's embedded evidence escapes every `<`, so a filing passage cannot end the script block.
+- The filing reader no longer stops on usage limits it has not hit.
+
 ## 0.3.0 (December 2, 2026)
 
 ### Upgrading
