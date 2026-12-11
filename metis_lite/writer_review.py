@@ -13,13 +13,12 @@ from .report_inputs import read as _read
 from .source_records import SourceIndex
 from .verify import write_json as _write
 
+REVIEW_VERSION = 5
+
 
 def _names(company: dict[str, Any]) -> tuple[str, ...]:
     short = re.sub(r"[,.]?\s+(inc|corp|corporation|co|ltd|plc|company)\.?$", "", company["name"], flags=re.I)
     return (company["name"], company["ticker"], short)
-
-
-REVIEW_VERSION = 5
 
 
 def review_digest(draft: dict[str, Any], *context: Any) -> str:
@@ -97,20 +96,12 @@ def review(run_dir: Path, company: dict[str, Any], kept: list[dict[str, Any]], c
     header = f"The report is about {company['name']}. Judge each sentence. For a date cell, check the date against the exact row subject and column scope."
     rules = writer.sentence_rules(judgments)
 
-    def judge(
-        candidate: dict[str, Any],
-        verdicts: dict[str, Any],
-        tag: str,
-        proposed: set[str] | None = None,
-    ) -> bool:
+    def judge(candidate: dict[str, Any], verdicts: dict[str, Any], tag: str, proposed: set[str] | None = None) -> bool:
         """Fill missing verdicts for this draft and return whether all requested checks finished."""
         clean, _ = writer.check_report(candidate, ev, names)
         jobs = writer.bound_review_jobs(clean, ev, sources, f"{digest}:{tag}", rules)
-        pending = [
-            j
-            for j in jobs
-            if (proposed is None or j["unit"] in proposed) and verdicts.get(j["unit"], {}).get("verdict") != "supported"
-        ]
+        wanted = [j for j in jobs if proposed is None or j["unit"] in proposed]
+        pending = [j for j in wanted if verdicts.get(j["unit"], {}).get("verdict") != "supported"]
         if missing := [j for j in pending if j["key"] not in cache]:
             verify.judge(run_dir / "check", missing, rules, header, cache, cache_file, log, record, tag=tag)
         if any(j["key"] not in cache for j in pending):
@@ -130,23 +121,17 @@ def review(run_dir: Path, company: dict[str, Any], kept: list[dict[str, Any]], c
     baseline, _ = writer.check_report(draft, ev, names, initial)
     if not resuming_patch:
         targets = writer.repair_targets(draft, baseline, ev, initial)
-        repairs = {}
+        repairs: dict[str, Any] | None = {}
         if targets:
             context = writer.task(company, kept, calcs, val, sources, rivals, judgments=judgments, bound=ev)
-            if (response := writer.request_repairs(run_dir, targets, context, baseline, log, record)) is None:
+            if (repairs := writer.request_repairs(run_dir, targets, context, baseline, log, record)) is None:
                 return False
-            repairs = response
         checkpoint = {"draft_sha": digest, "initial": initial, "targets": targets, "repairs": repairs}
         _write(checkpoint_path, checkpoint)
 
     patched, proposed = writer.apply_repairs(draft, baseline, checkpoint["targets"], checkpoint["repairs"])
-    final: dict[str, Any] = {
-        "draft_sha": digest,
-        "version": REVIEW_VERSION,
-        "complete": True,
-        "targeted_repair": True,
-        "verdicts": dict(initial["verdicts"]),
-    }
+    final: dict[str, Any] = {"draft_sha": digest, "version": REVIEW_VERSION, "complete": True, "targeted_repair": True}
+    final["verdicts"] = dict(initial["verdicts"])
     if proposed:
         if not judge(patched, final["verdicts"], "targeted-repair", proposed):
             return False

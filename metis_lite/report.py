@@ -461,8 +461,8 @@ def _panel_evidence(
                 entry["origin"] = reader.LABEL
                 entry["context"] += f" Located by {proof['reader']} and independently checked by {proof['checker']}."
                 entry["locations"] = _reader_locations(x, sources)
+    record = val.get("market_rate", {})
     for key, field, amount in (("treasury", "date", "rate"), ("beta", "end", "raw"), ("quote", "date", "price")):
-        record = val.get("market_rate", {})
         if record.get("status") == "derived" and (row := record.get(key)):
             ev[f"market:model_{key}"] = dict(
                 t="calc",
@@ -654,15 +654,12 @@ def fiscal_year_label(company: dict[str, Any], sources: dict[str, Any], figures:
 def _grading_method(score: ScorecardView, ev: dict[str, Any]) -> str:
     if score["status"] != "calculated":
         return ""
-    meta = presentation.detail(
-        ev,
-        "report:rubric",
-        "Grading methodology",
+    text = (
         f"Rubric {score['rubric_version']} · Evidence cutoff {score['cutoff']} · SEC CIK {score['cik']}\n"
         f"Business: {presentation.grade_stats(score['business'])}\n"
-        f"Fundamentals: {presentation.grade_stats(score['fundamentals'])}",
-        [],
+        f"Fundamentals: {presentation.grade_stats(score['fundamentals'])}"
     )
+    meta = presentation.detail(ev, "report:rubric", "Grading methodology", text, [])
     year = f" · Fiscal year ended {esc(score['fiscal_year_end'])}" if score["fiscal_year_end"] else ""
     return f"<p class='note'>{meta}{year} · Reports in {esc(score['currency'])}</p>"
 
@@ -713,8 +710,8 @@ def build(run: dict[str, Any]) -> str:
                 f"{x['name']}: {x['status']}. {x.get('detail', '')}" for x in row.get("cross_checks", [])
             )
             basis = row.get("basis") or row.get("authority", {}).get("basis", "")
-            ev[row["id"]]["confidence"] = row.get("confidence", "Standard")
-            ev[row["id"]]["context"] += f" {row.get('confidence', 'Standard')} confidence. {basis}. {checks}"
+            ev[row["id"]]["confidence"] = level = row.get("confidence", "Standard")
+            ev[row["id"]]["context"] += f" {level} confidence. {basis}. {checks}"
     _restore_evidence_aliases(run["scorecard"], kept, ev)
     ev.update(_judgment_panel(run.get("judgments", {})))
     lead = _assessment(run, ev)
