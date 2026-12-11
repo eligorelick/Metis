@@ -195,6 +195,7 @@ def _yahoo_snapshot(
     result["splits"] = [
         {"effective_at": stamp.isoformat(), "new_shares_per_old_share": ratio}
         for stamp, ratio in sorted(chart.splits.items())
+        if stamp <= limit  # a later split is known only at the time of fetching, not at the cutoff
     ]
     result["dividends"] = [{"date": day.isoformat(), "amount": chart.on_basis(amount, limit)}  # on the closes' basis
                            for day, amount in sorted(chart.dividends.items()) if start <= day <= limit.date()]  # fmt: skip
@@ -204,7 +205,7 @@ def _yahoo_snapshot(
         try:
             begin = min(start, _day(peers[key]) - dt.timedelta(days=7)) if peers.get(key) else start
             other = market_yahoo.chart(key, begin, instrument_type="ETF" if key == "SPY" else "EQUITY")
-            record = {"source_url": other.source_url, "splits": sorted(s.date().isoformat() for s in other.splits),
+            record = {"source_url": other.source_url, "splits": sorted(s.date().isoformat() for s in other.splits if s <= limit),
                       "closes": {day.isoformat(): other.on_basis(close, limit) for day, close in other.through(limit).items()}}  # fmt: skip
         except (market_yahoo.MarketError, ValueError, OverflowError) as exc:
             record = {"error": str(exc) or "Yahoo Finance returned an invalid close."}
