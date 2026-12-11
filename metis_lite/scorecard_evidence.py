@@ -292,10 +292,7 @@ def _resolution_target(findings: list[dict[str, Any]], candidate: str, filed: st
 
 
 def bind_claims(
-    items: list[dict[str, Any]],
-    company: dict[str, Any],
-    sources: dict[str, Any],
-    history: dict[str, Any],
+    items: list[dict[str, Any]], company: dict[str, Any], sources: dict[str, Any], history: dict[str, Any]
 ) -> None:
     """Attach code-derived evidence to the exact classification the checker will judge."""
     filed, eligible = own_sources(company, sources), evidence_sources(company, sources)
@@ -314,9 +311,8 @@ def bind_claims(
         if not (candidate_id := claim.get("score_candidate")) or sid not in filed:
             continue
         if stance == "resolution":
-            if target := _resolution_target(
-                history.get("adverse", {}).get(slot, []), candidate_id, filed[sid]["filed"]
-            ):
+            target = _resolution_target(history.get("adverse", {}).get(slot, []), candidate_id, filed[sid]["filed"])
+            if target:
                 claim["scorecard_binding"] = {"target": target}
             continue
         if inventory is None:
@@ -381,9 +377,8 @@ def _paired_delivery(claims: list[dict[str, Any]], filed: dict[str, Any]) -> Ite
             continue
         if not (source := _checked_source(claim, filed)) or source.get("form") != "10-K":
             continue
-        if claim.get("question", "").startswith("scorecard.") and claim.get("scorecard_verdict") != verdict_digest(
-            claim, source
-        ):
+        scored = claim.get("question", "").startswith("scorecard.")
+        if scored and claim.get("scorecard_verdict") != verdict_digest(claim, source):
             continue
         passage = " ".join(claim["passage"].split())
         above = " ".join(source["content"].split()).partition(passage)[0]
@@ -465,6 +460,7 @@ def _classify_claims(
                 other = assigned.setdefault(identity, slot)
                 if other != slot:
                     blocked.update((slot, other))
+        verified = has_verdict and eligible_filing(source, company)
         candidates[slot].append(
             {
                 **_filed_finding(claim, source),
@@ -482,14 +478,9 @@ def _classify_claims(
                 "checker": claim.get("checker"),
                 "check_reason": claim.get("check_reason"),
                 "verdict_digest": claim.get("scorecard_verdict"),
-                "checked_adverse": stance == "adverse"
-                and has_verdict
-                and eligible_filing(source, company)
-                and (not candidate_id or checked),
+                "checked_adverse": stance == "adverse" and verified and (not candidate_id or checked),
                 "checked_disposition": checked,
-                "resolution_target": binding.get("target")
-                if has_verdict and eligible_filing(source, company)
-                else None,
+                "resolution_target": binding.get("target") if verified else None,
                 **({"inputs": binding["pair"]} if binding.get("pair") else {}),
             }
         )
@@ -595,12 +586,10 @@ def qualitative(
     inventory = checklist(company, sources)
     previous_slots = {s["id"]: s for f in previous.get("factors", []) for s in f.get("slots", [])}
     candidates, blocked = _classify_claims(company, claims, filed, inventory, previous_slots, history)
-    slots = {}
-    for slot, state in inventory.items():
-        slots[slot] = _assess_slot(
-            slot, state, candidates[slot], filed, previous_slots.get(slot, {}), slot in blocked, history
-        )
-    return slots
+    return {
+        slot: _assess_slot(slot, state, candidates[slot], filed, previous_slots.get(slot, {}), slot in blocked, history)
+        for slot, state in inventory.items()
+    }
 
 
 FACTOR_FEATURES = {
@@ -613,9 +602,7 @@ FACTOR_FEATURES = {
 
 
 def checked_features(
-    company: dict[str, Any],
-    sources: dict[str, Any],
-    claims: list[dict[str, Any]],
+    company: dict[str, Any], sources: dict[str, Any], claims: list[dict[str, Any]]
 ) -> dict[str, list[dict[str, Any]]]:
     """Bind score modifiers to checked issuer passages available at the cutoff."""
     filed = own_sources(company, sources)
