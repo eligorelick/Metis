@@ -37,6 +37,11 @@ def test_a_number_absent_from_the_passage_or_from_a_passage_not_found_in_its_sou
     assert check_sentence({"text": text, "cites": [cid]}, evidence(found=False))
 
 
+def test_a_year_in_the_passage_does_not_vouch_for_an_amount_with_the_same_digits():
+    assert check_sentence({"text": "EOG repurchased shares for $2,025 million.", "cites": ["eog.c4"]}, evidence())
+    assert check_sentence({"text": "EOG repurchased 2,025 shares in 2025.", "cites": ["eog.c4"]}, evidence())
+
+
 def test_a_sentence_whose_only_number_is_a_year_needs_no_typed_fact():
     sentence = "An open question is how much of fiscal 2026 sales growth came from gasoline prices."
     assert check_sentence({"text": sentence, "cites": ["cost.c37"]}, evidence()) == ""

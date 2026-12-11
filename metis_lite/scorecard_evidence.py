@@ -166,7 +166,8 @@ def _passages(lines: list[str]) -> list[tuple[int, str]]:
             blocks
             and len(lines[i - 1].strip()) >= WRAP - 40
             and line
-            and re.match(r"[a-z$]", line)
+            # A wrapped line continues unless the line before ended a sentence: "Inc." can still be mid-sentence.
+            and (re.match(r"[a-z$]", line) or not re.search(r"[.!?:]$", lines[i - 1].strip()))
             and "|" not in line
             and "|" not in lines[i - 1]
         ):
@@ -409,7 +410,7 @@ def _paired_delivery(claims: list[dict[str, Any]], filed: dict[str, Any]) -> Ite
             **outcome,
             "question": "scorecard.delivery.favorable",
             "score_event": plan_claim.get("score_event") or _hash(" ".join(plan_claim["passage"].lower().split())),
-            "text": f"FY{year} {METRICS[metric].lower()} of ${value:,g} {scale[:-1]} was within the filed ${low:,g}–${high:,g} {scale[:-1]} plan.",
+            "text": f"FY{year} {METRICS[metric].lower()} of ${value:,.15g} {scale[:-1]} was within the filed ${low:,.15g}–${high:,.15g} {scale[:-1]} plan.",
             "scorecard_binding": {"pair": [plan_claim["id"], outcome["id"]]},
         }
 
