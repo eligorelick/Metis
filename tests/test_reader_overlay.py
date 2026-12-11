@@ -333,3 +333,31 @@ def test_a_passing_file_error_while_reopening_answers_does_not_stop_the_reader_f
     with pytest.raises(reader.ReaderOverlayError):  # changed evidence still stops the reader for good
         reader.read_inputs(tmp_path, {}, [], {})
     assert (tmp_path / ".reader-stop.json").exists()
+
+
+def test_resumable_reader_error_does_not_brick_run_and_legacy_limit_recovers(tmp_path, monkeypatch):
+    run_settings.write(tmp_path / reader.QUESTIONS, {})
+    faults = [reader_provider.ResumableReaderError("claude-fable-5-2 reached its Claude usage limit."), None]
+
+    def replay(run, company, *, generate):
+        if fault := faults.pop(0):
+            raise fault
+        return [], [], {}
+
+    monkeypatch.setattr(reader, "_replay", replay)
+    with pytest.raises(reader.ReaderOverlayError, match="claude-fable-5-2 reached its Claude usage limit"):
+        reader.read_inputs(tmp_path, {}, [], {})
+    assert not (tmp_path / ".reader-stop.json").exists() and not (tmp_path / reader.DECISIONS).exists()
+    assert reader.read_inputs(tmp_path, {}, [], {})[0] == []
+
+    # An existing run bricked by the legacy included-limit stop recovers automatically on resume.
+    legacy = {
+        "fatal": "Claude reported an included usage limit.",
+        "provider_stop": True,
+        "subscription_stop": True,
+    }
+    run_settings.write(tmp_path / ".reader-stop.json", legacy)
+    run_settings.write(tmp_path / reader.DECISIONS, legacy)
+    assert reader.legacy_limit_stop(tmp_path)
+    reader.check_stop(tmp_path)
+    assert not (tmp_path / ".reader-stop.json").exists() and not (tmp_path / reader.DECISIONS).exists()

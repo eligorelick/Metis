@@ -105,7 +105,7 @@ def readable_text(text: str) -> str:
             return match[0]
         return amount(value, "percent" if unit == "%" else unit or "USD")
 
-    text = MONEY_RANGE.sub(lambda m: f"${m[1]} {m[4]}illion{m[2]}${m[3]} {m[4]}illion", text)
+    text = MONEY_RANGE.sub(lambda m: f"${m[1]} {m[4].lower()}illion{m[2]}${m[3]} {m[4].lower()}illion", text)
     return BODY_NUMBER.sub(replace, style_amounts(text))
 
 

@@ -704,3 +704,81 @@ def test_only_research_that_did_work_counts_toward_failed_twice(tmp_path: Path, 
         pipeline.run_held("EXM", tmp_path, log=lambda *_: None)
     assert attempts.count(agent) == 4
     assert pipeline._read(tmp_path / "agents" / f"{agent}.json")["notes"] == "failed twice"
+
+
+def test_foreign_currency_checks_apply_to_quantitative_sentences():
+    from metis_lite import narrative_checks
+
+    ev = {
+        "eur": {"kind": "claim", "currency": "EUR", "text": "Revenue was 500.", "quoted_passage": "Revenue was 500."},
+        "usd": {"kind": "claim", "currency": "USD", "text": "Revenue was 400.", "quoted_passage": "Revenue was 400."},
+    }
+    assert (
+        narrative_checks.check_sentence({"text": "Revenue was 500 versus 400.", "cites": ["eur", "usd"]}, ev)
+        == "not comparable: different reporting currencies"
+    )
+    assert (
+        narrative_checks.check_sentence({"text": "Revenue was 500.", "cites": ["eur"]}, ev)
+        == "name the reporting currency"
+    )
+    assert narrative_checks.check_sentence({"text": "Revenue was EUR 500.", "cites": ["eur"]}, ev) == ""
+    assert narrative_checks.check_sentence({"text": "Management expanded operations.", "cites": ["eur"]}, ev) == ""
+
+
+def test_failed_claim_repair_stops_pipeline_for_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    items = [
+        {"id": "business.c1", "agent": "business", "status": "dropped", "reason": "checker: needs context"},
+    ]
+    monkeypatch.setattr(pipeline.verify, "verify", lambda *a, **k: (items, {}))
+    monkeypatch.setattr(pipeline.research, "repair", lambda *a, **k: False)
+    logged: list[str] = []
+    assert pipeline._check_research(tmp_path, {"name": "Example", "ticker": "EXM"}, {}, logged.append, None) is None
+    assert any("Claim repair failed: business" in line for line in logged)
+
+
+def test_runner_records_stop_reason_and_accounts_wall_seconds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from metis_lite import runner
+
+    def stop_early(ticker, run_dir, log):
+        log("Research agents failed: leadership. Run the same command again to resume.")
+        status = runner.read_status(run_dir)
+        pipeline._write(
+            run_dir / "state.json", {"wall_seconds": 12.0, "failures": {}, "accounted_app_start": status["started"]}
+        )
+        return run_dir
+
+    monkeypatch.setattr(pipeline, "run_held", stop_early)
+    monkeypatch.setattr(pipeline, "publication", lambda _: ("none", None))
+    assert runner.main(["EXM", str(tmp_path)]) == 1
+    status = runner.read_status(tmp_path)
+    assert status["state"] == "stopped" and status["error"] == "Research agents failed: leadership."
+
+
+def test_web_fetch_handles_unclosed_title_tag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from metis_lite import web
+
+    body = b"<html><body>" + b"words " * 80 + b"<title unclosed"
+
+    class FakeResp:
+        headers = {"Content-Type": "text/html"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, n=-1):
+            return body[:n] if n >= 0 else body
+
+        def geturl(self):
+            return "https://example.com/page"
+
+    class FakeOpener:
+        def open(self, req, timeout=40):
+            return FakeResp()
+
+    monkeypatch.setattr(web.urllib.request, "build_opener", lambda *_: FakeOpener())
+    monkeypatch.setattr(web, "public_host", lambda *_: True)
+    result = web.fetch_page("https://example.com/page", tmp_path, tmp_path / "cache")
+    assert "error" not in result and result["title"] == ""

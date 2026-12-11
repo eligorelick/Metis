@@ -1011,3 +1011,70 @@ def test_settings_persists_mixed_stage_and_filing_routes(app, browser, monkeypat
             assert page.locator('[name="writing-model"]').input_value() == "high-only"
         finally:
             page.close()
+
+
+def test_detail_claims_steps_coverage_activity_and_permanent_stop(tmp_path: Path, browser: Any) -> None:
+    d = tmp_path / "EXM-2026-12-10"
+    partial_run(d, "EXM", "stopped", time.time() - 60)
+    (d / "agents" / "business.json").write_text(
+        json.dumps({"claims": [{"id": "c1"}], "scorecard_findings": [{"id": "s1"}, {"id": "s2"}]}), encoding="utf-8"
+    )
+    (d / "rivals.json").write_text("[]", encoding="utf-8")
+    (d / "writer_review.json").write_text(json.dumps({"complete": False}), encoding="utf-8")
+    (d / "app.log").write_text(
+        "--- started 2026-12-10 10:00:00 ---\nResuming the saved writer review.\n"
+        "  Filing reader: 4 statement figures accepted.\n"
+        "  targeted repair: 2 slots requested, 2 returned\n",
+        encoding="utf-8",
+    )
+    a = app_mod.App(tmp_path, tmp_path / "settings.json")
+    detail = a.detail(d)
+    assert detail["found"] == 3  # 1 claim + 2 scorecard_findings before claims.json exists
+    assert "Rivals' filings" not in {x["name"] for x in detail["agents"]}
+    assert detail["steps"][6]["state"] == "stopped" and detail["steps"][7]["state"] == "waiting"
+    assert detail["activity"][-2:] == [
+        "Filing reader: 4 statement figures accepted.",
+        "targeted repair: 2 slots requested, 2 returned",
+    ]
+    # Research claim counts ignore SEC/reader/filing figures once claims.json exists.
+    (d / "claims.json").write_text(
+        json.dumps(
+            [
+                {"id": "business.c1", "type": "claim", "agent": "business", "status": "kept"},
+                {"id": "business.c2", "type": "claim", "agent": "business", "status": "dropped"},
+                {"id": "sec_data.rev", "type": "figure", "agent": "sec_data", "status": "kept"},
+                {"id": "reader:1", "type": "figure", "agent": "filing_reader", "status": "kept"},
+                {"id": "filing:1", "type": "figure", "agent": "filing", "status": "kept"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    detail = a.detail(d)
+    assert (detail["claims"], detail["kept"], detail["found"]) == (2, 1, 2)
+    # Permanent reader stop hides Resume and refuses resuming; legacy limit stop stays resumable.
+    app_mod.run_settings.write(
+        d / ".reader-stop.json", {"fatal": "Claude reported overage.", "provider_stop": True, "subscription_stop": True}
+    )
+    detail = a.detail(d)
+    assert detail["permanent_stop"] is True and detail["action"] == ""
+    assert "permanently" in a.resume(d)["error"]
+    app_mod.run_settings.write(
+        d / ".reader-stop.json",
+        {"fatal": "Claude reported an included usage limit.", "provider_stop": True, "subscription_stop": True},
+    )
+    detail = a.detail(d)
+    assert detail["permanent_stop"] is False and detail["action"] == "resume"
+
+    # UI minutes() rounding and non-Fable automatic filing-reader preview.
+    with serve(a) as base:
+        page = local_page(browser)
+        try:
+            page.goto(base + "/#/settings")
+            assert page.evaluate("[minutes(3590), minutes(7180)]") == ["1 h 0 min", "2 h 0 min"]
+            page.locator('[name="writing-model"]').select_option(app_mod.run_settings.OPUS)
+            page.locator('[name="checking-model"]').select_option(app_mod.run_settings.SONNET)
+            sync_api.expect(page.locator("#filing-reader-policy")).to_contain_text(
+                f"{app_mod.run_settings.OPUS} reads and {app_mod.run_settings.SONNET} checks."
+            )
+        finally:
+            page.close()

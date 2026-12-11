@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from test_report_integrity import saved_run
 
-from metis_lite import market, pipeline, report_presentation, scorecard, verify
+from metis_lite import market, pipeline, report, report_presentation, scorecard, verify
 
 
 @pytest.mark.parametrize(
@@ -391,3 +391,69 @@ def test_a_year_before_the_word_shares_is_not_restyled_as_a_share_count() -> Non
     text = "JPMorganChase reported 2025 shares of 11.8% in Markets revenue."
     assert report_presentation.readable_text(text) == text
     assert report_presentation.readable_text("It bought back 296699 shares.") == "It bought back 296,699 shares."
+    assert report_presentation.readable_text("Guidance is $10-$15B.") == "Guidance is $10 billion-$15 billion."
+
+
+def test_charts_deduplicate_fiscal_years_across_issuer_cik_padding():
+    figs = [
+        {
+            "metric": "revenue",
+            "period_type": "fiscal_year",
+            "period_end": "2024-12-31",
+            "value": 100.0,
+            "issuer": "0002023554",
+            "currency": "USD",
+        },
+        {
+            "metric": "revenue",
+            "period_type": "fiscal_year",
+            "period_end": "2024-12-31",
+            "value": 100.0,
+            "issuer": "2023554",
+            "currency": "USD",
+        },
+        {
+            "metric": "revenue",
+            "period_type": "fiscal_year",
+            "period_end": "2025-12-31",
+            "value": 120.0,
+            "issuer": "0002023554",
+            "currency": "USD",
+        },
+        {
+            "metric": "revenue",
+            "period_type": "fiscal_year",
+            "period_end": "2025-12-31",
+            "value": 120.0,
+            "issuer": "2023554",
+            "currency": "USD",
+        },
+    ]
+    calcs = [
+        {"id": "operating_margin_2024-12-31", "value": 20.0, "unit": "percent"},
+        {"id": "operating_margin_2025-12-31", "value": 25.0, "unit": "percent"},
+        {"id": "free_cash_flow_2024-12-31", "value": 15.0, "unit": "usd"},
+        {"id": "free_cash_flow_2025-12-31", "value": 22.0, "unit": "usd"},
+    ]
+    html = report.charts(figs, calcs)
+    assert html.count(">2024</text>") == 3 and html.count(">2025</text>") == 3
+
+
+def test_verification_strip_excludes_filing_figures():
+    run = {
+        "integrity": "verified",
+        "claims": [
+            {"id": "b.c1", "type": "claim", "agent": "business", "status": "kept", "checker": "claude-sonnet-5-5"},
+            {
+                "id": "f.1",
+                "type": "figure",
+                "agent": "filing",
+                "status": "kept",
+                "checker": "code, filing row and year column",
+            },
+            {"id": "s.1", "type": "figure", "agent": "sec_data", "status": "kept", "checker": "code"},
+        ],
+    }
+    strip = report._verification_strip(run)
+    assert "1 research claims checked, 0 dropped." in strip
+    assert "filing row" not in strip

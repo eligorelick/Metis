@@ -9,6 +9,7 @@ import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -70,7 +71,22 @@ class SubscriptionStop(ReaderProviderError):
     """The included subscription or its registered account cannot be used for further calls."""
 
 
+class ResumableReaderError(ReaderProviderError):
+    """A temporary included-usage limit or sign-in issue paused the filing reader safely for resume."""
+
+
 _REPORT_ENVIRONMENT: ContextVar[Mapping[str, str] | None] = ContextVar("reader_report_environment", default=None)
+_ON_DONE: ContextVar[Callable[[agents.RunResult], None] | None] = ContextVar("reader_on_done", default=None)
+
+
+@contextmanager
+def record_usage(callback: Callable[[agents.RunResult], None] | None) -> Iterator[None]:
+    """Record fresh filing-reader attempts alongside ordinary report stage usage."""
+    token = _ON_DONE.set(callback)
+    try:
+        yield
+    finally:
+        _ON_DONE.reset(token)
 
 
 def _object(value: Any) -> dict[str, Any]:
@@ -135,7 +151,7 @@ _MAX_RESPONSE_BYTES = 160_000
 Answer = tuple[dict[str, Any], dict[str, Any]]
 
 
-def _claude_result(events: list[dict[str, Any]], model: str) -> tuple[Any, dict[str, int] | None]:
+def _claude_result(events: list[dict[str, Any]], model: str) -> tuple[Any, dict[str, int] | None, float | None]:
     final = events[-1] if events and events[-1].get("type") == "result" else {}
     if final.get("subtype") != "success" or final.get("is_error") is not False:
         raise ReaderProviderError("Claude did not report a complete, fresh session.")
@@ -165,7 +181,9 @@ def _claude_result(events: list[dict[str, Any]], model: str) -> tuple[Any, dict[
     answer = final.get("result")
     if not isinstance(answer, str) or len(answer.encode()) > _MAX_RESPONSE_BYTES:
         raise ReaderProviderError("Claude returned a missing or oversized JSON response.")
-    return answer, claude_transport.usage(final.get("usage"), reader=True)
+    raw_cost = final.get("total_cost_usd")
+    cost = float(raw_cost) if agents._valid_cost(raw_cost) else None
+    return answer, claude_transport.usage(final.get("usage"), reader=True), cost
 
 
 def _claude(
@@ -177,7 +195,7 @@ def _claude(
     check_account: Callable[[str], None],
     *,
     system_prompt: str = SYSTEM,
-) -> tuple[Any, dict[str, int] | None]:
+) -> tuple[Any, dict[str, int] | None, float | None]:
     options = [
         "--tools",
         "",
@@ -204,10 +222,18 @@ def _claude(
             timeout=TIMEOUT,
             reader=True,
         )
+    except provider_auth.IncludedUsageError as error:
+        if str(error) in (provider_auth.SIGNED_OUT, provider_auth.UNCHECKED):
+            raise ResumableReaderError(str(error)) from error
+        raise SubscriptionStop("Claude Max sign-in with extra usage off could not be verified.") from error
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         raise SubscriptionStop("Claude Max sign-in with extra usage off could not be verified.") from error
     if stream.policy and stream.policy != "Claude output could not be completely verified.":
         raise SubscriptionStop(stream.policy)
+    if stream.error in (provider_auth.SIGNED_OUT, provider_auth.UNCHECKED):
+        raise ResumableReaderError(stream.error)
+    if limit := claude_transport.rate_limit_message(stream.events, model):
+        raise ResumableReaderError(limit)
     if stream.policy or stream.error or stream.code:
         raise ReaderResponseError(stream.policy or stream.error or f"Claude transport exited with {stream.code}.")
     try:
@@ -321,6 +347,8 @@ def _generate(run: Path, state: Path, batch: _Batch, role: Role) -> dict[str, An
         "Codex output could not be completely verified.",
     }:
         raise SubscriptionStop(result.policy_violation)
+    if not result.policy_violation and (on_done := _ON_DONE.get()):
+        on_done(replace(result, name=f"filing-{role}"))
     if not result.ok:
         raise ReaderResponseError(result.error)
     if not account:

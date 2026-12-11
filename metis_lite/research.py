@@ -267,11 +267,11 @@ REPAIR_RULES = stage_instructions("research-repair")
 
 
 def repair(run_dir: Path, company: dict[str, Any], agent: str, failed: list[dict[str, Any]],
-           log: Any = print, on_done: Callable[[agents.RunResult], None] | None = None) -> None:  # fmt: skip
-    """Retry the agent's failed claims against saved evidence and append its successful repair to disk."""
+           log: Any = print, on_done: Callable[[agents.RunResult], None] | None = None) -> bool:  # fmt: skip
+    """Retry the agent's failed claims against saved evidence and return whether the repair succeeded."""
     failed = repair_pending(run_dir, agent, failed)
     if not failed:
-        return
+        return True
     path = run_dir / "agents" / "repairs" / f"{agent}.json"
     before = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
     lines = [f"Company: {company['name']} ({company['ticker']}). Claims to repair:"]
@@ -308,6 +308,7 @@ def repair(run_dir: Path, company: dict[str, Any], agent: str, failed: list[dict
                     "withdrawn": before.get("withdrawn", []) + res.output["withdrawn"],
                     "asked": before["asked"] + asked, "rounds": before.get("rounds", 1) + 1}  # fmt: skip
         run_settings.write(path, data, indent=1)
+    return bool(res.ok)
 
 
 def repair_pending(run_dir: Path, agent: str, failed: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -23,10 +23,12 @@ from . import (
     meaning,
     provider_auth,
     reader,
+    reader_provider,
     report_inputs,
     research,
     run_settings,
     runlock,
+    runner,
     same_date_claims,
     scenario_drivers,
     scenario_model,
@@ -199,8 +201,14 @@ def _check_research(
     todo = {a: left for a, f in failed.items() if (left := research.repair_pending(run_dir, a, f))}
     if todo:
         log(f"Step 3b: {sum(map(len, todo.values()))} rejected claims go back to their agents once")
-        for agent, claims in todo.items():
-            research.repair(run_dir, company, agent, claims, log, record)
+        repair_failed = [
+            agent
+            for agent, claims in todo.items()
+            if research.repair(run_dir, company, agent, claims, log, record) is False
+        ]
+        if repair_failed:
+            log(f"Claim repair failed: {', '.join(repair_failed)}. Run the same command again to resume.")
+            return None
         return checked_claims()
     return items
 
@@ -278,7 +286,11 @@ def run_held(ticker: str, run_dir: Path, log: Any = print) -> Path:
                 return run_dir
     finally:
         state["wall_seconds"] += time.monotonic() - start
+        status = runner.read_status(run_dir)
+        if status.get("pid") == os.getpid() and status.get("started"):
+            state["accounted_app_start"] = status["started"]
         _write(run_dir / "state.json", state)
+    log("Step 6: laying out the finished report")
     out = layout(run_dir, locked=True)
     total = agents.cost_label(agents.total_cost(usage))
     log("\nRuns (time, list-price cost):")
@@ -570,7 +582,8 @@ def finish(
     figs, hist, checks = financial_figures(run_dir, company, items, log, validate_authority=True)
     sources = verify.load_sources(run_dir)
     _write(run_dir / "company.json", company)
-    figs, hist, sources = _reader_figures(run_dir, company, items, figs, hist, checks, sources, log)
+    with reader_provider.record_usage(record):
+        figs, hist, sources = _reader_figures(run_dir, company, items, figs, hist, checks, sources, log)
     rival_figs = own_figures(items, rival=True)
     peer_calcs = contexts.checked(financial_history.rival_calcs(rival_figs), rival_figs, checks["figure_checks"])
     calcs = [asdict(k) for k in [*hist, *peer_calcs]]

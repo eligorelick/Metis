@@ -318,6 +318,25 @@ def test_fable_checks_filing_figures_but_never_every_sentence(monkeypatch):
     assert plan["report"]["writing"]["model"] == run_settings.FABLE
 
 
+def test_automatic_claude_filing_reader_avoids_fable_when_report_does(monkeypatch):
+    monkeypatch.setitem(run_settings.FILING_MODELS, "claude", (run_settings.OPUS, run_settings.FABLE))
+    report = {
+        "research": {"provider": "claude", "model": run_settings.OPUS, "effort": "high"},
+        "writing": {"provider": "claude", "model": run_settings.OPUS, "effort": "high"},
+        "checking": {"provider": "claude", "model": run_settings.SONNET, "effort": "medium"},
+    }
+    plan = run_settings.initial({"report": report})
+    assert plan["filing_reader"]["reader"]["model"] == run_settings.OPUS
+    assert plan["filing_reader"]["checker"]["model"] == run_settings.SONNET
+    # Single non-Fable Claude model across all stages still pairs with Sonnet without touching Fable.
+    opus_only = {
+        stage: {"provider": "claude", "model": run_settings.OPUS, "effort": "high"} for stage in run_settings.STAGES
+    }
+    plan_opus = run_settings.initial({"report": opus_only})
+    assert plan_opus["filing_reader"]["reader"]["model"] == run_settings.OPUS
+    assert plan_opus["filing_reader"]["checker"]["model"] == run_settings.SONNET
+
+
 def test_legacy_codex_resume_binds_the_workspace_user(tmp_path):
     workspace = "legacy-workspace"
     first = json.dumps([workspace, "first-user"])

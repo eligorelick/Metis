@@ -122,6 +122,12 @@ def require_history(run_dir: Path, *, resume: bool = False) -> list[dict[str, An
     report = saved.get("report", {}) if not saved.get("validation_policy") else {}
     for row in usage:
         choice = report.get(row.get("validation_stage"), {})
+        if row.get("validation_stage") == "filing_reader" and (policy := saved.get("filing_reader")):
+            from . import reader_provider
+
+            role = "checker" if str(row.get("name", "")).endswith("checker") else "reader"
+            if role in policy:
+                choice = {**policy[role], "provider": reader_provider.role_provider(policy, role)}
         if choice.get("provider") == "codex":
             policy = row.get("policy_violation")
             included = row.get("included_usage") is True and not policy
@@ -235,12 +241,17 @@ def _report_result(res: RunResult, stream: claude_transport.Stream) -> RunResult
     res.models_used = list(dict.fromkeys([*(final.get("modelUsage") or {}), *reported]))
     res.output = final.get("structured_output")
     if not res.error:
-        if not final or stream.code:
+        limit = claude_transport.rate_limit_message(stream.events, res.model, require_error=True)
+        if limit and (not final or stream.code or final.get("is_error")):
+            res.error = limit
+        elif not final or stream.code:
             res.error = f"Claude exited with code {stream.code}."
         elif res.models_used != [res.model]:
             res.error = "Claude returned an unsupported model."
         elif final.get("is_error"):
-            res.error = "Claude returned an error."
+            raw = final.get("result")
+            detail = " ".join(raw.split())[:200] if isinstance(raw, str) else ""
+            res.error = detail or "Claude returned an error."
         elif res.output is None:
             res.error = "the run ended without the structured result"
     res.ok = not res.error
@@ -263,9 +274,12 @@ def run_provider(
 
         with reader_provider._session() as (cli, env, isolated):
             reader_options = {} if system_prompt == reader_provider.SYSTEM else {"system_prompt": system_prompt}
-            output, usage = reader_provider._claude(cli, env, isolated, model, prompt, pin, **reader_options)
-        return RunResult(name, model, True, time.monotonic() - start, None, output=output, tokens=usage,
-                         included_usage=True, billing_mode="claude-subscription")  # fmt: skip
+            output, usage, cost = reader_provider._claude(cli, env, isolated, model, prompt, pin, **reader_options)
+        return RunResult(
+            name, model, True, time.monotonic() - start, cost, output=output, tokens=usage,
+            models_used=[model], included_usage=True, billing_mode="claude-subscription",
+            auth_tier="max", overage_enabled=False, using_overage=False, validation_stage="filing_reader",
+        )  # fmt: skip
     if provider != "codex" or options.get("tools"):
         raise ValueError("This stage requires Claude Code tools.")
     if web_search and stage != "research":

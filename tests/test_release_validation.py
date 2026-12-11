@@ -584,3 +584,43 @@ def test_unsafe_live_stream_stops_before_cli_can_continue(validation, tmp_path, 
         assert outcome.policy_violation and not outcome.ok
         assert [row["args"][0] for row in _trace(trace)] == ["auth", "--print"]
     assert not finished.exists()
+
+
+def test_ordinary_stage_usage_limit_surfaces_plan_line_and_stays_resumable(tmp_path):
+    from metis_lite import claude_transport
+
+    events = [
+        {"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "isUsingOverage": False}},
+        {
+            "type": "assistant",
+            "error": "rate_limit_error",
+            "api_error": "usage_limit_reached",
+            "plan_limit_line": "You've hit your limit · resets Dec 13, 7pm",
+            "message": {"model": agents.OPUS, "content": [{"type": "text", "text": "limit"}]},
+        },
+        {"type": "result", "is_error": True, "result": "You've hit your limit"},
+    ]
+    assert not any(claude_transport.violation(ev) for ev in events)
+    assert not claude_transport.violation({"type": "assistant", "error": "authentication_error"})
+    res = agents.RunResult("business", agents.OPUS, False, 1.0, None, included_usage=True,
+                           billing_mode="claude-subscription", auth_tier="max", validation_stage="research")  # fmt: skip
+    stream = claude_transport.Stream(events=events, code=1)
+    reported = agents._report_result(res, stream)
+    assert not reported.ok and not reported.policy_violation
+    assert agents.OPUS in reported.error and "resets Dec 13, 7pm" in reported.error
+    # Null result on is_error falls back cleanly instead of turning into "None"; extreme resetsAt never crashes.
+    null_err = agents._report_result(
+        agents.RunResult("business", agents.OPUS, False, 1.0, None),
+        claude_transport.Stream(
+            events=[{"type": "result", "is_error": True, "result": None, "modelUsage": {agents.OPUS: {}}}], code=0
+        ),
+    )
+    assert null_err.error == "Claude returned an error."
+    assert agents.OPUS in claude_transport.rate_limit_message(
+        [{"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1e30}}], agents.OPUS
+    )
+    logs = tmp_path / "agents" / "logs"
+    logs.mkdir(parents=True)
+    (logs / "business.jsonl").write_text("\n".join(json.dumps(ev) for ev in events) + "\n", encoding="utf-8")
+    run_settings.write(tmp_path / "usage.json", [reported.to_json()])
+    assert len(agents.require_history(tmp_path, resume=True)) == 1

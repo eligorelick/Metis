@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import datetime as dt
 import json
+import math
 import os
 import re
 import subprocess
@@ -54,8 +56,8 @@ def violation(event: dict[str, Any], *, reader: bool = False) -> str:
     for obs in (event, limits) if isinstance(limits, dict) else (event,):
         code = obs.get("error")
         code = code.get("type") if isinstance(code, dict) else code
-        if code in ("billing_error", "rate_limit_error", "insufficient_credits", "authentication_error"):
-            return "Claude reported an authentication, billing or included-usage limit."
+        if code in ("billing_error", "insufficient_credits"):
+            return "Claude reported a billing or credit error."
         if obs.get("apiKeySource", "none") != "none":
             return "Claude reported an unexpected credential source."
         if any(
@@ -72,10 +74,61 @@ def violation(event: dict[str, Any], *, reader: bool = False) -> str:
     if (
         reader
         and event.get("type") == "rate_limit_event"
-        and (not isinstance(limits, dict) or limits.get("status") not in ("allowed", "allowed_warning"))
+        and (not isinstance(limits, dict) or limits.get("status") not in ("allowed", "allowed_warning", "rejected"))
     ):
-        return "Claude reported an included usage limit."
+        return "Claude reported an unverified rate-limit status."
     return ""
+
+
+def _limit_detail(events: list[dict[str, Any]], rejected: dict[str, Any] | None) -> str:
+    for event in reversed(events):
+        info = event.get("rate_limit_info") if event.get("type") == "rate_limit_event" else None
+        for obs in (event, info) if isinstance(info, dict) else (event,):
+            if isinstance(line := obs.get("plan_limit_line"), str) and line.strip():
+                return " ".join(line.split())[:200].rstrip(".")
+    final = next((ev for ev in reversed(events) if ev.get("type") == "result"), {})
+    if final.get("is_error") and isinstance(text := final.get("result"), str) and text.strip():
+        clean = " ".join(text.split())[:200].rstrip(".")
+        if any(word in clean.casefold() for word in ("limit", "reset", "rate")):
+            return clean
+    if rejected:
+        parts: list[str] = []
+        if isinstance(kind := rejected.get("rateLimitType"), str) and kind.strip():
+            parts.append(kind.replace("_", " "))
+        resets = rejected.get("resetsAt")
+        if isinstance(resets, (int, float)) and not isinstance(resets, bool) and math.isfinite(resets) and resets > 0:
+            with contextlib.suppress(OSError, OverflowError, ValueError):
+                when = dt.datetime.fromtimestamp(resets, tz=dt.UTC).astimezone().strftime("%b %d, %I:%M %p %Z")
+                parts.append(f"resets {when}")
+        return ", ".join(parts)
+    return ""
+
+
+def rate_limit_message(events: list[dict[str, Any]], model: str, *, require_error: bool = False) -> str:
+    """Describe a rejected included usage limit with its model name and reset detail, or return ''."""
+    rejected: dict[str, Any] | None = None
+    explicit = False
+    for event in events:
+        if event.get("type") == "rate_limit_event":
+            info = event.get("rate_limit_info")
+            if isinstance(info, dict) and info.get("status") == "rejected":
+                rejected = info
+        code = event.get("error")
+        code = code.get("type") if isinstance(code, dict) else code
+        if (
+            code in ("rate_limit", "rate_limit_error")
+            or event.get("api_error_type") == "rate_limit_error"
+            or event.get("api_error") == "usage_limit_reached"
+            or event.get("api_error_status") == 429
+            or (isinstance(event.get("plan_limit_line"), str) and event["plan_limit_line"].strip())
+        ):
+            explicit = True
+    if not (rejected or explicit) or (require_error and not explicit):
+        return ""
+    detail = _limit_detail(events, rejected)
+    if detail:
+        return f"{model} reached its Claude usage limit ({detail})."
+    return f"{model} reached its Claude included usage limit."
 
 
 @dataclass
@@ -228,7 +281,7 @@ def launch(
                 if provider_auth.validation_auth(cli, auth_env, cwd) != account:
                     result.policy = changed
             except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
-                if reader or str(error) not in (provider_auth.SIGNED_OUT, provider_auth.UNCHECKED):
+                if str(error) not in (provider_auth.SIGNED_OUT, provider_auth.UNCHECKED):
                     result.policy = changed
                 else:  # The stage fails and its output is unused; a resumed run verifies the pinned account again.
                     result.error = str(error)

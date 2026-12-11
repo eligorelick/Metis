@@ -227,6 +227,25 @@ def contact(data: dict[str, Any]) -> str:
     return ""
 
 
+def _claude_reader_pair(report: dict[str, dict[str, str]]) -> dict[str, Any] | None:
+    default = reader_default("claude")
+    if default is None:
+        return None
+    chosen = [row["model"] for row in report.values() if row["provider"] == "claude"]
+    if not chosen or FABLE in chosen:
+        return default
+    pair: list[str] = []
+    for model in (*chosen, OPUS, SONNET):
+        if model in MODELS and model != FABLE and model not in pair:
+            pair.append(model)
+        if len(pair) == 2:
+            break
+    return {
+        "provider": "claude",
+        **{role: {"model": model, "effort": "low"} for role, model in zip(("reader", "checker"), pair, strict=True)},
+    }
+
+
 def initial(data: dict[str, Any], catalog: dict[str, list[str]] | str | None = None) -> dict[str, Any]:
     """Merge saved stage overrides and resolve the optional independent filing pair."""
     from .reader_provider import validate_policy
@@ -244,7 +263,7 @@ def initial(data: dict[str, Any], catalog: dict[str, list[str]] | str | None = N
         policy = {"provider": "codex", **{role: {"model": model, "effort": "low"} for role, model in
                   zip(("reader", "checker"), eligible[:2], strict=True)}}  # fmt: skip
     if policy is None:
-        policy = reader_default(case)
+        policy = _claude_reader_pair(report) if case == "claude" else reader_default(case)
     if policy is not None:
         result.update(filing_reader=validate_policy(policy), filing_reader_access=reader_access(policy))
     return result

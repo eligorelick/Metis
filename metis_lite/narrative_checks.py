@@ -283,13 +283,14 @@ def check_sentence(s: dict[str, Any], ev: dict[str, dict[str, Any]], allow_empty
     remaining = _without_bound_dates(text, cited) if DATE_TOKEN.search(text) else text
     if why := _check_judgment(remaining, cited):
         return why
-    if quantitative(remaining):
-        return _check_bound_numbers(remaining, cited)
+    is_quant = quantitative(remaining)
+    if is_quant and (why := _check_bound_numbers(remaining, cited)):
+        return why
     currencies = {ev[c].get("currency", "") for c in s["cites"] if re.fullmatch("[A-Z]{3}", ev[c].get("currency", ""))}
     foreign = currencies - {"USD"}
     if foreign and (len(currencies) > 1 or COMPARISON.search(text)):
         return "not comparable: different reporting currencies"
-    if foreign and any(currency not in text for currency in foreign):
+    if is_quant and foreign and any(currency not in text for currency in foreign):
         return "name the reporting currency"
     return ""
 

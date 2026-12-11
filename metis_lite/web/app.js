@@ -31,7 +31,12 @@ function toast(text) {
   toast.t = setTimeout(() => t.classList.remove("show"), 2600);
 }
 
-const minutes = (s) => (s == null ? "Unknown" : s < 60 ? `${s} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`);
+const minutes = (s) => {
+  if (s == null) return "Unknown";
+  if (s < 60) return `${s} s`;
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+};
 const dates = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 const niceDate = (d) => dates.format(new Date(d + "T00:00:00Z"));
 const allReports = `<a class="back" href="#/">${icon.back}All reports</a>`;
@@ -236,9 +241,10 @@ async function settings() {
       update(role, {provider: field(`${role}-provider`).value});
       updateFiling();
     };
-    field(`${role}-model`).onchange = () => update(role, {
-      ...selection(role), model: field(`${role}-model`).value,
-    }, false);
+    field(`${role}-model`).onchange = () => {
+      update(role, { ...selection(role), model: field(`${role}-model`).value }, false);
+      updateFiling();
+    };
   }
   function updateFiling() {
     for (const role of roles) {
@@ -250,9 +256,25 @@ async function settings() {
       return;
     }
     const allCodex = stages.every((role) => selection(role).provider === "codex");
-    const pair = allCodex
-      ? Object.keys(config.codex.models).filter((id) => config.codex.models[id].includes("low")).slice(0, 2)
-      : [config.filing_reader.default.reader.model, config.filing_reader.default.checker.model];
+    let pair;
+    if (allCodex) {
+      pair = Object.keys(config.codex.models).filter((id) => config.codex.models[id].includes("low")).slice(0, 2);
+    } else if (!config.filing_reader.default) {
+      pair = [];
+    } else {
+      const fallback = [config.filing_reader.default.reader.model, config.filing_reader.default.checker.model];
+      const claude = stages.map(selection).filter((s) => s.provider === "claude").map((s) => s.model);
+      const fable = fallback[1];
+      if (!claude.length || claude.includes(fable)) {
+        pair = fallback;
+      } else {
+        pair = [];
+        for (const id of [...claude, fallback[0], ...config.filing_reader.models]) {
+          if (config.filing_reader.models.includes(id) && id !== fable && !pair.includes(id)) pair.push(id);
+          if (pair.length === 2) break;
+        }
+      }
+    }
     details.textContent = pair.length === 2
       ? `${pair[0]} reads and ${pair[1]} checks. Both use low effort.`
       : "Automatic filing checks require two connected Codex models that support low effort.";
@@ -397,7 +419,8 @@ function setupForm() {
     try {
       const rows = await matches(text);
       if (!rows) return;
-      const chosen = rows.find((r) => r.ticker === text.toUpperCase()) || (rows.length === 1 && rows[0]);
+      const normalized = text.toUpperCase().replace(/\./g, "-");
+      const chosen = rows.find((r) => r.ticker === normalized) || (rows.length === 1 && rows[0]);
       if (!chosen) {
         say(hint, rows.length ? `Several companies match. Choose a ticker: ${rows.map((r) => r.ticker).join(", ")}.` : "No US-listed company matches that. Try the ticker.");
         q.focus();
@@ -520,13 +543,18 @@ function renderRun(r) {
     <span class="station" aria-hidden="true">${s.state === "done" ? "✓" : s.state === "stopped" ? "!" : ""}</span>
     <span>${esc(stageLabels[s.label] || s.label)}<span class="sr">, ${esc(s.state)}</span></span></li>`).join("");
   const events = (r.activity || []).slice().reverse();
+  const earlier = r.action === "open" ? events : events.slice(1);
   const done = r.agents.findLast((a) => a.state === "done");
   const agents = r.agents.map((a) => `<li>${esc(a.name)}<span data-state="${esc(a.state)}">${esc(titleCase(a.state))}</span></li>`).join("");
-  const notice = r.integrity === "failed" ? "The report failed its integrity checks and cannot be opened. Resume to retry." : "Resume continues with this run’s saved settings and finished work.";
+  const notice = r.permanent_stop
+    ? "This run stopped permanently and cannot be resumed. Start a new report instead."
+    : r.integrity === "failed"
+      ? "The report failed its integrity checks and cannot be opened. Resume to retry."
+      : "Resume continues with this run’s saved settings and finished work.";
   return `<div class="stage-heading"><h2>${esc(phase)}</h2><span>${count}</span></div><ol class="steps" aria-label="Report stages">${steps}</ol>
     ${r.state === "stopped" ? `<div class="note-box"><strong>Why it stopped</strong><p>${esc(r.error || r.label)}</p><p>${notice}</p></div>` : ""}
-    <div class="run-body"><section class="run-evidence"><h3>Latest update</h3><p class="latest">${esc(events.length ? activityText(events[0]) : r.action === "open" ? "The report is ready to open." : done ? `${done.name} research finished.` : "No activity recorded yet.")}</p>
-      ${events.length > 1 ? `<details id="recent-activity"><summary>Earlier activity</summary><ul class="activity">${events.slice(1).map((a) => `<li>${esc(activityText(a))}</li>`).join("")}</ul></details>` : ""}
+    <div class="run-body"><section class="run-evidence"><h3>Latest update</h3><p class="latest">${esc(r.action === "open" ? "The report is ready to open." : events.length ? activityText(events[0]) : done ? `${done.name} research finished.` : "No activity recorded yet.")}</p>
+      ${earlier.length ? `<details id="recent-activity"><summary>Earlier activity</summary><ul class="activity">${earlier.map((a) => `<li>${esc(activityText(a))}</li>`).join("")}</ul></details>` : ""}
       <details id="research-coverage"><summary>Research coverage<span>${r.agents.filter((a) => a.state === "done").length} of ${r.agents.length} complete</span></summary><ul class="agents">${agents}</ul></details></section>
       <section><h3>Run details</h3><dl class="stats"><div><dt>Claims found</dt><dd>${r.found}</dd></div><div><dt>Claims kept</dt><dd>${r.checked ? r.kept : "Awaiting checks"}</dd></div>
       <div><dt>Elapsed</dt><dd>${minutes(r.elapsed)}</dd></div><div><dt>Cost</dt><dd${r.cost == null ? ' class="unavailable"' : ""}>${r.cost == null ? "Unknown" : `$${r.cost.toFixed(2)} <small>list price</small>`}</dd></div></dl></section></div>`;

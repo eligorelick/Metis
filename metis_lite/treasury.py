@@ -52,7 +52,7 @@ def _fed(url: str, tries: int = 4) -> list[tuple[str, float]]:
         raise
     column = table[start].index("RIFLGFCY10_N.B")  # the ten-year column; days without a yield read "ND"
     return [(dt.date.fromisoformat(row[0]).isoformat(), float(row[column]))
-            for row in table[start + 1 :] if row[column].replace(".", "", 1).isdigit()]  # fmt: skip
+            for row in table[start + 1 :] if len(row) > column and row[column].replace(".", "", 1).isdigit()]  # fmt: skip
 
 
 def model_yield(run_dir: Path, model_date: str, *, cached_only: bool = False) -> dict[str, Any]:

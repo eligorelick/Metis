@@ -143,9 +143,10 @@ def fetch_page(url: str, run_dir: Path, cache_dir: Path) -> dict[str, Any]:
     title = ""
     low = body.lower()
     if "<title" in low:
-        start = low.index("<title")
-        start = low.index(">", start) + 1
-        title = " ".join(body[start : low.find("</title", start)].split())[:200]
+        start = low.find(">", low.index("<title"))
+        if start != -1:
+            end = low.find("</title", start + 1)
+            title = " ".join(body[start + 1 : end if end != -1 else None].split())[:200]
     published = published_date(body)
     rel = f"sources/web/{sid}.txt"
     (run_dir / rel).write_text(text, encoding="utf-8")

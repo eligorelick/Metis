@@ -400,9 +400,9 @@ def _bars(points: list[tuple[str, float, str]], title: str, line: bool = False) 
 def charts(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], bank: bool = False) -> str:
     """Revenue, operating margin and free cash flow over the years available, from kept figures and code."""
     observations = {
-        (f["period_end"], f["value"], f.get("period_start"), f.get("issuer"), f.get("currency"))
+        (f["period_end"], f["value"], f.get("period_start"), str(f.get("issuer") or "").lstrip("0"), f.get("currency"))
         for f in figs
-        if f["metric"] == "revenue" and f["period_type"] == "fiscal_year"
+        if f["metric"] == "revenue" and f["period_type"] == "fiscal_year" and not f.get("confidence_blocker")
     }
     rev = sorted((end, value) for end, value, *_ in observations)
     by_id = {k["id"]: k for k in calcs}
@@ -605,7 +605,10 @@ def _narrative(run: dict[str, Any], sections: list[dict[str, Any]]) -> list[str]
 
 
 def _verification_strip(run: dict[str, Any]) -> str:
-    from_agents = [x for x in run["claims"] if x.get("agent") not in {"sec_data", "filing_reader", "code"}]
+    from_agents = [
+        x for x in run["claims"]
+        if x.get("type") != "figure" and x.get("agent") not in {"sec_data", "filing_reader", "code", "filing"}
+    ]  # fmt: skip
     kept = [x for x in from_agents if x["status"] == "kept"]
     checker = " and ".join(sorted({x["checker"] for x in kept if x.get("checker")})) or "none"
     status = {"verified": "Final", "partial": "Partial"}.get(run.get("integrity", ""))

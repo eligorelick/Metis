@@ -197,3 +197,105 @@ def test_reader_retries_a_stop_once_and_continues(tmp_path, monkeypatch, recover
     assert rp.responses(tmp_path, [batch, next_batch], generate=False) == first
     assert rp.responses(tmp_path, [batch, next_batch], generate=True) == first
     assert len(calls) == 5
+
+
+def test_included_usage_limit_raises_resumable_error_with_model_and_reset(tmp_path, monkeypatch, fake_clis):
+    batch, _ = fixture()
+    model = run_settings.FABLE
+    stream = [
+        {"type": "system", "subtype": "init", "apiKeySource": "none", "model": model, "tools": []},
+        {
+            "type": "rate_limit_event",
+            "rate_limit_info": {
+                "status": "rejected",
+                "rateLimitType": "seven_day_overage_included",
+                "isUsingOverage": False,
+                "overageStatus": "rejected",
+            },
+        },
+        {
+            "type": "assistant",
+            "error": "rate_limit",
+            "api_error_status": 429,
+            "api_error_type": "rate_limit_error",
+            "api_error": "usage_limit_reached",
+            "plan_limit_line": "You've hit your Fable limit · resets Dec 13, 7pm (America/Denver)",
+            "message": {"model": model, "content": [{"type": "text", "text": "You've hit your Fable limit"}]},
+        },
+        {"type": "result", "subtype": "error", "is_error": True, "result": "You've hit your Fable limit"},
+    ]
+    monkeypatch.setenv("METIS_FAKE_READER_STREAM", json.dumps(stream))
+    with rp.report_environment(), pytest.raises(rp.ResumableReaderError) as exc:
+        rp._claude(
+            rp.provider_auth.command("claude"),
+            rp.provider_auth.environment(),
+            tmp_path,
+            model,
+            batch.prompt,
+            lambda _: None,
+        )
+    assert not isinstance(exc.value, (rp.SubscriptionStop, rp.ReaderResponseError))
+    assert model in str(exc.value) and "resets Dec 13, 7pm" in str(exc.value)
+
+
+@pytest.mark.parametrize("message", [rp.provider_auth.SIGNED_OUT, rp.provider_auth.UNCHECKED])
+def test_reader_transient_auth_raises_resumable_error(tmp_path, monkeypatch, fake_clis, message):
+    monkeypatch.setattr(
+        rp.provider_auth,
+        "validation_auth",
+        lambda *_: (_ for _ in ()).throw(rp.provider_auth.IncludedUsageError(message)),
+    )
+    with rp.report_environment(), pytest.raises(rp.ResumableReaderError) as exc:
+        rp._claude(
+            rp.provider_auth.command("claude"),
+            rp.provider_auth.environment(),
+            tmp_path,
+            run_settings.OPUS,
+            "fixture",
+            lambda _: None,
+        )
+    assert not isinstance(exc.value, rp.SubscriptionStop) and str(exc.value) == message
+
+
+def test_reader_captures_claude_cost_and_records_usage(tmp_path, monkeypatch, fake_clis):
+    batch, answer = fixture()
+    batch = rp._Batch(batch.packet, run_settings.reader_default("claude"))
+    recorded = []
+    stream = [
+        {"type": "system", "subtype": "init", "apiKeySource": "none", "model": run_settings.OPUS, "tools": []},
+        {
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "result": json.dumps({"answers": [answer]}),
+            "usage": {"input_tokens": 100, "output_tokens": 20},
+            "total_cost_usd": 0.25,
+        },
+    ]
+    _, _, cost = rp._claude_result(stream, run_settings.OPUS)
+    assert cost == 0.25
+
+    def run(provider, stage, role, *, model, pin, **kwargs):
+        pin("a" * 64)
+        return rp.agents.RunResult(
+            role,
+            model,
+            True,
+            1.5,
+            0.25,
+            output={"answers": [answer]},
+            tokens={"input_tokens": 100, "output_tokens": 20},
+            models_used=[model],
+            included_usage=True,
+            billing_mode="claude-subscription",
+            auth_tier="max",
+            validation_stage="filing_reader",
+        )
+
+    monkeypatch.setattr(rp.agents, "run_provider", run)
+    with rp.record_usage(recorded.append):
+        rp.responses(tmp_path, [batch], generate=True)
+    assert [(r.name, r.cost_usd) for r in recorded] == [("filing-reader", 0.25), ("filing-checker", 0.25)]
+    run_settings.write(tmp_path / "usage.json", [r.to_json() for r in recorded])
+    assert rp.agents.total_cost([r.to_json() for r in recorded]) == 0.5
+    assert len(rp.agents.require_history(tmp_path)) == 2

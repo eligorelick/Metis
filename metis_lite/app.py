@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import agents, brand, codex_auth, pipeline, run_settings, runlock, runner
+from . import agents, brand, codex_auth, pipeline, reader, run_settings, runlock, runner
 from .reader_provider import validate_policy
 from .text import company_name, display_name
 
@@ -35,16 +35,43 @@ STATIC.update({"fonts.css": "text/css", **{p.name: "font/woff2" for p in WEB.glo
 AGENTS = [("business", "Business"), ("sector", "Sector"), ("leadership", "Leadership"),
           ("financials", "Financial results"), ("risks", "Risks"), ("peers", "Peers"),
           ("rivals", "Rivals' filings")]  # fmt: skip
-STEPS = [  # (marker in the progress log, plain words, file that shows the step is done)
-    ("Step 1", "Downloading the company's filings from the SEC", "sources/sec_index.json"),
-    ("Step 2:", "Researching the company", "agents/peers.json"),
-    ("Step 2b", "Reading rivals' annual reports", "rivals.json"),
-    ("Step 3", "Checking every claim against its source", "calcs.json"),
-    ("Step 4", "Calculating growth, margins and the value range", "valuation.json"),
-    ("Step 5:", "Writing the report", "writer.json"),
-    ("Step 5b", "Reading every sentence against its sources", "writer_review.json"),
-    ("Total:", "Laying out the finished report", "acceptance.json"),
+STEPS = [  # (markers in the progress log, plain words)
+    (("Step 1",), "Downloading the company's filings from the SEC"),
+    (("Step 2:",), "Researching the company"),
+    (("Step 2b",), "Reading rivals' annual reports"),
+    (("Step 3",), "Checking every claim against its source"),
+    (("Step 4",), "Calculating growth, margins and the value range"),
+    (("Step 5:",), "Writing the report"),
+    (("Step 5b", "Resuming the saved writer review."), "Reading every sentence against its sources"),
+    (("Step 6:", "Total:"), "Laying out the finished report"),
 ]
+
+
+def _research_claim(row: dict[str, Any]) -> bool:
+    return row.get("type") != "figure" and row.get("agent") not in {"sec_data", "filing_reader", "code", "filing"}
+
+
+def _permanent_reader_stop(d: Path) -> bool:
+    return (d / ".reader-stop.json").is_file() and not reader.legacy_limit_stop(d)
+
+
+def _step_done(d: Path, index: int) -> bool:
+    if index == 0:
+        return (d / "sources/sec_index.json").exists()
+    if index == 1:
+        return all((d / "agents" / f"{name}.json").exists() for name, _ in AGENTS if name != "rivals")
+    if index == 2:
+        rivals = _json(d / "rivals.json", list)
+        return rivals is not None and (not rivals or (d / "agents/rivals.json").exists())
+    if index == 3:
+        return (d / "claims.json").exists()
+    if index == 4:
+        return (d / "valuation.json").exists()
+    if index == 5:
+        return (d / "writer.json").exists()
+    if index == 6:
+        return bool((_json(d / "writer_review.json") or {}).get("complete"))
+    return (d / "acceptance.json").exists()
 
 
 def _attempt(status: dict[str, Any]) -> list[Any]:
@@ -345,9 +372,9 @@ class App:
                 pid = self._running_pid(d, status)
         alive = pid is not None
         date, ticker = d.name[-10:], d.name[:-11]
-        claims = _json(d / "claims.json", list)
-        checked = claims is not None
-        claims = claims or []
+        raw_claims = _json(d / "claims.json", list)
+        checked = raw_claims is not None
+        claims = [c for c in raw_claims or [] if _research_claim(c)]
         kept = sum(c.get("status") == "kept" for c in claims)
         identity_error = _issuer_error(d)
         if identity_error:
@@ -378,28 +405,38 @@ class App:
         if (elapsed is not None and started and running and status.get("state") in ("running", "starting")
                 and state.get("accounted_app_start") != started):  # fmt: skip
             elapsed += max(0.0, time.time() - started)
-        reached = [i for i, (marker, _, _) in enumerate(STEPS) if any(line.startswith(marker) for line in log)]
+        reached = [i for i, (markers, _) in enumerate(STEPS) if any(line.startswith(markers) for line in log)]
         if base["state"] == "finished":
             current = len(STEPS)
         else:
-            first_missing = next((i for i, (_, _, f) in enumerate(STEPS) if not (d / f).exists()), len(STEPS) - 1)
+            first_missing = next((i for i in range(len(STEPS)) if not _step_done(d, i)), len(STEPS) - 1)
             current = max(reached, default=first_missing)
         steps = []
-        for i, (_, label, _) in enumerate(STEPS):
+        for i, (_, label) in enumerate(STEPS):
             state_name = "done" if i < current else "waiting"
             if i == current:
                 state_name = "active" if running else "stopped"
             steps.append({"label": label, "state": state_name})
         attempts = {entry["name"]: entry for entry in usage or [] if isinstance(entry.get("name"), str)}
         latest_usage = _modified(d / "usage.json")
+        rivals_list = _json(d / "rivals.json", list)
         research = []
         found = base["claims"]
         for name, label in AGENTS:
+            if name == "rivals" and rivals_list == []:
+                continue
             saved = _json(d / "agents" / f"{name}.json") or {}
-            claims, figures = saved.get("claims"), saved.get("figures", [])
+            claims, figures, findings = (
+                saved.get("claims"),
+                saved.get("figures", []),
+                saved.get("scorecard_findings", []),
+            )
             if not base["checked"]:
                 found += sum(
-                    isinstance(row, dict) for rows in (claims, figures) if isinstance(rows, list) for row in rows
+                    isinstance(row, dict)
+                    for rows in (claims, figures, findings)
+                    if isinstance(rows, list)
+                    for row in rows
                 )
             prompt_time = _modified(d / "agents" / "logs" / f"{name}.prompt.md") if running else 0
             if saved:
@@ -413,18 +450,27 @@ class App:
             else:
                 state_name = "failed" if attempts.get(name, {}).get("ok") is False else "waiting"
             research.append({"name": label, "state": state_name})
+        permanent_stop = not running and _permanent_reader_stop(d)
         if base["report"]:
             action = "open"
-        elif status.get("issuer_error") and not running:
+        elif (status.get("issuer_error") or permanent_stop) and not running:
             action = ""
         elif running and status.get("state") == "starting":
             action = "starting"
         else:
             action = "resume" if not running else "cancel" if base["can_cancel"] else ""
-        activity = [line.strip() for line in log if line.lstrip().startswith(("passage check:", "checker:", "sentences:", "SEC structured data:"))][-6:]  # fmt: skip
+        activity = [
+            line.strip()
+            for line in log
+            if line.lstrip().startswith(("passage check:", "checker:", "SEC structured data:", "Filing reader:", "targeted repair:"))
+        ][-6:]  # fmt: skip
+        error_text = "" if running else _label(status.get("error"), "")
+        if permanent_stop and not error_text:
+            fatal = _label(run_settings.read(d / ".reader-stop.json").get("fatal"), "")
+            error_text = f"The filing reader previously stopped. {fatal}".strip()
         return {**base, "activity": activity, "action": action, "steps": steps, "agents": research, "found": found,
                 "elapsed": round(elapsed) if elapsed is not None else None, "cost": agents.total_cost(usage) if usage is not None else None,
-                "error": "" if running else _label(status.get("error"), "")}  # fmt: skip
+                "permanent_stop": permanent_stop, "error": error_text}  # fmt: skip
 
     def start(self, ticker: str, run_name: str | None = None, *, expected: list[Any] | None = None) -> dict[str, Any]:
         """Start a ticker report using the optional saved run name and return its run ID or an error."""
@@ -436,6 +482,8 @@ class App:
         with self._start_lock:  # one start at a time: two clicks or two tabs never start two runs
             if problem := _issuer_error(d):
                 return {"error": problem}
+            if run_name is not None and _permanent_reader_stop(d):
+                return {"error": "The filing reader stopped permanently on this run. Start a new report instead."}
             if self._running_pid(d, runner.read_status(d)) is not None:
                 return {"id": name}  # already running: just show it
             if d.exists() and (run_name is None or pipeline.publication(d)[1]):
@@ -661,7 +709,8 @@ def already_running(port: int) -> bool:
     import urllib.request
 
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ping", timeout=2) as r:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(f"http://127.0.0.1:{port}/api/ping", timeout=2) as r:
             return bool(json.loads(r.read()).get("app") == "metis-lite")
     except Exception:
         return False

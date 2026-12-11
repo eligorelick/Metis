@@ -75,6 +75,6 @@ Grades for competitive advantage and leadership can vary from run to run because
 
 A weakness reported in a company filing stays in the leadership grade until a later company filing reports it resolved. A news report or a regulator's release that it has ended appears in the text and does not change the grade. JPMorgan Chase's December 2026 report still counted a 2024 consent order that a saved news page reported as terminated in 2026.
 
-If the Claude subscription reaches a usage limit while the filing readers run, that report stops for good rather than spend beyond the subscription, and its research cannot be reused. Start it again after the limit resets. Other stages stopped by a limit resume normally.
+If the Claude subscription reaches an included usage limit or signs out during any stage, including the filing readers, the report pauses without spending beyond the subscription and resumes with its saved work once the limit resets or you sign in again. A billing-route, overage, account-change, or archive-integrity stop still ends that run permanently; start a new report to continue.
 
 A report started on an earlier version of Métis and resumed on a later one can publish with its grades or valuation withheld, and pays for both filing readers again. Start such a report afresh. Finished reports from an earlier version open as they were saved.

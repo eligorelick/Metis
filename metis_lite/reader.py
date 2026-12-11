@@ -371,9 +371,22 @@ def _sources(sources: SourceIndex, inventory: dict[str, Row], claims: list[Row],
     return ReaderSources({**sources, **records}, claims, decisions)
 
 
+_LEGACY_LIMIT_STOP = {
+    "fatal": "Claude reported an included usage limit.",
+    "provider_stop": True,
+    "subscription_stop": True,
+}
+
+
+def legacy_limit_stop(run: Path) -> bool:
+    """Return whether .reader-stop.json only records the earlier resumable included-limit stop."""
+    path = run / ".reader-stop.json"
+    return path.is_file() and run_settings.read(path) == _LEGACY_LIMIT_STOP
+
+
 def _error(run: Path, error: BaseException) -> ReaderOverlayError:
     path = run / ".reader-stop.json"
-    if not path.exists() and not isinstance(error, OSError):  # a file error may pass: fail this attempt only
+    if not path.exists() and not isinstance(error, (OSError, reader_provider.ResumableReaderError)):
         failure = {
             "fatal": str(error),
             "provider_stop": isinstance(error, reader_provider.ReaderProviderError),
@@ -399,7 +412,13 @@ def read_inputs(run: Path, company: Row, _first: list[Row], sources: SourceIndex
 
 def check_stop(run: Path, *, verify_existing: bool = False) -> None:
     """Stop on an earlier subscription failure or changed archived evidence."""
-    if (run / ".reader-stop.json").is_file():
+    stop_path = run / ".reader-stop.json"
+    if legacy_limit_stop(run):
+        stop_path.unlink(missing_ok=True)
+        decisions = run / DECISIONS
+        if decisions.is_file() and run_settings.read(decisions) == _LEGACY_LIMIT_STOP:
+            decisions.unlink(missing_ok=True)
+    if stop_path.is_file():
         raise ReaderOverlayError(f"The filing reader previously stopped. {_read(run, '.reader-stop.json')['fatal']}")
     if verify_existing and (run / QUESTIONS).is_file() and (run / DECISIONS).is_file():
         try:

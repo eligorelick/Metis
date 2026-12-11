@@ -27,6 +27,24 @@ def write_status(run_dir: Path, data: dict[str, Any]) -> None:
     run_settings.write(run_dir / "app_run.json", data)
 
 
+STOP_PREFIXES = (
+    "Research agents failed:",
+    "Some claims were not checked.",
+    "Claim repair failed:",
+    "The writer failed.",
+    "Some sentences were not checked.",
+    "The writer review is incomplete.",
+)
+
+
+def _stop_reason(lines: list[str]) -> str:
+    for line in reversed(lines):
+        text = line.strip()
+        if text.startswith(STOP_PREFIXES):
+            return text.removesuffix(" Run the same command again to resume.")
+    return ""
+
+
 def main(argv: list[str]) -> int:
     """Run the ticker and directory supplied in argv and return the runner exit status."""
     from . import pipeline  # imported here so the interface can read statuses without loading the pipeline
@@ -50,13 +68,22 @@ def main(argv: list[str]) -> int:
     heartbeat = threading.Thread(target=beat, daemon=True)
     heartbeat.start()
     ending, error = "stopped", ""
+    logged: list[str] = []
     try:
         with (run_dir / "app.log").open("a", encoding="utf-8") as stream:
-            log = partial(print, file=stream, flush=True)
+            write_line = partial(print, file=stream, flush=True)
+
+            def log(*args: Any, **kwargs: Any) -> None:
+                """Write a progress line to app.log and remember it for stop-reason reporting."""
+                logged.append(" ".join(str(a) for a in args))
+                write_line(*args, **kwargs)
+
             log(f"--- started {time.strftime('%Y-%m-%d %H:%M:%S')} ---")
             try:
                 pipeline.run_held(ticker, run_dir, log)
                 ending = "finished" if pipeline.publication(run_dir)[0] in ("verified", "partial") else "stopped"
+                if ending == "stopped":
+                    error = _stop_reason(logged)
             except Exception as exc:
                 ending, error = "stopped", f"{type(exc).__name__}: {exc}"
                 log(traceback.format_exc())
