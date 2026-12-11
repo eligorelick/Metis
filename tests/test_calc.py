@@ -201,9 +201,8 @@ def test_the_latest_twelve_months() -> None:
     assert v["ttm_ebitda"] == pytest.approx(26 + 4 + 3.5 - 3)
     assert v["ebitda_2025-12-31"] == pytest.approx(26.0)
     assert v["net_debt_to_ebitda"] == pytest.approx((20 - 50) / 30.5)  # the twelve months end on the balance sheet date
-    assert (
-        filing_figures.trailing(FIGS, "net_income") is None
-    )  # no year to date after the fiscal year  # type: ignore[arg-type]
+    # no year to date after the fiscal year
+    assert filing_figures.trailing(FIGS, "net_income") is None  # type: ignore[arg-type]
     old = [f for f in TTM_FIGS if f["period_end"] != "2026-09-30"]
     # the only year to date is from before the fiscal year end
     assert filing_figures.trailing(old, "revenue") is None  # type: ignore[arg-type]
