@@ -15,7 +15,6 @@ from .financial_factors import Facts, Unavailable
 from .financial_history import primary_revenue, revenue_pair
 from .input_confidence import CONFLICT, GROUPS, revenue_comparative
 from .scenario_records import DriverEvidence, DriverObservation, ObservationPeriod, ScenarioAssumption
-from .scorecard_inputs import period_days as period_days
 from .share_reconciliation import with_treasury_treatment
 from .xbrl_facts import OPERATING_CAPITAL_COMPONENTS
 
@@ -124,7 +123,7 @@ def _annual_revenue_growth(earlier: Row, later: Row) -> DriverObservation | None
         return None
     if dt.date.fromisoformat(start_b) - dt.date.fromisoformat(prior) != dt.timedelta(days=1):
         return None
-    days_a, days_b = period_days(start_a, prior), period_days(start_b, end)
+    days_a, days_b = scorecard_inputs.period_days(start_a, prior), scorecard_inputs.period_days(start_b, end)
     value_a, value_b = earlier["value"], later["value"]
     formula = "fiscal-year revenue divided by preceding comparable fiscal-year revenue minus one"
     if {days_a, days_b} == {364, 371}:
@@ -180,11 +179,7 @@ def _add(out: History, end: str, name: str, value: float, rows: list[Row], formu
 
 
 def _tax_and_reinvestment(
-    flow: dict[str, list[Row]],
-    metric: str,
-    end: str,
-    out: History,
-    investment_by_tax: History,
+    flow: dict[str, list[Row]], metric: str, end: str, out: History, investment_by_tax: History
 ) -> None:
     direct_wc = "working_capital_investment" in flow
     wc_terms = ("working_capital_investment",) if direct_wc else ()
@@ -258,16 +253,9 @@ def observations(figures: list[Row], anchor: str, bank: bool, company: Row | Non
         if not main:
             continue
         if bank:
-            book = common_book(figures, prior) if prior else None
-            if book:
-                _add(
-                    out,
-                    end,
-                    "return_on_equity",
-                    100 * main["value"] / book["value"],
-                    [main, book],
-                    "common earnings divided by opening common equity",
-                )
+            if prior and (book := common_book(figures, prior)):
+                formula = "common earnings divided by opening common equity"
+                _add(out, end, "return_on_equity", 100 * main["value"] / book["value"], [main, book], formula)
             parts = _compatible(flow, metric, "dividends_paid")
             terms = ["common cash dividends paid"]
             if not parts or not parts[1]["authority"]["basis"].endswith("PaymentsOfDividendsCommonStock"):
@@ -370,13 +358,12 @@ def scenario_assumptions(history: History, bank: bool, as_of: str, rate: Row | N
             selected[name] = parameter(name, values, "company", rule, as_of, obs)
         else:
             continue
-        rejected = [
+        if rejected := [
             DriverObservation(**row, rejection=why)
             for basis in (TAX_BASES if name == "tax_rate" else (name,))
             for row in history.get(basis, [])
             if (why := rejection(basis, row["value"]))
-        ]
-        if rejected:
+        ]:
             selected[name]["rejected_observations"] = rejected
     if ("cost_of_equity" if bank else "discount_rate") in selected and (treasury := (rate or {}).get("risk_free")):
         _long_run_growth(selected, bank, treasury, as_of)

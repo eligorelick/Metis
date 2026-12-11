@@ -22,6 +22,7 @@ from .web import published_date, sec_filing, sec_host, second_hand
 
 WEB_WORD_CAP = 40  # words quoted in all from any one page that can be copyrighted
 BATCH = 25
+SECOND_HAND = "the source repackages data or opinion; it is not an original source"
 CHECKER_RULES = stage_instructions("check-claims")
 
 VERDICT_SCHEMA = object_schema(
@@ -33,9 +34,7 @@ def context_for(passage: str, text: str) -> str:
     """Find a passage's nearest title, units and column headings in the saved source."""
     lines = text.splitlines()
     norm = normalize(passage)
-    idx = next((i for i, line in enumerate(lines) if norm[:60] in normalize(line)), None)
-    if idx is None:
-        idx = next((i for i, line in enumerate(lines) if norm[:25] in normalize(line)), None)
+    idx = next((i for n in (60, 25) for i, line in enumerate(lines) if norm[:n] in normalize(line)), None)
     if idx is None:
         return ""
     keep = set(range(max(0, idx - 2), idx))
@@ -111,11 +110,7 @@ def heading_row(line: str) -> bool:
     cells = [c.strip() for c in line.split(" | ") if c.strip()]
     if len(cells) < 2:
         return False
-    for c in cells:
-        bare = re.sub(r"\(\d{1,2}\)|[$%€£,().\s—–-]", "", c)
-        if bare.isdigit() or re.search(r"\d,\d{3}", c):
-            return False
-    return True
+    return not any(re.sub(r"\(\d{1,2}\)|[$%€£,().\s—–-]", "", c).isdigit() or re.search(r"\d,\d{3}", c) for c in cells)
 
 
 UNITS_RE = re.compile(r"in (millions|thousands|billions)", re.I)
@@ -253,10 +248,7 @@ def code_check(items: list[dict[str, Any]], sources: SourceIndex, run_dir: Path)
             continue
         host = src.get("host") or urllib.parse.urlparse(src.get("url", "")).hostname or ""
         if src["kind"] != "sec" and second_hand(host):
-            it["status"], it["reason"] = (
-                "dropped",
-                "the source repackages data or opinion; it is not an original source",
-            )
+            it["status"], it["reason"] = "dropped", SECOND_HAND
             continue
         if src["id"] not in texts:
             texts[src["id"]] = (run_dir / src["id"]).read_text(encoding="utf-8")
@@ -310,14 +302,11 @@ def item_block(it: dict[str, Any], sources: SourceIndex, company: str = "") -> s
     question = it.get("question", "")
     if question.startswith("scorecard."):
         binding = it.get("scorecard_binding") or {}
-        block.extend(
-            [
-                f"Proposed scorecard classification: {question}. Event: {it.get('score_event') or 'unspecified'}.",
-                f"Proposed scorecard candidate ID: {it.get('score_candidate') or 'none'}. "
-                f"Cited source ID: {it['source']}.",
-                stage_instructions("check-scorecard"),
-            ]
-        )
+        block += [
+            f"Proposed scorecard classification: {question}. Event: {it.get('score_event') or 'unspecified'}.",
+            f"Proposed scorecard candidate ID: {it.get('score_candidate') or 'none'}. Cited source ID: {it['source']}.",
+            stage_instructions("check-scorecard"),
+        ]
         for sighting in binding.get("sightings", []):
             block.append(f"Candidate trigger: {sighting['trigger']} | {sighting['source']}:{sighting['line']}"
                          f" | Filing excerpt: {sighting['passage']}")  # fmt: skip
@@ -335,16 +324,8 @@ def item_block(it: dict[str, Any], sources: SourceIndex, company: str = "") -> s
 
 def _key(it: dict[str, Any], sources: SourceIndex, company: str) -> str:
     """A verdict is reused only for exactly the same checker input and instructions."""
-    raw = json.dumps(
-        [
-            company,
-            CHECKER_RULES,
-            it,
-            fingerprint({it["source"]: sources[it["source"]]}),
-            item_block(it, sources, company),
-        ],
-        sort_keys=True,
-    )
+    source = fingerprint({it["source"]: sources[it["source"]]})
+    raw = json.dumps([company, CHECKER_RULES, it, source, item_block(it, sources, company)], sort_keys=True)
     return hashlib.sha256(raw.encode()).hexdigest()[:24]
 
 

@@ -76,12 +76,7 @@ def _timeline(fraction: float) -> Iterator[tuple[int, float, float, float, float
 
 
 def dcf_rows(
-    revenue: float,
-    margin: float,
-    a: Mapping[str, float],
-    fraction: float = 1,
-    *,
-    revenue_ytd: float | None = None,
+    revenue: float, margin: float, a: Mapping[str, float], fraction: float = 1, *, revenue_ytd: float | None = None
 ) -> list[dict[str, float]]:
     """Project firm cash flows and a terminal year from opening sales, margin, and scenario drivers."""
     growth, g, r = (a[k] / 100 for k in ("revenue_growth", "terminal_growth", "discount_rate"))
@@ -139,11 +134,7 @@ def dcf_rows(
     return rows
 
 
-def bank_rows(
-    book: float,
-    a: Mapping[str, float],
-    fraction: float = 1,
-) -> list[dict[str, float]]:
+def bank_rows(book: float, a: Mapping[str, float], fraction: float = 1) -> list[dict[str, float]]:
     """Project residual income and a terminal year from opening book and scenario drivers."""
     roe, k, g, payout = (a[n] / 100 for n in ("return_on_equity", "cost_of_equity", "long_term_growth", "payout_rate"))
     mature = k  # in the long run a bank earns its cost of equity

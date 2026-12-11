@@ -165,17 +165,16 @@ def model_basis(figs: list[Row], company: Row, ends: list[dt.date], reported_qua
                                   discount_anchor=anchor, knowledge_cutoff=company.get("cutoff") or company["as_of"],
                                   problems=[]))  # fmt: skip
     if not anchor or not (shares := valuation_share_counts(figs, anchor, bank=bank, ticker=company["ticker"])):
-        reason = (
-            f"No comparable common share count was available at {anchor}"
-            if anchor
-            else "No verified comparable fiscal year"
-        )
-        if anchor and (restriction := valuation_share_restriction(figs)):
+        if not anchor:
+            reason = "No verified comparable fiscal year"
+        elif restriction := valuation_share_restriction(figs):
             reason = (
                 f"{restriction}. No filed economic common share count for the valuation was established at {anchor}."
             )
-        elif anchor and any(len(r.get("share_classes", [])) > 1 for r in figs if r["metric"] in GROUPS["shares"]):
+        elif any(len(r.get("share_classes", [])) > 1 for r in figs if r["metric"] in GROUPS["shares"]):
             reason = f"The filings lack a complete dated share count supported by equal, nonzero diluted earnings per share for each outstanding class at {anchor}."
+        else:
+            reason = f"No comparable common share count was available at {anchor}"
         result.header["problems"].append(reason)
         return result
     result.header.update(shares=shares, share_basis=f"{company['ticker']}:economic-common:{shares['period_end']}")
@@ -264,10 +263,7 @@ def _with_trailing_margin(history: drivers.History, model: OpeningModel | None) 
     return {**history, "operating_margin": [*(o for o in margins if o["end"] < shared), trailing]}
 
 
-def _run_case(
-    model: OpeningModel,
-    vals: dict[str, float],
-) -> ScenarioOutcome:
+def _run_case(model: OpeningModel, vals: dict[str, float]) -> ScenarioOutcome:
     bank, start, bridge, shares = model.bank, model.start, model.bridge, model.shares
     rows, explicit, terminal, common = _project(start, vals, model.fraction, bank, bridge["value"])
     for row, (first, end) in zip(rows[:-1], model.periods, strict=True):
@@ -290,10 +286,7 @@ def _run_case(
 
 
 def _publish_cases(
-    result: ScenarioResult,
-    model: OpeningModel,
-    resolved: dict[str, ScenarioOutcome],
-    rate: Row | None = None,
+    result: ScenarioResult, model: OpeningModel, resolved: dict[str, ScenarioOutcome], rate: Row | None = None
 ) -> None:
     bank, start, bridge, shares = model.bank, model.start, model.bridge, model.shares
     rate_name, growth_name = ("cost_of_equity", "long_term_growth") if bank else ("discount_rate", "terminal_growth")
@@ -354,13 +347,9 @@ def _publish_cases(
         outcome["driver_delta_from_base"] = {k: v - base_drivers[k] for k, v in outcome["drivers"].items()}
         calc = Calc(f"value_per_share_{case}", f"Model value per share, {case} scenario (judgment)",
                     outcome["per_share"], "usd_per_share", formula, inputs)  # fmt: skip
-        calc_row = asdict(calc)
-        calc_row["model"] = dict(
-            version=result.get("schema_version", POLICY_VERSION),
-            case=case,
-            parameters={n: a["cases"][case] for n, a in assumptions.items()},
-        )
-        calcs.append(calc_row)
+        parameters = {n: a["cases"][case] for n, a in assumptions.items()}
+        record = dict(version=result.get("schema_version", POLICY_VERSION), case=case, parameters=parameters)
+        calcs.append({**asdict(calc), "model": record})
     result["scenarios"] = resolved
 
     result["sensitivity"] = sensitivity(value, base_drivers, rate_name, growth_name, shares["value"])

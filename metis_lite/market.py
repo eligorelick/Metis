@@ -61,11 +61,9 @@ def _listing(company: dict[str, Any]) -> tuple[str, bool, str]:
         for listed, exchange in zip(tickers, exchanges, strict=False)
         if listed.upper().replace(".", "-") == symbol
     }
-    mic = mics.pop() if len(mics) == 1 else None
-    if mic is None:
+    if len(mics) != 1 or None in mics:
         raise market_yahoo.MarketError("The SEC listing could not be matched to a supported exchange and symbol.")
-    common = len(set(tickers)) == 1
-    return f"{mic}:{ticker}", common, sec
+    return f"{mics.pop()}:{ticker}", len(set(tickers)) == 1, sec
 
 
 def _filed_venue_matches(ticker: str, shares: dict[str, Any], mic: str) -> bool:
@@ -171,8 +169,7 @@ def _yahoo_snapshot(
         if chart.mic != instrument.split(":")[0] or not _filed_venue_matches(ticker, shares, chart.mic):
             raise market_yahoo.MarketError(VENUE_MISMATCH)
         result.update(source_url=chart.source_url, fetched_at=chart.fetched_at.isoformat())
-        completed_closes = chart.through(limit)
-        if not completed_closes:
+        if not (completed_closes := chart.through(limit)):
             raise market_yahoo.MarketError("Yahoo Finance returned no completed daily closes by the run cutoff.")
     except market_yahoo.MarketError as exc:
         return {**result, "history_error": str(exc)}

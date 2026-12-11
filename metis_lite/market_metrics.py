@@ -320,8 +320,7 @@ def model_capital(
     date = valuation["valuation_date"]
     price = price.get("model_quote", price)
     record: dict[str, Any] = dict(status="unavailable", model_date=date, treasury=rates, beta=beta, quote=price)
-    failures = [row["error"] for row in (rates, beta, price) if row.get("error")]
-    if failures:
+    if failures := [row["error"] for row in (rates, beta, price) if row.get("error")]:
         return {**record, "reason": " ".join(failures)}
     if not _dated_number(rates, "rate", "date", date) or not _usable_beta(beta, date):
         return {**record, "reason": "Dated Treasury or SPY beta evidence is incomplete."}
@@ -336,11 +335,8 @@ def model_capital(
         ["calc:fiscal_close_price", *shares["inputs"]],
     )
     known = [f for f in figs if f["period_end"] <= date]
-    tax = max(
-        (c for c in hist if c.id.startswith("tax_rate_") and c.id <= "tax_rate_" + date),
-        key=lambda c: c.id,
-        default=None,
-    )
+    taxes = [c for c in hist if c.id.startswith("tax_rate_") and c.id <= "tax_rate_" + date]
+    tax = max(taxes, key=lambda c: c.id, default=None)
     capital = cost_of_capital(known, tax, cap.value, rates, beta, bank, model_date=date)
     rate = derived_rate(capital, bank)
     if not rate:
