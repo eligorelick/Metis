@@ -699,6 +699,12 @@ def _print_header(name: str, ticker: str, date: str) -> str:
     return f'<style>@page{{@top-left{{content:"{company}"}}@top-right{{content:"{day}"}}}}</style>'
 
 
+def script_json(value: Any) -> str:
+    """JSON for an inline script element: with no "<", saved text such as "<!--<script" cannot end it early."""
+    text = json.dumps(value, ensure_ascii=False)
+    return text.replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+
+
 def build(run: dict[str, Any]) -> str:
     """Render the report HTML and embedded evidence panel from saved run data."""
     c, sources = run["company"], run["sources"]
@@ -719,7 +725,7 @@ def build(run: dict[str, Any]) -> str:
     sections, runs, limits = run["report"]["sections"], run["usage"], _report_limits(run)
     src_list = [f"<li>{esc(_source_title(src := sources.get(s, {}), s))}{presentation.link(src.get('url'), 'link', prefix=' · ')}</li>"
                 for s in sorted({x["source"] for x in kept})]  # fmt: skip
-    data = json.dumps(ev, ensure_ascii=False).replace("</", "<\\/")
+    data = script_json(ev)
     name = company_name(c)
     exch = ", ".join(dict.fromkeys(x for x in c.get("exchanges") or [] if x))  # once each, as SEC records list it
     fy = fiscal_year_label(c, sources, run["figures"])

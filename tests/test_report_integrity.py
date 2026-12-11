@@ -571,3 +571,12 @@ def test_separately_supported_currencies_cannot_be_ranked_in_prose() -> None:
     assert "not comparable" in writer.check_sentence(
         {"text": "Rival revenue exceeded subject revenue.", "cites": ["calc:twd", "calc:usd"]}, ev
     )
+
+
+def test_saved_text_cannot_end_the_evidence_script_early():
+    from metis_lite import report
+
+    ev = {"c1": {"passage": "<!--<script>x</script>-->", "context": "a b</SCRIPT>"}}
+    data = report.script_json(ev)
+    assert "<" not in data and " " not in data
+    assert json.loads(data) == ev
