@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from operator import itemgetter
 from typing import Any, cast
 
 from . import scorecard_inputs
@@ -349,8 +350,7 @@ def _revenue_history(
     rev = {} if bank else fy["revenue"]
     if bank:  # a bank's revenue is net interest income plus noninterest income
         for end, nii in fy["net_interest_income"].items():
-            non = fy["noninterest_income"].get(end)
-            if non:
+            if non := fy["noninterest_income"].get(end):
                 out.append(Calc(f"total_revenue_{end}", f"Total revenue, year to {end}", nii["value"] + non["value"],
                                 "usd", "net interest income + noninterest income", [nii["id"], non["id"]]))  # fmt: skip
                 rev[end] = {"id": "calc:" + out[-1].id, "value": out[-1].value, "inputs": out[-1].inputs}
@@ -372,8 +372,7 @@ def _revenue_history(
             continue
         for metric, name in (("gross_profit", "Gross margin"), ("operating_income", "Operating margin"),
                              ("net_income", "Net margin")):  # fmt: skip
-            f = fy[metric].get(end)
-            if f:
+            if f := fy[metric].get(end):
                 out.append(Calc(f"{metric.split('_')[0]}_margin_{end}", f"{name}, year to {end}",
                                 f["value"] / r["value"] * 100, "percent", f"{metric.replace('_', ' ')} / revenue",
                                 [f["id"], r["id"]]))  # fmt: skip
@@ -414,12 +413,8 @@ def _balance_history(figs: list[dict[str, Any]], out: list[Calc]) -> tuple[str, 
         out.append(Calc("debt_total", f"Debt at {debt['period_end']}", debt["value"], "usd", debt["what"], debt["ids"]))
         if debt["period_end"] != latest:
             _, adjusted = debt_and_leases(figs, debt["period_end"], debt)
-    if (
-        cash
-        and adjusted
-        and (cash["period_end"], cash["cik"], cash["currency"])
-        == (adjusted["period_end"], adjusted["cik"], adjusted["currency"])
-    ):
+    scope = itemgetter("period_end", "cik", "currency")
+    if cash and adjusted and scope(cash) == scope(adjusted):
         end = adjusted["period_end"]  # filed noncurrent marketable securities are liquid investments too
         held = [f for f in figs if f["metric"] == "statement_marketable_debt" and f["period_end"] == end][:1]
         net = Calc(
@@ -483,10 +478,7 @@ def _equity_history(
 
 
 def _annual_cash_and_profit(
-    fy: dict[str, dict[str, dict[str, Any]]],
-    ends: list[str],
-    bank: bool,
-    out: list[Calc],
+    fy: dict[str, dict[str, dict[str, Any]]], ends: list[str], bank: bool, out: list[Calc]
 ) -> None:
     def add(metric: str, label: str, value: float, unit: str, formula: str, inputs: list[str]) -> None:
         """Record a calculation using the financial year currently being processed."""
@@ -533,13 +525,7 @@ def _annual_cash_and_profit(
                 "usd", "dividends paid + share repurchases", [dividends["id"], buybacks["id"]])  # fmt: skip
 
 
-def _leverage_and_deposits(
-    figs: list[dict[str, Any]],
-    net_debt: tuple[str, Calc] | None,
-    ends: list[str],
-    bank: bool,
-    out: list[Calc],
-) -> None:
+def _leverage_and_deposits(net_debt: tuple[str, Calc] | None, ends: list[str], bank: bool, out: list[Calc]) -> None:
     if net_debt and not bank:
         end, net = net_debt
         ttm = next((k for k in out if k.id == "ttm_ebitda" and k.label.endswith(end)), None)
@@ -563,7 +549,7 @@ def history(figs: list[dict[str, Any]], bank: bool) -> list[Calc]:
     _equity_history(usable, fy, rev, bank, out)
     _annual_cash_and_profit(fy, ends, bank, out)
     out += _trailing_calcs(usable, bank)
-    _leverage_and_deposits(usable, net, ends, bank, out)
+    _leverage_and_deposits(net, ends, bank, out)
     currencies = {f["currency"] for f in usable if f.get("currency")}
     if len(currencies) == 1 and (currency := next(iter(currencies))) != "USD":
         for row in out:

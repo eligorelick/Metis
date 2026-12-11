@@ -257,8 +257,7 @@ class Facts:
         """Use an inclusive filed total or distinct productive-asset purchases."""
         tags: dict[str, list[dict[str, Any]]] = {}
         rows = self.consolidated("capital_expenditures", end)
-        filed = any(r["id"].startswith("sec_data.primary_") for r in rows)
-        if filed:
+        if filed := any(r["id"].startswith("sec_data.primary_") for r in rows):
             accession = _accession(max(rows, key=_filed))
             rows = [r for r in rows if _accession(r) == accession]
         for row in rows:
@@ -309,11 +308,10 @@ class Facts:
 
     def board_allocations(self, ends: list[str]) -> float:
         """Sum board-approved common dividends and executed common buybacks for the selected years."""
-        paid_ends = {
+        paid = {
             r["period_end"] for r in self.consolidated("dividends_paid", basis="us-gaap:PaymentsOfDividendsCommonStock")
         }
-        missing_paid = [end for end in ends if end not in paid_ends]
-        if missing_paid:
+        if missing_paid := [end for end in ends if end not in paid]:
             self.notes.append("Common cash dividends paid are unavailable for " + ", ".join(missing_paid) + ".")
         dividends = self.series_rows("common_cash_dividends_declared", ends)
         if any(self.scope(r)[0] != "us-gaap:DividendsCommonStockCash" for r in dividends):
@@ -383,12 +381,8 @@ class Facts:
         if len(ends) < 4:
             return self.diluted_change()
         first, last = ends[0], ends[-1]
-        rows = [
-            r
-            for r in self.rows
-            if r["metric"] in {"common_shares_outstanding", "economic_common_shares", "diluted_eps"}
-            and r["period_end"] in (first, last)
-        ]
+        metrics = {"common_shares_outstanding", "economic_common_shares", "diluted_eps"}
+        rows = [r for r in self.rows if r["metric"] in metrics and r["period_end"] in (first, last)]
         a, b = (figures.common_shares(rows, day) for day in (first, last))
         if not a or not b or a["classes"] != b["classes"] or a.get("equal_eps_classes") != b.get("equal_eps_classes"):
             return self.diluted_change()

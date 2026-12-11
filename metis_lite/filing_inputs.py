@@ -61,14 +61,12 @@ def _share_contexts(
 
     def member(row: dict[str, Any]) -> str:
         """Return the share-class member from a filing row with one dimension."""
-        dims = row["dimensions"]
-        if len(dims) != 1:
+        if len(row["dimensions"]) != 1:
             return ""
-        dimension, value = next(iter(dims.items()))
-        if dimension.split(":")[-1] == "StatementClassOfStockAxis" or (
-            dimension.split(":")[-1] == "StatementEquityComponentsAxis"
-            and value == "us-gaap:CommonStockMember"
-            and not dimensional_cover
+        [(dimension, value)] = row["dimensions"].items()
+        axis = dimension.split(":")[-1]
+        if axis == "StatementClassOfStockAxis" or (
+            axis == "StatementEquityComponentsAxis" and value == "us-gaap:CommonStockMember" and not dimensional_cover
         ):
             return value
         return ""
@@ -357,8 +355,7 @@ def split_disclosure(text: str) -> tuple[str, int, str] | None:
     if len(matches) != 1:
         return None
     match = matches[0]
-    integers = tuple(FILING_REFERENCE["split_number_words"])
-    amounts = {word: n for n, word in enumerate(integers)}
+    amounts = {word: n for n, word in enumerate(FILING_REFERENCE["split_number_words"])}
     ratio, extra = (int(v) if v.isdecimal() else amounts.get(v.lower(), -1) for v in match.group(1, 2))
     if ratio < 2 or extra != ratio - 1:
         return None
@@ -438,11 +435,7 @@ def binding_cet1(text: str, end: str, *, quarterly: bool = False) -> tuple[str, 
     if quarterly:
         template += rf"\n(?:(?!^Standardized \| Advanced|^\([a-z]\)).){{0,1000}}?^\((?P=note)\){buffer_caption}\.[^\n]*"
     else:
-        note = re.search(
-            rf"\(d\){buffer_caption} for the year ended {day}",
-            text,
-        )
-        if not note:
+        if not (note := re.search(rf"\(d\){buffer_caption} for the year ended {day}", text)):
             return None
         buffer = " " + note[0]
     observations = {}
