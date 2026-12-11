@@ -54,7 +54,19 @@ def edgar_contact() -> str:
                 value = line.split("=", 1)[1].strip().strip("'\"")
     if "@" not in value:
         raise RuntimeError("EDGAR_CONTACT is missing: set it to a name and email address.")
+    if not header_safe(value):
+        raise RuntimeError(HEADER_SAFE)
     return value
+
+
+HEADER_SAFE = (
+    "The SEC contact is sent as a web header, so write it in Latin letters, such as Lukasz rather than Łukasz."
+)
+
+
+def header_safe(contact: str) -> bool:
+    """Return whether the contact can travel in the User-Agent header, which HTTP encodes as Latin-1."""
+    return contact.isprintable() and all(ord(c) < 256 for c in contact)
 
 
 class SecClient:

@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import agents, brand, codex_auth, pipeline, reader, run_settings, runlock, runner
+from . import agents, brand, codex_auth, pipeline, reader, run_settings, runlock, runner, sec
 from .reader_provider import validate_policy
 from .text import company_name, display_name
 
@@ -175,12 +175,10 @@ class App:
             if "name" in body or "email" in body:
                 name, email = str(body.get("name", "")).strip(), str(body.get("email", "")).strip()
                 if name or email:
-                    if (
-                        not name
-                        or any(ord(c) < 32 for c in name)
-                        or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email)
-                    ):
+                    if not name or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
                         return "Type your name and a full email address, such as jane@example.com."
+                    if not sec.header_safe(f"{name} {email}"):
+                        return sec.HEADER_SAFE
                     data["edgar_contact"] = f"{name} {email}"
                 else:
                     data.pop("edgar_contact", None)
