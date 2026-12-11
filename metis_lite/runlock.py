@@ -5,9 +5,14 @@ The command line and the interface both use it, so neither starts a second run o
 from __future__ import annotations
 
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import IO
+
+# A probe briefly takes the real lock, so probes and acquires in this process take turns: two browser tabs
+# polling one folder must never see each other's probe as a live run, or make a start fail.
+_PROBES = threading.Lock()
 
 
 class RunLock:
@@ -18,6 +23,10 @@ class RunLock:
         self._file: IO[bytes] | None = None
 
     def _try(self) -> bool:
+        with _PROBES:
+            return self._try_locked()
+
+    def _try_locked(self) -> bool:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         f = self.path.open("a+b")
         try:
@@ -48,6 +57,11 @@ class RunLock:
     def release(self) -> None:
         """Release this run's lock if this instance owns it."""
         if self._file is not None:
+            if sys.platform == "win32":  # Windows may keep a closed file's lock for a while: give it back first
+                import msvcrt
+
+                self._file.seek(0)
+                msvcrt.locking(self._file.fileno(), msvcrt.LK_UNLCK, 1)
             self._file.close()  # closing the file gives the lock back
             self._file = None
 
@@ -57,7 +71,8 @@ def held(run_dir: Path) -> bool:
     lock = RunLock(run_dir)
     if not lock.path.exists():
         return False
-    if lock._try():
-        lock.release()
-        return False
+    with _PROBES:
+        if lock._try_locked():
+            lock.release()
+            return False
     return True
