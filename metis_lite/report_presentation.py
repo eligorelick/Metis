@@ -424,8 +424,13 @@ def _market_grade_block(market: Mapping[str, MarketGrade | UnboundMarketGrade], 
                 quote = info["price"]
                 gap = 100 * (raw - 1)
                 spread = f"{amount(abs(gap), 'percent')} {'premium' if gap > 0 else 'discount'}" if gap else "at parity"
-                values = " · ".join(f"{name} {amount(info[key], 'usd_per_share')}" for name, key in
-                                    (("Bear", "bear"), ("base", "per_share"), ("bull", "bull")))  # fmt: skip
+                missing = {"bear": "lower", "bull": "upper"}  # a missing case is not an estimate: say how it counts
+                counted = {"bear": "counted as $0", "bull": "counted as the base value"}
+                values = " · ".join(
+                    f"{name} unavailable, {counted[key]}" if missing.get(key) in info.get("missing_cases", [])
+                    else f"{name} {amount(info[key], 'usd_per_share')}"
+                    for name, key in (("Bear", "bear"), ("base", "per_share"), ("bull", "bull"))
+                )  # fmt: skip
                 out.append(
                     f"<p>Price versus base · {spread}.</p>{grade}<p>{esc(row['reason'])}</p>"
                     f"<p>Closing price {amount(quote['price'], 'usd_per_share')} on {esc(row['price_date'])} · "

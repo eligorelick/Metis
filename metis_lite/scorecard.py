@@ -236,13 +236,14 @@ def _market_score(
         days = abs((_date(quote_date) - _date(anchor)).days)
         # A missing bear case counts as worthless; a missing bull case gives no room above the base. The model
         # publishes no cases out of bear-to-bull order, so the letter reads them as a range.
-        bear, bull = (valuation["scenarios"].get(c, {}).get("per_share") for c in ("lower", "upper"))
-        bear = 0.0 if bear is None else bear
-        bull = base["per_share"] if bull is None else bull
+        cases = {c: valuation["scenarios"].get(c, {}).get("per_share") for c in ("lower", "upper")}
+        bear = 0.0 if cases["lower"] is None else cases["lower"]
+        bull = base["per_share"] if cases["upper"] is None else cases["upper"]
         reason = VALUATION_RULE
         letter = price_position(price["price"], bear, base["per_share"], bull)
         stale_bridge = days > 120 or historical_shares.get("confidence") == "Estimated"
         inputs = dict(price=price, per_share=base["per_share"], bear=bear, bull=bull, model_date=anchor,
+                      missing_cases=[case for case, value in cases.items() if value is None],
                       figure_inputs=refs, capitalization_check=cap_check, balance_to_close_days=days,
                       bridge_comparability="Estimated" if stale_bridge else "Standard",
                       measurement_confidence="Estimated" if valuation.get("estimates") else confidence)  # fmt: skip
