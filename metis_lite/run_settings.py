@@ -228,18 +228,12 @@ def contact(data: dict[str, Any]) -> str:
 
 
 def _claude_reader_pair(report: dict[str, dict[str, str]]) -> dict[str, Any] | None:
+    """Pair two distinct non-Fable report models unless Fable is chosen, which keeps the calibrated pair."""
     default = reader_default("claude")
-    if default is None:
-        return None
     chosen = [row["model"] for row in report.values() if row["provider"] == "claude"]
-    if not chosen or FABLE in chosen:
+    if default is None or not chosen or FABLE in chosen:
         return default
-    pair: list[str] = []
-    for model in (*chosen, OPUS, SONNET):
-        if model in MODELS and model != FABLE and model not in pair:
-            pair.append(model)
-        if len(pair) == 2:
-            break
+    pair = [model for model in dict.fromkeys((*chosen, OPUS, SONNET)) if model in MODELS and model != FABLE][:2]
     return {
         "provider": "claude",
         **{role: {"model": model, "effort": "low"} for role, model in zip(("reader", "checker"), pair, strict=True)},

@@ -15,7 +15,7 @@ from .figures import METRICS
 from .figures import cik as normalize_cik
 from .filing_types import archive_cik
 from .scorecard_types import QualitativeSlot
-from .text import WRAP, normalize, parse_number
+from .text import WRAP, normalize, parse_number, passage_found
 
 _FACTORS = json.loads(Path(__file__).with_name("qualitative_factors.json").read_bytes())
 SLOTS = {key: row["family"] for key, row in _FACTORS.items()}
@@ -27,7 +27,7 @@ GUIDES = {key: row["evidence"] for key, row in _FACTORS.items()}
 TRIGGERS: dict[str, dict[str, str]] = {key: row["triggers"] for key, row in _FACTORS.items()}
 # A localized hypothetical or negation prevents a general warning from becoming a filed adverse event.
 HYPOTHETICAL = re.compile(
-    r"(?:\b(?:if|whether) (?:we|the company|our auditor|a regulator) (?:were to|were unable to|would)|\b(?:could|may|might|would) (?:be|have|identify|result in|constitute|lead to)|\b(?:no|not) (?:such |any |a )?(?:material weaknesses?|disagreements?|related party transactions?))",
+    r"(?:\b(?:if|whether) (?:we|the company|our auditor|a regulator) (?:were to|were unable to|would)|\b(?:could|may|might|would) (?:be|have|identify|result in|constitute|lead to)|\b(?:no|not)(?: identified)? (?:such |any |a )?(?:material weakness(?:es)?|disagreements?|related party transactions?)|\b(?:do|does|did) not (?:depend|rely))",
     re.I,
 )
 ANCHORS = {"adverse": 0, "mixed": 50, "favorable": 100}
@@ -166,7 +166,8 @@ def _passages(lines: list[str]) -> list[tuple[int, str]]:
             blocks
             and len(lines[i - 1].strip()) >= WRAP - 40
             and line
-            and re.match(r"[a-z$]", line)
+            # A wrapped line continues unless the line before ended a sentence: "Inc." can still be mid-sentence.
+            and (re.match(r"[a-z$]", line) or not re.search(r"[.!?:]$", lines[i - 1].strip()))
             and "|" not in line
             and "|" not in lines[i - 1]
         ):
@@ -221,7 +222,7 @@ def _checklist(company: dict[str, Any], filed: dict[str, Any]) -> dict[str, dict
                     for match in pattern.finditer(sentence):
                         prefix = sentence[max(0, match.start() - 65) : match.start()]
                         local = re.split(r"[;:]|\b(?:but|however|although)\b", prefix, flags=re.I)[-1]
-                        if HYPOTHETICAL.search(local + match[0].split()[0]) or (
+                        if HYPOTHETICAL.search(local + match[0]) or (
                             rule == "material_weakness" and re.search(r"assess\w* the risk that a\s*$", local, re.I)
                         ):
                             excluded += 1
@@ -292,10 +293,7 @@ def _resolution_target(findings: list[dict[str, Any]], candidate: str, filed: st
 
 
 def bind_claims(
-    items: list[dict[str, Any]],
-    company: dict[str, Any],
-    sources: dict[str, Any],
-    history: dict[str, Any],
+    items: list[dict[str, Any]], company: dict[str, Any], sources: dict[str, Any], history: dict[str, Any]
 ) -> None:
     """Attach code-derived evidence to the exact classification the checker will judge."""
     filed, eligible = own_sources(company, sources), evidence_sources(company, sources)
@@ -314,9 +312,8 @@ def bind_claims(
         if not (candidate_id := claim.get("score_candidate")) or sid not in filed:
             continue
         if stance == "resolution":
-            if target := _resolution_target(
-                history.get("adverse", {}).get(slot, []), candidate_id, filed[sid]["filed"]
-            ):
+            target = _resolution_target(history.get("adverse", {}).get(slot, []), candidate_id, filed[sid]["filed"])
+            if target:
                 claim["scorecard_binding"] = {"target": target}
             continue
         if inventory is None:
@@ -341,8 +338,7 @@ def _checked_source(claim: dict[str, Any], filed: dict[str, Any]) -> dict[str, A
     source = filed.get(claim.get("source", ""))
     if not source or claim.get("status") != "kept" or claim.get("incompatible"):
         return None
-    passage = " ".join((claim.get("passage") or "").split())
-    return source if passage and passage in " ".join(source["content"].split()) else None
+    return source if passage_found(claim.get("passage") or "", source["content"]) else None
 
 
 def _filed_finding(claim: dict[str, Any], source: dict[str, Any]) -> dict[str, Any]:
@@ -381,13 +377,12 @@ def _paired_delivery(claims: list[dict[str, Any]], filed: dict[str, Any]) -> Ite
             continue
         if not (source := _checked_source(claim, filed)) or source.get("form") != "10-K":
             continue
-        if claim.get("question", "").startswith("scorecard.") and claim.get("scorecard_verdict") != verdict_digest(
-            claim, source
-        ):
+        scored = claim.get("question", "").startswith("scorecard.")
+        if scored and claim.get("scorecard_verdict") != verdict_digest(claim, source):
             continue
         passage = " ".join(claim["passage"].split())
-        above = " ".join(source["content"].split()).partition(passage)[0]
-        scales = set(FILED_SCALE.findall(above.lower()))
+        above = normalize(source["content"]).partition(normalize(passage))[0]
+        scales = set(FILED_SCALE.findall(above))
         if len(scales) != 1:
             continue
         statement = claim.get("text", "").lower()
@@ -415,7 +410,7 @@ def _paired_delivery(claims: list[dict[str, Any]], filed: dict[str, Any]) -> Ite
             **outcome,
             "question": "scorecard.delivery.favorable",
             "score_event": plan_claim.get("score_event") or _hash(" ".join(plan_claim["passage"].lower().split())),
-            "text": f"FY{year} {METRICS[metric].lower()} of ${value:,g} {scale[:-1]} was within the filed ${low:,g}–${high:,g} {scale[:-1]} plan.",
+            "text": f"FY{year} {METRICS[metric].lower()} of ${value:,.15g} {scale[:-1]} was within the filed ${low:,.15g}–${high:,.15g} {scale[:-1]} plan.",
             "scorecard_binding": {"pair": [plan_claim["id"], outcome["id"]]},
         }
 
@@ -465,6 +460,7 @@ def _classify_claims(
                 other = assigned.setdefault(identity, slot)
                 if other != slot:
                     blocked.update((slot, other))
+        verified = has_verdict and eligible_filing(source, company)
         candidates[slot].append(
             {
                 **_filed_finding(claim, source),
@@ -482,14 +478,9 @@ def _classify_claims(
                 "checker": claim.get("checker"),
                 "check_reason": claim.get("check_reason"),
                 "verdict_digest": claim.get("scorecard_verdict"),
-                "checked_adverse": stance == "adverse"
-                and has_verdict
-                and eligible_filing(source, company)
-                and (not candidate_id or checked),
+                "checked_adverse": stance == "adverse" and verified and (not candidate_id or checked),
                 "checked_disposition": checked,
-                "resolution_target": binding.get("target")
-                if has_verdict and eligible_filing(source, company)
-                else None,
+                "resolution_target": binding.get("target") if verified else None,
                 **({"inputs": binding["pair"]} if binding.get("pair") else {}),
             }
         )
@@ -595,12 +586,10 @@ def qualitative(
     inventory = checklist(company, sources)
     previous_slots = {s["id"]: s for f in previous.get("factors", []) for s in f.get("slots", [])}
     candidates, blocked = _classify_claims(company, claims, filed, inventory, previous_slots, history)
-    slots = {}
-    for slot, state in inventory.items():
-        slots[slot] = _assess_slot(
-            slot, state, candidates[slot], filed, previous_slots.get(slot, {}), slot in blocked, history
-        )
-    return slots
+    return {
+        slot: _assess_slot(slot, state, candidates[slot], filed, previous_slots.get(slot, {}), slot in blocked, history)
+        for slot, state in inventory.items()
+    }
 
 
 FACTOR_FEATURES = {
@@ -613,9 +602,7 @@ FACTOR_FEATURES = {
 
 
 def checked_features(
-    company: dict[str, Any],
-    sources: dict[str, Any],
-    claims: list[dict[str, Any]],
+    company: dict[str, Any], sources: dict[str, Any], claims: list[dict[str, Any]]
 ) -> dict[str, list[dict[str, Any]]]:
     """Bind score modifiers to checked issuer passages available at the cutoff."""
     filed = own_sources(company, sources)

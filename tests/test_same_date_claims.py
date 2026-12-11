@@ -486,6 +486,8 @@ def test_cost_of_debt_uses_latest_fiscal_closing_debt_as_quarter_fallback(fiscal
     if anchor != fiscal:
         assert fiscal in rate["estimate"] and anchor in rate["estimate"]
         assert rate["uncertainty"] > 0
+    elif expected < 4:  # COST's older fixed coupons sit below the 4% Treasury yield, so that range is tested.
+        assert "below the risk-free rate of 4.00%" in rate["estimate"] and rate["uncertainty"] > 0
     else:
         assert "estimate" not in rate
 

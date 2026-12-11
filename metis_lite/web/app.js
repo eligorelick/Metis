@@ -256,25 +256,14 @@ async function settings() {
       return;
     }
     const allCodex = stages.every((role) => selection(role).provider === "codex");
-    let pair;
-    if (allCodex) {
-      pair = Object.keys(config.codex.models).filter((id) => config.codex.models[id].includes("low")).slice(0, 2);
-    } else if (!config.filing_reader.default) {
-      pair = [];
-    } else {
-      const fallback = [config.filing_reader.default.reader.model, config.filing_reader.default.checker.model];
-      const claude = stages.map(selection).filter((s) => s.provider === "claude").map((s) => s.model);
-      const fable = fallback[1];
-      if (!claude.length || claude.includes(fable)) {
-        pair = fallback;
-      } else {
-        pair = [];
-        for (const id of [...claude, fallback[0], ...config.filing_reader.models]) {
-          if (config.filing_reader.models.includes(id) && id !== fable && !pair.includes(id)) pair.push(id);
-          if (pair.length === 2) break;
-        }
-      }
-    }
+    // Mirrors run_settings._claude_reader_pair: two distinct non-Fable report models unless Fable is chosen.
+    const preset = config.filing_reader.default, models = config.filing_reader.models;
+    const fallback = preset ? [preset.reader.model, preset.checker.model] : [];
+    const claude = stages.map(selection).filter((s) => s.provider === "claude").map((s) => s.model);
+    const pair = allCodex
+      ? Object.keys(config.codex.models).filter((id) => config.codex.models[id].includes("low")).slice(0, 2)
+      : !preset || !claude.length || claude.includes(fallback[1]) ? fallback
+      : [...new Set([...claude, fallback[0], ...models])].filter((id) => models.includes(id) && id !== fallback[1]).slice(0, 2);
     details.textContent = pair.length === 2
       ? `${pair[0]} reads and ${pair[1]} checks. Both use low effort.`
       : "Automatic filing checks require two connected Codex models that support low effort.";

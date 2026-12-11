@@ -44,7 +44,7 @@ ANNUAL_TAX_TAGS = {
 }
 
 
-US_STATEMENTS = {"10-K", "10-Q"}
+US_STATEMENTS = {"10-K", "10-KT", "10-Q", "10-QT"}  # a transition report files the stub period
 FOREIGN_ANNUALS = {"20-F", "40-F"}
 FOREIGN_STATEMENTS = FOREIGN_ANNUALS | {"6-K"}
 
@@ -155,6 +155,12 @@ PART_YEAR_BANK: list[str] = _CATALOG["flow_periods"]["bank_part_year"]
 UNIT_WORDS = {"USD": "US dollars", "USD/shares": "US dollars per share", "shares": "shares"}
 
 
+def unit_label(unit: str, scale: str) -> str:
+    """Return the unit words printed on a filing row, followed by its scale unless it is in units."""
+    words = UNIT_WORDS.get(unit, unit.replace("/shares", " per share"))
+    return words if scale == "units" else f"{words}, in {scale}"
+
+
 def fact_units(raw: dict[str, Any], tag: str) -> dict[str, list[dict[str, Any]]]:
     """Read Company Facts units for a qualified or US GAAP tag."""
     ns, _, name = tag.rpartition(":")
@@ -205,10 +211,7 @@ def _line(label: str, tag: str, row: dict[str, Any], filing: str) -> str:
     kind = row["kind"]
     period = (f"at {row['end']}" if kind == "instant" else f"fiscal year ended {row['end']} ({row['start']} to "
               f"{row['end']})" if kind == "fiscal_year" else f"{row['start']} to {row['end']}")  # fmt: skip
-    unit = UNIT_WORDS.get(row["unit"], row["unit"].replace("/shares", " per share")) + (
-        "" if row["scale"] == "units" else f", in {row['scale']}"
-    )
-    return " | ".join([label, tag, period, row["value"], unit, filing])
+    return " | ".join([label, tag, period, row["value"], unit_label(row["unit"], row["scale"]), filing])
 
 
 def fact_scope(row: dict[str, Any]) -> tuple[Any, ...]:
@@ -299,13 +302,8 @@ def statement_concepts() -> dict[str, tuple[str, str]]:
     for metric, tags in TAGS.items():
         for tag in tags:
             concepts.setdefault(tag, (metric, METRICS[metric]))
-    for tag, (metric, label) in {
-        **CAPITAL_TAGS,
-        **CREDIT_TAGS,
-        **DECLARED_DIVIDEND_TAGS,
-        **BORROWING_TAGS,
-        **CAPEX_TAGS,
-    }.items():
+    scorecard = {**CAPITAL_TAGS, **CREDIT_TAGS, **DECLARED_DIVIDEND_TAGS, **BORROWING_TAGS, **CAPEX_TAGS}
+    for tag, (metric, label) in scorecard.items():
         concepts[tag] = metric, concepts.get(tag, ("", label))[1]
     for tag, label in HELPERS.items():
         concepts[tag] = concepts.get(tag, ("", ""))[0], label
@@ -355,9 +353,7 @@ def paired_snapshot_facts(snapshot: dict[str, Any], accession: str) -> Iterable[
     for row in [*snapshot.get("rows", []), *snapshot.get("scorecard_revisions", [])]:
         if row.get("accession", "").replace("-", "") != canonical_accession or row.get("security_class"):
             continue
-        tag = row["tag"]
-        if ":" not in tag:
-            tag = f"us-gaap:{tag}"
+        tag = row["tag"] if ":" in row["tag"] else f"us-gaap:{row['tag']}"
         if tag == f"us-gaap:{DERIVED}" or "val" not in row:
             continue
         yield {

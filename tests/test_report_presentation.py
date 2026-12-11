@@ -47,6 +47,8 @@ def test_valuation_letter_places_the_close_against_the_case_values(close: float,
     del cases["lower"], cases["upper"]
     thin = scorecard._market_score(company, valuation, price, [], "general", {"filed"})["valuation"]
     assert thin["letter"] == ("B" if close <= 100 else "D" if close <= 200 else "F")
+    thin_html = report_presentation._market_grade_block({"valuation": thin}, {})
+    assert "Bear unavailable, counted as $0 · base $100.00 · bull unavailable, counted as the base value" in thin_html
     rejected = scorecard._market_score(company, valuation, {**price, "currency": "EUR"}, [], "general", {"filed"})
     assert rejected["valuation"]["letter"] is None
 

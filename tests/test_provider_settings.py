@@ -365,3 +365,15 @@ def test_only_an_empty_remote_settings_file_is_accepted(fake_clis, tmp_path, con
             provider_auth.validation_auth(cli, env, tmp_path)
     else:
         assert provider_auth.validation_auth(cli, env, tmp_path) == "fixture@example.test"
+
+
+def test_a_contact_the_sec_header_cannot_carry_is_refused(tmp_path, monkeypatch):
+    from metis_lite import app, sec
+
+    a = app.App(tmp_path, tmp_path / "settings.json")
+    for name, email in (("Łukasz Nowak", "lukasz@example.com"), ("Jane Doe", "李@example.com")):
+        assert "Latin letters" in a.save_settings({"name": name, "email": email})
+    assert not a.save_settings({"name": "José Núñez", "email": "jose@example.com"})
+    monkeypatch.setenv("EDGAR_CONTACT", "Łukasz Nowak lukasz@example.com")
+    with pytest.raises(RuntimeError, match="Latin letters"):
+        sec.edgar_contact()

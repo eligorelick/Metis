@@ -36,9 +36,9 @@ from .xbrl_facts import (
     ROWS_FILE,
     SOURCE_ID,
     TAGS,
-    UNIT_WORDS,
     extract,
     fact_scope,
+    unit_label,
 )
 
 
@@ -116,6 +116,11 @@ def download(
 
 
 ROW_KIND = {"fiscal_year": "fiscal_year", "balance_sheet_date": "instant"}
+
+
+def _issuer_filed(row: dict[str, Any]) -> bool:
+    """Whether a row carries a filing accession and a numeric SEC issuer identifier."""
+    return bool(row.get("accession") and row.get("issuer", "").isdecimal())
 
 
 class _Rows:
@@ -290,12 +295,7 @@ def _select_rows(
         if (
             row
             and not row.get("share_components")
-            and (
-                metric not in BRIDGE_METRICS
-                or row.get("derivation_rows")
-                or not row.get("accession")
-                or not row.get("issuer", "").isdecimal()
-            )
+            and (metric not in BRIDGE_METRICS or row.get("derivation_rows") or not _issuer_filed(row))
         ):
             selected.append((metric, period_type, row))
             if (period_type, end) == ("fiscal_year", fiscal_years[-1]):
@@ -318,7 +318,7 @@ def _credit_bridge_rows(
             | (set(years) if bank and metric in ("total_equity", "preferred_equity") else set())
         )
         for r in rows.all(metric, "balance_sheet_date", end)
-        if r.get("accession") and r.get("issuer", "").isdecimal()
+        if _issuer_filed(r)
     ]
 
 
@@ -330,15 +330,10 @@ def _revenue_comparatives(rows: _Rows, years: list[str]) -> list[tuple[str, str,
         consolidated = [
             r for r in filed if r["tag"] in revenue_tags and not r.get("dimensions") and not r.get("security_class")
         ]
-        if {r["tag"] for r in consolidated} != set(revenue_tags) or len(
-            {(r["val"], r["start"], r["unit"]) for r in consolidated}
-        ) != 1:
+        amounts = {(r["val"], r["start"], r["unit"]) for r in consolidated}
+        if {r["tag"] for r in consolidated} != set(revenue_tags) or len(amounts) != 1:
             continue
-        revenue_comparatives.extend(
-            ("revenue", "fiscal_year", r)
-            for r in consolidated
-            if r.get("accession") and r.get("issuer", "").isdecimal()
-        )
+        revenue_comparatives.extend(("revenue", "fiscal_year", r) for r in consolidated if _issuer_filed(r))
     return revenue_comparatives
 
 
@@ -355,17 +350,13 @@ def _filled_figure(
           "currency":"" if row["unit"]=="shares" else currency,"number": float(number), "status": "kept", "source_kind": "sec", "checker": CHECKER,
           "check_reason": "read by code from the data the company filed with the SEC",
           "structured": {"status": "filled", "tag": row["tag"]}}  # fmt: skip
-    if row.get("row_id") and (row.get("accession") and row.get("issuer", "").isdecimal() or row.get("derivation_rows")):
+    if row.get("row_id") and (_issuer_filed(row) or row.get("derivation_rows")):
         refs = [leaf["row_id"] for leaf in row.get("derivation_rows", [])]
         suffix = hashlib.sha256(repr((row["row_id"], row["line"], refs)).encode()).hexdigest()[:16]
         it["id"] += "_" + suffix
     authority = row_authority(row, metric, source)
-    if (
-        authority
-        and not row.get("derived")
-        and not row.get("share_components")
-        and row["tag"] != "NoPreferredSharesOutstanding"
-    ):
+    plain = not row.get("derived") and not row.get("share_components") and row["tag"] != "NoPreferredSharesOutstanding"
+    if authority and plain:
         it["authority"] = authority
     derivation_rows = row.get("derivation_rows", [])
     inputs: list[DerivationInput] = []
@@ -382,11 +373,7 @@ def _filled_figure(
                               "operating income line)," if row.get("derived") else "")  # fmt: skip
     when = {"fiscal_year": "the fiscal year ended", "year_to_date": f"the period from {row['start']} to",
             "quarter": "the quarter (three months) ended", "balance_sheet_date": "the balance sheet date"}[period_type]  # fmt: skip
-    unit = (
-        "per share"
-        if row["unit"] == "USD/shares"
-        else UNIT_WORDS.get(row["unit"], row["unit"].replace("/shares", " per share"))
-    )
+    unit = "per share" if row["unit"] == "USD/shares" else unit_label(row["unit"], "units")
     it["text"] = (
         f"{what} for {when} {end} was {row['value']}"
         + ("" if row["scale"] == "units" else f" {row['scale'][:-1]}")
@@ -399,9 +386,7 @@ def _peer_rows(
     run: Path, cache: Path, cik: int, filing: FilingSource, bank: bool
 ) -> tuple[list[dict[str, Any]], FilingSource]:
     """Select comparable annual facts from this accession using the subject's filing reader."""
-
-    url = COMPANY_FACTS.format(cik)
-    cached = cache_path(cache, url)
+    cached = cache_path(cache, COMPANY_FACTS.format(cik))
     raw: dict[str, Any] = {"cik": cik, "facts": {}}
     try:
         feed = json.loads(cached.read_bytes())
@@ -432,9 +417,7 @@ def _peer_rows(
     figures = []
     for metric, kind, row in selected:
         item = _filled_figure(metric, kind, row, data["currency"], passages, source)
-        item["company"] = filing["rival"]
-        item["id"] = f"{filing['rival']}.{item['id']}"
-        figures.append(dict(item))
+        figures.append({**item, "company": filing["rival"], "id": f"{filing['rival']}.{item['id']}"})
     return figures, {
         **filing,
         "id": source,

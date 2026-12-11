@@ -181,7 +181,7 @@ def _price_to_earnings(rival: dict[str, Any], rows: list[dict[str, Any]], snap: 
                     cik=str((rival.get("report") or {}).get("cik")), end=on)  # fmt: skip
 
 
-def _borrowing_rate(figs: list[dict[str, Any]], anchor: str) -> _EstimatedCapitalCost | None:
+def _borrowing_rate(figs: list[dict[str, Any]], anchor: str, floor: float) -> _EstimatedCapitalCost | None:
     observations: list[dict[str, Any]] = []
     for metric in ("interest_expense", "statement_interest"):
         if (ttm := trailing(figs, metric)) and ttm["period_end"] == anchor:
@@ -195,14 +195,14 @@ def _borrowing_rate(figs: list[dict[str, Any]], anchor: str) -> _EstimatedCapita
         end = paid["period_end"]
         closing = standard_balance(figs, "debt", end)
         if closing and closing["value"] > 0 and (rate := paid["value"] / closing["value"] * 100) > 0:
-            estimated = end != anchor or paid["window"] != "fiscal year"
-            return _EstimatedCapitalCost(
-                "cost_of_debt", "Cost of debt before tax", rate, "percent",
+            notes = [f"The cost of capital for {anchor} uses interest expense for the {paid['window']} ended {end} "
+                     f"and closing borrowings at {end}."] if end != anchor or paid["window"] != "fiscal year" else []  # fmt: skip
+            if rate < floor:  # Older fixed coupons, or borrowings that rose in the year, sit below what new debt costs.
+                notes.append(f"Interest over closing borrowings gives {rate:.2f}%, below the risk-free rate of "
+                             f"{floor:.2f}%, so every cost of debt from it to the risk-free rate was tested.")  # fmt: skip
+            return _EstimatedCapitalCost("cost_of_debt", "Cost of debt before tax", rate, "percent",
                 f"interest expense for the {paid['window']} to {end} / closing borrowings at {end}",
-                [*paid["ids"], *closing["ids"]],
-                estimate=(f"The cost of capital for {anchor} uses interest expense for the {paid['window']} "
-                          f"ended {end} and closing borrowings at {end}.") if estimated else "",
-            )  # fmt: skip
+                [*paid["ids"], *closing["ids"]], estimate=" ".join(notes), uncertainty=max(floor - rate, 1.0) if notes else 0.0)  # fmt: skip
     return None
 
 
@@ -248,7 +248,7 @@ def cost_of_capital(figs: list[dict[str, Any]], tax: Calc | None, equity: float,
         return [*out, Calc("cost_of_capital", "Cost of capital", ke.value, "percent",
                            f"the cost of equity because borrowings at {anchor} are zero and require no interest expense", ["calc:cost_of_equity", *debt["ids"]])]  # fmt: skip
     # Without comparable interest expense, test every cost of debt from the risk-free rate to the cost of equity.
-    kd = _borrowing_rate(figs, anchor) or _EstimatedCapitalCost(
+    kd = _borrowing_rate(figs, anchor, rf.value) or _EstimatedCapitalCost(
         "cost_of_debt",
         "Cost of debt before tax",
         ke.value,
@@ -320,8 +320,7 @@ def model_capital(
     date = valuation["valuation_date"]
     price = price.get("model_quote", price)
     record: dict[str, Any] = dict(status="unavailable", model_date=date, treasury=rates, beta=beta, quote=price)
-    failures = [row["error"] for row in (rates, beta, price) if row.get("error")]
-    if failures:
+    if failures := [row["error"] for row in (rates, beta, price) if row.get("error")]:
         return {**record, "reason": " ".join(failures)}
     if not _dated_number(rates, "rate", "date", date) or not _usable_beta(beta, date):
         return {**record, "reason": "Dated Treasury or SPY beta evidence is incomplete."}
@@ -336,11 +335,8 @@ def model_capital(
         ["calc:fiscal_close_price", *shares["inputs"]],
     )
     known = [f for f in figs if f["period_end"] <= date]
-    tax = max(
-        (c for c in hist if c.id.startswith("tax_rate_") and c.id <= "tax_rate_" + date),
-        key=lambda c: c.id,
-        default=None,
-    )
+    taxes = [c for c in hist if c.id.startswith("tax_rate_") and c.id <= "tax_rate_" + date]
+    tax = max(taxes, key=lambda c: c.id, default=None)
     capital = cost_of_capital(known, tax, cap.value, rates, beta, bank, model_date=date)
     rate = derived_rate(capital, bank)
     if not rate:

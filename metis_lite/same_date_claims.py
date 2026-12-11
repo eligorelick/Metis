@@ -212,8 +212,7 @@ def _groups(table: list[ET.Element], rows: list[list[DatedFact]]) -> dict[str, d
     by_date: dict[str, dict[str, list[DatedFact]]] = defaultdict(lambda: defaultdict(list))
     section = ""
     classified = any(f.tag == "AssetsCurrent" and not f.dimensions for row in rows for f in row)
-    current_assets = True
-    noncurrent_assets = False
+    current_assets, noncurrent_assets = True, False
     for tr, group in zip(table, rows, strict=True):
         label = _text(tr[0]).casefold() if len(tr) else ""
         if not len(tr) or not (label or group):
@@ -358,15 +357,12 @@ def _equity_column(
     leaves = [f for f in liabilities if f.tag not in _LIABILITY_TOTALS]
     current = next((i for i, f in enumerate(liabilities) if f.tag == "LiabilitiesCurrent"), len(liabilities))
     liabilities = [at["Liabilities"]] if "Liabilities" in at else liabilities[current:]
+    parts = liabilities + equity + temporary
     if (
         not (assets and total and liabilities and equity and components)
         or max(map(len, (parent, equity, temporary))) > 1
-    ):
-        return [], False, []
-    parts = liabilities + equity + temporary
-
-    if assets.value <= 0 or not (
-        _agrees([assets], [total]) and _agrees([assets], parts) and _agrees(equity, components)
+        or assets.value <= 0
+        or not (_agrees([assets], [total]) and _agrees([assets], parts) and _agrees(equity, components))
     ):
         return [], False, []
     if not _agrees(liabilities, leaves) or any(f.value < 0 for f in leaves):
@@ -717,13 +713,8 @@ def apply_report(run: Path, cache: Path, company: dict[str, Any], items: list[di
         if not bank:
             from .filing_recovery import primary_observations, save_report_rows
 
-            save_report_rows(
-                primary_observations(document, source, saved or "", currency, fiscal_ends=fiscal_ends),
-                source,
-                run,
-                items,
-                primary=True,
-            )
+            observations = primary_observations(document, source, saved or "", currency, fiscal_ends=fiscal_ends)
+            save_report_rows(observations, source, run, items, primary=True)
             claims.extend(_reported_interest(document, excerpt, cik, currency))
             claims.extend(_consolidated_pretax(document, excerpt, cik, currency))
             if lease_zero:

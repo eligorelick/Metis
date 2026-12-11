@@ -125,6 +125,24 @@ def test_extract_keeps_each_period_once_from_the_latest_filing() -> None:
     assert earlier["interim_end"] is None and not [r for r in earlier["rows"] if r["end"] == "2026-09-30"]
 
 
+def test_a_transition_report_supplies_its_stub_period_balance_sheet() -> None:
+    # A 10-KT after a fiscal year change is the annual report Métis reads, so its statements must count too.
+    kt = {"filed": "2024-09-10", "form": "10-KT"}
+    tags = {
+        "Revenues": [year(2023, 1000, filed="2024-02-20"), fact("2024-06-30", 520, "2024-01-01", **kt)],
+        "CashAndCashEquivalentsAtCarryingValue": [
+            fact("2023-12-31", 50, filed="2024-02-20"),
+            fact("2024-06-30", 80, **kt),
+        ],
+    }
+    data = xbrl_facts.extract({"cik": 1, "facts": {"us-gaap": facts(tags)}}, "2024-10-01")
+    assert data["interim_end"] == "2024-06-30"
+    assert {(r["tag"], r["end"]) for r in data["rows"] if r["form"] == "10-KT"} == {
+        ("Revenues", "2024-06-30"),
+        ("CashAndCashEquivalentsAtCarryingValue", "2024-06-30"),
+    }
+
+
 def test_extract_keeps_the_statement_figure_when_a_note_repeats_it_rounded() -> None:
     def cell(n: int, millions: float, decimals: str, accn: str = "0000000001-26-000001", **more: Any) -> dict[str, Any]:
         return dict(year(n, millions * M, **more), accn=accn, decimals=decimals)
@@ -177,6 +195,35 @@ def test_filed_history_supplies_new_revenue_to_calculations_and_valuation(tmp_pa
     assert any(c.value == 50 and current[0]["id"] in c.inputs for c in calcs)
     table = report.figures_table(assessed, [])
     assert "<summary>Restated history</summary>" in table and old["accn"] in table and new["accn"] in table
+
+
+@pytest.mark.parametrize("restated", [True, False])
+def test_trailing_revenue_is_withheld_when_a_later_quarter_recasts_last_years_interim(tmp_path, restated):
+    from metis_lite import financial_history, pipeline
+
+    def q1(n: int, val: float, filed: str, accn: str) -> dict[str, Any]:
+        return dict(fact(f"{n}-03-31", val, f"{n}-01-01", filed=filed, form="10-Q"), accn=accn)
+
+    annual = dict(year(2024, 1000, filed="2025-02-20"), accn="0000000001-25-000010")
+    rows = [
+        dict(year(2023, 900, filed="2025-02-20"), accn=annual["accn"]),
+        annual,
+        q1(2024, 250 if restated else 180, "2024-05-01", "0000000001-24-000020"),
+        q1(2024, 180, "2025-05-01", "0000000001-25-000020"),
+    ]
+    rows.append(q1(2025, 200, "2025-05-01", "0000000001-25-000020"))
+    issuer = {"cik": 1, "as_of": "2025-06-01"}
+    snapshot = xbrl_facts.extract({"cik": 1, "facts": {"us-gaap": facts({"Revenues": rows})}}, issuer["as_of"])
+    source = tmp_path / xbrl_facts.SOURCE_ID
+    source.parent.mkdir(parents=True)
+    source.write_text(structured.render("Example", snapshot, issuer["as_of"]), encoding="utf-8")
+    (tmp_path / "structured.json").write_text(json.dumps(snapshot), encoding="utf-8")
+    items: list[dict[str, Any]] = []
+    structured.apply(tmp_path, items, bank=False)
+    assessed = pipeline._assess_figures(tmp_path, issuer, items)
+    # The 10-K's year holds the old Q1 of 250, the comparative now 180: adding them would mix two bases.
+    trailing = [c.value for c in financial_history.history(assessed, False) if c.id == "ttm_revenue"]
+    assert trailing == ([] if restated else [1020.0])
 
 
 def test_saved_source_holds_every_row_code_may_cite(run: Path) -> None:

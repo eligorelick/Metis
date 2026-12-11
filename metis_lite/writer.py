@@ -34,8 +34,11 @@ from .source_records import SourceIndex
 from .text import normalize
 
 RULES = stage_instructions("write-report")
-
-
+REPAIR_RULES = RULES + stage_instructions("writer-repair")
+SENTENCE_RULES = stage_instructions("check-sentences")
+JUDGMENT_CHECK_RULES = stage_instructions("checking-judgments")
+JUDGMENT_RULES = stage_instructions("writing-judgments")
+JUDGMENT_VERSION = 1
 SENTENCE = object_schema(text=STRING, cites=array(STRING))
 PARAGRAPH = object_schema(heading=STRING, sentences=array(SENTENCE))
 
@@ -47,10 +50,6 @@ def schema() -> dict[str, Any]:
         key=choice([k for k, _ in SECTIONS]), paragraphs=array(PARAGRAPH), tables=array(table), meaning=PARAGRAPH
     )
     return object_schema(sections=array(section))
-
-
-JUDGMENT_VERSION = 1
-JUDGMENT_RULES = stage_instructions("writing-judgments")
 
 
 def _selected(row: dict[str, Any], *keys: str) -> dict[str, Any]:
@@ -82,48 +81,35 @@ def _grade_records(saved: Mapping[str, Any]) -> Iterator[tuple[str, str, dict[st
 
 
 def judgment_context(
-    run_dir: Path,
-    company: dict[str, Any],
-    val: dict[str, Any],
-    *,
-    score: Mapping[str, Any] | None = None,
+    run_dir: Path, company: dict[str, Any], val: dict[str, Any], *, score: Mapping[str, Any] | None = None
 ) -> dict[str, dict[str, Any]]:
     """Project the saved, issuer-specific code results into stable writer evidence IDs."""
     result: dict[str, dict[str, Any]] = {}
     saved: Mapping[str, Any] = scorecard.load(run_dir) if score is None else score
+    ticker, as_of, cutoff = company.get("ticker"), company.get("as_of"), company.get("cutoff", company.get("as_of"))
     if (
         saved.get("status") == "calculated"
         and str(saved.get("cik", "")).lstrip("0") == str(company.get("cik", "")).lstrip("0")
-        and saved.get("ticker") == company.get("ticker")
-        and saved.get("as_of") == company.get("as_of")
-        and saved.get("cutoff") == company.get("cutoff", company.get("as_of"))
+        and (saved.get("ticker"), saved.get("as_of"), saved.get("cutoff")) == (ticker, as_of, cutoff)
     ):
         for name, label, record in _grade_records(saved):
             result["grade:" + name] = {"kind": "grade", "label": label, "record": record}
-
-    if any(
-        val.get(key, expected) != expected
-        for key, expected in (
-            ("ticker", company.get("ticker")),
-            ("report_date", company.get("as_of")),
-            ("knowledge_cutoff", company.get("cutoff", company.get("as_of"))),
-        )
-    ):
+    expected = {"ticker": ticker, "report_date": as_of, "knowledge_cutoff": cutoff}
+    if any(val.get(key, value) != value for key, value in expected.items()):
         return result
     for case in ("lower", "base", "upper"):
         outcome = (val.get("scenarios") or {}).get(case)
         if not outcome:
             continue
-        parameters = {}
-        for name, assumption in (val.get("assumptions") or {}).items():
-            if case not in assumption:
-                continue
-            case_basis = (assumption.get("cases") or {}).get(case)
-            parameters[f"assumption:{name}"] = {
+        parameters = {
+            f"assumption:{name}": {
                 **_selected(assumption, "reason", "convention", "evidence_gap"),
-                **(case_basis or {"inputs": assumption.get("evidence", [])}),
+                **((assumption.get("cases") or {}).get(case) or {"inputs": assumption.get("evidence", [])}),
                 "value": fmt(assumption[case], "percent"),
             }
+            for name, assumption in (val.get("assumptions") or {}).items()
+            if case in assumption
+        }
         result[f"scenario:{case}"] = {
             "kind": "scenario",
             "case": case,
@@ -150,11 +136,6 @@ def draft_judgments(
     if draft.get("judgment_version") != JUDGMENT_VERSION:
         return {}
     return judgment_context(run_dir, company, val, score=score)
-
-
-SENTENCE_RULES = stage_instructions("check-sentences")
-
-JUDGMENT_CHECK_RULES = stage_instructions("checking-judgments")
 
 
 def sentence_rules(judgments: dict[str, dict[str, Any]] | None = None) -> str:
@@ -191,9 +172,7 @@ def _evidence_text(cid: str, item: dict[str, Any], sources: SourceIndex, *, chec
     display = f" [display: {claim['display']}]" if "atom" not in item and claim.get("display") else ""
     parts = [f"{cid} | {claim.get('agent', '')} | {origin} | {statement}{display}"]
     if checking:
-        parts.extend(
-            part for part in (claim.get("near"), claim.get("context"), f'Passage: "{claim["passage"]}"') if part
-        )
+        parts.extend(filter(None, (claim.get("near"), claim.get("context"), f'Passage: "{claim["passage"]}"')))
     return "\n".join(parts)
 
 
@@ -218,9 +197,6 @@ def bound_review_jobs(report: dict[str, Any], bound: dict[str, Any], sources: So
     return list(jobs.values())
 
 
-REPAIR_RULES = RULES + stage_instructions("writer-repair")
-
-
 def repair_targets(
     draft: dict[str, Any], clean: dict[str, Any], ev: dict[str, Any], review: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -231,22 +207,12 @@ def repair_targets(
     verdicts = review.get("verdicts", {})
     for key, _ in SECTIONS:
         sec = original.get(key, {})
-        kept = baseline.get(key, {})
-        rendered = {unit_key(x, where) for _, x, where in _units(kept)}
+        rendered = {unit_key(x, where) for _, x, where in _units(baseline.get(key, {}))}
 
         def add(kind: str, path: list[Any], old: Any, reason: str, *, key: str = key, **placement: Any) -> None:
             """Register the location and reason for one requested repair."""
-            targets.append(
-                {
-                    "id": f"{key}.{len(targets)}",
-                    "section": key,
-                    "kind": kind,
-                    "path": path,
-                    "original": old,
-                    "reason": reason,
-                    **placement,
-                }
-            )
+            target = {"id": f"{key}.{len(targets)}", "section": key, "kind": kind, "path": path, "original": old}
+            targets.append({**target, "reason": reason, **placement})
 
         if not sec.get("paragraphs"):
             add("paragraph", ["paragraphs", 0], {}, "The required section body is missing.")
@@ -269,25 +235,15 @@ def repair_targets(
                     where = cell_where(table, row, i)
                     if _display_key(cell, where) in rendered and not _review_reason(verdicts, cell, where):
                         continue
-                    abstained = not cell["cites"] and BLANK_CELL.fullmatch(cell["text"].strip())
-                    add(
-                        "cell",
-                        ["tables", t, "rows", r, "cells", i],
-                        cell,
-                        "Fill only if verified evidence supplies this exact value."
-                        if abstained
-                        else "The cell did not survive checking.",
-                        where=where,
-                        row=row["cells"],
-                    )
+                    reason = "The cell did not survive checking."
+                    if not cell["cites"] and BLANK_CELL.fullmatch(cell["text"].strip()):  # the writer abstained
+                        reason = "Fill only if verified evidence supplies this exact value."
+                    add("cell", ["tables", t, "rows", r, "cells", i], cell, reason, where=where, row=row["cells"])
     return sorted(targets, key=lambda target: target["kind"] not in ("ending", "paragraph"))
 
 
 def apply_repairs(
-    draft: dict[str, Any],
-    baseline: dict[str, Any],
-    targets: list[dict[str, Any]],
-    repairs: dict[str, Any],
+    draft: dict[str, Any], baseline: dict[str, Any], targets: list[dict[str, Any]], repairs: dict[str, Any]
 ) -> tuple[dict[str, Any], set[str]]:
     """Return a patched draft and the sentence keys requiring independent review."""
     patched = deepcopy(draft)
@@ -334,10 +290,7 @@ def apply_repairs(
 
 
 def retain_verified(
-    draft: dict[str, Any],
-    patched: dict[str, Any],
-    before: dict[str, Any],
-    after: dict[str, Any],
+    draft: dict[str, Any], patched: dict[str, Any], before: dict[str, Any], after: dict[str, Any]
 ) -> dict[str, Any]:
     """Reject a section's patch if it displaces checked prose or cells through a structural check."""
 
@@ -350,23 +303,16 @@ def retain_verified(
     originals = {s["key"]: s for s in draft["sections"]}
     result = []
     for sec in patched["sections"]:
-        key = sec["key"]
-        survived = current.get(key, Counter())
-        if prior.get(key, Counter()) - survived or not survived:
-            if key in originals:
-                result.append(originals[key])
-        else:
+        survived = current.get(sec["key"], Counter())
+        if survived and not prior.get(sec["key"], Counter()) - survived:
             result.append(sec)
+        elif sec["key"] in originals:
+            result.append(originals[sec["key"]])
     return {**draft, "sections": result}
 
 
 def request_repairs(
-    run_dir: Path,
-    targets: list[dict[str, Any]],
-    context: str,
-    baseline: dict[str, Any],
-    log: Any,
-    record: Any,
+    run_dir: Path, targets: list[dict[str, Any]], context: str, baseline: dict[str, Any], log: Any, record: Any
 ) -> dict[str, Any] | None:
     """Request one patch against the checked draft, using only the supplied evidence."""
     output = object_schema(repairs=array(object_schema(id=STRING, **PARAGRAPH["properties"])))

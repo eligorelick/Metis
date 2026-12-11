@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import agents, brand, codex_auth, pipeline, reader, run_settings, runlock, runner
+from . import agents, brand, codex_auth, pipeline, reader, run_settings, runlock, runner, sec
 from .reader_provider import validate_policy
 from .text import company_name, display_name
 
@@ -175,12 +175,10 @@ class App:
             if "name" in body or "email" in body:
                 name, email = str(body.get("name", "")).strip(), str(body.get("email", "")).strip()
                 if name or email:
-                    if (
-                        not name
-                        or any(ord(c) < 32 for c in name)
-                        or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email)
-                    ):
+                    if not name or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
                         return "Type your name and a full email address, such as jane@example.com."
+                    if not sec.header_safe(f"{name} {email}"):
+                        return sec.HEADER_SAFE
                     data["edgar_contact"] = f"{name} {email}"
                 else:
                     data.pop("edgar_contact", None)
@@ -426,25 +424,14 @@ class App:
             if name == "rivals" and rivals_list == []:
                 continue
             saved = _json(d / "agents" / f"{name}.json") or {}
-            claims, figures, findings = (
-                saved.get("claims"),
-                saved.get("figures", []),
-                saved.get("scorecard_findings", []),
-            )
+            claims, figures = saved.get("claims"), saved.get("figures", [])
             if not base["checked"]:
-                found += sum(
-                    isinstance(row, dict)
-                    for rows in (claims, figures, findings)
-                    if isinstance(rows, list)
-                    for row in rows
-                )
+                groups = (claims, figures, saved.get("scorecard_findings", []))
+                found += sum(isinstance(row, dict) for rows in groups if isinstance(rows, list) for row in rows)
             prompt_time = _modified(d / "agents" / "logs" / f"{name}.prompt.md") if running else 0
             if saved:
-                state_name = (
-                    "done"
-                    if not saved.get("failed") and isinstance(claims, list) and isinstance(figures, list)
-                    else "failed"
-                )
+                complete = not saved.get("failed") and isinstance(claims, list) and isinstance(figures, list)
+                state_name = "done" if complete else "failed"
             elif prompt_time > latest_usage and prompt_time >= (started or 0):
                 state_name = "running"
             else:
@@ -459,11 +446,8 @@ class App:
             action = "starting"
         else:
             action = "resume" if not running else "cancel" if base["can_cancel"] else ""
-        activity = [
-            line.strip()
-            for line in log
-            if line.lstrip().startswith(("passage check:", "checker:", "SEC structured data:", "Filing reader:", "targeted repair:"))
-        ][-6:]  # fmt: skip
+        prefixes = ("passage check:", "checker:", "SEC structured data:", "Filing reader:", "targeted repair:")
+        activity = [line.strip() for line in log if line.lstrip().startswith(prefixes)][-6:]
         error_text = "" if running else _label(status.get("error"), "")
         if permanent_stop and not error_text:
             fatal = _label(run_settings.read(d / ".reader-stop.json").get("fatal"), "")

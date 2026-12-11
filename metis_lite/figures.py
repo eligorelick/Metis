@@ -6,7 +6,7 @@ import datetime as dt
 import json
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from operator import itemgetter
 from pathlib import Path
@@ -23,6 +23,7 @@ EXTRA_METRICS = _LABELS["extra"]  # read by code from the SEC's structured data 
 METRICS = {**AGENT_METRICS, **EXTRA_METRICS, **_LABELS["derived"]}
 CASH_METRICS = {"cash_and_equivalents", "short_term_investments", "cash_investments_total"}
 DEBT_METRICS = {"short_borrowings", "current_borrowings", "long_term_debt", "current_debt", "long_term_debt_total"}
+CASH_PARTS = ("cash_investments_total", "cash_and_equivalents", "short_term_investments")  # total, then components
 BRIDGE_METRICS = CASH_METRICS | DEBT_METRICS | {"common_shares_outstanding", "preferred_equity", "total_equity"}
 # Lines that are amounts paid or charged whatever sign the statement prints them with.
 MAGNITUDES = {"capital_expenditures", "depreciation_amortization", *EXTRA_METRICS} - {"interest_expense"}
@@ -142,11 +143,9 @@ def rounded(
 def fmt(value: float, unit: str) -> str:
     """Format a numeric figure or calculation in the supplied unit."""
     if unit == "shares":
-        return (
-            f"{rounded(value / 1e6, 1, legacy=True)} million shares"
-            if abs(value) >= 1e6
-            else f"{rounded(value, 0)} shares"
-        )
+        if abs(value) >= 1e6:
+            return f"{rounded(value / 1e6, 1, legacy=True)} million shares"
+        return f"{rounded(value, 0)} shares"
     if unit == "percent":
         return rounded(value, 1, legacy=True) + "%"
     if unit == "usd_per_share":
@@ -355,14 +354,18 @@ def _result(parts: list[dict[str, Any]], end: str) -> BridgeTotal:
     )
 
 
+def _share_count(used: list[dict[str, Any]], end: str, classes: Iterable[str]) -> dict[str, Any]:
+    """Total a dated common share count, identified by its first part, with its sorted classes."""
+    return {**_result(used, end), "id": used[0]["id"], "period_type": "balance_sheet_date", "classes": sorted(classes)}
+
+
 def _reconcile(rows: dict[str, dict[str, Any]], total: str, first: str, second: str) -> list[dict[str, Any]]:
     parts = [rows[m] for m in (first, second) if m in rows]
     filed = rows.get(total)
     if not filed:
         return parts if len(parts) == 2 else []
-    if len(parts) == 2 and not _agrees([filed], parts):
-        return []
-    if len(parts) == 1 and parts[0]["value"] > filed["value"] and not _agrees([filed], parts):
+    # A filed total stands unless its components disagree with it, or a lone component exceeds it.
+    if parts and (len(parts) == 2 or parts[0]["value"] > filed["value"]) and not _agrees([filed], parts):
         return []
     return [filed]
 
@@ -383,15 +386,12 @@ def cash_total(figs: list[dict[str, Any]]) -> BridgeTotal | None:
                 rows = reconciled_groups([f for f in peers if f["metric"] != "statement_cash"])
                 if not rows or "cash_and_equivalents" not in rows:
                     return None
-                cash, investments = rows["cash_and_equivalents"], rows["short_term_investments"]
-                if not _agrees([statement], [cash]) or not _reconcile(
-                    rows, "cash_investments_total", "cash_and_equivalents", "short_term_investments"
-                ):
+                if not _agrees([statement], [rows["cash_and_equivalents"]]) or not _reconcile(rows, *CASH_PARTS):
                     return None
-                return _result([statement, investments], end)
+                return _result([statement, rows["short_term_investments"]], end)
         return _result([statement], end)
     rows = reconciled_groups(at)
-    parts = _reconcile(rows, "cash_investments_total", "cash_and_equivalents", "short_term_investments") if rows else []
+    parts = _reconcile(rows, *CASH_PARTS) if rows else []
     return _result(parts, end) if parts else None
 
 
@@ -453,14 +453,7 @@ def common_shares(figs: list[dict[str, Any]], end: str) -> dict[str, Any] | None
         or not _agrees([total], [{"value": components["value"], "decimals": components.get("decimals", "")}])
     ):
         return None
-    exact = _result([total], end)
-    result = {
-        **(components or {}),
-        **exact,
-        "id": total["id"],
-        "period_type": "balance_sheet_date",
-        "classes": sorted(total["share_classes"]),
-    }
+    result = {**(components or {}), **_share_count([total], end, total["share_classes"])}
     if components:
         result["formula"] += ". " + components["formula"]
     if total.get("common_listings"):
@@ -527,12 +520,7 @@ def _class_shares(dated: list[dict[str, Any]], end: str, figs: list[dict[str, An
     used = [selected[name] for name in sorted(eps)] or ([total] if total else parts)
     if not used or sum(f["value"] for f in used) <= 0:
         return None
-    result = {
-        **_result(used, end),
-        "id": used[0]["id"],
-        "period_type": "balance_sheet_date",
-        "classes": sorted(classes),
-    }
+    result = _share_count(used, end, classes)
     if len(classes) > 1:
         result["class_counts"] = {name: r["value"] for name, r in selected.items()}
     if eps:
@@ -569,6 +557,10 @@ def tax_signs(figs: list[dict[str, Any]]) -> dict[str, float]:
     return out
 
 
+def _filed(row: dict[str, Any]) -> str:
+    return str((row.get("authority") or {}).get("filed", ""))
+
+
 def trailing_parts(figs: list[dict[str, Any]], metric: str) -> list[dict[str, Any]]:
     """Find the latest fiscal year, current interim, and corresponding prior interim figures."""
     fy, ytd = _series(figs, metric, "fiscal_year"), _series(figs, metric, "year_to_date")
@@ -582,6 +574,11 @@ def trailing_parts(figs: list[dict[str, Any]], metric: str) -> list[dict[str, An
     if prev_end is None:
         return []
     parts = [last, ytd[cur_end], ytd[prev_end]]
+    prior, filed = parts[2], _filed(last)
+    if _filed(prior) > filed and any(  # restated after the fiscal year was filed: the parts mix two bases
+        v["filed"] <= filed and v["value"] != prior["value"] for v in prior.get("superseded_values", [])
+    ):
+        return []
     if any("period_start" in p for p in parts) and (
         not all(p.get("period_start") for p in parts)
         or ytd[prev_end]["period_start"] != last["period_start"]

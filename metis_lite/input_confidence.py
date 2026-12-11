@@ -187,6 +187,14 @@ def _unproven_scale(peers: list[Row], latest: list[Row]) -> bool:
     )
 
 
+def reader_agreement(row: Row) -> str:
+    """Say who confirmed a filing-reader figure: both readers, or one reader and the filing's own tag."""
+    proof = row.get("reader_verification")
+    if isinstance(proof, dict) and len(proof.get("located_by", ["reader", "checker"])) == 1:
+        return "One reader located the cited cells and the filing's tag agreed."
+    return "Reader and checker agreed on the cited filing cells."
+
+
 def _reconcile_sources(rows: list[Row]) -> None:
     groups: dict[tuple[Any, ...], list[Row]] = defaultdict(list)
     scopes = {(*_scope(r), _authority(r).get("accession"), r["metric"], r["value"]): r["scope"]
@@ -204,24 +212,16 @@ def _reconcile_sources(rows: list[Row]) -> None:
             row.get("agent") == "filing_reader"
             and row.get("check_reason") == "Independent exact filing location and agreement"
         ):
-            _note(
-                [row],
-                "independent filing readers",
-                "passed",
-                "Reader and checker agreed on the cited filing cells.",
-                [row["id"]],
-            )
+            _note([row], "independent filing readers", "passed", reader_agreement(row), [row["id"]])
     for peers in groups.values():
         if len(peers) < 2:
             continue
         peers.sort(key=lambda r: (_authority(r)["filed"], _authority(r)["accession"], r["id"]))
         refs = [r["id"] for r in peers]
         dates: dict[str, list[Row]] = defaultdict(list)
-        filings = set()
         for r in peers:
-            a = _authority(r)
-            dates[a["filed"]].append(r)
-            filings.add((a["accession"].replace("-", ""), a["filed"]))
+            dates[_authority(r)["filed"]].append(r)
+        filings = {(_authority(r)["accession"].replace("-", ""), _authority(r)["filed"]) for r in peers}
         accessions = {acc for acc, _ in filings}
         if financial.same_value(peers):
             if len(accessions) > 1:
@@ -248,9 +248,14 @@ def _reconcile_sources(rows: list[Row]) -> None:
         )
         reason = _revision_note(peers[-1], (f"{day} ({acc}): {value} {unit}" for day, acc, value, unit in observations))
         _note(peers, RESTATED, "selected", reason, refs)
+        superseded = [
+            {"filed": _authority(r)["filed"], "value": r["value"]} for r in peers if _authority(r)["filed"] < latest
+        ]
         for r in peers:
             if _authority(r)["filed"] < latest:
                 r["confidence_blocker"] = SUPERSEDED
+            else:
+                r["superseded_values"] = superseded
 
 
 def _accounting_identity(rows: list[Row], name: str, a: float, b: float, rounding: float) -> None:
@@ -277,11 +282,8 @@ def _period_checks(rows: list[Row], structured: Row) -> None:
         shares = periods.get((start, end, ""), {}).get("diluted_shares", [])
         if eps and shares and income:
             e, s, i = eps[0], shares[0], income[0]
-            rounding = (
-                financial._precision(e) * s["value"]
-                + financial._precision(s) * abs(e["value"])
-                + financial._precision(i)
-            )
+            precision = financial._precision
+            rounding = precision(e) * s["value"] + precision(s) * abs(e["value"]) + precision(i)
             _accounting_identity([e, s, i], eps_check, e["value"] * s["value"], i["value"], rounding)
         elif eps:
             _untested(eps, eps_check, "Matching diluted common income and weighted shares are required.")
@@ -459,13 +461,8 @@ def _scale_checks(rows: list[Row], structured: Row, splits: list[str], currency:
         if " (printed scale: " in passage:
             _note([r], "filed scale", "passed", passage.split(" (printed scale: ", 1)[1].rstrip(")"), [r["id"]])
         elif " (same-period scale needs review)" in passage:
-            _note(
-                [r],
-                "filed scale",
-                "review",
-                "Filings differ by an exact scale for this period. Check the printed units.",
-                [r["id"]],
-            )
+            differ = "Filings differ by an exact scale for this period. Check the printed units."
+            _note([r], "filed scale", "review", differ, [r["id"]])
         elif relative or review:
             _recheck_filed_scale(r, structured)
 
@@ -499,8 +496,7 @@ def _recheck_filed_scale(row: Row, structured: Row) -> None:
 
 def valuation_share_restriction(figures: list[Row]) -> str:
     """Identify when a legal cover count does not establish the economic denominator."""
-    rows = [r for r in figures if r["metric"] in GROUPS["shares"]]
-    if any(r.get("consolidated_treasury") for r in rows):
+    if any(r.get("consolidated_treasury") for r in figures if r["metric"] in GROUPS["shares"]):
         return "The filing treats shares held by consolidated entities as treasury stock"
     return ""
 
@@ -518,11 +514,8 @@ def valuation_share_counts(figures: list[Row], anchor: str, *, bank: bool = Fals
         return _filed_share_counts(net, anchor, cover_only=False, ticker=ticker)
     if multiple:
         eps = [r for r in figures if r["metric"] == "diluted_eps"]
-        if not bank and (
-            shares := _filed_share_counts(
-                [r for r in cover if r in multiple] + eps, anchor, cover_only=True, ticker=ticker
-            )
-        ):
+        covered = [r for r in cover if r in multiple] + eps
+        if not bank and (shares := _filed_share_counts(covered, anchor, cover_only=True, ticker=ticker)):
             return shares
         dated = [r for r in multiple if _authority(r).get("basis") != "dei:EntityCommonStockSharesOutstanding"]
         return _filed_share_counts(dated + eps, anchor, cover_only=False, ticker=ticker)
@@ -675,9 +668,7 @@ def _single(rows: list[Row]) -> Row | None:
     if len({_scope(r) for r in rows}) != 1:
         return None
     chosen = min(rows, key=lambda r: (r["confidence"] != "Verified", financial._precision(r), r["id"]))
-    if any(
-        not _same_amount(chosen["value"], r["value"], financial._precision(chosen) + financial._precision(r))
-        for r in rows
-    ):
+    rounding = financial._precision(chosen)
+    if not all(_same_amount(chosen["value"], r["value"], rounding + financial._precision(r)) for r in rows):
         return None
     return {"value": chosen["value"], "inputs": [chosen["id"]], "formula": chosen["basis"]}

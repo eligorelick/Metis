@@ -201,9 +201,8 @@ def test_the_latest_twelve_months() -> None:
     assert v["ttm_ebitda"] == pytest.approx(26 + 4 + 3.5 - 3)
     assert v["ebitda_2025-12-31"] == pytest.approx(26.0)
     assert v["net_debt_to_ebitda"] == pytest.approx((20 - 50) / 30.5)  # the twelve months end on the balance sheet date
-    assert (
-        filing_figures.trailing(FIGS, "net_income") is None
-    )  # no year to date after the fiscal year  # type: ignore[arg-type]
+    # no year to date after the fiscal year
+    assert filing_figures.trailing(FIGS, "net_income") is None  # type: ignore[arg-type]
     old = [f for f in TTM_FIGS if f["period_end"] != "2026-09-30"]
     # the only year to date is from before the fiscal year end
     assert filing_figures.trailing(old, "revenue") is None  # type: ignore[arg-type]
@@ -409,3 +408,24 @@ def test_growth_between_a_53_week_and_a_52_week_year_says_so():
     labels = {c.id: c.label for c in financial_history.history(figs, bank=False)}  # type: ignore[arg-type]
     assert labels["revenue_growth_2024-09-28"].endswith("comparing a 53-week year with a 52-week year")
     assert labels["revenue_growth_2025-09-27"] == "Revenue growth, year to 2025-09-27"
+
+
+def test_trailing_total_refuses_a_prior_interim_restated_after_the_fiscal_year():
+    def row(end: str, value: float, ptype: str, filed: str) -> dict[str, Any]:
+        return {**fig("revenue", end, value, ptype), "authority": {"filed": filed}}
+
+    annual = row("2024-12-31", 1000.0, "fiscal_year", "2025-02-20")
+    current = row("2025-03-31", 200.0, "year_to_date", "2025-05-01")
+    # The 10-Q recast last year's quarter after the 10-K: the year and the comparative are on different bases.
+    recast = {
+        **row("2024-03-31", 180.0, "year_to_date", "2025-05-01"),
+        "superseded_values": [{"filed": "2024-05-01", "value": 250.0}],
+    }
+    assert filing_figures.trailing_parts([annual, current, recast], "revenue") == []  # type: ignore[arg-type]
+    # A restatement already filed before the 10-K is the basis the fiscal year uses.
+    earlier = {
+        **recast,
+        "authority": {"filed": "2024-11-01"},
+        "superseded_values": [{"filed": "2024-05-01", "value": 250.0}],
+    }
+    assert filing_figures.trailing_parts([annual, current, earlier], "revenue") == [annual, current, earlier]  # type: ignore[arg-type]

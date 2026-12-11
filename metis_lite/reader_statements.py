@@ -6,6 +6,7 @@ import datetime as dt
 import re
 from collections import Counter
 from collections.abc import Iterator
+from itertools import pairwise
 from typing import Any
 
 from . import figures, reader_inventory, xbrl_facts
@@ -22,10 +23,8 @@ BALANCE = sorted(
     | {"total_assets", "total_liabilities", "consolidated_equity", "minority_interest",
        "finance_lease_total", "operating_lease_total"}
 )  # fmt: skip
-BANK_FLOW = [metric for metric in xbrl_facts.FLOWS_BANK if metric not in FLOW and metric != "common_stock_issuance"] + [
-    "net_chargeoffs",
-    "common_cash_dividends_declared",
-]
+BANK_FLOW = [metric for metric in xbrl_facts.FLOWS_BANK if metric not in FLOW and metric != "common_stock_issuance"]
+BANK_FLOW += ["net_chargeoffs", "common_cash_dividends_declared"]
 BANK_BALANCE = ("total_deposits", "cet1_ratio", "cet1_minimum")  # loans: the filed tag, a narrower total than the line
 DISPOSALS = "asset_disposal_proceeds"
 CASH_FLOW = {
@@ -82,9 +81,7 @@ def sections(content: str, bank: bool) -> list[str]:
         ):
             boundaries.append((index, bool(note and wanted), False))
     output = []
-    for (start, kept, is_statement), (end, _, _) in zip(
-        boundaries, [*boundaries[1:], (len(lines), False, False)], strict=True
-    ):
+    for (start, kept, is_statement), (end, _, _) in pairwise([*boundaries, (len(lines), False, False)]):
         excerpt = lines[start : min(end, 120) if start == 0 else end]
         if kept and excerpt and (not is_statement or "[table]" in excerpt):
             output.append("\n".join(line for line in excerpt if line.strip()))
@@ -206,7 +203,7 @@ def packets(company: Row, snapshot: Row, inventory: dict[str, Row]) -> Iterator[
         assigned.update(q["id"] for q in requests)
         groups = [requests]
         if len(requests) > 85 or sum(map(len, excerpts)) > 130_000:
-            groups = [list(group) for group in (requests[: len(requests) // 2], requests[len(requests) // 2 :])]
+            groups = [requests[: len(requests) // 2], requests[len(requests) // 2 :]]
         for group in groups:
             yield {
                 "source_id": sid,

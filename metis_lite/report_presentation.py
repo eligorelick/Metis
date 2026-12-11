@@ -31,6 +31,9 @@ BODY_NUMBER = re.compile(
     r"(?P<unit>%| (?:USD(?:/shares?)?|shares)(?![\w/])|(?(dollar)(?![.,]?\d)|(?!)))",
 )
 MONEY_RANGE = re.compile(r"\$([\d,.]+)(\s*(?:[-–—]|\bto\b)\s*)\$?([\d,.]+)\s*([mb])(?:illion)?\b", re.I)
+# Match stable parts of saved reasons, including reasons from older reports.
+_PLAIN_REASONS = tuple((pattern, reason) for pattern, reason in _LABELS["plain_reasons"])
+WITHHELD_MARK = '<span class="withheld-mark" aria-hidden="true"></span>'
 
 
 def esc(value: Any) -> str:
@@ -115,10 +118,6 @@ def detail(ev: dict[str, Row], ref: str, title: str, text: str, inputs: list[str
     return cite([ref], esc(title), ev)
 
 
-# Match stable parts of saved reasons, including reasons from older reports.
-_PLAIN_REASONS = tuple((pattern, reason) for pattern, reason in _LABELS["plain_reasons"])
-
-
 def _plain_reason(reasons: Sequence[str], *, grade: bool = True) -> str:
     if failed := [r for r in reasons if re.match(r"(?:Bear|Base|Bull) case unavailable\.|No evidence supports ", r)]:
         return " ".join(failed) + (" The grade is withheld." if grade else "")
@@ -191,9 +190,6 @@ def business_note(score: CalculatedScorecard) -> str:
         for slot in (s for s in slots if s["score"] is None and factor["score"] is not None):
             gaps.setdefault((f"Within {name}, ", why(slot)), []).append(SLOT_NAMES[slot["id"]].lower())
     return " ".join([head, *(said(*key, n) for key, n in sorted(gaps.items(), key=lambda gap: bool(gap[0][0])))])
-
-
-WITHHELD_MARK = '<span class="withheld-mark" aria-hidden="true"></span>'
 
 
 def _grade_label(key: str, text: str) -> str:
@@ -318,8 +314,7 @@ def factor_block(factor: Factor, sources: dict[str, Row], ev: dict[str, Row]) ->
                     s = candidate["sightings"][0]
                     excerpt = detail(ev, "report:unresolved:" + candidate["id"], "Read passage", s["passage"], [])
                     candidate_links.append(f"<li>{filing(s, sources)} · {excerpt}</li>")
-            if candidate_links:
-                links = "".join(candidate_links)
+            if links := "".join(candidate_links):
                 result.append(f"<details><summary>Unresolved filing passages</summary><ul>{links}</ul></details>")
     else:
         for key, title in (("positive", "Supports the grade"), ("negative", "Weighs against the grade"), ("notes", "Reading the result")):  # fmt: skip
@@ -393,9 +388,7 @@ def scorecard_block(score: ScorecardView, company: Row, sources: dict[str, Row],
         if score["status"] == "unbound" and score.get("market"):
             out.append(_market_grade_block(score["market"], ev))
         return "".join(out) + "</section>"
-    business = score["business"]
-    grade = _grade_label("business", grade_text(business))
-    out.append(f"<div class='grade'><span>{grade}</span></div>")
+    out.append(f"<div class='grade'><span>{_grade_label('business', grade_text(score['business']))}</span></div>")
     out.append(f"<p class='coverage'>{esc(business_note(score))}</p>")
     out.append(explain(score, company, sources, ev))
     g = score["fundamentals"]
@@ -431,8 +424,13 @@ def _market_grade_block(market: Mapping[str, MarketGrade | UnboundMarketGrade], 
                 quote = info["price"]
                 gap = 100 * (raw - 1)
                 spread = f"{amount(abs(gap), 'percent')} {'premium' if gap > 0 else 'discount'}" if gap else "at parity"
-                values = " · ".join(f"{name} {amount(info[key], 'usd_per_share')}" for name, key in
-                                    (("Bear", "bear"), ("base", "per_share"), ("bull", "bull")))  # fmt: skip
+                missing = {"bear": "lower", "bull": "upper"}  # a missing case is not an estimate: say how it counts
+                counted = {"bear": "counted as $0", "bull": "counted as the base value"}
+                values = " · ".join(
+                    f"{name} unavailable, {counted[key]}" if missing.get(key) in info.get("missing_cases", [])
+                    else f"{name} {amount(info[key], 'usd_per_share')}"
+                    for name, key in (("Bear", "bear"), ("base", "per_share"), ("bull", "bull"))
+                )  # fmt: skip
                 out.append(
                     f"<p>Price versus base · {spread}.</p>{grade}<p>{esc(row['reason'])}</p>"
                     f"<p>Closing price {amount(quote['price'], 'usd_per_share')} on {esc(row['price_date'])} · "
@@ -489,10 +487,8 @@ def _annual_forecast(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[s
     heading = "<h3>Annual results and base-case forecast</h3>"
     currency = val.get("currency", "USD")
     model = val.get("scenarios", {}).get("base", {})
-    fields, names = (
-        ("revenue", "operating_margin", "fcff"),
-        ("Revenue", "Operating margin", "Free cash flow to the firm"),
-    )
+    fields = ("revenue", "operating_margin", "fcff")
+    names = ("Revenue", "Operating margin", "Free cash flow to the firm")
     if bank := "residual" in val.get("method", ""):  # a bank's forecast is of its equity, not of sales and cash flow
         fields = ("common_equity", "effective_annual_return_on_opening_equity", "residual_income")
         names = ("Common equity", "Return on opening equity", "Residual income")

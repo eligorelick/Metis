@@ -133,6 +133,8 @@ def test_market_snapshot_undoes_future_splits_and_preserves_ex_date_basis(tmp_pa
     assert requests == ["/v8/finance/chart/COST", "/v8/finance/chart/SPY"]  # captured once, then replayed
     saved = json.loads((tmp_path / "market_snapshot.json").read_bytes())
     assert saved["dividends"] == [{"date": "2023-06-14", "amount": 4}]  # on the closes' basis before the later split
+    # The split after the cutoff only restores the as-traded closes: a replay never treats it as a known event.
+    assert [row["effective_at"][:10] for row in saved["splits"]] == ["2023-06-13"]
     assert "did not match" in saved["comparisons"]["SPY"]["error"] and list(saved["comparisons"]) == ["SPY"]
 
 

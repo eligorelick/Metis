@@ -1078,3 +1078,31 @@ def test_detail_claims_steps_coverage_activity_and_permanent_stop(tmp_path: Path
             )
         finally:
             page.close()
+
+
+def test_lock_probes_never_block_a_start_in_the_same_process(tmp_path):
+    import threading
+
+    stop = threading.Event()
+
+    def probe() -> None:
+        while not stop.is_set():
+            runlock.held(tmp_path)
+
+    lock = runlock.RunLock(tmp_path)
+    assert lock.acquire() and (lock.release() is None)
+    threads = [threading.Thread(target=probe) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    try:
+        failures = 0
+        for _ in range(300):
+            if lock.acquire():
+                lock.release()
+            else:
+                failures += 1
+    finally:
+        stop.set()
+        for thread in threads:
+            thread.join()
+    assert failures == 0

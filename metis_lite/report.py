@@ -459,10 +459,10 @@ def _panel_evidence(
             )
             if proof := x.get("reader_verification"):
                 entry["origin"] = reader.LABEL
-                entry["context"] += f" Located by {proof['reader']} and independently checked by {proof['checker']}."
+                entry["context"] += " " + reader_attribution(proof)
                 entry["locations"] = _reader_locations(x, sources)
+    record = val.get("market_rate", {})
     for key, field, amount in (("treasury", "date", "rate"), ("beta", "end", "raw"), ("quote", "date", "price")):
-        record = val.get("market_rate", {})
         if record.get("status") == "derived" and (row := record.get(key)):
             ev[f"market:model_{key}"] = dict(
                 t="calc",
@@ -654,15 +654,12 @@ def fiscal_year_label(company: dict[str, Any], sources: dict[str, Any], figures:
 def _grading_method(score: ScorecardView, ev: dict[str, Any]) -> str:
     if score["status"] != "calculated":
         return ""
-    meta = presentation.detail(
-        ev,
-        "report:rubric",
-        "Grading methodology",
+    text = (
         f"Rubric {score['rubric_version']} · Evidence cutoff {score['cutoff']} · SEC CIK {score['cik']}\n"
         f"Business: {presentation.grade_stats(score['business'])}\n"
-        f"Fundamentals: {presentation.grade_stats(score['fundamentals'])}",
-        [],
+        f"Fundamentals: {presentation.grade_stats(score['fundamentals'])}"
     )
+    meta = presentation.detail(ev, "report:rubric", "Grading methodology", text, [])
     year = f" · Fiscal year ended {esc(score['fiscal_year_end'])}" if score["fiscal_year_end"] else ""
     return f"<p class='note'>{meta}{year} · Reports in {esc(score['currency'])}</p>"
 
@@ -702,6 +699,19 @@ def _print_header(name: str, ticker: str, date: str) -> str:
     return f'<style>@page{{@top-left{{content:"{company}"}}@top-right{{content:"{day}"}}}}</style>'
 
 
+def reader_attribution(proof: dict[str, Any]) -> str:
+    """Name the models that located a filed figure; a single reader was seconded by the filing's own tag."""
+    if len(located := proof.get("located_by", [proof["reader"], proof["checker"]])) == 1:
+        return f"Located by {located[0]}, and the filing's own XBRL tag gives the same value."
+    return f"Located by {proof['reader']} and independently checked by {proof['checker']}."
+
+
+def script_json(value: Any) -> str:
+    """JSON for an inline script element: with no "<", saved text such as "<!--<script" cannot end it early."""
+    text = json.dumps(value, ensure_ascii=False)
+    return text.replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+
+
 def build(run: dict[str, Any]) -> str:
     """Render the report HTML and embedded evidence panel from saved run data."""
     c, sources = run["company"], run["sources"]
@@ -713,8 +723,8 @@ def build(run: dict[str, Any]) -> str:
                 f"{x['name']}: {x['status']}. {x.get('detail', '')}" for x in row.get("cross_checks", [])
             )
             basis = row.get("basis") or row.get("authority", {}).get("basis", "")
-            ev[row["id"]]["confidence"] = row.get("confidence", "Standard")
-            ev[row["id"]]["context"] += f" {row.get('confidence', 'Standard')} confidence. {basis}. {checks}"
+            ev[row["id"]]["confidence"] = level = row.get("confidence", "Standard")
+            ev[row["id"]]["context"] += f" {level} confidence. {basis}. {checks}"
     _restore_evidence_aliases(run["scorecard"], kept, ev)
     ev.update(_judgment_panel(run.get("judgments", {})))
     lead = _assessment(run, ev)
@@ -722,7 +732,7 @@ def build(run: dict[str, Any]) -> str:
     sections, runs, limits = run["report"]["sections"], run["usage"], _report_limits(run)
     src_list = [f"<li>{esc(_source_title(src := sources.get(s, {}), s))}{presentation.link(src.get('url'), 'link', prefix=' · ')}</li>"
                 for s in sorted({x["source"] for x in kept})]  # fmt: skip
-    data = json.dumps(ev, ensure_ascii=False).replace("</", "<\\/")
+    data = script_json(ev)
     name = company_name(c)
     exch = ", ".join(dict.fromkeys(x for x in c.get("exchanges") or [] if x))  # once each, as SEC records list it
     fy = fiscal_year_label(c, sources, run["figures"])

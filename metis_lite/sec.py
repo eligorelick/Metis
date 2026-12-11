@@ -54,7 +54,19 @@ def edgar_contact() -> str:
                 value = line.split("=", 1)[1].strip().strip("'\"")
     if "@" not in value:
         raise RuntimeError("EDGAR_CONTACT is missing: set it to a name and email address.")
+    if not header_safe(value):
+        raise RuntimeError(HEADER_SAFE)
     return value
+
+
+HEADER_SAFE = (
+    "The SEC contact is sent as a web header, so write it in Latin letters, such as Lukasz rather than Łukasz."
+)
+
+
+def header_safe(contact: str) -> bool:
+    """Return whether the contact can travel in the User-Agent header, which HTTP encodes as Latin-1."""
+    return contact.isprintable() and all(ord(c) < 256 for c in contact)
 
 
 class SecClient:
@@ -282,10 +294,8 @@ def parse_index(html: str) -> list[tuple[str, str, str]]:
         cells = re.findall(r"<td[^>]*>(.*?)</td>", row, flags=re.S | re.I)
         if len(cells) < 4 or not (href := re.search(r'href="([^"]+)"', cells[2])):
             continue
-        path = href.group(1).split("doc=")[-1]
-        kind = re.sub(r"<[^>]+>", "", cells[3]).strip()
-        desc = re.sub(r"<[^>]+>", "", cells[1]).strip()
-        rows.append((kind, desc, path))
+        kind, desc = (re.sub(r"<[^>]+>", "", cell).strip() for cell in (cells[3], cells[1]))
+        rows.append((kind, desc, href.group(1).split("doc=")[-1]))
     return rows
 
 

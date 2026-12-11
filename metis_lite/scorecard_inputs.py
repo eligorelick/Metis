@@ -13,22 +13,20 @@ from typing import Any, TypeGuard
 from .figures import MAGNITUDES, FigureAuthority, filed_authority
 from .filing_types import FILING_CONCEPTS, row_authority
 from .scorecard_evidence import own_sources
+from .text import passage_found
 from .xbrl_facts import fact_scope
 
 # Scope-specific concepts. Generic provisions and gross charge-offs are different measures.
-CREDIT_TAGS = {key: (metric, label) for key, (metric, label) in FILING_CONCEPTS["credit_tags"].items()}
-DECLARED_DIVIDEND_TAGS = {
-    key: (metric, label) for key, (metric, label) in FILING_CONCEPTS["declared_dividend_tags"].items()
-}
-REVENUE_TAGS = {key: (metric, label) for key, (metric, label) in FILING_CONCEPTS["revenue_tags"].items()}
+CREDIT_TAGS, DECLARED_DIVIDEND_TAGS, REVENUE_TAGS, BORROWING_TAGS, CAPITAL_TAGS = (
+    {key: (metric, label) for key, (metric, label) in FILING_CONCEPTS[group].items()}
+    for group in ("credit_tags", "declared_dividend_tags", "revenue_tags", "borrowing_tags", "capital_tags")
+)
 REVENUE_TOTALS = ("Revenues", "RegulatedAndUnregulatedOperatingRevenue", "Revenue", "SalesRevenueNet")
 CAPEX_COMPONENTS = tuple(tuple(group) for group in FILING_CONCEPTS["capex_components"])
 CAPEX_TAGS = {
     tag: ("capital_expenditures", "Capital spending")
     for tag in ("PaymentsToAcquireProductiveAssets", *(tag for group in CAPEX_COMPONENTS for tag in group))
 }
-BORROWING_TAGS = {key: (metric, label) for key, (metric, label) in FILING_CONCEPTS["borrowing_tags"].items()}
-CAPITAL_TAGS = {key: (metric, label) for key, (metric, label) in FILING_CONCEPTS["capital_tags"].items()}
 EXTRA_TAGS = {
     **REVENUE_TAGS,
     **CREDIT_TAGS,
@@ -172,9 +170,7 @@ CET1_LABELS = {
 
 
 def regulatory_inputs(
-    company: dict[str, Any],
-    sources: dict[str, Any],
-    claims: list[dict[str, Any]],
+    company: dict[str, Any], sources: dict[str, Any], claims: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """Derive regulatory capital rows from archived bank disclosures and checked claims."""
     out = []
@@ -188,7 +184,7 @@ def regulatory_inputs(
         passage = " ".join(claim.get("passage", "").split())
         if not source or not source.get("period") or not passage:
             continue
-        if passage not in " ".join(source.get("content", "").split()):
+        if not passage_found(passage, source.get("content", "")):
             continue
         approach = re.findall(r"\b(standardized|advanced) approach\b", passage, re.I)
         amounts = re.findall(r"(?<![\d.])(\d+(?:\.\d+)?)\s*%", passage)

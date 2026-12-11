@@ -17,7 +17,7 @@ from .same_date_claims import BASES as BRIDGE_BASES
 from .same_date_claims import NONCURRENT_MARKETABLE_TAGS
 from .source_records import EvidenceSource, SourceIndex
 from .text import NUM_RE, normalize, parse_number
-from .xbrl_facts import FOREIGN_ANNUALS, TAGS, UNIT_WORDS, filed_statement, statement_unit, value_text
+from .xbrl_facts import FOREIGN_ANNUALS, TAGS, filed_statement, statement_unit, unit_label, value_text
 
 PERIODS: dict[str, str] = FILING_REFERENCE["period_labels"]
 BRIDGE_FLOWS = {"statement_interest", "statement_cash_interest", "statement_consolidated_pretax"}
@@ -33,14 +33,10 @@ def amount(authority: dict[str, Any]) -> float:
 
 def _structured_amount(authority: dict[str, Any], cells: list[str]) -> float | None:
     """Read one formatted filing row only when its concept, units, date and accession agree."""
-    unit = authority["unit"]
-    unit_label = UNIT_WORDS.get(unit, unit.replace("/shares", " per share"))
-    if authority["scale"] != "units":
-        unit_label += f", in {authority['scale']}"
     if (
         len(cells) != 6
         or cells[1] != authority["basis"]
-        or cells[4] != unit_label
+        or cells[4] != unit_label(authority["unit"], authority["scale"])
         or any(authority[key] not in cells[5] for key in ("filed", "accession"))
         or any(authority[key] not in cells[2] for key in ("start", "end"))
     ):
@@ -115,12 +111,12 @@ def _evaluate_derivation(
             or first.get("security_class")
         ):
             return None
-        calculated = 0
-    elif metric == "common_shares_outstanding":
+        return 0
+    if metric == "common_shares_outstanding":
         if not share_reconciliation.valid_net_authority(row, authorities, tags, formula):
             return None
-        calculated = vals[0] - vals[1]
-    elif metric == "operating_income":
+        return vals[0] - vals[1]
+    if metric == "operating_income":
         # Recompute the producer's pretax-reconciled subtotal from exactly its typed operating leaves.
         methods: dict[str, list[str]] = FILING_REFERENCE["operating_income_methods"]
         if (
@@ -137,10 +133,8 @@ def _evaluate_derivation(
         ):
             return None
         added = FILING_REFERENCE["operating_income_additions"]
-        calculated = vals[0] - sum(-v if tag in added else v for tag, v in zip(tags[1:], vals[1:], strict=True))
-    else:
-        return None
-    return calculated
+        return vals[0] - sum(-v if tag in added else v for tag, v in zip(tags[1:], vals[1:], strict=True))
+    return None
 
 
 def derived_authority(
@@ -426,9 +420,7 @@ def _filed_observation(
         lower, upper = PERIOD_LENGTHS[period_type]
         if not lower <= days <= upper:
             return None
-    if not math.isfinite(value) or value != f.get("number"):
-        return None
-    if a.get("inputs") or a.get("formula") or f.get("derived"):
+    if not math.isfinite(value) or value != f.get("number") or a.get("inputs") or a.get("formula") or f.get("derived"):
         return None
     if metric in BRIDGE_BASES and (
         metric not in {"statement_cash_interest", "redeemable_minority", "finance_lease_total"}

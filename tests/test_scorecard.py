@@ -65,6 +65,8 @@ def test_checker_receives_proposed_scorecard_classification():
         "unbound",
         "outside-range",
         "wrong-scale",
+        "typographic-quote",
+        "large-amounts",
     ),
 )
 def test_checked_annual_capex_delivery_uses_the_same_filed_measure_and_period(variation):
@@ -83,6 +85,11 @@ def test_checked_annual_capex_delivery_uses_the_same_filed_measure_and_period(va
         actual = actual.replace("capital expenditures", "advertising")
     if variation == "outside-range":
         actual = actual.replace("6,435", "6,700")
+    if variation == "large-amounts":
+        plan, actual = (text.replace(",000", ",000,000").replace(",500", ",500,000") for text in (plan, actual))
+        actual = actual.replace("6,435", "6,435,000")
+    if variation == "typographic-quote":  # the checker matched it after normalizing the filing's curly apostrophe
+        actual = "In 2025, we spent $6,435 on capital expenditures, the Company's largest outlay."
     scale = "thousands" if variation == "wrong-scale" else "millions"
     sources = {f"current_item-{i}.txt": source(f"current_item-{i}.txt", "Disclosure.") for i in (3, 8)}
     sources[prior] = {
@@ -90,7 +97,8 @@ def test_checked_annual_capex_delivery_uses_the_same_filed_measure_and_period(va
         "accession": "prior",
         "period": "2024-12-31",
     }
-    sources[current] = source(current, f"(amounts in {scale})\n{actual}")
+    filed_text = actual.replace("'", "\u2019")
+    sources[current] = source(current, f"(amounts in {scale})\n{filed_text}")
     if variation == "same-date":
         sources[prior]["filed"] = sources[current]["filed"]
     checked = {"status": "kept", "checker": "fixture", "check_reason": "The filed figure agrees."}
@@ -103,6 +111,8 @@ def test_checked_annual_capex_delivery_uses_the_same_filed_measure_and_period(va
         "text": "FY2025 capital expenditures planned at $6,000 million to $6,500 million.",
         "score_event": "capex",
     }
+    if variation == "large-amounts":
+        commitment["text"] = "FY2025 capital expenditures planned at $6,000,000 million to $6,500,000 million."
     commitment["scorecard_verdict"] = scorecard_evidence.verdict_digest(commitment, sources[prior])
     if variation in ("ordinary-tags", "named-metric"):
         commitment.pop("scorecard_verdict")
@@ -115,6 +125,8 @@ def test_checked_annual_capex_delivery_uses_the_same_filed_measure_and_period(va
         "passage": actual,
         "text": "FY2025 capital expenditures were $6,435 million.",
     }
+    if variation == "large-amounts":
+        outcome["text"] = "FY2025 capital expenditures were $6,435,000 million."
     if variation == "unchecked":
         outcome["checker"] = "none"
     if variation == "unchecked-fact":
@@ -137,11 +149,15 @@ def test_checked_annual_capex_delivery_uses_the_same_filed_measure_and_period(va
         commitment["scorecard_verdict"] = scorecard_evidence.verdict_digest(commitment, sources[prior])
         claims.insert(0, {**outcome, "source": prior, "id": "earlier-outcome"})
     slot = qualitative(COMPANY, sources, claims, {}, {})["delivery"]
-    if variation in ("delivered", "ordinary-tags", "named-metric", "point-target", "repeat-outcome"):
+    delivered = ("delivered", "ordinary-tags", "named-metric", "point-target", "repeat-outcome", "typographic-quote")
+    if variation == "large-amounts":
+        delivered += ("large-amounts",)
+    if variation in delivered:
         assert slot["score"] == 100
         [finding] = slot["retained_findings"]
         assert finding["inputs"] == ["plan", "outcome"]
         assert finding["passage"] == actual
+        assert "e+" not in finding["reason"], finding["reason"]
     else:
         assert slot["score"] is None
         assert not slot["retained_findings"]
@@ -2383,3 +2399,31 @@ def test_a_readers_confirming_row_shares_the_filed_rows_basis_and_must_agree_in_
     # AMZN, December 2026: "Less: current portion of long-term debt (6,827)" is a borrowing, not a negative balance.
     less = reader_acceptance._amount({"value": "-6827", "scale": "millions"}, "current_borrowings")
     assert less is not None and less[0] == 6_827_000_000
+
+
+@pytest.mark.parametrize(
+    ("section", "slot", "quote"),
+    [
+        ("8", "controls_audit", "No material weaknesses were identified during the fiscal year."),
+        ("8", "controls_audit", "Management has not identified any material weakness in internal control."),
+        ("13", "rights_related", "There have been no related party transactions in which any director entered into."),
+        ("7", "cost_distribution", "We do not depend on a single supplier for any of our products."),
+    ],
+)
+def test_negated_adverse_disclosures_are_excluded(section, slot, quote):
+    sid = f"_item-{section}.txt"
+    output = scorecard_evidence.checklist(COMPANY, {sid: source(sid, quote)})[slot]
+    assert not output["candidates"] and output["searches"][0]["generic_exclusions"] == 1
+
+
+def test_adverse_sentence_split_by_text_wrapping_is_rejoined():
+    from metis_lite.text import WRAP, wrap
+
+    head = "We sell through retail partners in many regions"
+    while len(head) < WRAP - 30:
+        head += " and channels"
+    lines = wrap(head + ", and our largest customer, Walmart Inc., accounted for 23% of net sales.")
+    assert len(lines) == 2 and lines[1].startswith("Walmart")
+    sid = "_item-7.txt"
+    found = scorecard_evidence.checklist(COMPANY, {sid: source(sid, "\n".join(lines))})["retention"]["candidates"]
+    assert [c["rule"] for c in found] == ["material_customer_concentration"]

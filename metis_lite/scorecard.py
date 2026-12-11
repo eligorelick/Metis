@@ -66,12 +66,10 @@ def interpolate(value: float, knots: tuple[float, ...], scores: tuple[int, ...] 
 
 def route(company: dict[str, Any]) -> str:
     """Choose the financial rubric for the company profile."""
-    sic = str(company.get("sic", ""))
     if bank_method(company):
         return "bank"
-    if sic == "6798" or (sic.isdecimal() and (6000 <= int(sic) <= 6799)):
-        return "research_only"
-    return "general"
+    sic = str(company.get("sic", ""))
+    return "research_only" if sic.isdecimal() and 6000 <= int(sic) <= 6799 else "general"
 
 
 def _band(score: float) -> str:
@@ -96,11 +94,10 @@ def _summary(slots: Sequence[WeightedScore], *, allowed: bool = True) -> Grade:
     covered = sum(slot["weight"] for slot in observed)
     score = sum(cast(float, slot["score"]) * slot["weight"] for slot in observed) / covered if covered else None
     graded = allowed and score is not None
+    confidence = input_confidence.weakest(s.get("confidence") or "Standard" for s in observed) if covered else None
     return {
         "weight": weight,
-        "confidence": input_confidence.weakest(s.get("confidence") or "Standard" for s in observed)
-        if covered
-        else None,
+        "confidence": confidence,
         "observed_weight": covered,
         "coverage": 100 * covered / weight,
         "score": score,
@@ -118,12 +115,7 @@ def _raw(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _grade_market(
-    grade: MarketMeasure,
-    result: float,
-    day: str,
-    basis: str,
-    inputs: list[dict[str, Any]],
-    reason: str,
+    grade: MarketMeasure, result: float, day: str, basis: str, inputs: list[dict[str, Any]], reason: str
 ) -> None:
     score = interpolate(result, tuple(x for x, _ in grade["knots"]))
     grade.update({
@@ -218,12 +210,8 @@ def _market_score(
     bridge = valuation.get("equity_bridge", {})
     problems = valuation.get("problems") or bridge.get("problems", [])
     historical_shares = valuation.get("shares") or {}
-    confidence = input_confidence.weakest(
-        [
-            historical_shares.get("confidence", "Estimated"),
-            *(r.get("confidence", "Estimated") for r in bridge.get("components", [])),
-        ]
-    )
+    measured = [historical_shares, *bridge.get("components", [])]
+    confidence = input_confidence.weakest(r.get("confidence", "Estimated") for r in measured)
     comparable = scenario_model.comparable_model_quote(valuation, price) and _date(quote_date) <= cutoff
     cap_check = input_confidence.capitalization_check(historical_shares, price) if comparable else "unavailable"
     market = _market_measures(price)
@@ -248,13 +236,14 @@ def _market_score(
         days = abs((_date(quote_date) - _date(anchor)).days)
         # A missing bear case counts as worthless; a missing bull case gives no room above the base. The model
         # publishes no cases out of bear-to-bull order, so the letter reads them as a range.
-        bear, bull = (valuation["scenarios"].get(c, {}).get("per_share") for c in ("lower", "upper"))
-        bear = 0.0 if bear is None else bear
-        bull = base["per_share"] if bull is None else bull
+        cases = {c: valuation["scenarios"].get(c, {}).get("per_share") for c in ("lower", "upper")}
+        bear = 0.0 if cases["lower"] is None else cases["lower"]
+        bull = base["per_share"] if cases["upper"] is None else cases["upper"]
         reason = VALUATION_RULE
         letter = price_position(price["price"], bear, base["per_share"], bull)
         stale_bridge = days > 120 or historical_shares.get("confidence") == "Estimated"
         inputs = dict(price=price, per_share=base["per_share"], bear=bear, bull=bull, model_date=anchor,
+                      missing_cases=[case for case, value in cases.items() if value is None],
                       figure_inputs=refs, capitalization_check=cap_check, balance_to_close_days=days,
                       bridge_comparability="Estimated" if stale_bridge else "Standard",
                       measurement_confidence="Estimated" if valuation.get("estimates") else confidence)  # fmt: skip
@@ -267,12 +256,8 @@ def _market_score(
             "inputs": [inputs],
         })  # fmt: skip
     else:
-        reasons = list(problems)
-        if cap_check == "fail":
-            reasons.insert(
-                0,
-                f"Filed shares times the {quote_date} close differ by more than 5% from the independently reported company market value for that session.",
-            )
+        capitalization = f"Filed shares times the {quote_date} close differ by more than 5% from the independently reported company market value for that session."
+        reasons = [capitalization, *problems] if cap_check == "fail" else list(problems)
         if rate.get("status") != "derived":
             reasons.append(rate.get("reason") or "The company-specific market discount rate is unavailable.")
         if price.get("error"):
@@ -480,6 +465,11 @@ def build(
         if r["period_end"] == annual and r["period_type"] == "fiscal_year" and r.get("period_start")
     }
     days = (_date(annual) - next(iter(starts))).days + 1 if annual and len(starts) == 1 else None
+    fact_ids = {
+        r["id"]
+        for r in facts.rows
+        if r.get("confidence") in ("Verified", "Standard") and not r.get("confidence_blocker")
+    } | scenario_model.bridge_authorities(valuation or {}).keys()
     return {
         "schema_version": 1,
         "rubric_version": VERSION,
@@ -497,19 +487,7 @@ def build(
         "qualitative_history": (evidence_history or {}).get("coverage", {}),
         "fundamentals": _summary(financial, allowed=observed_fundamentals >= 4),
         "factors": factors,
-        "market": _market_score(
-            company,
-            valuation or {},
-            price or {},
-            market_history or [],
-            route_name,
-            {
-                r["id"]
-                for r in facts.rows
-                if r.get("confidence") in ("Verified", "Standard") and not r.get("confidence_blocker")
-            }
-            | scenario_model.bridge_authorities(valuation or {}).keys(),
-        ),
+        "market": _market_score(company, valuation or {}, price or {}, market_history or [], route_name, fact_ids),
         "rubric": {
             "bands": BANDS,
             "business_basis": "Observed points over observed weight, given at least four financial factors.",
@@ -527,11 +505,7 @@ def build(
 def load(run_dir: Path) -> Scorecard:
     """Read a saved scorecard and restore financial finding identities for evidence replay."""
     saved = json.loads((run_dir / FILENAME).read_bytes())
-    if (
-        saved.get("status") != "calculated"
-        or saved.get("schema_version") != 1
-        or saved.get("rubric_version") != VERSION
-    ):
+    if (saved.get("status"), saved.get("schema_version"), saved.get("rubric_version")) != ("calculated", 1, VERSION):
         raise ValueError("Unsupported saved scorecard.")
     for factor in saved["factors"]:
         for record in factor.get("evidence", []):
@@ -566,9 +540,8 @@ def _history(
         if str(report.get("cik", company["cik"])).lstrip("0") != str(company["cik"]).lstrip("0"):
             raise RuntimeError("Saved scorecard history belongs to another issuer.")
         if run != run_dir.name:
-            coverage.setdefault(cutoff, [])
             entry = {"run": run, "checked_negative_slots": sorted(report["negative_searches"])}
-            if entry not in coverage[cutoff]:
+            if entry not in coverage.setdefault(cutoff, []):
                 coverage[cutoff].append(entry)
         for slot, findings in report["adverse"].items():
             for finding in findings:
@@ -606,10 +579,8 @@ def prior_evidence(
         rows = db.execute(
             "SELECT rowid, evidence FROM reports WHERE cik=? AND cutoff=? AND run_name=? ORDER BY rowid DESC",
             (replay["cik"], replay["as_of"], run_dir.name),
-        )
-        registered = False
+        ).fetchall()
         for before, payload in rows:
-            registered = True
             report = json.loads(payload)
             # Negative searches need only their slot names for cross-run coverage.
             report["negative_searches"] = sorted(report["negative_searches"])
@@ -627,7 +598,7 @@ def prior_evidence(
                         and f["filed"] >= prior["retired"][key].get(f["resolution_id"], "")
                     ]
             return prior
-        if registered:
+        if rows:
             raise ValueError("Archived qualitative evidence has no matching journal receipt.")
         return empty
 
@@ -674,7 +645,7 @@ def from_run(
     if not bank_method(company) and any(claim.get("type") == "figure" for claim in claims):
         bound = authorities(claims, sources, company)
         rows = [row for row in rows if row["id"] in bound]
-    market_path = run_dir / "market_history.json"
+    market_path, structured_path = run_dir / "market_history.json", run_dir / "structured.json"
     if market_history is None:
         market_history = json.loads(market_path.read_bytes()) if market_path.exists() else []
     return build(
@@ -689,9 +660,7 @@ def from_run(
         price=price,
         market_history=market_history,
         evidence_history=history,
-        structured=json.loads((run_dir / "structured.json").read_bytes())
-        if (run_dir / "structured.json").is_file()
-        else {},
+        structured=json.loads(structured_path.read_bytes()) if structured_path.is_file() else {},
         market_snapshot=accepted_snapshot(run_dir),
     )
 

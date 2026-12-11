@@ -1,5 +1,7 @@
 import datetime as dt
 
+import pytest
+
 from metis_lite import pipeline
 from metis_lite.assumptions import DRIVERS, LONG_RUN, REINVESTMENT, parameter
 from metis_lite.scenario_records import DriverEvidence
@@ -459,3 +461,12 @@ def test_debt_cost_uses_interest_period_borrowings_and_rejects_stale_expense():
     result = market_metrics.cost_of_capital(debt + [stale, recent], None, 1000, rates, beta, False)
     kd = next(c for c in result if c.id == "cost_of_debt")
     assert kd.value == 6 and kd.inputs == [recent["id"], debt[0]["id"]]
+    assert not kd.estimate and kd.uncertainty == 0
+    # Interest of 2 on closing borrowings of 100 is below the 4% Treasury yield: borrowings likely rose during the
+    # year, so the rate is an estimate and the range up to the risk-free rate goes to the materiality test.
+    low = {**recent, "value": 2}
+    result = market_metrics.cost_of_capital(debt + [low], None, 1000, rates, beta, False)
+    kd = next(c for c in result if c.id == "cost_of_debt")
+    assert kd.value == 2 and kd.uncertainty == 2 and "below the risk-free rate of 4.00%" in kd.estimate
+    wacc = next(c for c in result if c.id == "cost_of_capital")
+    assert wacc.estimate == kd.estimate and wacc.uncertainty == pytest.approx(100 / 1100 * 0.79 * 2)

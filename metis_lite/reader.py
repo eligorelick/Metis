@@ -162,6 +162,7 @@ def _record(
             provenance=evidence[0]["provenance"], locators=[loc for e in evidence for loc in e["locators"]]
         )
     first, second = (proofs[role]["provenance"]["model"] for role in reader_provider.ROLES)
+    located_by = [proofs[role]["provenance"]["model"] for role in reader_provider.ROLES if proofs[role]["locators"]]
     zero = result.footing_start
     if zero:
         loc["first_row_line"] = src["content"].splitlines().index(zero)
@@ -176,7 +177,8 @@ def _record(
         text="", agent="code" if zero else "filing_reader", source_kind="sec", checker=second,
         evidence_label="Reconciled balance sheet" if zero else "Located by AI · verified",  # as sealed in saved claims
         check_reason=result.reason if zero else "Independent filing evidence agrees with the printed disclosure.",
-        **({} if zero else {"reader_verification": {"request_id": q["id"], "reader": first, "checker": second}}),
+        **({} if zero else {"reader_verification": {"request_id": q["id"], "reader": first, "checker": second,
+                                                    "located_by": located_by}}),
         reader_evidence={"question": q, **proofs, **({"formula": formula} if operands else {}),
                          **({"balance_sheet_footing": loc} if zero else {})},
         **({"regulatory_approach": approaches.pop()} if regulatory else {}),
