@@ -125,6 +125,24 @@ def test_extract_keeps_each_period_once_from_the_latest_filing() -> None:
     assert earlier["interim_end"] is None and not [r for r in earlier["rows"] if r["end"] == "2026-09-30"]
 
 
+def test_a_transition_report_supplies_its_stub_period_balance_sheet() -> None:
+    # A 10-KT after a fiscal year change is the annual report Métis reads, so its statements must count too.
+    kt = {"filed": "2024-09-10", "form": "10-KT"}
+    tags = {
+        "Revenues": [year(2023, 1000, filed="2024-02-20"), fact("2024-06-30", 520, "2024-01-01", **kt)],
+        "CashAndCashEquivalentsAtCarryingValue": [
+            fact("2023-12-31", 50, filed="2024-02-20"),
+            fact("2024-06-30", 80, **kt),
+        ],
+    }
+    data = xbrl_facts.extract({"cik": 1, "facts": {"us-gaap": facts(tags)}}, "2024-10-01")
+    assert data["interim_end"] == "2024-06-30"
+    assert {(r["tag"], r["end"]) for r in data["rows"] if r["form"] == "10-KT"} == {
+        ("Revenues", "2024-06-30"),
+        ("CashAndCashEquivalentsAtCarryingValue", "2024-06-30"),
+    }
+
+
 def test_extract_keeps_the_statement_figure_when_a_note_repeats_it_rounded() -> None:
     def cell(n: int, millions: float, decimals: str, accn: str = "0000000001-26-000001", **more: Any) -> dict[str, Any]:
         return dict(year(n, millions * M, **more), accn=accn, decimals=decimals)

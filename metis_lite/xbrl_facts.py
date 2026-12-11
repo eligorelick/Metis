@@ -44,7 +44,7 @@ ANNUAL_TAX_TAGS = {
 }
 
 
-US_STATEMENTS = {"10-K", "10-Q"}
+US_STATEMENTS = {"10-K", "10-KT", "10-Q", "10-QT"}  # a transition report files the stub period
 FOREIGN_ANNUALS = {"20-F", "40-F"}
 FOREIGN_STATEMENTS = FOREIGN_ANNUALS | {"6-K"}
 
