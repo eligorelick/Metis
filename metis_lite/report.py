@@ -459,7 +459,7 @@ def _panel_evidence(
             )
             if proof := x.get("reader_verification"):
                 entry["origin"] = reader.LABEL
-                entry["context"] += f" Located by {proof['reader']} and independently checked by {proof['checker']}."
+                entry["context"] += " " + reader_attribution(proof)
                 entry["locations"] = _reader_locations(x, sources)
     record = val.get("market_rate", {})
     for key, field, amount in (("treasury", "date", "rate"), ("beta", "end", "raw"), ("quote", "date", "price")):
@@ -697,6 +697,13 @@ def _print_header(name: str, ticker: str, date: str) -> str:
         re.sub(r'[\x00-\x1f\x7f"\\<]', lambda m: f"\\{ord(m[0]):x} ", s) for s in (f"{name} ({ticker})", date)
     )
     return f'<style>@page{{@top-left{{content:"{company}"}}@top-right{{content:"{day}"}}}}</style>'
+
+
+def reader_attribution(proof: dict[str, Any]) -> str:
+    """Name the models that located a filed figure; a single reader was seconded by the filing's own tag."""
+    if len(located := proof.get("located_by", [proof["reader"], proof["checker"]])) == 1:
+        return f"Located by {located[0]}, and the filing's own XBRL tag gives the same value."
+    return f"Located by {proof['reader']} and independently checked by {proof['checker']}."
 
 
 def script_json(value: Any) -> str:

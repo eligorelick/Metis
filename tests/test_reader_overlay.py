@@ -361,3 +361,28 @@ def test_resumable_reader_error_does_not_brick_run_and_legacy_limit_recovers(tmp
     assert reader.legacy_limit_stop(tmp_path)
     reader.check_stop(tmp_path)
     assert not (tmp_path / ".reader-stop.json").exists() and not (tmp_path / reader.DECISIONS).exists()
+
+
+def test_a_figure_one_reader_located_and_the_filing_tag_seconded_is_attributed_that_way():
+    from decimal import Decimal
+
+    from metis_lite import input_confidence, reader_acceptance, report
+
+    q = {"id": "capital_expenditures:fiscal_year:2025-12-31", "metric": "capital_expenditures", "cik": 909832,
+         "start": "2025-01-01", "end": "2025-12-31", "unit": "USD", "period_type": "fiscal_year"}  # fmt: skip
+    blank = {"request_id": q["id"], "quote": "", "value": "", "scale": "", "start": "", "end": ""}
+    missing = {**blank, "status": "missing"}
+    located = {**blank, "status": "located", "quote": "Purchases of property", "value": "19.5", "scale": "millions",
+               "start": q["start"], "end": q["end"]}  # fmt: skip
+    answers = [(missing, {"role": "reader", "model": "model-A"}), (located, {"role": "checker", "model": "model-B"})]
+    text = "In millions\nPurchases of property | 19.5"
+    read = reader_acceptance.evaluate(q, [missing, located], [text], tags=[(Decimal("19.5e6"), Decimal(1))])
+    src = {"filed": "2026-02-01", "accession": "0000909832-26-000001", "content": text}
+    claim = reader._record(q, "reader-inventory/x.txt", src, read, answers)
+    assert claim["reader_verification"]["located_by"] == ["model-B"]
+    assert report.reader_attribution(claim["reader_verification"]) == (
+        "Located by model-B, and the filing's own XBRL tag gives the same value."
+    )
+    both = {**claim["reader_verification"], "located_by": ["model-A", "model-B"]}
+    assert report.reader_attribution(both) == "Located by model-A and independently checked by model-B."
+    assert input_confidence.reader_agreement(claim) == "One reader located the cited cells and the filing's tag agreed."

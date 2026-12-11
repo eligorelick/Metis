@@ -187,6 +187,14 @@ def _unproven_scale(peers: list[Row], latest: list[Row]) -> bool:
     )
 
 
+def reader_agreement(row: Row) -> str:
+    """Say who confirmed a filing-reader figure: both readers, or one reader and the filing's own tag."""
+    proof = row.get("reader_verification")
+    if isinstance(proof, dict) and len(proof.get("located_by", ["reader", "checker"])) == 1:
+        return "One reader located the cited cells and the filing's tag agreed."
+    return "Reader and checker agreed on the cited filing cells."
+
+
 def _reconcile_sources(rows: list[Row]) -> None:
     groups: dict[tuple[Any, ...], list[Row]] = defaultdict(list)
     scopes = {(*_scope(r), _authority(r).get("accession"), r["metric"], r["value"]): r["scope"]
@@ -204,8 +212,7 @@ def _reconcile_sources(rows: list[Row]) -> None:
             row.get("agent") == "filing_reader"
             and row.get("check_reason") == "Independent exact filing location and agreement"
         ):
-            agreed = "Reader and checker agreed on the cited filing cells."
-            _note([row], "independent filing readers", "passed", agreed, [row["id"]])
+            _note([row], "independent filing readers", "passed", reader_agreement(row), [row["id"]])
     for peers in groups.values():
         if len(peers) < 2:
             continue
