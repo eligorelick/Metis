@@ -574,11 +574,10 @@ def trailing_parts(figs: list[dict[str, Any]], metric: str) -> list[dict[str, An
     if prev_end is None:
         return []
     parts = [last, ytd[cur_end], ytd[prev_end]]
-    if _filed(parts[2]) > _filed(last) and any(  # restated after the fiscal year was filed: two different bases
-        f is not parts[2] and f["metric"] == metric and f["period_type"] == "year_to_date"
-        and f["period_end"] == prev_end and f["value"] != parts[2]["value"] and _filed(f) <= _filed(last)
-        for f in figs
-    ):  # fmt: skip
+    prior, filed = parts[2], _filed(last)
+    if _filed(prior) > filed and any(  # restated after the fiscal year was filed: the parts mix two bases
+        v["filed"] <= filed and v["value"] != prior["value"] for v in prior.get("superseded_values", [])
+    ):
         return []
     if any("period_start" in p for p in parts) and (
         not all(p.get("period_start") for p in parts)

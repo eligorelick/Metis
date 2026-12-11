@@ -179,6 +179,35 @@ def test_filed_history_supplies_new_revenue_to_calculations_and_valuation(tmp_pa
     assert "<summary>Restated history</summary>" in table and old["accn"] in table and new["accn"] in table
 
 
+@pytest.mark.parametrize("restated", [True, False])
+def test_trailing_revenue_is_withheld_when_a_later_quarter_recasts_last_years_interim(tmp_path, restated):
+    from metis_lite import financial_history, pipeline
+
+    def q1(n: int, val: float, filed: str, accn: str) -> dict[str, Any]:
+        return dict(fact(f"{n}-03-31", val, f"{n}-01-01", filed=filed, form="10-Q"), accn=accn)
+
+    annual = dict(year(2024, 1000, filed="2025-02-20"), accn="0000000001-25-000010")
+    rows = [
+        dict(year(2023, 900, filed="2025-02-20"), accn=annual["accn"]),
+        annual,
+        q1(2024, 250 if restated else 180, "2024-05-01", "0000000001-24-000020"),
+        q1(2024, 180, "2025-05-01", "0000000001-25-000020"),
+    ]
+    rows.append(q1(2025, 200, "2025-05-01", "0000000001-25-000020"))
+    issuer = {"cik": 1, "as_of": "2025-06-01"}
+    snapshot = xbrl_facts.extract({"cik": 1, "facts": {"us-gaap": facts({"Revenues": rows})}}, issuer["as_of"])
+    source = tmp_path / xbrl_facts.SOURCE_ID
+    source.parent.mkdir(parents=True)
+    source.write_text(structured.render("Example", snapshot, issuer["as_of"]), encoding="utf-8")
+    (tmp_path / "structured.json").write_text(json.dumps(snapshot), encoding="utf-8")
+    items: list[dict[str, Any]] = []
+    structured.apply(tmp_path, items, bank=False)
+    assessed = pipeline._assess_figures(tmp_path, issuer, items)
+    # The 10-K's year holds the old Q1 of 250, the comparative now 180: adding them would mix two bases.
+    trailing = [c.value for c in financial_history.history(assessed, False) if c.id == "ttm_revenue"]
+    assert trailing == ([] if restated else [1020.0])
+
+
 def test_saved_source_holds_every_row_code_may_cite(run: Path) -> None:
     text = (run / xbrl_facts.SOURCE_ID).read_text(encoding="utf-8")
     index = json.loads((run / "sources" / "sec_index.json").read_text(encoding="utf-8"))

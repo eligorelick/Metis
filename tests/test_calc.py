@@ -416,11 +416,16 @@ def test_trailing_total_refuses_a_prior_interim_restated_after_the_fiscal_year()
 
     annual = row("2024-12-31", 1000.0, "fiscal_year", "2025-02-20")
     current = row("2025-03-31", 200.0, "year_to_date", "2025-05-01")
-    recast, original = (
-        row("2024-03-31", 180.0, "year_to_date", "2025-05-01"),
-        row("2024-03-31", 250.0, "year_to_date", "2024-05-01"),
-    )
     # The 10-Q recast last year's quarter after the 10-K: the year and the comparative are on different bases.
-    assert filing_figures.trailing_parts([annual, current, recast, original], "revenue") == []  # type: ignore[arg-type]
-    unchanged = {**original, "authority": {"filed": "2024-05-01"}, "value": 180.0}
-    assert filing_figures.trailing_parts([annual, current, recast, unchanged], "revenue") == [annual, current, recast]  # type: ignore[arg-type]
+    recast = {
+        **row("2024-03-31", 180.0, "year_to_date", "2025-05-01"),
+        "superseded_values": [{"filed": "2024-05-01", "value": 250.0}],
+    }
+    assert filing_figures.trailing_parts([annual, current, recast], "revenue") == []  # type: ignore[arg-type]
+    # A restatement already filed before the 10-K is the basis the fiscal year uses.
+    earlier = {
+        **recast,
+        "authority": {"filed": "2024-11-01"},
+        "superseded_values": [{"filed": "2024-05-01", "value": 250.0}],
+    }
+    assert filing_figures.trailing_parts([annual, current, earlier], "revenue") == [annual, current, earlier]  # type: ignore[arg-type]

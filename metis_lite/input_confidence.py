@@ -241,9 +241,14 @@ def _reconcile_sources(rows: list[Row]) -> None:
         )
         reason = _revision_note(peers[-1], (f"{day} ({acc}): {value} {unit}" for day, acc, value, unit in observations))
         _note(peers, RESTATED, "selected", reason, refs)
+        superseded = [
+            {"filed": _authority(r)["filed"], "value": r["value"]} for r in peers if _authority(r)["filed"] < latest
+        ]
         for r in peers:
             if _authority(r)["filed"] < latest:
                 r["confidence_blocker"] = SUPERSEDED
+            else:
+                r["superseded_values"] = superseded
 
 
 def _accounting_identity(rows: list[Row], name: str, a: float, b: float, rounding: float) -> None:
