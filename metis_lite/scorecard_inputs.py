@@ -13,6 +13,7 @@ from typing import Any, TypeGuard
 from .figures import MAGNITUDES, FigureAuthority, filed_authority
 from .filing_types import FILING_CONCEPTS, row_authority
 from .scorecard_evidence import own_sources
+from .text import passage_found
 from .xbrl_facts import fact_scope
 
 # Scope-specific concepts. Generic provisions and gross charge-offs are different measures.
@@ -183,7 +184,7 @@ def regulatory_inputs(
         passage = " ".join(claim.get("passage", "").split())
         if not source or not source.get("period") or not passage:
             continue
-        if passage not in " ".join(source.get("content", "").split()):
+        if not passage_found(passage, source.get("content", "")):
             continue
         approach = re.findall(r"\b(standardized|advanced) approach\b", passage, re.I)
         amounts = re.findall(r"(?<![\d.])(\d+(?:\.\d+)?)\s*%", passage)

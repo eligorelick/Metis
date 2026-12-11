@@ -15,7 +15,7 @@ from .figures import METRICS
 from .figures import cik as normalize_cik
 from .filing_types import archive_cik
 from .scorecard_types import QualitativeSlot
-from .text import WRAP, normalize, parse_number
+from .text import WRAP, normalize, parse_number, passage_found
 
 _FACTORS = json.loads(Path(__file__).with_name("qualitative_factors.json").read_bytes())
 SLOTS = {key: row["family"] for key, row in _FACTORS.items()}
@@ -337,8 +337,7 @@ def _checked_source(claim: dict[str, Any], filed: dict[str, Any]) -> dict[str, A
     source = filed.get(claim.get("source", ""))
     if not source or claim.get("status") != "kept" or claim.get("incompatible"):
         return None
-    passage = " ".join((claim.get("passage") or "").split())
-    return source if passage and passage in " ".join(source["content"].split()) else None
+    return source if passage_found(claim.get("passage") or "", source["content"]) else None
 
 
 def _filed_finding(claim: dict[str, Any], source: dict[str, Any]) -> dict[str, Any]:
@@ -381,8 +380,8 @@ def _paired_delivery(claims: list[dict[str, Any]], filed: dict[str, Any]) -> Ite
         if scored and claim.get("scorecard_verdict") != verdict_digest(claim, source):
             continue
         passage = " ".join(claim["passage"].split())
-        above = " ".join(source["content"].split()).partition(passage)[0]
-        scales = set(FILED_SCALE.findall(above.lower()))
+        above = normalize(source["content"]).partition(normalize(passage))[0]
+        scales = set(FILED_SCALE.findall(above))
         if len(scales) != 1:
             continue
         statement = claim.get("text", "").lower()

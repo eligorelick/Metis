@@ -256,8 +256,14 @@ def passage_found(passage: str, source_text: str) -> bool:
     start = src.find(p)
     while start >= 0:  # whole words only: "profitable" must not match inside "unprofitable"
         end = start + len(p)
-        before_ok = start == 0 or not (p[0].isalnum() and src[start - 1].isalnum())
-        after_ok = end == len(src) or not (p[-1].isalnum() and src[end].isalnum())
+        before, after = src[max(0, start - 2) : start], src[end : end + 2]
+        # A digit at either edge must not continue a number outside the passage, as in 1.5 or 2,115.
+        before_ok = not (p[0].isalnum() and before[-1:].isalnum()) and not (
+            p[0].isdigit() and before[-1:] in (".", ",") and before[:1].isdigit()
+        )
+        after_ok = not (p[-1].isalnum() and after[:1].isalnum()) and not (
+            p[-1].isdigit() and after[:1] in (".", ",") and after[1:].isdigit()
+        )
         if before_ok and after_ok:
             return True
         start = src.find(p, start + 1)

@@ -65,6 +65,7 @@ def test_checker_receives_proposed_scorecard_classification():
         "unbound",
         "outside-range",
         "wrong-scale",
+        "typographic-quote",
     ),
 )
 def test_checked_annual_capex_delivery_uses_the_same_filed_measure_and_period(variation):
@@ -83,6 +84,8 @@ def test_checked_annual_capex_delivery_uses_the_same_filed_measure_and_period(va
         actual = actual.replace("capital expenditures", "advertising")
     if variation == "outside-range":
         actual = actual.replace("6,435", "6,700")
+    if variation == "typographic-quote":  # the checker matched it after normalizing the filing's curly apostrophe
+        actual = "In 2025, we spent $6,435 on capital expenditures, the Company's largest outlay."
     scale = "thousands" if variation == "wrong-scale" else "millions"
     sources = {f"current_item-{i}.txt": source(f"current_item-{i}.txt", "Disclosure.") for i in (3, 8)}
     sources[prior] = {
@@ -90,7 +93,7 @@ def test_checked_annual_capex_delivery_uses_the_same_filed_measure_and_period(va
         "accession": "prior",
         "period": "2024-12-31",
     }
-    sources[current] = source(current, f"(amounts in {scale})\n{actual}")
+    sources[current] = source(current, f"(amounts in {scale})\n{actual.replace("'", "\u2019")}")
     if variation == "same-date":
         sources[prior]["filed"] = sources[current]["filed"]
     checked = {"status": "kept", "checker": "fixture", "check_reason": "The filed figure agrees."}
@@ -137,7 +140,8 @@ def test_checked_annual_capex_delivery_uses_the_same_filed_measure_and_period(va
         commitment["scorecard_verdict"] = scorecard_evidence.verdict_digest(commitment, sources[prior])
         claims.insert(0, {**outcome, "source": prior, "id": "earlier-outcome"})
     slot = qualitative(COMPANY, sources, claims, {}, {})["delivery"]
-    if variation in ("delivered", "ordinary-tags", "named-metric", "point-target", "repeat-outcome"):
+    delivered = ("delivered", "ordinary-tags", "named-metric", "point-target", "repeat-outcome", "typographic-quote")
+    if variation in delivered:
         assert slot["score"] == 100
         [finding] = slot["retained_findings"]
         assert finding["inputs"] == ["plan", "outcome"]

@@ -25,6 +25,15 @@ def test_ellipsis_and_short_passages_fail() -> None:
     assert not passage_found("10%", SOURCE)
 
 
+def test_passage_cut_from_inside_a_number_fails() -> None:
+    source = "Net sales were $1.5 million in fiscal 2025, and operating income was $2,115 million. Growth—15% of sales."
+    for cut in ("5 million in fiscal 2025", "115 million.", "Net sales were $1", "income was $2,1"):
+        assert not passage_found(cut, source), cut
+    whole = ("$1.5 million in fiscal 2025", "operating income was $2,115 million.", "in fiscal 2025, and operating")
+    for passage in (*whole, "15% of sales."):
+        assert passage_found(passage, source), passage
+
+
 def test_passage_across_line_break() -> None:
     assert passage_found("driven by subscription demand. Total revenue", SOURCE)
 
