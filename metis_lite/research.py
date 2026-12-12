@@ -17,7 +17,8 @@ QUESTIONS: dict[str, list[list[str]]] = json.loads(
     (Path(__file__).parent / "questions.json").read_text(encoding="utf-8")
 )
 SECTOR_NAMES = {"software": "software", "consumer": "consumer and retail", "banks": "banks",
-                "drugs": "drug makers"}  # fmt: skip
+                "drugs": "drug makers", "insurers": "insurers", "reits": "real estate investment trusts",
+                "semis": "chip makers"}  # fmt: skip
 
 
 def bank_sic(sic: str) -> bool:
@@ -44,6 +45,14 @@ def playbook_for(sic: str) -> str | None:
     # Drug-maker filings warrant separate questions on product approvals and patent exposure.
     if 2833 <= code <= 2836:
         return "drugs"
+    # Insurers are judged on underwriting, reserves and capital, which general questions do not reach
+    # (6311-6399 carry risk; agents and brokers in 6411 do not).
+    if 6311 <= code <= 6399:
+        return "insurers"
+    if code == 6798:  # REITs: leases, occupancy, FFO and the distribution requirement
+        return "reits"
+    if code == 3674:  # semiconductors: process technology, capacity and the industry cycle
+        return "semis"
     return None
 
 

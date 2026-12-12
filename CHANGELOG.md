@@ -2,8 +2,14 @@
 
 ## Unreleased
 
+### Changes
+
+- Insurers, real estate investment trusts and chip makers get their own research questions: underwriting, reserves and capital; leases, occupancy and funds from operations; process technology, capacity and the industry cycle.
+- Research agents are asked for one fact per claim, with every part of the statement in its own passage. Compound claims made the first check drop two thirds or more of the claims and cost a repair round.
+
 ### Fixes
 
+- A 10-K or 10-Q is split into Items in the form's order. A stray Item heading inside another Item, such as a statements index listing "Item 1" inside Item 8, no longer takes over that Item, and contents rows are skipped. Realty Income's statements had been saved as Item 1 with its business section inside Item 9C, and Berkshire's quarterly discussion was cut to its first pages.
 - A cost of debt below the Treasury yield, from older fixed coupons or borrowings that rose during the year, is labeled Estimated. The range up to that yield must pass the 5% materiality test.
 - A trailing-twelve-months total is withheld when its prior-year interim was restated after the fiscal year, so it no longer mixes two bases.
 - Statements in a 10-KT or 10-QT transition report are read.

@@ -315,6 +315,42 @@ def _q_part(heading: str, item: str) -> str:
     return next((part for words, part in Q_WORDS if words in low and f"{part}-{item}" in ITEM_NAMES_10Q), "")
 
 
+CONTENTS_ENTRY = re.compile(r"\|\s*\d{1,3}(?:\s|$)", re.M)  # a table-of-contents row: "Item 7: | MD&A | 30"
+
+
+SUBSTANTIAL_ITEM = 400  # characters; longer than any table-of-contents row
+
+
+def _filing_order_heads(heads: list[tuple[int, str]], length: int, order: list[str]) -> list[tuple[int, str]]:
+    """The headings that are the filing's own Items: the run in the form's Item order covering the most text.
+
+    A 10-K repeats Item headings in its contents, in running page headers and inside other Items (a financial
+    statements index can list "Item 1"). Keeping the longest stretch per Item, as before, could take a stray
+    heading deep in Item 8 for Item 1 and fold the real Item 1 into whatever came before it. Items appear in
+    the form's order, so this keeps the strictly increasing run with the most substantial Items (contents rows are
+    never that long), ties going to the run covering more text, then starts each Item at the first of any directly
+    repeated copies of its heading (running page headers)."""
+    rank = {key: i for i, key in enumerate(order)}
+    size = [end - start for (start, _), (end, _) in pairwise([*heads, (length, "")])]
+    weight = [(int(n >= SUBSTANTIAL_ITEM), n) for n in size]
+    total, back = weight[:], [-1] * len(heads)
+    for j, (_, key) in enumerate(heads):
+        for i in range(j):
+            run = (total[i][0] + weight[j][0], total[i][1] + size[j])
+            if rank[heads[i][1]] < rank[key] and run > total[j]:
+                total[j], back[j] = run, i
+    chosen, j = [], max(range(len(heads)), key=total.__getitem__)
+    while j >= 0:
+        chosen.append(j)
+        j = back[j]
+    out = []
+    for j in reversed(chosen):
+        while j and heads[j - 1][1] == heads[j][1]:
+            j -= 1
+        out.append(heads[j])
+    return out
+
+
 def split_sections(text: str, form: str) -> list[tuple[str, str, str]]:
     """Split 10-K or 10-Q text into (item key, title, text) tuples in filing order."""
     quarterly = form in FORM_10Q
@@ -330,7 +366,9 @@ def split_sections(text: str, form: str) -> list[tuple[str, str, str]]:
             if standalone_part := PART_RE.match(line):
                 part = standalone_part[1].upper()
             continue
-        if PAGE_REFERENCE.search(line[heading.end() :]):
+        if PAGE_REFERENCE.search(line[heading.end() :]) or CONTENTS_ENTRY.search(
+            line[heading.end() : heading.end() + 300]
+        ):
             continue
         part, item = (heading[1] or part).upper(), heading[2].upper()
         key = f"{_q_part(line, item) or part}-{item}" if quarterly else item
@@ -338,12 +376,7 @@ def split_sections(text: str, form: str) -> list[tuple[str, str, str]]:
             heads.append((start, key))
     if not heads:
         return [("full", "Full document", text)]
-    best: dict[str, tuple[int, int]] = {}
-    for (start, key), (end, _) in pairwise([*heads, (len(text), "")]):
-        size = end - start
-        if key not in best or size > best[key][1]:
-            best[key] = (start, size)
-    starts = sorted((start, key) for key, (start, _) in best.items())
+    starts = _filing_order_heads(heads, len(text), list(names))
     out: list[tuple[str, str, str]] = []
     if starts[0][0]:
         out.append(("cover", "Cover page and contents", text[: starts[0][0]]))

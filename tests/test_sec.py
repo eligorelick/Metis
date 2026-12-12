@@ -65,6 +65,35 @@ def test_split_sections_skips_contents_entries() -> None:
     assert "Revenue grew" in body["7"]
 
 
+def test_a_stray_item_heading_inside_a_later_item_does_not_take_over_that_item() -> None:
+    # Realty Income's 10-K: contents rows run on one line, and the statements index inside Item 8 has a line
+    # "Item 1: Financial Statements" longer than the real Item 1. The longest-stretch rule saved the statements
+    # as Item 1 and the business section inside Item 9C.
+    doc = (
+        "Cover\nItem 1: | Business | 3\nItem 8: | Financial Statements | 40\n"
+        "Item 9C: | Disclosure Regarding Foreign Jurisdictions | 97 PART III Item 10: | Directors | 98\n"
+        "Item 1: Business\n"
+        + "We own net lease properties.\n" * 20
+        + "Item 8: Financial Statements and Supplementary Data\n"
+        + "Index to statements, page F-1\n" * 20
+        + "Item 1: Financial Statements\n"
+        + "Balance sheet row\n" * 60
+        + "Item 9C: Disclosure Regarding Foreign Jurisdictions that Prevent Inspections\nNot applicable.\n"
+    )
+    parts = {key: body for key, _, body in split_sections(doc, "10-K")}
+    assert list(parts) == ["cover", "1", "8", "9C"]
+    assert parts["1"].startswith("Item 1: Business\nWe own net lease")
+    assert "Balance sheet row" in parts["8"] and "Balance sheet row" not in parts["1"]
+    assert parts["9C"].startswith("Item 9C: Disclosure") and "net lease" not in parts["9C"]
+
+
+def test_repeated_page_headers_start_the_item_at_its_first_heading() -> None:
+    doc = "ITEM 7. MD&A\nFirst page of the discussion.\n" + "ITEM 7. MD&A (continued)\nMore discussion.\n" * 5
+    doc += "ITEM 8. FINANCIAL STATEMENTS\nNumbers.\n"
+    parts = {key: body for key, _, body in split_sections(doc, "10-K")}
+    assert parts["7"].startswith("ITEM 7. MD&A\nFirst page")
+
+
 def test_cross_reference_at_wrapped_line_start_does_not_replace_a_filing_heading() -> None:
     text = (
         "Item 1A. Risk Factors\nReal risk disclosures.\n"

@@ -788,5 +788,139 @@
    "G10.drugs.2",
    "Evidence for the fall in sales after loss of exclusivity: the company's own products that lost it (sales in the years before and after, from its filings), comparable products in rivals' filings, and official analyses of generic and biosimilar entry"
   ]
+ ],
+ "insurers": [
+  [
+   "G01.insurers.1",
+   "For each segment: the lines written (property, casualty, specialty, life, health, annuities, reinsurance), premiums written and earned for three years, and the main distribution channels (agents, brokers, direct, reinsurance cedants)"
+  ],
+  [
+   "G01.insurers.2",
+   "Reinsurance: premiums ceded and assumed for three years, the main programmes (quota share, excess of loss, catastrophe cover with its retention and limit), and amounts recoverable with the largest reinsurers and their ratings"
+  ],
+  [
+   "G02.insurers.1",
+   "For each segment and each of three years: the loss ratio, expense ratio and combined ratio as the company defines them, catastrophe losses, and prior-year reserve development, favourable or adverse, with the lines that caused it"
+  ],
+  [
+   "G02.insurers.2",
+   "Investments: net investment income, realised and unrealised gains and losses in earnings, the yield the company states, and invested assets by class (fixed maturities by rating, equities, loans, other) for three years"
+  ],
+  [
+   "G03.insurers.1",
+   "Loss reserves: the roll-forward (opening, incurred for the current and prior years, paid, closing), the claims development tables for the main lines, and reserves for long-tail exposures such as asbestos and environmental where printed"
+  ],
+  [
+   "G03.insurers.2",
+   "Life and annuity business, where written: liabilities for future policy benefits, the discount rate basis under ASU 2018-12, market risk benefits, and the effect of assumption updates in the year"
+  ],
+  [
+   "G03.insurers.3",
+   "Float or its parts as the company describes them (unpaid losses, unearned premiums, less reinsurance recoverables and deferred acquisition costs), with the figures for three years"
+  ],
+  [
+   "G05.insurers.1",
+   "Capital: statutory surplus and statutory net income of the main insurance subsidiaries, the risk-based capital or solvency ratio where stated, dividends the subsidiaries may pay the parent without approval, and the financial strength ratings with their agencies"
+  ],
+  [
+   "G07.insurers.1",
+   "The pricing cycle: rate changes the company reports by line, and official or industry series on premium rates and loss costs, each with its latest value and date"
+  ],
+  [
+   "G08.insurers.1",
+   "For each competitor: combined ratio, prior-year reserve development and premium growth in the same lines and periods, as each competitor prints them"
+  ],
+  [
+   "G09.insurers.1",
+   "Catastrophe and concentration: the probable maximum loss estimates the company discloses (peril, region, return period, net of reinsurance), and its exposure to wildfire, hurricane, earthquake, cyber and rising claims costs from litigation that it names"
+  ]
+ ],
+ "reits": [
+  [
+   "G01.reits.1",
+   "The portfolio at year end: number of properties, square feet or units, property types with their share of rent, geography, and the share owned outright, ground leased or held in joint ventures"
+  ],
+  [
+   "G01.reits.2",
+   "Tenants and leases: the largest tenants with their share of annualised rent and credit rating where stated, lease type (net or gross), weighted average remaining lease term, rent escalators, and the lease expiry schedule"
+  ],
+  [
+   "G02.reits.1",
+   "For three years: occupancy, same-store or same-property net operating income growth as the company defines it, rent recapture on re-leased space, and acquisitions and disposals with their volume and initial cash yield"
+  ],
+  [
+   "G02.reits.2",
+   "Funds from operations (Nareit definition) and adjusted funds from operations as the company defines them, each reconciled to net income and per share, for three years"
+  ],
+  [
+   "G03.reits.1",
+   "Debt: amounts by kind (unsecured notes, term loans, credit line, mortgages), weighted average rate and term, the maturity schedule, the fixed and floating shares, and the covenant ratios the company reports"
+  ],
+  [
+   "G03.reits.2",
+   "REIT status: the distribution requirement, dividends declared per share and their tax character, taxable REIT subsidiaries, and shares sold under at-the-market programmes with the proceeds"
+  ],
+  [
+   "G05.reits.1",
+   "Guidance: funds from operations or adjusted funds from operations per share, acquisition and disposal volume, same-store growth, occupancy, and the cost of capital assumed, each with its basis"
+  ],
+  [
+   "G07.reits.1",
+   "Official or industry series for this property type: vacancy, rent growth, capitalisation rates and transaction volume, each with its source, latest value and date"
+  ],
+  [
+   "G08.reits.1",
+   "For each competitor: occupancy, same-store net operating income growth, adjusted funds from operations per share and leverage (net debt to EBITDAre) as each prints them"
+  ],
+  [
+   "G09.reits.1",
+   "Tenant credit: tenants in bankruptcy or not paying rent, reserves for uncollectible rent, and exposure to industries the company names as under strain"
+  ]
+ ],
+ "semis": [
+  [
+   "G01.semis.1",
+   "For each product line or segment: what the chips do, the end markets (data centre, mobile, personal computers, automotive, industrial, consumer) with their share of revenue for three years, and each customer above one tenth of revenue"
+  ],
+  [
+   "G01.semis.2",
+   "Manufacturing: own plants, foundries or both; the process technologies in production and ramping; where wafers are made and chips assembled and tested; and the main suppliers of foundry services, equipment and materials the filing names"
+  ],
+  [
+   "G02.semis.1",
+   "For three years: revenue by technology or product family where printed, wafer or bit shipments, the price trends the company describes, and gross margin with what the company says moved it (use of capacity, mix, pricing, inventory charges)"
+  ],
+  [
+   "G02.semis.2",
+   "Capital spending: the actual amount for three years and the plan, by purpose (capacity, technology, research), and government incentives granted or received (CHIPS Act and foreign subsidies) with amounts and conditions"
+  ],
+  [
+   "G03.semis.1",
+   "Inventory: balances by stage (raw materials, work in process, finished goods), write-downs in each year, and the days of inventory the company cites"
+  ],
+  [
+   "G03.semis.2",
+   "Long-term supply, capacity reservation or prepayment agreements with customers or suppliers: counterparties where named, amounts, terms and any take-or-pay commitments"
+  ],
+  [
+   "G05.semis.1",
+   "Guidance: revenue, gross margin, operating expenses, capital spending and tax rate for the next quarter or year, each with its basis and currency"
+  ],
+  [
+   "G07.semis.1",
+   "Industry series: worldwide semiconductor sales (WSTS or SIA), memory prices or industry capacity use where relevant, each with its source, latest value and date, and where the company or official sources place the cycle"
+  ],
+  [
+   "G07.semis.2",
+   "Export controls and trade rules: restrictions on sales to China or other countries, licences required, the revenue the company says is affected, and tariffs on chips or equipment"
+  ],
+  [
+   "G08.semis.1",
+   "For each competitor: process technology or product generation, market share where an established source gives it, and gross margin and capital spending as each prints them"
+  ],
+  [
+   "G09.semis.1",
+   "Concentration and location risk: dependence on one foundry, country or customer; earthquake, water and power risk at plant sites; and what the company says about cross-strait or other regional tension"
+  ]
  ]
 }
