@@ -1201,6 +1201,9 @@ def test_a_share_count_within_half_a_percent_a_year_is_flat():
     assert 0 < flat["value"] <= scorecard.FLAT_SHARE_CHANGE and flat["score"] == 50
     rows[-1] = fig("common_shares_outstanding", YEARS[-1], 104, stock=True, unit="shares")
     assert factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]["score"] < 50
+    rows[-1] = fig("common_shares_outstanding", YEARS[-1], 99.99, stock=True, unit="shares")  # a small buyback
+    shrink = factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]
+    assert shrink["value"] < 0 and "flat share count" not in " ".join(shrink.get("notes", []))
 
 
 def test_scores_flat_shares_at_neutral_and_caps_unfunded_shrinkage():

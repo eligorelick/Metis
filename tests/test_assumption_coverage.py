@@ -378,3 +378,21 @@ def test_growth_uses_the_scorecard_series_with_matching_verified_reader_totals(b
     booked = facts.comparable_revenue(facts.dates(4))
     expected = [row["id"] for row in booked]
     assert [r["inputs"] for r in growth(rows)] == [expected[i : i + 2] for i in range(3)]
+
+
+def test_the_other_residual_binds_to_its_filed_line_as_an_operating_capital_change():
+    from metis_lite import binding, xbrl_facts
+    from metis_lite.filing_types import row_authority
+
+    def authority(tag, val):
+        row = dict(tag=tag, start="2025-01-01", end="2025-12-31", val=val, unit="USD", issuer="1", filed="2026-02-01",
+                   accession=ACCESSION, form="10-K", kind="fiscal_year")  # fmt: skip
+        row["value"], row["scale"] = xbrl_facts.value_text(val, "USD")
+        row["line"] = xbrl_facts._line("Other", "us-gaap:" + tag, row, f"10-K filed 2026-02-01 {ACCESSION}")
+        return row_authority(row, "operating_capital_change", structured.SOURCE_ID)
+
+    source = {"structured": True}
+    residual = authority("OtherOperatingActivitiesCashFlowStatement", 4e6)
+    assert binding._printed_value_matches(residual, source, "operating_capital_change", "fiscal_year", 4e6)
+    unrelated = authority("OtherNoncashIncomeExpense", 4e6)
+    assert not binding._printed_value_matches(unrelated, source, "operating_capital_change", "fiscal_year", 4e6)

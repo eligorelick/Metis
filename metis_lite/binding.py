@@ -17,7 +17,15 @@ from .same_date_claims import BASES as BRIDGE_BASES
 from .same_date_claims import NONCURRENT_MARKETABLE_TAGS
 from .source_records import EvidenceSource, SourceIndex
 from .text import NUM_RE, normalize, parse_number
-from .xbrl_facts import FOREIGN_ANNUALS, TAGS, filed_statement, statement_unit, unit_label, value_text
+from .xbrl_facts import (
+    FOREIGN_ANNUALS,
+    OPERATING_CAPITAL_EFFECTS,
+    TAGS,
+    filed_statement,
+    statement_unit,
+    unit_label,
+    value_text,
+)
 
 PERIODS: dict[str, str] = FILING_REFERENCE["period_labels"]
 BRIDGE_FLOWS = {"statement_interest", "statement_cash_interest", "statement_consolidated_pretax"}
@@ -303,7 +311,9 @@ def _printed_value_matches(
             ):
                 return False
             cells = cells[:6]
-        elif basis.removeprefix("us-gaap:") not in TAGS.get(metric, []):
+        elif basis.removeprefix("us-gaap:") not in (
+            OPERATING_CAPITAL_EFFECTS if metric == "operating_capital_change" else TAGS.get(metric, [])
+        ):  # an operating-capital change can be the "Other" residual printed with the changes
             return False
         printed = [_structured_amount(a, cells)]
     else:

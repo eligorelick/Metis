@@ -344,8 +344,8 @@ def _financial_factor(
         }) > 1:  # fmt: skip
             raise Unavailable("The filed balance-sheet uncertainty crosses a factor letter boundary.")
         score = interpolate(value, knots, anchors)
-        if not bank and key == "capital_allocation" and abs(value) <= FLAT_SHARE_CHANGE:
-            score = 50.0
+        if not bank and key == "capital_allocation" and 0 < value <= FLAT_SHARE_CHANGE and score < 50:
+            score = 50.0  # a buyback keeps its credit; only a tiny increase is lifted to flat
             facts.notes.append(f"A change within {FLAT_SHARE_CHANGE:g}% a year counts as a flat share count.")
         if cap is not None:
             score = min(cap, score)

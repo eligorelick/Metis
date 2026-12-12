@@ -279,7 +279,9 @@ def segment_totals(rows: list[dict[str, Any]], concepts: set[str]) -> list[dict[
                     "decimals": str(min(precision)) if len(precision) == len(facts) else "",  # unknown, never exact
                     "segment_components": facts})  # fmt: skip
     # two breakdowns that both make up the company must give the same total, or neither is used
-    return [sums[0] for sums in found.values() if len({r["signed"] for r in sums}) == 1]
+    return [sums[0] for sums in found.values()
+            if all(abs(r["signed"] - sums[0]["signed"]) <= sum(map(share_reconciliation.rounding,
+                   (*r["segment_components"], *sums[0]["segment_components"]))) for r in sums)]  # fmt: skip
 
 
 def _recheck_vintages(raw: dict[str, Any], cache: Path, cik: int, as_of: str, sources: dict[str, FilingSource]) -> None:

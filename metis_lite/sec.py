@@ -388,8 +388,11 @@ def split_sections(text: str, form: str) -> list[tuple[str, str, str]]:
     starts = _filing_order_heads(heads, len(text), list(names))
     sizes = [end - start for (start, _), (end, _) in pairwise([*heads, (len(text), "")])]
     substantial = {key for (_, key), size in zip(heads, sizes, strict=True) if size >= SUBSTANTIAL_ITEM}
-    if substantial - {key for _, key in starts}:  # out of form order, as in a cross-reference 10-K: keep every Item
-        starts = _longest_per_item(heads, len(text))
+    if missing := substantial - {key for _, key in starts}:  # printed out of form order, as in a cross-reference
+        # 10-K: add each such Item at its longest stretch, keeping the form-order run for the rest
+        starts = sorted(
+            [*starts, *((start, key) for start, key in _longest_per_item(heads, len(text)) if key in missing)]
+        )
     out: list[tuple[str, str, str]] = []
     if starts[0][0]:
         out.append(("cover", "Cover page and contents", text[: starts[0][0]]))

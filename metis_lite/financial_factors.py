@@ -328,10 +328,12 @@ class Facts:
         liquid = BRIDGE_BALANCES[-1]  # filed noncurrent marketable securities count as liquid investments when filed
         names = {"cash and current liquid investments", "carrying borrowings", "finance leases", liquid[1]}
         claims = bridge.get("claims", {}) if bridge.get("period_end") == end else {}
+        balances = [(name, sign, claims.get(name) or dated_balance(self.rows, metric, name, end, self.sources))
+                    for metric, name, sign in (*BRIDGE_BALANCES[:5], liquid)]  # fmt: skip
+        missing = [name for name, _, claim in balances
+                   if name in names - {"finance leases", liquid[1]} and claim["value"] is None]  # fmt: skip
         net, low, high = 0.0, 0.0, 0.0
-        missing = []
-        for metric, name, sign in (*BRIDGE_BALANCES[:5], liquid):
-            claim = claims.get(name) or dated_balance(self.rows, metric, name, end, self.sources)
+        for name, sign, claim in balances if not missing else []:
             if name == liquid[1] and claim["value"] is None:
                 continue
             self.use([r for r in self.rows if r["id"] in claim["inputs"]])
@@ -342,9 +344,7 @@ class Facts:
                 self.notes.append(
                     "The displayed net debt ratio is a lower bound because additional finance leases may be owed."
                 )
-            if name in names and claim["value"] is None:
-                missing.append(name)
-            elif name in names:
+            if name in names:
                 net -= sign * claim["value"]
                 a, b = sorted((-sign * claim.get("low", 0), -sign * claim.get("high", 0)))
                 low, high = low + a, high + b

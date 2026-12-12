@@ -513,6 +513,18 @@ def test_a_filing_that_prints_items_out_of_form_order_keeps_every_item() -> None
     assert set(parts) == {"7", "8", "1A"} and parts["1A"].startswith("Item 1A. Risk Factors\nA real risk.")
 
 
+def test_an_out_of_order_item_does_not_let_a_stray_heading_take_over_another_item() -> None:
+    doc = (
+        "Item 1: Business\n" + "We own net lease properties.\n" * 100
+        + "Item 8: Financial Statements and Supplementary Data\n" + "Index to statements, page F-1\n" * 20
+        + "Item 1: Financial Statements\n" + "Balance sheet row\n" * 60
+        + "Item 1A: Risk Factors\n" + "A real risk.\n" * 40
+    )  # fmt: skip
+    parts = {key: body for key, _, body in split_sections(doc, "10-K")}
+    assert parts["1"].startswith("Item 1: Business\nWe own net lease") and "Balance sheet row" in parts["8"]
+    assert parts["1A"].startswith("Item 1A: Risk Factors")
+
+
 def test_a_heading_followed_by_a_table_row_is_not_a_contents_entry() -> None:
     doc = "Item 2. Properties | Location | 123 Main St | Reno\n" + "We lease offices.\n" * 30
     doc += "Item 3. Legal Proceedings\nNone.\n"
