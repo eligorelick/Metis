@@ -42,8 +42,10 @@ def main(argv: list[str] | None = None) -> int:
         return pipeline.print_acceptance(Path(a.run_dir))
     run_dir = pipeline.run(a.ticker, Path(a.run_dir) if a.run_dir else None, lambda m: print(m, flush=True))
     if pipeline.publication(run_dir)[0] == "pending":
-        print("The report is not finished. Run the same command again to resume. If a model reached its usage limit, "
-              "you can finish on another one now: python -m metis_lite switch-model RUN_DIR ROLE MODEL.")
+        print(
+            "The report is not finished. Run the same command again to resume. If a model reached its usage limit, "
+            "you can finish on another one now: python -m metis_lite switch-model RUN_DIR ROLE MODEL."
+        )
         return 1
     return pipeline.print_acceptance(run_dir)
 

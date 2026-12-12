@@ -257,7 +257,7 @@ def _net_sales(
                 sales, excise = (index.get(context) for index in by_key[:2])
                 if not sales or not excise or not 0 <= row["signed"] <= sales["signed"]:
                     continue
-                rounding = sum(map(share_reconciliation._rounding, (sales, excise, row)))
+                rounding = sum(map(share_reconciliation.rounding, (sales, excise, row)))
                 if math.isclose(
                     sales["signed"] - abs(excise["signed"]), row["signed"], abs_tol=rounding, rel_tol=1e-12
                 ):

@@ -329,6 +329,7 @@ class Facts:
         names = {"cash and current liquid investments", "carrying borrowings", "finance leases", liquid[1]}
         claims = bridge.get("claims", {}) if bridge.get("period_end") == end else {}
         net, low, high = 0.0, 0.0, 0.0
+        missing = []
         for metric, name, sign in (*BRIDGE_BALANCES[:5], liquid):
             claim = claims.get(name) or dated_balance(self.rows, metric, name, end, self.sources)
             if name == liquid[1] and claim["value"] is None:
@@ -342,12 +343,14 @@ class Facts:
                     "The displayed net debt ratio is a lower bound because additional finance leases may be owed."
                 )
             if name in names and claim["value"] is None:
-                raise Unavailable(f"Filed {name} could not be established at {end}.")
-            if name in names:
+                missing.append(name)
+            elif name in names:
                 net -= sign * claim["value"]
                 a, b = sorted((-sign * claim.get("low", 0), -sign * claim.get("high", 0)))
                 low, high = low + a, high + b
                 self.balance_estimated |= claim["state"] in {"estimated", "bounded"}
+        if missing:  # name every missing balance, so one fix doesn't uncover the next
+            raise Unavailable(f"Filed {' and '.join(missing)} could not be established at {end}.")
         self.balance_range = (_ratio(net + low, assets["value"]), _ratio(net + high, assets["value"]))
         return net
 

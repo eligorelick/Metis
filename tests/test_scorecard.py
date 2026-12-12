@@ -1193,6 +1193,16 @@ def test_prefers_reconciled_face_carrying_debt_to_note_amounts():
     assert any(r["metric"] == "statement_debt" for r in f["inputs"])
 
 
+def test_a_share_count_within_half_a_percent_a_year_is_flat():
+    # 25,929.3m to 25,930.6m diluted shares over two years must not fall under the C floor.
+    rows = [fig("common_shares_outstanding", day, 100, stock=True, unit="shares") for day in (YEARS[0], YEARS[-1])]
+    rows[-1] = fig("common_shares_outstanding", YEARS[-1], 100.01, stock=True, unit="shares")
+    flat = factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]
+    assert 0 < flat["value"] <= scorecard.FLAT_SHARE_CHANGE and flat["score"] == 50
+    rows[-1] = fig("common_shares_outstanding", YEARS[-1], 104, stock=True, unit="shares")
+    assert factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]["score"] < 50
+
+
 def test_scores_flat_shares_at_neutral_and_caps_unfunded_shrinkage():
     rows = [fig("common_shares_outstanding", day, 100, stock=True, unit="shares") for day in (YEARS[0], YEARS[-1])]
     assert factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]["score"] == 50
@@ -2439,3 +2449,22 @@ def test_growth_is_graded_on_the_research_only_route():
     assert result["route"] == "research_only" and graded["growth"]["grade"]["letter"]
     assert graded["profitability"]["score"] is None and "sector-specific" in graded["profitability"]["reason"]
     assert result["business"]["letter"] is None
+
+
+def test_share_growth_is_not_graded_for_companies_that_fund_themselves_with_stock():
+    # Realty Income issues shares to buy properties; that is how a REIT grows, not dilution of an operating business.
+    rows = [
+        fig("common_shares_outstanding", day, v, stock=True, unit="shares")
+        for day, v in ((YEARS[0], 100), (YEARS[-1], 140))
+    ]
+    reit = factors(build({**COMPANY, "sic": "6798"}, rows, [], fiscal_years=YEARS))["capital_allocation"]
+    assert reit["score"] is None and "issuing shares" in reit["reason"]
+    insurer = factors(build({**COMPANY, "sic": "6331"}, rows, [], fiscal_years=YEARS))["capital_allocation"]
+    assert insurer["score"] is not None and insurer["score"] < 50
+
+
+def test_a_withheld_balance_sheet_names_every_missing_balance():
+    # Taiwan Semiconductor, December 2026: only the first missing balance was named, hiding the borrowings gap.
+    rows = [fig("total_assets", YEARS[-1], 1000, stock=True)]
+    reason = factors(build(COMPANY, rows, []))["balance_sheet"]["reason"]
+    assert "cash and current liquid investments and carrying borrowings could not be established" in reason

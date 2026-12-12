@@ -315,7 +315,9 @@ def _q_part(heading: str, item: str) -> str:
     return next((part for words, part in Q_WORDS if words in low and f"{part}-{item}" in ITEM_NAMES_10Q), "")
 
 
-CONTENTS_ENTRY = re.compile(r"\|\s*\d{1,3}(?:\s|$)", re.M)  # a table-of-contents row: "Item 7: | MD&A | 30"
+CONTENTS_ENTRY = re.compile(
+    r"\|\s*\d{1,3}\s*\|?\s*$"
+)  # a table-of-contents row ends on its page: "Item 7: | MD&A | 30"
 
 
 SUBSTANTIAL_ITEM = 400  # characters; longer than any table-of-contents row
@@ -351,6 +353,15 @@ def _filing_order_heads(heads: list[tuple[int, str]], length: int, order: list[s
     return out
 
 
+def _longest_per_item(heads: list[tuple[int, str]], length: int) -> list[tuple[int, str]]:
+    """Each Item at its longest stretch: the fallback for a filing that doesn't print its Items in form order."""
+    best: dict[str, tuple[int, int]] = {}
+    for (start, key), (end, _) in pairwise([*heads, (length, "")]):
+        if key not in best or end - start > best[key][1]:
+            best[key] = (start, end - start)
+    return sorted((start, key) for key, (start, _) in best.items())
+
+
 def split_sections(text: str, form: str) -> list[tuple[str, str, str]]:
     """Split 10-K or 10-Q text into (item key, title, text) tuples in filing order."""
     quarterly = form in FORM_10Q
@@ -366,9 +377,7 @@ def split_sections(text: str, form: str) -> list[tuple[str, str, str]]:
             if standalone_part := PART_RE.match(line):
                 part = standalone_part[1].upper()
             continue
-        if PAGE_REFERENCE.search(line[heading.end() :]) or CONTENTS_ENTRY.search(
-            line[heading.end() : heading.end() + 300]
-        ):
+        if PAGE_REFERENCE.search(line[heading.end() :]) or CONTENTS_ENTRY.search(line[heading.end() :]):
             continue
         part, item = (heading[1] or part).upper(), heading[2].upper()
         key = f"{_q_part(line, item) or part}-{item}" if quarterly else item
@@ -377,6 +386,10 @@ def split_sections(text: str, form: str) -> list[tuple[str, str, str]]:
     if not heads:
         return [("full", "Full document", text)]
     starts = _filing_order_heads(heads, len(text), list(names))
+    sizes = [end - start for (start, _), (end, _) in pairwise([*heads, (len(text), "")])]
+    substantial = {key for (_, key), size in zip(heads, sizes, strict=True) if size >= SUBSTANTIAL_ITEM}
+    if substantial - {key for _, key in starts}:  # out of form order, as in a cross-reference 10-K: keep every Item
+        starts = _longest_per_item(heads, len(text))
     out: list[tuple[str, str, str]] = []
     if starts[0][0]:
         out.append(("cover", "Cover page and contents", text[: starts[0][0]]))

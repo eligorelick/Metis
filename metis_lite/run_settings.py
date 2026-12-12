@@ -131,8 +131,9 @@ def choices(settings: dict[str, Any]) -> list[dict[str, str]]:
     return result
 
 
-def snapshot(directory: Path) -> dict[str, Any] | None:
-    """Read and validate the run directory's pinned settings, returning None if they are absent."""
+def snapshot(directory: Path, switches: list[Any] | None = None) -> dict[str, Any] | None:
+    """Read and validate the run directory's pinned settings, returning None if they are absent. Recorded model
+    switches apply on top; a caller may pass a switch list to validate in place of the saved one."""
     try:
         data = json.loads((directory / SNAPSHOT).read_text(encoding="utf-8"))
     except FileNotFoundError as error:
@@ -140,7 +141,11 @@ def snapshot(directory: Path) -> dict[str, Any] | None:
             raise ValueError("The pinned report settings are missing. Restore run_settings.json to resume.") from error
         return None
     try:
-        switches = _apply_switches(directory, data)
+        if switches is None:
+            path = directory / SWITCHES
+            switches = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+        data["report"] = validate(data["report"])
+        _apply_switches(data, switches)
         data["report"] = validate(data["report"])
         if not isinstance(data["edgar_contact"], str):
             raise ValueError
@@ -175,30 +180,28 @@ def snapshot(directory: Path) -> dict[str, Any] | None:
         raise ValueError("The report settings snapshot is invalid.") from exc
 
 
-def _role(data: dict[str, Any], role: str) -> tuple[dict[str, Any], str]:
-    if role in STAGES:
-        return data["report"][role], data["report"][role].get("provider", "claude")
-    from .reader_provider import ROLES, role_provider
-
-    if role not in ROLES or "filing_reader" not in data:
-        raise ValueError(f"This report has no {role} role.")
-    return data["filing_reader"][role], role_provider(data["filing_reader"], role)
-
-
-def _apply_switches(directory: Path, data: dict[str, Any]) -> list[dict[str, str]]:
-    """Apply the recorded model switches, in order, to the pinned settings."""
-    path = directory / SWITCHES
-    if not path.exists():
-        return []
-    switches = json.loads(path.read_text(encoding="utf-8"))
+def _apply_switches(data: dict[str, Any], switches: Any) -> None:
+    """Apply recorded stage model switches, in order, to the pinned settings. The filing reader's pair never
+    switches: its sealed answers are keyed to it."""
     if not isinstance(switches, list):
         raise ValueError
     for switch in switches:
-        choice, _ = _role(data, switch["role"])
-        if choice["model"] != switch["from"]:
+        if not (
+            isinstance(switch, dict)
+            and switch.get("role") in STAGES
+            and isinstance(switch.get("from"), str)
+            and isinstance(switch.get("to"), str)
+            and switch["from"] != switch["to"]
+            and data["report"][switch["role"]]["model"] == switch["from"]
+        ):
             raise ValueError
-        choice["model"] = switch["to"]
-    return switches
+        data["report"][switch["role"]]["model"] = switch["to"]
+
+
+def stage_models(settings: dict[str, Any], stage: str) -> set[str]:
+    """Every model a stage has run on: the pinned one and each one it switched from."""
+    current = settings.get("report", {}).get(stage, {}).get("model")
+    return {current, *(s["from"] for s in settings.get("switches", []) if s["role"] == stage)} - {None}
 
 
 def switch_model(directory: Path, role: str, model: str, reason: str = "") -> dict[str, Any]:
@@ -213,24 +216,21 @@ def switch_model(directory: Path, role: str, model: str, reason: str = "") -> di
         raise ValueError("The filing reader's models are sealed into its saved answers. Resume after the limit resets.")
     if role not in STAGES:
         raise ValueError(f"This report has no {role} stage. Choose research, writing or checking.")
-    choice, provider = _role(settings, role)
+    choice = settings["report"][role]
+    provider = choice.get("provider", "claude")
     if model == choice["model"]:
         raise ValueError(f"The {role} role already uses {model}.")
     if model not in REPORT_MODELS.get(provider, ()):
         raise ValueError(f"Choose one of: {', '.join(REPORT_MODELS.get(provider, ()))}.")
-    path = directory / SWITCHES
-    before = path.read_text(encoding="utf-8") if path.exists() else None
     switch = {"role": role, "from": choice["model"], "to": model, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
               "reason": reason[:300]}  # fmt: skip
-    write(path, [*settings.get("switches", []), switch])
-    try:
-        return snapshot(directory) or {}
+    switches = [*settings.get("switches", []), switch]
+    try:  # check the whole result before anything is written, then write it in one atomic step
+        result = snapshot(directory, switches) or {}
     except ValueError as error:
-        if before is None:
-            path.unlink()
-        else:
-            path.write_text(before, encoding="utf-8")
-        raise ValueError(f"Switching the {role} role to {model} isn't supported for this report.") from error
+        raise ValueError(f"Switching the {role} stage to {model} isn't supported for this report.") from error
+    write(directory / SWITCHES, switches)
+    return result
 
 
 def write(path: Path, data: Any, *, immutable: bool = False, indent: int = 2, ensure_ascii: bool = True) -> None:

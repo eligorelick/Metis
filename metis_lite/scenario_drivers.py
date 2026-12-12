@@ -16,7 +16,7 @@ from .financial_history import primary_revenue, revenue_pair
 from .input_confidence import CONFLICT, GROUPS, revenue_comparative
 from .scenario_records import DriverEvidence, DriverObservation, ObservationPeriod, ScenarioAssumption
 from .share_reconciliation import with_treasury_treatment
-from .xbrl_facts import OPERATING_CAPITAL_COMPONENTS
+from .xbrl_facts import OPERATING_CAPITAL_EFFECTS
 
 Row = dict[str, Any]
 History = dict[str, list[DriverObservation]]
@@ -163,7 +163,7 @@ def _compatible(flow: dict[str, list[Row]], *metrics: str) -> list[Row]:
 def _capital_effect(row: Row) -> float:
     """Return the cash effect of a filed operating-capital increase, or zero for a concept outside the catalog."""
     tag = (row.get("authority") or {}).get("basis", "").split(":")[-1]
-    return OPERATING_CAPITAL_COMPONENTS.get(tag, 0) * row["value"]
+    return OPERATING_CAPITAL_EFFECTS.get(tag, 0) * row["value"]
 
 
 def _operating_capital(flow: dict[str, list[Row]], start: str) -> list[Row]:

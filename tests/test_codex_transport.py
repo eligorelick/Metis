@@ -322,6 +322,11 @@ def test_research_archives_web_results_for_the_existing_passage_checker(codex_re
     assert (run / items[1]["source"]).is_file()
     run_settings.write(run / "usage.json", [result.to_json()])
     agents.require_history(run, resume=True)
+    # After a usage limit the stage can finish on the other model; rows from the first one still count.
+    row = result.to_json()
+    other = next(m for m in run_settings.REPORT_MODELS["codex"] if m != row["model"])
+    run_settings.switch_model(run, row["validation_stage"], other, "usage limit")
+    agents.require_history(run, resume=True)
 
 
 @pytest.mark.parametrize("behavior", ["research-no-search", "research-unavailable", "research-unavailable-rpc"])

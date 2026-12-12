@@ -258,7 +258,7 @@ def segment_totals(rows: list[dict[str, Any]], concepts: set[str]) -> list[dict[
             [(axis, member)] = r["dimensions"].items()
             if not axis.endswith(("ClassOfStockAxis", "EquityComponentsAxis")):
                 by[r["definition"], r["period_end"], r["unit"], axis][member].append(r)
-    out = []
+    found: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
     for (definition, end, unit, axis), members in by.items():
         total = totals.get((end, unit))
         assets = by.get(("us-gaap:Assets", end, unit, axis), {})
@@ -269,15 +269,17 @@ def segment_totals(rows: list[dict[str, Any]], concepts: set[str]) -> list[dict[
         ):
             continue
         parts = [group[0] for group in assets.values()]
-        slack = sum(share_reconciliation._rounding(f) for f in (*parts, total))
+        slack = sum(share_reconciliation.rounding(f) for f in (*parts, total))
         if abs(sum(f["signed"] for f in parts) - total["signed"]) > slack:
             continue
         facts = [members[m][0] for m in sorted(members)]
         precision = [int(d) for f in facts if str(d := f.get("decimals", "")).lstrip("-").isdigit()]
-        out.append({**facts[0], "dimensions": {}, "column": "", "printed": "", "signed": sum(f["signed"] for f in facts),
-                    "decimals": str(min(precision)) if len(precision) == len(facts) else "INF",
+        found[definition, end, unit].append({**facts[0], "dimensions": {}, "column": "", "printed": "",
+                    "signed": sum(f["signed"] for f in facts),
+                    "decimals": str(min(precision)) if len(precision) == len(facts) else "",  # unknown, never exact
                     "segment_components": facts})  # fmt: skip
-    return out
+    # two breakdowns that both make up the company must give the same total, or neither is used
+    return [sums[0] for sums in found.values() if len({r["signed"] for r in sums}) == 1]
 
 
 def _recheck_vintages(raw: dict[str, Any], cache: Path, cik: int, as_of: str, sources: dict[str, FilingSource]) -> None:

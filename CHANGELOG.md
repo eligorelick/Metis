@@ -15,6 +15,15 @@
 
 ### Fixes
 
+- A share count that changes by less than half a percent a year counts as flat for capital allocation, instead of grading Taiwan Semiconductor's 0.0025% a year a D.
+- Share growth is not graded for REITs, funds, business development companies and blank-check companies, which grow by issuing shares.
+- Micron's working-capital changes are read: a "Change in" heading counts like "Changes in", and a small "Other" line printed under it counts when its filed amount matches. Its reinvestment had been unobserved.
+- A withheld balance sheet grade names every balance that could not be established.
+- `switch-model` refuses the filing reader and checker stages, refuses a hand-edited switch that doesn't follow from the saved models, and writes the new settings in one step. A switched codex stage keeps its earlier stage history valid.
+- Per-class EPS in cents no longer passes as a whole-number class ratio within rounding, and a class-equivalent total without the second class it converts to is refused.
+- Earlier share counts stay as comparisons when the count is in listed-class shares, divided by the same ratio.
+- A 10-K that prints its Items out of form order, such as a cross-reference 10-K, keeps every Item. A table row after an Item heading is no longer taken for a contents row.
+- Two segment breakdowns of one balance must agree on the company total, or neither is used.
 - A 10-K or 10-Q is split into Items in the form's order. A stray Item heading inside another Item, such as a statements index listing "Item 1" inside Item 8, no longer takes over that Item, and contents rows are skipped. Realty Income's statements had been saved as Item 1 with its business section inside Item 9C, and Berkshire's quarterly discussion was cut to its first pages.
 - A cost of debt below the Treasury yield, from older fixed coupons or borrowings that rose during the year, is labeled Estimated. The range up to that yield must pass the 5% materiality test.
 - A trailing-twelve-months total is withheld when its prior-year interim was restated after the fiscal year, so it no longer mixes two bases.

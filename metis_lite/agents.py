@@ -129,6 +129,12 @@ def require_history(run_dir: Path, *, resume: bool = False) -> list[dict[str, An
 
             choice = {**reader_policy[role], "provider": reader_provider.role_provider(reader_policy, role)}
         if choice.get("provider") == "codex":
+            # a stage moved to another model after a usage limit keeps rows from each model it ran on
+            allowed = (
+                run_settings.stage_models(saved, row["validation_stage"])
+                if row.get("validation_stage") in run_settings.STAGES and not reader_policy
+                else {choice["model"]}
+            )
             policy = row.get("policy_violation")
             included = row.get("included_usage") is True and not policy
             incomplete_stop = (
@@ -140,8 +146,8 @@ def require_history(run_dir: Path, *, resume: bool = False) -> list[dict[str, An
             if (
                 row.get("billing_mode") == provider_auth.CHATGPT_BILLING
                 and all(row.get(key) is None or row[key] is False for key in ("overage_enabled", "using_overage"))
-                and row.get("model", choice["model"]) == choice["model"]
-                and (not row.get("ok") or row.get("models_used") == [choice["model"]])
+                and (model := row.get("model", choice["model"])) in allowed
+                and (not row.get("ok") or row.get("models_used") == [model])
                 and (included or incomplete_stop)
             ):
                 continue

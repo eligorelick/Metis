@@ -498,6 +498,7 @@ def _share_eps(
 
 
 EPS_CENT = 0.005  # half a cent: the rounding of a per-share amount printed to the cent
+EPS_RATIO_SLACK = 0.005  # a fixed ratio must also hold to half a percent, so cent-sized EPS can't fake one
 
 
 def _ratio_eps(
@@ -520,7 +521,11 @@ def _ratio_eps(
         if not base or any((value > 0) != (base > 0) for value in values.values()):
             return {}, {}
         found = {name: round(value / base) for name, value in values.items()}
-        if any(n < 1 or abs(values[name] - n * base) > EPS_CENT * (n + 1) for name, n in found.items()):
+        if any(
+            n < 1 or abs(values[name] - n * base) > min(EPS_CENT * (n + 1), EPS_RATIO_SLACK * abs(n * base))
+            for name, n in found.items()
+            if n != 1 or values[name] != base
+        ):
             return {}, {}
         if ratios and found != ratios:
             return {}, {}
@@ -597,6 +602,8 @@ def _class_shares(dated: list[dict[str, Any]], end: str, figs: list[dict[str, An
     classes -= equivalents
     for name in equivalents:
         selected.pop(name, None)
+    if equivalents and len(classes) < 2:  # an equivalents total with one class counted leaves the other out
+        return None
     if any(re.search(r"preferred|depositary|treasury|warrant|^ADS$|^ADR$", name, re.I) for name in classes):
         return None
     parts = list(selected.values())

@@ -251,6 +251,9 @@
     "InvestmentIncomeInterest": "Interest income",
     "OtherNonoperatingIncomeExpense": "Other non-operating income (expense)"
   },
+  "operating_capital_residual": {
+    "OtherOperatingActivitiesCashFlowStatement": 1
+  },
   "operating_capital_components": {
     "IncreaseDecreaseInAccountsReceivable": -1,
     "IncreaseDecreaseInAccountsAndNotesReceivable": -1,

@@ -40,6 +40,9 @@ TECHNICAL_CLOSE_TOLERANCE_DAYS = 7
 FINANCIAL_WEIGHTS = (15, 15, 15, 15, 10)
 BANDS = ((80, "A"), (65, "B"), (50, "C"), (35, "D"), (0, "F"))
 POINTS = (0, 25, 50, 75, 100)
+# A share count that moves less than this many percent a year is flat: equity awards and rounding, not a decision.
+# Flat scores the neutral 50 (a C) instead of falling a hair under the C floor on any net issuance.
+FLAT_SHARE_CHANGE = 0.5
 
 
 def _rubric(group: str) -> dict[str, tuple[str, tuple[float, ...]]]:
@@ -67,6 +70,9 @@ def interpolate(value: float, knots: tuple[float, ...], scores: tuple[int, ...] 
 # Revenue growth and share dilution mean the same thing for an insurer, a REIT or a holding company as for anyone
 # else, so they are graded on every route. Margins, free cash flow and leverage need a sector's own measures.
 ROUTE_NEUTRAL = frozenset({"growth", "capital_allocation"})
+# REITs (6798), investment funds and BDCs (6722, 6726) and blank checks (6770) fund themselves by issuing shares, so
+# share growth there is the business model, not dilution, and is not graded.
+EQUITY_FUNDED_SIC = frozenset({"6722", "6726", "6770", "6798"})
 
 
 def route(company: dict[str, Any]) -> str:
@@ -316,6 +322,8 @@ def _financial_factor(
     try:
         if route_name == "research_only" and key not in ROUTE_NEUTRAL:
             raise Unavailable("An applicable sector-specific financial rubric is unavailable.")
+        if key == "capital_allocation" and str(company.get("sic", "")) in EQUITY_FUNDED_SIC:
+            raise Unavailable("This kind of company funds itself by issuing shares, so share growth isn't dilution.")
         if not bank and key == "profitability":
             value, label, knots, measurement = _operating_profitability(company, facts)
         else:
@@ -336,6 +344,9 @@ def _financial_factor(
         }) > 1:  # fmt: skip
             raise Unavailable("The filed balance-sheet uncertainty crosses a factor letter boundary.")
         score = interpolate(value, knots, anchors)
+        if not bank and key == "capital_allocation" and abs(value) <= FLAT_SHARE_CHANGE:
+            score = 50.0
+            facts.notes.append(f"A change within {FLAT_SHARE_CHANGE:g}% a year counts as a flat share count.")
         if cap is not None:
             score = min(cap, score)
     except Unavailable as exc:
@@ -382,7 +393,9 @@ def _financial_factor(
     }
     if measurement:
         factor["measurement"] = measurement
-    return FinancialFactor(**factor, grade=_summary([factor], allowed=route_name != "research_only" or key in ROUTE_NEUTRAL))
+    return FinancialFactor(
+        **factor, grade=_summary([factor], allowed=route_name != "research_only" or key in ROUTE_NEUTRAL)
+    )
 
 
 FAMILY_TOO_FEW = "Fewer than two of its three evidence areas could be graded."

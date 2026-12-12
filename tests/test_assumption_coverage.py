@@ -134,6 +134,47 @@ def test_working_capital_does_not_depend_on_how_the_statement_words_its_section_
     assert len(_cash_flow_run(tmp_path, CHANGES, text)) == 3
 
 
+MICRON_STYLE = CASH_FLOW.replace("Changes in assets and liabilities:", "Change in operating assets and liabilities:")
+
+
+def test_a_singular_change_in_heading_is_read(tmp_path):
+    # Micron prints "Change in operating assets and liabilities:"
+    assert structured.operating_capital_blocks(MICRON_STYLE) == structured.operating_capital_blocks(CASH_FLOW)
+    assert len(_cash_flow_run(tmp_path, CHANGES, MICRON_STYLE)) == 3
+
+
+def _with_other(amount):
+    return CASH_FLOW.replace("Trade accounts payable | 15 | 15 | 15\n",
+                             f"Trade accounts payable | 15 | 15 | 15\nOther | {amount} | 1 | 1\n").replace(
+        "| 555 |", f"| {555 + amount} |")  # fmt: skip
+
+
+def test_an_other_line_printed_with_the_changes_counts_when_its_fact_matches(tmp_path):
+    cash = {"NetCashProvidedByUsedInOperatingActivities": 559e6}
+    selected = _cash_flow_run(tmp_path, CHANGES, _with_other(4), OtherOperatingActivitiesCashFlowStatement=4e6, **cash)
+    tags = {row["tag"]: row["components"] for _, _, row in selected}
+    assert tags == {**dict.fromkeys(CHANGES, 4), "OtherOperatingActivitiesCashFlowStatement": 4}
+    assert (
+        drivers._capital_effect({"value": 4e6, "authority": {"basis": "OtherOperatingActivitiesCashFlowStatement"}})
+        == 4e6
+    )
+
+
+@pytest.mark.parametrize("amount, fact", [(4, None), (4, 5e6), (40, 40e6)], ids=["no-fact", "wrong-fact", "too-large"])
+def test_an_other_line_is_left_out_unless_it_is_a_small_matching_residual(tmp_path, amount, fact):
+    extra = {"OtherOperatingActivitiesCashFlowStatement": fact} if fact else {}
+    cash = {"NetCashProvidedByUsedInOperatingActivities": (555 + amount) * 1e6}
+    assert _cash_flow_run(tmp_path, CHANGES, _with_other(amount), **extra, **cash) == []
+
+
+def test_an_other_non_cash_adjustment_is_not_a_working_capital_change(tmp_path):
+    # Most filers print "Other" among the non-cash adjustments, above the changes heading: it stays out.
+    text = CASH_FLOW.replace("Depreciation and amortization | 50 | 50 | 50\n",
+                             "Depreciation and amortization | 50 | 50 | 50\nOther | 4 | 1 | 1\n")  # fmt: skip
+    selected = _cash_flow_run(tmp_path, CHANGES, text, OtherOperatingActivitiesCashFlowStatement=4e6)
+    assert {row["tag"] for _, _, row in selected} == set(CHANGES)
+
+
 def _reinvestment(changes, components=3, *, derived=False):
     figures = []
     for year in (2023, 2024, 2025):

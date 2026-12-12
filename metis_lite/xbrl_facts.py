@@ -33,6 +33,11 @@ TAGS: dict[str, list[str]] = _CATALOG["tags"]
 # The cash effect of an increase in each operating asset (-1) or liability (+1) of a filed cash-flow statement.
 OPERATING_CAPITAL_COMPONENTS: dict[str, int] = _CATALOG["operating_capital_components"]
 TAGS["operating_capital_change"] = list(OPERATING_CAPITAL_COMPONENTS)
+# A filed "Other" line some companies print among those changes (Micron). It counts only when the statement prints it
+# under the same heading, so the tagged changes plus it are every line there; elsewhere "Other" is a non-cash item.
+OPERATING_CAPITAL_RESIDUAL: dict[str, int] = _CATALOG["operating_capital_residual"]
+TAGS["operating_capital_residual"] = list(OPERATING_CAPITAL_RESIDUAL)
+OPERATING_CAPITAL_EFFECTS = {**OPERATING_CAPITAL_COMPONENTS, **OPERATING_CAPITAL_RESIDUAL}
 TAGS["cash_taxes_paid"] = ["IncomeTaxesPaid"]
 
 IFRS_TAGS: dict[str, list[str]] = _CATALOG["ifrs"]

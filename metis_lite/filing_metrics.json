@@ -75,6 +75,7 @@
     "normalized_ffo": "Normalized FFO available to common shareholders",
     "reported_roe": "Reported return on average common equity",
     "cash_taxes_paid": "Cash income taxes paid (filed paid tag)",
-    "operating_capital_change": "Increase in a filed operating asset or liability"
+    "operating_capital_change": "Increase in a filed operating asset or liability",
+    "operating_capital_residual": "Other change printed with the operating assets and liabilities"
   }
 }

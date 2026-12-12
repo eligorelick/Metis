@@ -401,3 +401,14 @@ def test_a_started_report_can_move_one_stage_to_another_model_of_the_same_subscr
     assert run_settings.snapshot(tmp_path) == moved  # a refused switch changes nothing
     writing = run_settings.switch_model(tmp_path, "writing", run_settings.OPUS)
     assert writing["report"]["writing"]["model"] == run_settings.OPUS and len(writing["switches"]) == 2
+    assert run_settings.stage_models(writing, "research") == {
+        run_settings.SONNET,
+        pinned["report"]["research"]["model"],
+    }
+    # A hand-edited switch can't move the filing reader, repeat a model, or skip the recorded order.
+    saved = json.loads((tmp_path / run_settings.SWITCHES).read_text(encoding="utf-8"))
+    for bad in ({"role": "reader", "from": policy["reader"]["model"], "to": run_settings.SONNET},
+                {"role": "writing", "from": run_settings.OPUS, "to": run_settings.OPUS}, "writing", [saved[0], saved[0]]):  # fmt: skip
+        run_settings.write(tmp_path / run_settings.SWITCHES, bad if isinstance(bad, list) else [*saved, bad])
+        with pytest.raises(ValueError, match="invalid"):
+            run_settings.snapshot(tmp_path)

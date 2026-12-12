@@ -500,3 +500,21 @@ def test_a_joint_filings_exhibit_is_saved_under_the_issuers_own_address(tmp_path
     saved: list[Any] = []
     sec._save_filing(Client(), f, 1326160, tmp_path, saved)  # type: ignore[arg-type]
     assert all("/data/1326160/" in s["url"] for s in saved) and len(saved) == 2
+
+
+def test_a_filing_that_prints_items_out_of_form_order_keeps_every_item() -> None:
+    # Cross-reference 10-Ks (GE, large banks) print Risk Factors after the financial statements.
+    doc = (
+        "Item 7. Management's Discussion and Analysis\n" + "Discussion of results.\n" * 40
+        + "Item 8. Financial Statements\n" + "Statement row.\n" * 40
+        + "Item 1A. Risk Factors\n" + "A real risk.\n" * 40
+    )  # fmt: skip
+    parts = {key: body for key, _, body in split_sections(doc, "10-K")}
+    assert set(parts) == {"7", "8", "1A"} and parts["1A"].startswith("Item 1A. Risk Factors\nA real risk.")
+
+
+def test_a_heading_followed_by_a_table_row_is_not_a_contents_entry() -> None:
+    doc = "Item 2. Properties | Location | 123 Main St | Reno\n" + "We lease offices.\n" * 30
+    doc += "Item 3. Legal Proceedings\nNone.\n"
+    parts = {key: body for key, _, body in split_sections(doc, "10-K")}
+    assert parts["2"].startswith("Item 2. Properties | Location | 123 Main St")

@@ -597,20 +597,23 @@ def _filed_share_counts(figures: list[Row], anchor: str, *, cover_only: bool, ti
     matching = listed_classes(ticker.upper().replace(".", "-"), shares.get("common_listings", []))
     if len(shares["classes"]) > 1 and active and ticker and (len(matching) != 1 or not matching <= active):
         return None
+    divisor = 1
     if ratios := shares.get("class_ratios"):  # the price is per listed share, so count in listed-class shares
         if not ticker or len(matching) != 1:
             return None
         listed = next(iter(matching))
-        if ratios[listed] != 1:
+        divisor = ratios[listed]
+        shares = {**shares, "count_class": listed}  # ratio_unit_class stays the class the ratios are stated in
+        if divisor != 1:
             unit = shares["ratio_unit_class"]
-            shares = {**shares, "value": shares["value"] / ratios[listed], "ratio_unit_class": listed,
-                      "formula": shares["formula"] + f"; divided by {ratios[listed]:,} for class {listed} shares, "
-                      f"one of which equals {ratios[listed]:,} class {unit} shares"}  # fmt: skip
+            shares = {**shares, "value": shares["value"] / divisor,
+                      "formula": shares["formula"] + f"; divided by {divisor:,} for class {listed} shares, "
+                      f"one of which equals {divisor:,} class {unit} shares"}  # fmt: skip
     scope_start = max((c["period_end"] for c, _ in counts if c["period_end"] <= anchor), default=anchor)
-    shares["comparisons"] = [dict(period_end=c["period_end"], value=c["value"], inputs=c["inputs"])
+    shares["comparisons"] = [dict(period_end=c["period_end"], value=c["value"] / divisor, inputs=c["inputs"])
                             for c, alternative in counts[1:] if c["period_end"] >= scope_start
                             and bool(c.get("equal_eps_classes")) == bool(shares.get("equal_eps_classes"))
-                            and c.get("class_ratios") == shares.get("class_ratios") and not c.get("class_ratios")
+                            and c.get("class_ratios") == shares.get("class_ratios")
                             and not _split_between(group + alternative, c["period_end"], end)]  # fmt: skip
     if end != anchor or any(c["value"] != shares["value"] for c in shares["comparisons"]):
         shares["confidence"] = "Estimated"

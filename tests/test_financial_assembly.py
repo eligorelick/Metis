@@ -300,6 +300,13 @@ def test_a_filed_class_equivalent_total_fixes_the_conversion_ratio():
     assert not figures.common_shares(cover, "2026-10-28")
     # a total that does not reconcile to one whole-number ratio is refused
     assert not figures.common_shares(_berkshire(equivalent=1_438_100), "2025-12-31")
+    # Class A plus the Class A equivalents total, without the Class B count, would count Class A alone
+    lone = [
+        {**r, "share_classes": ["A", "brka:EquivalentClassAMember"]}
+        for r in _berkshire()
+        if r["authority"].get("security_class") != "B"
+    ]
+    assert not figures.common_shares(lone, "2025-12-31")
     earlier = _berkshire("2024-12-31", 546_189, 1_338_051_639, 1_438_223, "0000950170-25-025210")  # also 1,500
     assert figures.common_shares(filed + earlier, "2025-12-31")["value"] == shares["value"]
     changed = _berkshire("2024-12-31", 546_189, 892_234_000, 1_438_223, "0000950170-25-025210")  # 1,000
@@ -312,6 +319,7 @@ def test_the_share_count_is_in_the_listed_class(ticker, value):
     shares = input_confidence.valuation_share_counts(input_confidence.assess(_berkshire(), company), "2025-12-31",
                                                      ticker=ticker)  # fmt: skip
     assert shares["value"] == pytest.approx(value)
+    assert shares["count_class"] == ticker[-1] and shares["ratio_unit_class"] == "B"  # ratios keep their own unit
 
 
 def test_per_class_eps_in_a_fixed_whole_ratio_in_every_period():
@@ -329,6 +337,8 @@ def test_per_class_eps_in_a_fixed_whole_ratio_in_every_period():
     assert not figures.common_shares([a, b, *two_years[:2]], day)  # one period cannot show the ratio is fixed
     assert not figures.common_shares([a, b, *two_years[:3], eps(b, 1.5, 2025)], day)  # the ratio changed
     assert not figures.common_shares([a, b, *two_years[:2], eps(a, 2.1, 2025), eps(b, 2.0, 2025)], day)
+    cents = [eps(a, 0.05, 2026), eps(b, 0.02, 2026), eps(a, 0.05, 2025), eps(b, 0.02, 2025)]
+    assert not figures.common_shares([a, b, *cents], day)  # 2.5 times rounds to 2 only inside the cent rounding
 
 
 def _segment_fact(definition, value, member=None, axis="srt:ProductOrServiceAxis"):
@@ -353,3 +363,9 @@ def test_a_balance_filed_only_by_segment_is_summed_when_the_segments_make_up_the
     assert not filing_inputs.segment_totals([*facts[:4]], concepts)  # one segment's cash is missing
     consolidated = _segment_fact("CashAndCashEquivalentsAtCarryingValue", 40_700e6)
     assert not filing_inputs.segment_totals([*facts, consolidated], concepts)  # the company total is filed
+    other = [_segment_fact(f["definition"][8:], f["signed"] + (1e9 if "Cash" in f["definition"] else 0),
+                           next(iter(f["dimensions"].values()))[5:], "us-gaap:StatementBusinessSegmentsAxis")
+             for f in facts[1:]]  # fmt: skip
+    assert not filing_inputs.segment_totals([*facts, *other], concepts)  # two breakdowns disagree on the total
+    agree = [{**o, "signed": f["signed"]} for o, f in zip(other, facts[1:], strict=True)]
+    assert len(filing_inputs.segment_totals([*facts, *agree], concepts)) == 1  # they agree: one total

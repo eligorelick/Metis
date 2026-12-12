@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import re
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, cast
@@ -31,6 +32,7 @@ from .xbrl_facts import (
     FLOWS_BANK,
     HEADER,
     OPERATING_CAPITAL_COMPONENTS,
+    OPERATING_CAPITAL_RESIDUAL,
     PART_YEAR,
     PART_YEAR_BANK,
     ROWS_FILE,
@@ -179,11 +181,11 @@ def _amounts(line: list[str], width: int) -> list[float] | None:
 
 
 def operating_capital_blocks(content: str) -> list[_Block]:
-    """Return the labelled amount rows printed under each "Changes in ..." heading of a filed statement."""
+    """Return the labelled amount rows printed under each "Change(s) in ..." heading of a filed statement."""
     lines = [line.strip().split(" | ") for line in content.splitlines() if line.strip()]
     blocks: list[_Block] = []
     for index, line in enumerate(lines):
-        if len(line) == 1 and "changes in" in line[0].casefold():
+        if len(line) == 1 and re.search(r"\bchanges? in\b", line[0], re.I):
             rows: _Block = []
             for later in lines[index + 1 : index + 40]:
                 if (cells := _amounts(later, len(rows[0][1]) if rows else 0)) is None:
@@ -203,6 +205,9 @@ def _changes(rows: _Block, cash: float) -> list[int]:
     return []
 
 
+RESIDUAL_SHARE = 0.25  # an "Other" line larger than this share of the tagged changes is not a residual
+
+
 def _operating_capital_rows(run_dir: Path, rows: _Rows, years: list[str]) -> list[tuple[str, str, dict[str, Any]]]:
     """Select a year's tagged operating-capital changes when they are every such line of its filed statement."""
     statements: dict[str, list[_Block]] = {}
@@ -218,8 +223,15 @@ def _operating_capital_rows(run_dir: Path, rows: _Rows, years: list[str]) -> lis
             continue
         same = ("accession", "start", "unit")
         group = [f for f in rows.all(metric, kind, end) if f["val"] and all(f[k] == cash[k] for k in same)]
-        effects = sorted(round(OPERATING_CAPITAL_COMPONENTS[f["tag"]] * f["val"]) for f in group)
-        if group and any(_changes(block, cash["val"]) == effects for block in statements.get(cash["accession"], [])):
+        effects = [round(OPERATING_CAPITAL_COMPONENTS[f["tag"]] * f["val"]) for f in group]
+        printed = [_changes(block, cash["val"]) for block in statements.get(cash["accession"], [])]
+        if group and sorted(effects) not in printed:
+            # an "Other" line printed under the same heading, small beside the tagged changes
+            other = [f for f in rows.all("operating_capital_residual", kind, end) if all(f[k] == cash[k] for k in same)]
+            extra = [round(OPERATING_CAPITAL_RESIDUAL[f["tag"]] * f["val"]) for f in other]
+            if len(other) == 1 and abs(extra[0]) <= RESIDUAL_SHARE * sum(map(abs, effects)):
+                group, effects = [*group, *other], [*effects, *extra]
+        if group and sorted(effects) in printed:
             selected.extend((metric, kind, {**f, "components": len(group)}) for f in group)
     return selected
 

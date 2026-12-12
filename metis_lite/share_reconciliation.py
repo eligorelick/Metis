@@ -184,7 +184,7 @@ def instant_outstanding(dated: list[dict[str, Any]], text: str, *, multi_class: 
         issued = _component(dated, ISSUED, {})
         if issued:
             gross = issued["signed"]
-            tolerance = _rounding(issued)
+            tolerance = rounding(issued)
             for other, candidate, explicitly_net in (
                 (
                     entity,
@@ -199,7 +199,7 @@ def instant_outstanding(dated: list[dict[str, Any]], text: str, *, multi_class: 
                     and any(r["signed"] != gross for r in entity),
                 ),
             ):
-                if explicitly_net and all(abs(r["signed"] - gross) <= _rounding(r) + tolerance for r in other):
+                if explicitly_net and all(abs(r["signed"] - gross) <= rounding(r) + tolerance for r in other):
                     return candidate
         return direct
     if scoped or equity:
@@ -221,6 +221,7 @@ def instant_outstanding(dated: list[dict[str, Any]], text: str, *, multi_class: 
     ]
 
 
-def _rounding(row: dict[str, Any]) -> float:
+def rounding(row: dict[str, Any]) -> float:
+    """Half a unit of the fact's last filed digit, or 0 when its precision is unknown."""
     decimals = str(row.get("decimals", ""))
     return 0.5 * 10 ** -int(decimals) if decimals.lstrip("-").isdigit() else 0.0
