@@ -21,7 +21,8 @@ from .text import html_to_text
 COVER_SHARES = "dei:EntityCommonStockSharesOutstanding"
 SHARE_COUNTS = {COVER_SHARES, "us-gaap:CommonStockSharesOutstanding"}
 INLINE_FIELDS = ("column", "dimensions", "decimals", "printed", "exponent")
-SHARE_FIELDS = {"security_class": "", "share_classes": [], "consolidated_treasury": "", "share_components": []}
+SHARE_FIELDS = {"security_class": "", "share_classes": [], "consolidated_treasury": "", "share_components": [],
+                "segment_components": []}
 
 CURRENCY_NAMES: dict[str, str] = FILING_REFERENCE["currency_names"]
 _CURRENCY_NAME = re.compile(r"\b(?:" + "|".join(CURRENCY_NAMES) + r"|(?:u\.?s\.?|united states) dollars)\b", re.I)
@@ -211,7 +212,7 @@ def include_filed_statements(
         listings = share_reconciliation.common_listings(filing.root)
         shares = _share_contexts(rows, text, src.get("period", ""), listings)
         consolidated = (r for r in rows if not r["dimensions"] and r["definition"] not in SHARE_COUNTS)
-        for r in chain(consolidated, shares):
+        for r in chain(consolidated, shares, segment_totals(rows, concepts)):
             if r["definition"] not in concepts or (r["definition"] == COVER_SHARES and r["period_end"] > src["filed"]):
                 continue
             ns, _, tag = r["definition"].partition(":")
@@ -236,6 +237,40 @@ def include_filed_statements(
     return currency
 
 
+def segment_totals(rows: list[dict[str, Any]], concepts: set[str]) -> list[dict[str, Any]]:
+    """A balance the filing gives only by segment, such as Berkshire's cash for "Insurance and Other" and for
+    "Railroad, Utilities and Energy", summed into one company total. Kept only when the same segments' total assets
+    add up to the filed consolidated total assets on that date, so together the segments are the whole company,
+    and every segment files the balance once."""
+    instant = [r for r in rows if not r["period_start"] and r["definition"] in concepts | {"us-gaap:Assets"}]
+    consolidated = {(r["definition"], r["period_end"], r["unit"]) for r in instant if not r["dimensions"]}
+    totals = {(r["period_end"], r["unit"]): r for r in instant if r["definition"] == "us-gaap:Assets" and not r["dimensions"]}
+    by: dict[tuple[str, str, str, str], dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
+    for r in instant:
+        if len(r["dimensions"]) == 1:
+            [(axis, member)] = r["dimensions"].items()
+            if not axis.endswith(("ClassOfStockAxis", "EquityComponentsAxis")):
+                by[r["definition"], r["period_end"], r["unit"], axis][member].append(r)
+    out = []
+    for (definition, end, unit, axis), members in by.items():
+        total = totals.get((end, unit))
+        assets = by.get(("us-gaap:Assets", end, unit, axis), {})
+        if definition == "us-gaap:Assets" or (definition, end, unit) in consolidated or not total or len(members) < 2:
+            continue
+        if set(assets) != set(members) or any(len({f["signed"] for f in group}) != 1 for group in (*assets.values(), *members.values())):
+            continue
+        parts = [group[0] for group in assets.values()]
+        slack = sum(share_reconciliation._rounding(f) for f in (*parts, total))
+        if abs(sum(f["signed"] for f in parts) - total["signed"]) > slack:
+            continue
+        facts = [members[m][0] for m in sorted(members)]
+        precision = [int(d) for f in facts if str(d := f.get("decimals", "")).lstrip("-").isdigit()]
+        out.append({**facts[0], "dimensions": {}, "column": "", "printed": "", "signed": sum(f["signed"] for f in facts),
+                    "decimals": str(min(precision)) if len(precision) == len(facts) else "INF",
+                    "segment_components": facts})  # fmt: skip
+    return out
+
+
 def _recheck_vintages(raw: dict[str, Any], cache: Path, cik: int, as_of: str, sources: dict[str, FilingSource]) -> None:
     """Reopen cached statements when the same period and concept differ by an exact reporting scale."""
     requests: dict[str, dict[tuple[Any, ...], tuple[list[dict[str, Any]], set[float]]]] = defaultdict(dict)
@@ -247,7 +282,8 @@ def _recheck_vintages(raw: dict[str, Any], cache: Path, cik: int, as_of: str, so
             for r in values:
                 if (
                     r.get("accn")
-                    and not (r.get("security_class") or r.get("dimensions") or r.get("share_components"))
+                    and not (r.get("security_class") or r.get("dimensions") or r.get("share_components")
+                             or r.get("segment_components"))
                     and floor <= r.get("end", "")
                     and xbrl_facts.dated_fact(r, as_of)
                     and xbrl_facts.statement_source(raw, r)

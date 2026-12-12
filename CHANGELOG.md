@@ -6,6 +6,9 @@
 
 - Insurers, real estate investment trusts and chip makers get their own research questions: underwriting, reserves and capital; leases, occupancy and funds from operations; process technology, capacity and the industry cycle.
 - Research agents are asked for one fact per claim, with every part of the statement in its own passage. Compound claims made the first check drop two thirds or more of the claims and cost a repair round.
+- Share classes with a fixed conversion ratio, such as Berkshire's Class A at 1,500 Class B, are counted together in the listed class's shares. The ratio must come from the company's own filed share count in class equivalents, reconciled on every date it is filed, or from per-class diluted EPS that keeps one whole-number ratio in every period. Per-share values and the share count were withheld for these companies.
+- A balance the company files only by segment, such as Berkshire's cash, is summed into a company total when the same segments' total assets add up to the consolidated total assets.
+- Insurers are checked for the key figures their statements have under SEC Regulation S-X Article 7: equity and cash in place of operating income and long-term debt, which an insurer's statements do not present.
 
 ### Fixes
 

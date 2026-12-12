@@ -137,7 +137,7 @@ def typed_rows(rows: list[dict[str, Any]], lines: set[str]) -> list[dict[str, An
             or revisions.get((tag, fact_scope(row)))
             or SCORECARD_TAGS.get(tag, ("", ""))[0]
         )
-        if row.get("share_components") or not metric or row["line"] not in lines:
+        if row.get("share_components") or row.get("segment_components") or not metric or row["line"] not in lines:
             continue
         authority = row_authority(row, metric, SOURCE)
         if authority is None:

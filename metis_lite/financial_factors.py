@@ -384,7 +384,8 @@ class Facts:
         metrics = {"common_shares_outstanding", "economic_common_shares", "diluted_eps"}
         rows = [r for r in self.rows if r["metric"] in metrics and r["period_end"] in (first, last)]
         a, b = (figures.common_shares(rows, day) for day in (first, last))
-        if not a or not b or a["classes"] != b["classes"] or a.get("equal_eps_classes") != b.get("equal_eps_classes"):
+        if (not a or not b or a["classes"] != b["classes"] or a.get("equal_eps_classes") != b.get("equal_eps_classes")
+                or a.get("class_ratios") != b.get("class_ratios")):  # fmt: skip
             return self.diluted_change()
         chosen = [r for r in rows if r["id"] in a["ids"] + b["ids"]]
         opening, closing = a["value"], b["value"]

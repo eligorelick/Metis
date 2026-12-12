@@ -121,7 +121,7 @@ def figure_checks(figs: list[dict[str, Any]], bank: bool) -> list[str]:
     for end in sorted(dates):
         if not common_shares(figs, end):
             notes.append(
-                f"The combined common share count at {end} is withheld. The filing needs dated counts and equal, nonzero diluted EPS for each outstanding class."
+                f"The combined common share count at {end} is withheld. The filing needs dated counts and, for each outstanding class, diluted EPS that is equal or keeps one fixed whole-number ratio in every period it prints."
             )
     for end, ni in sorted((fy["net_income"] | fy["diluted_common_income"]).items()):
         numerator_label = METRICS["diluted_common_income"] if end in fy["diluted_common_income"] else "Net income"

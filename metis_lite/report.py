@@ -176,6 +176,8 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
                 if metric == "common_shares_outstanding":
                     if col[0] != "year_to_date" and (shares := common_shares(figs, col[1])):
                         amount = fmt(shares["value"], "shares")
+                        if unit := shares.get("ratio_unit_class"):
+                            amount += f" in Class {unit} equivalents"
                         cells[col] = _cell(" ".join(shares["ids"]), _level(shares["ids"]), amount)
                 elif f := by_period.get((metric, *col)) or by_period.get((FALLBACK.get(metric, ""), *col)):
                     point = f["period_type"] == "balance_sheet_date"

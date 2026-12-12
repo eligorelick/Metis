@@ -337,7 +337,7 @@ def _publish_cases(
                  else "discounted FCFF and perpetuity + carrying-value equity bridge")  # fmt: skip
     denominator = (
         shares.get("formula")
-        if shares.get("diluted") or shares.get("equal_eps_classes")
+        if shares.get("diluted") or shares.get("equal_eps_classes") or shares.get("class_ratios")
         else "dated common shares outstanding"
     )
     formula = f"max(0, {numerator}) / {denominator}"

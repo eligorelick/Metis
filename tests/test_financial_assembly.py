@@ -275,3 +275,79 @@ def test_valuation_prefers_filed_cover_classes_and_falls_back_to_diluted_shares(
     assert input_confidence.valuation_share_counts([a, diluted], day) is None
     fallback = input_confidence.valuation_share_counts([diluted], day)
     assert fallback["value"] == 111 and fallback["confidence"] == "Estimated"
+
+
+def _berkshire(day="2025-12-31", a=515_835, b=1_383_582_639, equivalent=1_438_223, accession="0001193125-26-083899"):
+    rows = [_class_row(name, count, ("A", "B", "brka:EquivalentClassAMember"), day)
+            for name, count in (("A", a), ("B", b), ("brka:EquivalentClassAMember", equivalent)) if count]  # fmt: skip
+    listings = [dict(symbol=f"BRK-{c}", security_class=c, title=f"Class {c} Common Stock") for c in "AB"]
+    for row in rows:
+        row["authority"]["accession"], row["common_listings"] = accession, listings
+    return rows
+
+
+def test_a_filed_class_equivalent_total_fixes_the_conversion_ratio():
+    # Berkshire, December 2026: one Class A share equals 1,500 Class B shares, and the 10-K files the total in Class A
+    # equivalents. Requiring equal EPS per class withheld the share count, per-share values and P/E.
+    filed = _berkshire()
+    shares = figures.common_shares(filed, "2025-12-31")
+    assert shares["value"] == 515_835 * 1_500 + 1_383_582_639
+    assert shares["class_ratios"] == {"A": 1_500, "B": 1} and shares["ratio_unit_class"] == "B"
+    assert shares["classes"] == ["A", "B"] and "1,500" in shares["formula"]
+    # a later cover count without the total uses the ratio the company filed
+    cover = _berkshire("2026-10-28", 480_476, 1_403_805_594, 0, "0001193125-26-452412")
+    assert figures.common_shares(filed + cover, "2026-10-28")["value"] == 480_476 * 1_500 + 1_403_805_594
+    assert not figures.common_shares(cover, "2026-10-28")
+    # a total that does not reconcile to one whole-number ratio is refused
+    assert not figures.common_shares(_berkshire(equivalent=1_438_100), "2025-12-31")
+    earlier = _berkshire("2024-12-31", 546_189, 1_338_051_639, 1_438_223, "0000950170-25-025210")  # also 1,500
+    assert figures.common_shares(filed + earlier, "2025-12-31")["value"] == shares["value"]
+    changed = _berkshire("2024-12-31", 546_189, 892_234_000, 1_438_223, "0000950170-25-025210")  # 1,000
+    assert not figures.common_shares(filed + changed, "2025-12-31")
+
+
+@pytest.mark.parametrize("ticker, value", [("BRK-B", 2_157_335_139), ("BRK-A", 2_157_335_139 / 1_500)])
+def test_the_share_count_is_in_the_listed_class(ticker, value):
+    company = dict(cik="123", as_of="2026-11-01", ticker=ticker)
+    shares = input_confidence.valuation_share_counts(input_confidence.assess(_berkshire(), company), "2025-12-31",
+                                                     ticker=ticker)  # fmt: skip
+    assert shares["value"] == pytest.approx(value)
+
+
+def test_per_class_eps_in_a_fixed_whole_ratio_in_every_period():
+    day = "2026-10-03"
+    a, b = _class_row("A", 10), _class_row("B", 3_000)
+
+    def eps(row, value, year):
+        out = _filed_eps({**row, "period_end": f"{year}-{day[5:]}"})[0]
+        out["authority"] = {**out["authority"], "end": f"{year}-{day[5:]}", "start": f"{year}-01-01"}
+        return {**out, "id": f"{out['id']}-{year}", "value": value, "authority": {**out["authority"], "value": value}}
+
+    two_years = [eps(a, 3_000.0, 2026), eps(b, 2.0, 2026), eps(a, 1_500.0, 2025), eps(b, 1.0, 2025)]
+    shares = figures.common_shares([a, b, *two_years], day)
+    assert shares["value"] == 10 * 1_500 + 3_000 and shares["class_ratios"] == {"A": 1_500, "B": 1}
+    assert not figures.common_shares([a, b, *two_years[:2]], day)  # one period cannot show the ratio is fixed
+    assert not figures.common_shares([a, b, *two_years[:3], eps(b, 1.5, 2025)], day)  # the ratio changed
+    assert not figures.common_shares([a, b, *two_years[:2], eps(a, 2.1, 2025), eps(b, 2.0, 2025)], day)
+
+
+def _segment_fact(definition, value, member=None, axis="srt:ProductOrServiceAxis"):
+    return dict(definition="us-gaap:" + definition, period_start="", period_end="2026-09-30", unit="USD", signed=value,
+                dimensions={axis: "brka:" + member} if member else {}, column="c", decimals="-6", printed="1",
+                exponent=6)  # fmt: skip
+
+
+def test_a_balance_filed_only_by_segment_is_summed_when_the_segments_make_up_the_company():
+    # Berkshire files cash only for "Insurance and Other" and for "Railroad, Utilities and Energy". Its segments'
+    # total assets add up to consolidated total assets, so their cash adds up to the company's cash.
+    concepts = {"us-gaap:CashAndCashEquivalentsAtCarryingValue"}
+    facts = [_segment_fact("Assets", 1_303_907e6), _segment_fact("Assets", 1_049_436e6, "InsuranceAndOtherMember"),
+             _segment_fact("Assets", 254_471e6, "RailroadUtilitiesAndEnergyMember"),
+             _segment_fact("CashAndCashEquivalentsAtCarryingValue", 36_034e6, "InsuranceAndOtherMember"),
+             _segment_fact("CashAndCashEquivalentsAtCarryingValue", 4_666e6, "RailroadUtilitiesAndEnergyMember")]  # fmt: skip
+    [total] = filing_inputs.segment_totals(facts, concepts)
+    assert total["signed"] == 40_700e6 and total["dimensions"] == {} and len(total["segment_components"]) == 2
+    assert not filing_inputs.segment_totals([{**facts[0], "signed": 1_400_000e6}, *facts[1:]], concepts)  # not the whole
+    assert not filing_inputs.segment_totals([*facts[:4]], concepts)  # one segment's cash is missing
+    consolidated = _segment_fact("CashAndCashEquivalentsAtCarryingValue", 40_700e6)
+    assert not filing_inputs.segment_totals([*facts, consolidated], concepts)  # the company total is filed

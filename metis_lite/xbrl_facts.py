@@ -284,6 +284,38 @@ def _share_derivation(row: dict[str, Any]) -> None:
     )
 
 
+def _segment_derivation(row: dict[str, Any]) -> None:
+    components = row.get("segment_components")
+    if not components:
+        return
+    leaves = []
+    for fact in components:
+        member = next(iter(fact["dimensions"].values()))
+        value, scale = value_text(fact["signed"], row["unit"])
+        leaf = {
+            **{key: row[key] for key in ("start", "end", "kind", "unit", "issuer", "accession", "filed")},
+            "tag": fact["definition"],
+            "val": fact["signed"],
+            "value": value,
+            "scale": scale,
+            "row_id": row["row_id"] + "." + member.split(":")[-1],
+            "dimensions": fact["dimensions"],
+            "column": fact["column"],
+        }
+        filing = f"{row['form']} filed {row['filed']} {row['accession']} ? context {fact['column']} ? segment {member}"
+        leaf["line"] = _line(statement_concepts()[row["tag"]][1] + ", one segment", fact["definition"], leaf, filing)
+        leaves.append(leaf)
+    names = ", ".join(next(iter(f["dimensions"].values())).split(":")[-1].removesuffix("Member") for f in components)
+    row["derivation_rows"] = leaves
+    row["formula"] = f"sum of the amounts filed for each segment ({names}), whose total assets add up to the company's total assets"
+    row["line"] = _line(
+        statement_concepts()[row["tag"]][1] + ", summed across the segments",
+        "us-gaap:" + row["tag"],
+        row,
+        f"{row['form']} filed {row['filed']} {row['accession']}",
+    )
+
+
 def statement_unit(metric: str, currency: str) -> str:
     """Return the dimension used to read, request and validate a statement metric."""
     if metric in {"diluted_shares", "common_shares_outstanding", "preferred_shares"}:
@@ -415,6 +447,7 @@ def _identify_rows(data: dict[str, Any], rows: list[dict[str, Any]]) -> None:
             + (" (Item 2.02)" if r["form"].removesuffix("/A") == "8-K" else ""),
         )
         _share_derivation(r)
+        _segment_derivation(r)
 
 
 def _append_zero_preferred_equity(rows: list[dict[str, Any]], currency: str) -> None:

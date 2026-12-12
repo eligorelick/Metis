@@ -17,7 +17,11 @@ KEY_METRICS = {"general": ["revenue", "operating_income", "net_income", "diluted
                            "cash_and_equivalents", "long_term_debt", "diluted_shares"],
                # Loans are left out: banks file that line gross, net or part at fair value, so no one tag fills it.
                "banks": ["net_interest_income", "noninterest_income", "noninterest_expense", "net_income",
-                         "total_deposits", "total_equity", "diluted_shares"]}  # fmt: skip
+                         "total_deposits", "total_equity", "diluted_shares"],
+               # SEC Regulation S-X Article 7 sets an insurer's statements: no operating income subtotal and an
+               # unclassified balance sheet, so no long-term debt line. Equity and cash take their places.
+               "insurers": ["revenue", "net_income", "diluted_eps", "operating_cash_flow", "cash_and_equivalents",
+                            "total_equity", "diluted_shares"]}  # fmt: skip
 
 
 def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: list[dict[str, Any]],
@@ -161,7 +165,7 @@ def _layout_coverage(
         for f in figs
         if f["period_end"] == annual and f["period_type"] in ("fiscal_year", "balance_sheet_date")
     }
-    key = KEY_METRICS["banks" if playbook == "banks" else "general"]
+    key = KEY_METRICS.get(playbook or "", KEY_METRICS["general"])
     missing = [f"a verified figure for {filing_figures.METRICS[m].lower()}" for m in key if m not in have]
     for spec in (*research.SPECS, research.RIVALS):
         if _read(run_dir / "agents" / f"{spec.name}.json", {}).get("failed"):
