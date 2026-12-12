@@ -377,3 +377,27 @@ def test_a_contact_the_sec_header_cannot_carry_is_refused(tmp_path, monkeypatch)
     monkeypatch.setenv("EDGAR_CONTACT", "Łukasz Nowak lukasz@example.com")
     with pytest.raises(RuntimeError, match="Latin letters"):
         sec.edgar_contact()
+
+
+def test_a_started_report_can_move_one_stage_to_another_model_of_the_same_subscription(tmp_path):
+    # When one model reaches its own usage limit, an unfinished report can finish its stages on another.
+    with pytest.raises(ValueError, match="hasn't started"):
+        run_settings.switch_model(tmp_path, "research", run_settings.SONNET)
+    policy = run_settings.reader_default("claude")
+    run_settings.write(tmp_path / run_settings.SNAPSHOT, {
+        "report": run_settings.defaults(), "billing": {"claude": "claude-subscription"},
+        "edgar_contact": "Example test@example.com", "filing_reader": policy,
+        "filing_reader_access": run_settings.reader_access(policy)}, immutable=True)  # fmt: skip
+    pinned = run_settings.snapshot(tmp_path)
+    moved = run_settings.switch_model(tmp_path, "research", run_settings.SONNET, "usage limit")
+    assert moved["report"]["research"]["model"] == run_settings.SONNET and moved["filing_reader"] == policy
+    assert moved["switches"][0] | {"at": ""} == {"role": "research", "from": pinned["report"]["research"]["model"],
+                                                "to": run_settings.SONNET, "at": "", "reason": "usage limit"}  # fmt: skip
+    assert run_settings.snapshot(tmp_path) == moved
+    for role, model, message in [("checker", run_settings.SONNET, "sealed"), ("writing", "gpt-5", "Choose one"),
+                                 ("research", run_settings.SONNET, "already uses"), ("editor", run_settings.OPUS, "no editor")]:  # fmt: skip
+        with pytest.raises(ValueError, match=message):
+            run_settings.switch_model(tmp_path, role, model)
+    assert run_settings.snapshot(tmp_path) == moved  # a refused switch changes nothing
+    writing = run_settings.switch_model(tmp_path, "writing", run_settings.OPUS)
+    assert writing["report"]["writing"]["model"] == run_settings.OPUS and len(writing["switches"]) == 2

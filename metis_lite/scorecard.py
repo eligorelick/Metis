@@ -64,6 +64,11 @@ def interpolate(value: float, knots: tuple[float, ...], scores: tuple[int, ...] 
     return float(pairs[-1][1])
 
 
+# Revenue growth and share dilution mean the same thing for an insurer, a REIT or a holding company as for anyone
+# else, so they are graded on every route. Margins, free cash flow and leverage need a sector's own measures.
+ROUTE_NEUTRAL = frozenset({"growth", "capital_allocation"})
+
+
 def route(company: dict[str, Any]) -> str:
     """Choose the financial rubric for the company profile."""
     if bank_method(company):
@@ -309,7 +314,7 @@ def _financial_factor(
     conflict = False
     anchors = PAYOUT_POINTS if bank and key == "capital_allocation" else POINTS
     try:
-        if route_name == "research_only":
+        if route_name == "research_only" and key not in ROUTE_NEUTRAL:
             raise Unavailable("An applicable sector-specific financial rubric is unavailable.")
         if not bank and key == "profitability":
             value, label, knots, measurement = _operating_profitability(company, facts)
@@ -377,7 +382,7 @@ def _financial_factor(
     }
     if measurement:
         factor["measurement"] = measurement
-    return FinancialFactor(**factor, grade=_summary([factor], allowed=route_name != "research_only"))
+    return FinancialFactor(**factor, grade=_summary([factor], allowed=route_name != "research_only" or key in ROUTE_NEUTRAL))
 
 
 FAMILY_TOO_FEW = "Fewer than two of its three evidence areas could be graded."

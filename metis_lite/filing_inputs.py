@@ -21,8 +21,13 @@ from .text import html_to_text
 COVER_SHARES = "dei:EntityCommonStockSharesOutstanding"
 SHARE_COUNTS = {COVER_SHARES, "us-gaap:CommonStockSharesOutstanding"}
 INLINE_FIELDS = ("column", "dimensions", "decimals", "printed", "exponent")
-SHARE_FIELDS = {"security_class": "", "share_classes": [], "consolidated_treasury": "", "share_components": [],
-                "segment_components": []}
+SHARE_FIELDS = {
+    "security_class": "",
+    "share_classes": [],
+    "consolidated_treasury": "",
+    "share_components": [],
+    "segment_components": [],
+}
 
 CURRENCY_NAMES: dict[str, str] = FILING_REFERENCE["currency_names"]
 _CURRENCY_NAME = re.compile(r"\b(?:" + "|".join(CURRENCY_NAMES) + r"|(?:u\.?s\.?|united states) dollars)\b", re.I)
@@ -244,7 +249,9 @@ def segment_totals(rows: list[dict[str, Any]], concepts: set[str]) -> list[dict[
     and every segment files the balance once."""
     instant = [r for r in rows if not r["period_start"] and r["definition"] in concepts | {"us-gaap:Assets"}]
     consolidated = {(r["definition"], r["period_end"], r["unit"]) for r in instant if not r["dimensions"]}
-    totals = {(r["period_end"], r["unit"]): r for r in instant if r["definition"] == "us-gaap:Assets" and not r["dimensions"]}
+    totals = {
+        (r["period_end"], r["unit"]): r for r in instant if r["definition"] == "us-gaap:Assets" and not r["dimensions"]
+    }
     by: dict[tuple[str, str, str, str], dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
     for r in instant:
         if len(r["dimensions"]) == 1:
@@ -257,7 +264,9 @@ def segment_totals(rows: list[dict[str, Any]], concepts: set[str]) -> list[dict[
         assets = by.get(("us-gaap:Assets", end, unit, axis), {})
         if definition == "us-gaap:Assets" or (definition, end, unit) in consolidated or not total or len(members) < 2:
             continue
-        if set(assets) != set(members) or any(len({f["signed"] for f in group}) != 1 for group in (*assets.values(), *members.values())):
+        if set(assets) != set(members) or any(
+            len({f["signed"] for f in group}) != 1 for group in (*assets.values(), *members.values())
+        ):
             continue
         parts = [group[0] for group in assets.values()]
         slack = sum(share_reconciliation._rounding(f) for f in (*parts, total))
@@ -282,8 +291,12 @@ def _recheck_vintages(raw: dict[str, Any], cache: Path, cik: int, as_of: str, so
             for r in values:
                 if (
                     r.get("accn")
-                    and not (r.get("security_class") or r.get("dimensions") or r.get("share_components")
-                             or r.get("segment_components"))
+                    and not (
+                        r.get("security_class")
+                        or r.get("dimensions")
+                        or r.get("share_components")
+                        or r.get("segment_components")
+                    )
                     and floor <= r.get("end", "")
                     and xbrl_facts.dated_fact(r, as_of)
                     and xbrl_facts.statement_source(raw, r)

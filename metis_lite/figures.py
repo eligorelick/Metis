@@ -628,7 +628,9 @@ def _class_shares(dated: list[dict[str, Any]], end: str, figs: list[dict[str, An
         unit = next(name for name, n in ratios.items() if n == 1)
         result["class_ratios"], result["ratio_unit_class"] = ratios, unit
         result["ids"] += list(dict.fromkeys(i for i in proof if i not in result["ids"]))
-        terms = ", ".join(f"one class {name} share = {n:,} class {unit} shares" for name, n in sorted(ratios.items()) if n > 1)
+        terms = ", ".join(
+            f"one class {name} share = {n:,} class {unit} shares" for name, n in sorted(ratios.items()) if n > 1
+        )
         result["formula"] += f", in class {unit} equivalents: {basis} one fixed ratio on every date, {terms}"
     elif eps:
         result["equal_eps_classes"] = sorted(eps)

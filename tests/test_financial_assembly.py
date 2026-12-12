@@ -347,7 +347,9 @@ def test_a_balance_filed_only_by_segment_is_summed_when_the_segments_make_up_the
              _segment_fact("CashAndCashEquivalentsAtCarryingValue", 4_666e6, "RailroadUtilitiesAndEnergyMember")]  # fmt: skip
     [total] = filing_inputs.segment_totals(facts, concepts)
     assert total["signed"] == 40_700e6 and total["dimensions"] == {} and len(total["segment_components"]) == 2
-    assert not filing_inputs.segment_totals([{**facts[0], "signed": 1_400_000e6}, *facts[1:]], concepts)  # not the whole
+    assert not filing_inputs.segment_totals(
+        [{**facts[0], "signed": 1_400_000e6}, *facts[1:]], concepts
+    )  # not the whole
     assert not filing_inputs.segment_totals([*facts[:4]], concepts)  # one segment's cash is missing
     consolidated = _segment_fact("CashAndCashEquivalentsAtCarryingValue", 40_700e6)
     assert not filing_inputs.segment_totals([*facts, consolidated], concepts)  # the company total is filed

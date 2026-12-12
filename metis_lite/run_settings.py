@@ -23,6 +23,7 @@ REPORT_MODELS = {"claude": MODELS, "codex": (codex_transport.ASTRA, codex_transp
 BILLING = {**provider_auth.BILLING, "codex": provider_auth.CHATGPT_BILLING}
 EFFORTS = ("low", "medium", "high")
 SNAPSHOT = "run_settings.json"
+SWITCHES = "run_settings_switches.json"  # model switches made after the report started, applied over the snapshot
 ACCOUNT_FILES = {"claude": ".report-account.json", "codex": ".report-codex-account.json"}
 VALIDATION_POLICY = "claude-max"
 READER_MODES = ("automatic", "disabled")
@@ -139,6 +140,7 @@ def snapshot(directory: Path) -> dict[str, Any] | None:
             raise ValueError("The pinned report settings are missing. Restore run_settings.json to resume.") from error
         return None
     try:
+        switches = _apply_switches(directory, data)
         data["report"] = validate(data["report"])
         if not isinstance(data["edgar_contact"], str):
             raise ValueError
@@ -167,9 +169,68 @@ def snapshot(directory: Path) -> dict[str, Any] | None:
             or not all(re.fullmatch(r"[0-9a-f]{64}", digest) for digest in data["accounts"].values())
         ):
             raise ValueError
-        return {key: data[key] for key in ("report", "billing", "edgar_contact", "market_source", "validation_policy", "filing_reader", "filing_reader_access", "accounts") if key in data}  # fmt: skip
+        kept = {key: data[key] for key in ("report", "billing", "edgar_contact", "market_source", "validation_policy", "filing_reader", "filing_reader_access", "accounts") if key in data}  # fmt: skip
+        return {**kept, "switches": switches} if switches else kept
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise ValueError("The report settings snapshot is invalid.") from exc
+
+
+def _role(data: dict[str, Any], role: str) -> tuple[dict[str, Any], str]:
+    if role in STAGES:
+        return data["report"][role], data["report"][role].get("provider", "claude")
+    from .reader_provider import ROLES, role_provider
+
+    if role not in ROLES or "filing_reader" not in data:
+        raise ValueError(f"This report has no {role} role.")
+    return data["filing_reader"][role], role_provider(data["filing_reader"], role)
+
+
+def _apply_switches(directory: Path, data: dict[str, Any]) -> list[dict[str, str]]:
+    """Apply the recorded model switches, in order, to the pinned settings."""
+    path = directory / SWITCHES
+    if not path.exists():
+        return []
+    switches = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(switches, list):
+        raise ValueError
+    for switch in switches:
+        choice, _ = _role(data, switch["role"])
+        if choice["model"] != switch["from"]:
+            raise ValueError
+        choice["model"] = switch["to"]
+    return switches
+
+
+def switch_model(directory: Path, role: str, model: str, reason: str = "") -> dict[str, Any]:
+    """Move one stage of a started report to another supported model of the same subscription, such as when the
+    first model reaches its own usage limit. The switch is recorded with the settings; nothing else changes. The
+    filing reader's two models stay: each sealed answer is keyed to the pair, and a saved answer doesn't say which
+    model wrote it, so a switch would either redo every answer or misattribute the earlier ones."""
+    settings = snapshot(directory)
+    if not settings:
+        raise ValueError("This report hasn't started, so its settings can still be changed in Settings.")
+    if role in ("reader", "checker"):
+        raise ValueError("The filing reader's models are sealed into its saved answers. Resume after the limit resets.")
+    if role not in STAGES:
+        raise ValueError(f"This report has no {role} stage. Choose research, writing or checking.")
+    choice, provider = _role(settings, role)
+    if model == choice["model"]:
+        raise ValueError(f"The {role} role already uses {model}.")
+    if model not in REPORT_MODELS.get(provider, ()):
+        raise ValueError(f"Choose one of: {', '.join(REPORT_MODELS.get(provider, ()))}.")
+    path = directory / SWITCHES
+    before = path.read_text(encoding="utf-8") if path.exists() else None
+    switch = {"role": role, "from": choice["model"], "to": model, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+              "reason": reason[:300]}  # fmt: skip
+    write(path, [*settings.get("switches", []), switch])
+    try:
+        return snapshot(directory) or {}
+    except ValueError as error:
+        if before is None:
+            path.unlink()
+        else:
+            path.write_text(before, encoding="utf-8")
+        raise ValueError(f"Switching the {role} role to {model} isn't supported for this report.") from error
 
 
 def write(path: Path, data: Any, *, immutable: bool = False, indent: int = 2, ensure_ascii: bool = True) -> None:

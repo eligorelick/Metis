@@ -307,7 +307,9 @@ def _segment_derivation(row: dict[str, Any]) -> None:
         leaves.append(leaf)
     names = ", ".join(next(iter(f["dimensions"].values())).split(":")[-1].removesuffix("Member") for f in components)
     row["derivation_rows"] = leaves
-    row["formula"] = f"sum of the amounts filed for each segment ({names}), whose total assets add up to the company's total assets"
+    row["formula"] = (
+        f"sum of the amounts filed for each segment ({names}), whose total assets add up to the company's total assets"
+    )
     row["line"] = _line(
         statement_concepts()[row["tag"]][1] + ", summed across the segments",
         "us-gaap:" + row["tag"],

@@ -9,6 +9,9 @@
 - Share classes with a fixed conversion ratio, such as Berkshire's Class A at 1,500 Class B, are counted together in the listed class's shares. The ratio must come from the company's own filed share count in class equivalents, reconciled on every date it is filed, or from per-class diluted EPS that keeps one whole-number ratio in every period. Per-share values and the share count were withheld for these companies.
 - A balance the company files only by segment, such as Berkshire's cash, is summed into a company total when the same segments' total assets add up to the consolidated total assets.
 - Insurers are checked for the key figures their statements have under SEC Regulation S-X Article 7: equity and cash in place of operating income and long-term debt, which an insurer's statements do not present.
+- Revenue growth and share dilution are graded for insurers, REITs and other companies on the research-only route. Margins, cash flow, leverage and the business grade stay withheld there.
+- A moat finding about one business of a company with several counts only when that business is at least a tenth of revenue or operating profit, the ASC 280 threshold for a reportable segment. A move under one percent in one quarter is not a finding. Lawsuits, verdicts, accidents and disasters no longer count as missed plans.
+- `python -m metis_lite switch-model RUN_DIR STAGE MODEL` moves the research, writing or checking stage of an unfinished report to another model of the same subscription, such as when one model reaches its usage limit. The switch is recorded with the report's settings. The filing reader's pair stays fixed, because its sealed answers are keyed to that pair.
 
 ### Fixes
 

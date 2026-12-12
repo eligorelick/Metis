@@ -51,8 +51,12 @@ def render(name: str, data: dict[str, Any], as_of: str) -> str:
     if data.get("foreign_research"):
         head.insert(-1, "Foreign reporting research using foreign filings and the declared reporting currency.")
     lines = [r["line"] for r in data["rows"]]
-    lines += [leaf["line"] for r in data["rows"] if r.get("share_components") or r.get("segment_components")
-              for leaf in r["derivation_rows"]]
+    lines += [
+        leaf["line"]
+        for r in data["rows"]
+        if r.get("share_components") or r.get("segment_components")
+        for leaf in r["derivation_rows"]
+    ]
     if data.get("scorecard_revisions"):
         lines += ["Earlier filing observations for comparison with the latest reported amounts."]
         lines += [r["line"] for r in data["scorecard_revisions"]]
@@ -356,8 +360,12 @@ def _filled_figure(
         suffix = hashlib.sha256(repr((row["row_id"], row["line"], refs)).encode()).hexdigest()[:16]
         it["id"] += "_" + suffix
     authority = row_authority(row, metric, source)
-    plain = (not row.get("derived") and not row.get("share_components") and not row.get("segment_components")
-             and row["tag"] != "NoPreferredSharesOutstanding")
+    plain = (
+        not row.get("derived")
+        and not row.get("share_components")
+        and not row.get("segment_components")
+        and row["tag"] != "NoPreferredSharesOutstanding"
+    )
     if authority and plain:
         it["authority"] = authority
     derivation_rows = row.get("derivation_rows", [])

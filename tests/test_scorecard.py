@@ -2427,3 +2427,15 @@ def test_adverse_sentence_split_by_text_wrapping_is_rejoined():
     sid = "_item-7.txt"
     found = scorecard_evidence.checklist(COMPANY, {sid: source(sid, "\n".join(lines))})["retention"]["candidates"]
     assert [c["rule"] for c in found] == ["material_customer_concentration"]
+
+
+def test_growth_is_graded_on_the_research_only_route():
+    # Berkshire, December 2026: the insurance industry code withheld even revenue growth, though growth means the same
+    # for an insurer or a holding company. Margins, cash flow and leverage stay withheld; so does the business grade.
+    rows = [fig("revenue", y, v) for y, v in zip(YEARS, (100, 109, 118, 130), strict=True)]
+    rows.append(fig("operating_income", YEARS[-1], 12))
+    result = build({**COMPANY, "sic": "6331"}, rows, [], fiscal_years=YEARS)
+    graded = factors(result)
+    assert result["route"] == "research_only" and graded["growth"]["grade"]["letter"]
+    assert graded["profitability"]["score"] is None and "sector-specific" in graded["profitability"]["reason"]
+    assert result["business"]["letter"] is None

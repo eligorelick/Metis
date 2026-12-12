@@ -14,7 +14,7 @@ def test_validation_commands_expose_help_without_starting_a_run(module: str, opt
     assert option in result.stdout
 
 
-def test_only_report_and_layout_are_public_commands() -> None:
+def test_only_report_layout_and_switch_model_are_public_commands() -> None:
     result = subprocess.run(
         [sys.executable, "-m", "metis_lite", "filed-figures", "reference.json"],
         capture_output=True,
@@ -22,4 +22,4 @@ def test_only_report_and_layout_are_public_commands() -> None:
         check=False,
     )
     assert result.returncode == 2
-    assert "{report,layout}" in result.stderr
+    assert "{report,layout,switch-model}" in result.stderr
