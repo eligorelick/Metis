@@ -11,10 +11,10 @@ from urllib.parse import urlsplit
 
 from . import reader, scorecard_evidence
 from .assumptions import LONG_RUN, REVENUE_GROWTH_CAP, SCENARIOS
-from .figures import METRICS, fmt, rounded
+from .figures import METRICS, Row, fmt, rounded
 from .filing_types import filing_index
 from .input_confidence import weakest
-from .market_metrics import long_date, price_gap
+from .market_metrics import long_date, price_gap, share_caption
 from .narrative_checks import style_amounts
 from .reference_data import REPORT_LABELS as _LABELS
 from .scenario_drivers import competitive_capital, interim_sales, seasonal_sales
@@ -25,7 +25,6 @@ from .text import company_name
 from .valuation import CASE_NAMES
 
 SLOT_NAMES = _LABELS["slot_names"]
-Row = dict[str, Any]
 FINANCIAL_LABELS = _LABELS["financial_labels"]
 BODY_NUMBER = re.compile(
     r"(?<![\w.+-])(?P<dollar>-?\$)?(?P<number>-?\d(?:[\d,]*\d)?(?:\.\d+)?(?:e[+-]?\d+)?)"
@@ -581,7 +580,7 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
     equity = close * shares["value"] if shares_bound and share_ids and all(i in ev for i in share_ids) else None
     equity_id, enterprise_id = "calc:issuer_equity", "calc:issuer_enterprise"
     if equity is not None:
-        formula = f"Closing share price ({close!r}) × {_share_caption(shares)} ({shares['value']!r})"
+        formula = f"Closing share price ({close!r}) × {share_caption(shares)} ({shares['value']!r})"
         calculated_cell(ev, equity_id, "Common equity market value", equity, currency, formula, [close_id, *share_ids])
     bridge_ids = bridge.get("inputs", [])
     # The bridge is built in the valuation's currency; one with problems has no value.
@@ -675,14 +674,6 @@ def _projected_sales(rows: list[dict[str, Any]]) -> str:
     return f"<p>{label('Estimated')}Projected revenue is {' and '.join(periods)}.</p>"
 
 
-def _share_caption(shares: Mapping[str, Any]) -> str:
-    """Identify the date or duration of the selected valuation denominator."""
-    basis = ("diluted weighted-average common shares for the period ended" if shares.get("diluted")
-             else "common shares outstanding at")  # fmt: skip
-    equivalents = f" in Class {shares['share_class']} equivalents" if shares.get("share_class") else ""
-    return f"{basis} {shares['period_end']}{equivalents}"
-
-
 def _cash_flow_checks(val: ScenarioResult, case: str, ev: dict[str, Row]) -> str:
     row = val["scenarios"][case]
     ref = "calc:value_per_share_" + case
@@ -727,7 +718,7 @@ def _modeled_cases(val: ScenarioResult, ev: dict[str, Row]) -> str:
         "<h3>Shared starting financials</h3>",
         f"<p>{label(start_level)}{cite(start['inputs'], esc(baseline), ev)} · {esc(start['period'])}.</p>",
         f"<p>{label(str(shares.get('confidence', 'Standard')))}{cite(shares['inputs'], esc(amount(shares['value'], 'shares').removesuffix(' shares')), ev)} "
-        f"{esc(_share_caption(shares))}.</p>",
+        f"{esc(share_caption(shares))}.</p>",
     ]
     for note in dict.fromkeys(cast(list[str], val.get("estimates", []))):
         out.append(f"<p>{label('Estimated')}{esc(note)}</p>")

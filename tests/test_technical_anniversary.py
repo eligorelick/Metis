@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from metis_lite import report_presentation, scorecard
+from metis_lite import market, report_presentation, scorecard
 
 COMPANY = {"ticker": "TEST", "cik": 1, "as_of": "2026-11-25"}
 
@@ -56,8 +56,26 @@ def test_new_technicals_selects_the_anniversary_or_the_preceding_close(
     assert str(summary["observations"]) in audit and "adjustment_basis" not in audit
 
 
+def test_no_price_observations_cannot_define_an_annual_window():
+    assert market.annual_window([], date(2026, 1, 1)) is None
+
+
 def test_nearest_after_anniversary_and_over_tolerance_are_ineligible():
     rows = history(date(2026, 11, 25), date(2025, 11, 17), missing=("2025-11-18", "2025-11-19", "2025-11-20",
                                                                   "2025-11-21", "2025-11-24", "2025-11-25"))  # fmt: skip
     grade = scorecard.build(COMPANY, [], [], market_history=rows)["market"]["technicals"]
     assert grade["status"] == "unavailable"
+
+
+def test_price_trend_respects_an_earlier_research_cutoff():
+    rows = history(date(2026, 11, 25), date(2025, 11, 1))
+    company = {**COMPANY, "cutoff": "2026-11-18"}
+    grade = scorecard.build(company, [], [], market_history=rows)["market"]["technicals"]
+    assert grade["price_date"] == "2026-11-18"
+    assert grade["inputs"][0]["start"] == "2025-11-18"
+
+
+@pytest.mark.parametrize("cutoff", [None, ""])
+def test_empty_cutoff_labels_the_grade_with_the_report_day(cutoff):
+    card = scorecard.build({**COMPANY, "cutoff": cutoff}, [], [])
+    assert card["cutoff"] == COMPANY["as_of"]

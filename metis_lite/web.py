@@ -16,12 +16,13 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-import zlib
 from pathlib import Path
 from typing import Any
 
 from .reference_data import SOURCE_REFERENCE
 from .sec import SecClient
+from .source_records import response_body
+from .storage import write, write_bytes, write_evidence
 from .text import html_to_text
 
 USER_AGENT = "Mozilla/5.0 (compatible; metis-lite/0.1; research fetcher)"
@@ -125,11 +126,7 @@ def fetch_page(url: str, run_dir: Path, cache_dir: Path) -> dict[str, Any]:
         try:
             opener = urllib.request.build_opener(_CheckedRedirect)
             with opener.open(req, timeout=40) as resp:
-                raw = resp.read(MAX_BYTES)
-                encoding = resp.headers.get("Content-Encoding", "")
-                if encoding in ("gzip", "deflate"):
-                    decompressor = zlib.decompressobj(47 if encoding == "gzip" else zlib.MAX_WBITS)
-                    raw = decompressor.decompress(raw, MAX_BYTES)
+                raw = response_body(resp, MAX_BYTES)
                 ctype = resp.headers.get("Content-Type", "")
                 final = resp.geturl()
         except Exception as exc:  # network errors are reported to the agent, not raised
@@ -149,14 +146,14 @@ def fetch_page(url: str, run_dir: Path, cache_dir: Path) -> dict[str, Any]:
             title = " ".join(body[start + 1 : end if end != -1 else None].split())[:200]
     published = published_date(body)
     rel = f"sources/web/{sid}.txt"
-    (run_dir / rel).write_text(text, encoding="utf-8")
-    (folder / f"{sid}.raw").write_bytes(raw)
+    write_evidence(run_dir / rel, text)
+    write_bytes(folder / f"{sid}.raw", raw)
     meta = {
         "id": rel, "kind": "sec" if is_filing else "web", "url": url, "final_url": final, "title": title,
         "host": host, "published": published, "fetched": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "sha256": hashlib.sha256(raw).hexdigest(), "chars": len(text),
     }  # fmt: skip
-    meta_path.write_text(json.dumps(meta, indent=1), encoding="utf-8")
+    write(meta_path, meta, indent=1)
     return {**meta, "text": text}
 
 

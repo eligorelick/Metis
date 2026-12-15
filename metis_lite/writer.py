@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import agents, scorecard, verify
-from .figures import fmt
+from .figures import Row, cik, fmt
 from .narrative_checks import (
     BLANK_CELL,
     SECTIONS,
@@ -43,7 +43,7 @@ SENTENCE = object_schema(text=STRING, cites=array(STRING))
 PARAGRAPH = object_schema(heading=STRING, sentences=array(SENTENCE))
 
 
-def schema() -> dict[str, Any]:
+def schema() -> Row:
     """Return the JSON schema for a report draft."""
     table = object_schema(title=STRING, columns=array(STRING), rows=array(object_schema(cells=array(SENTENCE))))
     section = object_schema(
@@ -52,11 +52,11 @@ def schema() -> dict[str, Any]:
     return object_schema(sections=array(section))
 
 
-def _selected(row: dict[str, Any], *keys: str) -> dict[str, Any]:
+def _selected(row: Row, *keys: str) -> Row:
     return {key: row[key] for key in keys if key in row}
 
 
-def _grade_records(saved: Mapping[str, Any]) -> Iterator[tuple[str, str, dict[str, Any]]]:
+def _grade_records(saved: Mapping[str, Any]) -> Iterator[tuple[str, str, Row]]:
     factors = saved["factors"]
     for name in ("business", "fundamentals"):
         ids = [f"grade:factor:{f['id']}" for f in factors if name == "business" or "slots" not in f]
@@ -81,15 +81,15 @@ def _grade_records(saved: Mapping[str, Any]) -> Iterator[tuple[str, str, dict[st
 
 
 def judgment_context(
-    run_dir: Path, company: dict[str, Any], val: dict[str, Any], *, score: Mapping[str, Any] | None = None
-) -> dict[str, dict[str, Any]]:
+    run_dir: Path, company: Row, val: Row, *, score: Mapping[str, Any] | None = None
+) -> dict[str, Row]:
     """Project the saved, issuer-specific code results into stable writer evidence IDs."""
-    result: dict[str, dict[str, Any]] = {}
+    result: dict[str, Row] = {}
     saved: Mapping[str, Any] = scorecard.load(run_dir) if score is None else score
-    ticker, as_of, cutoff = company.get("ticker"), company.get("as_of"), company.get("cutoff", company.get("as_of"))
+    ticker, as_of, cutoff = company.get("ticker"), company.get("as_of"), company.get("cutoff") or company.get("as_of")
     if (
         saved.get("status") == "calculated"
-        and str(saved.get("cik", "")).lstrip("0") == str(company.get("cik", "")).lstrip("0")
+        and cik(saved.get("cik")) == cik(company.get("cik")) != ""
         and (saved.get("ticker"), saved.get("as_of"), saved.get("cutoff")) == (ticker, as_of, cutoff)
     ):
         for name, label, record in _grade_records(saved):
@@ -125,25 +125,20 @@ def judgment_context(
 
 
 def draft_judgments(
-    draft: dict[str, Any],
-    run_dir: Path,
-    company: dict[str, Any],
-    val: dict[str, Any],
-    *,
-    score: Mapping[str, Any] | None = None,
-) -> dict[str, dict[str, Any]]:
+    draft: Row, run_dir: Path, company: Row, val: Row, *, score: Mapping[str, Any] | None = None
+) -> dict[str, Row]:
     """Legacy and code-only drafts do not require writer judgment evidence."""
     if draft.get("judgment_version") != JUDGMENT_VERSION:
         return {}
     return judgment_context(run_dir, company, val, score=score)
 
 
-def sentence_rules(judgments: dict[str, dict[str, Any]] | None = None) -> str:
+def sentence_rules(judgments: dict[str, Row] | None = None) -> str:
     """Include code outcome checks for drafts written with judgment evidence."""
     return SENTENCE_RULES + "\n\n" + JUDGMENT_CHECK_RULES if judgments else SENTENCE_RULES
 
 
-def _evidence_text(cid: str, item: dict[str, Any], sources: SourceIndex, *, checking: bool) -> str:
+def _evidence_text(cid: str, item: Row, sources: SourceIndex, *, checking: bool) -> str:
     kind = item["kind"]
     if kind in ("grade", "scenario"):
         judgment = {k: v for k, v in item.items() if k != "text"}
@@ -176,8 +171,7 @@ def _evidence_text(cid: str, item: dict[str, Any], sources: SourceIndex, *, chec
     return "\n".join(parts)
 
 
-def bound_review_jobs(report: dict[str, Any], bound: dict[str, Any], sources: SourceIndex, digest: str,
-                      rules: str) -> list[dict[str, str]]:  # fmt: skip
+def bound_review_jobs(report: Row, bound: Row, sources: SourceIndex, digest: str, rules: str) -> list[dict[str, str]]:
     """Build a checker job for each distinct cited sentence or scoped cell."""
     units = ((x, where) for sec in report["sections"] for _, x, where in _units(sec))
     jobs = {}
@@ -197,13 +191,11 @@ def bound_review_jobs(report: dict[str, Any], bound: dict[str, Any], sources: So
     return list(jobs.values())
 
 
-def repair_targets(
-    draft: dict[str, Any], clean: dict[str, Any], ev: dict[str, Any], review: dict[str, Any]
-) -> list[dict[str, Any]]:
+def repair_targets(draft: Row, clean: Row, ev: Row, review: Row) -> list[Row]:
     """Locate deficiencies in the original draft, using the checked report as the preservation baseline."""
     baseline = {s["key"]: s for s in clean["sections"]}
     original = {s["key"]: s for s in draft["sections"]}
-    targets: list[dict[str, Any]] = []
+    targets: list[Row] = []
     verdicts = review.get("verdicts", {})
     for key, _ in SECTIONS:
         sec = original.get(key, {})
@@ -242,9 +234,7 @@ def repair_targets(
     return sorted(targets, key=lambda target: target["kind"] not in ("ending", "paragraph"))
 
 
-def apply_repairs(
-    draft: dict[str, Any], baseline: dict[str, Any], targets: list[dict[str, Any]], repairs: dict[str, Any]
-) -> tuple[dict[str, Any], set[str]]:
+def apply_repairs(draft: Row, baseline: Row, targets: list[Row], repairs: Row) -> tuple[Row, set[str]]:
     """Return a patched draft and the sentence keys requiring independent review."""
     patched = deepcopy(draft)
     sections = {s["key"]: s for s in patched["sections"]}
@@ -289,12 +279,10 @@ def apply_repairs(
     return patched, proposed
 
 
-def retain_verified(
-    draft: dict[str, Any], patched: dict[str, Any], before: dict[str, Any], after: dict[str, Any]
-) -> dict[str, Any]:
+def retain_verified(draft: Row, patched: Row, before: Row, after: Row) -> Row:
     """Reject a section's patch if it displaces checked prose or cells through a structural check."""
 
-    def units(section: dict[str, Any]) -> Counter[tuple[str, str]]:
+    def units(section: Row) -> Counter[tuple[str, str]]:
         """Count checked units by content and placement within a section."""
         return Counter((kind, unit_key(x, where)) for kind, x, where in _units(section) if x["cites"])
 
@@ -312,8 +300,8 @@ def retain_verified(
 
 
 def request_repairs(
-    run_dir: Path, targets: list[dict[str, Any]], context: str, baseline: dict[str, Any], log: Any, record: Any
-) -> dict[str, Any] | None:
+    run_dir: Path, targets: list[Row], context: str, baseline: Row, log: Any, record: Any
+) -> Row | None:
     """Request one patch against the checked draft, using only the supplied evidence."""
     output = object_schema(repairs=array(object_schema(id=STRING, **PARAGRAPH["properties"])))
     slots = [{k: v for k, v in t.items() if k != "path"} for t in targets]
@@ -345,11 +333,11 @@ def request_repairs(
     return {r["id"]: {"heading": r["heading"], "sentences": r["sentences"]} for r in res.output["repairs"]}
 
 
-def task(company: dict[str, Any], claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
-         val: dict[str, Any], sources: SourceIndex,
-         rivals: list[dict[str, Any]] | None = None, *,
-         judgments: dict[str, dict[str, Any]] | None = None,
-         bound: dict[str, dict[str, Any]] | None = None) -> str:  # fmt: skip
+def task(company: Row, claims: list[Row], calcs: list[Row],
+         val: Row, sources: SourceIndex,
+         rivals: list[Row] | None = None, *,
+         judgments: dict[str, Row] | None = None,
+         bound: dict[str, Row] | None = None) -> str:  # fmt: skip
     """Build the writer prompt from the company's checked evidence and calculations."""
     lines = [f"Company: {company['name']} ({company['ticker']}). Report date: {company['as_of']}.", "",
              "Verified claims (id | agent | source | statement):"]  # fmt: skip
@@ -374,9 +362,9 @@ def task(company: dict[str, Any], claims: list[dict[str, Any]], calcs: list[dict
     return "\n".join(lines) + "\n"
 
 
-def write(run_dir: Path, company: dict[str, Any], claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
-          val: dict[str, Any], sources: SourceIndex, log: Any = print,
-          rivals: list[dict[str, Any]] | None = None) -> agents.RunResult | None:  # fmt: skip
+def write(run_dir: Path, company: Row, claims: list[Row], calcs: list[Row],
+          val: Row, sources: SourceIndex, log: Any = print,
+          rivals: list[Row] | None = None) -> agents.RunResult | None:  # fmt: skip
     """Write a report draft from the bound inputs or reuse the matching saved draft."""
     out = run_dir / "writer.json"
     judgments = judgment_context(run_dir, company, val)

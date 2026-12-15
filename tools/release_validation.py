@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import argparse
-import datetime as dt
 import hashlib
 import json
-import math
 import os
 import shutil
 import sys
@@ -39,22 +37,7 @@ MARKET_INPUTS = (
 
 
 def _treasury_output(path: Path, model_date: str | None) -> bool:
-    row = run_settings.read(path)
-    try:
-        day, model = dt.date.fromisoformat(row["date"]), dt.date.fromisoformat(row["as_of"])
-        rate = row["rate"]
-    except (KeyError, TypeError, ValueError):
-        return False
-    sources = (treasury._url(str(day.year)), treasury.FED.format(model - dt.timedelta(days=14), model))
-    return (
-        path.name == f"treasury-ten-year-{model}.json"
-        and (model_date is None or model.isoformat() == model_date)
-        and 0 <= (model - day).days <= 14
-        and isinstance(rate, (float, int))
-        and not isinstance(rate, bool)
-        and math.isfinite(rate)
-        and row.get("source") in sources
-    )
+    return bool(treasury.saved_yield(path, model_date))
 
 
 def _approved(tickers: dict[str, str]) -> bool:

@@ -15,8 +15,12 @@ def _statement(
     after_closing="",
     extra="",
     total=100,
+    retained=90,
     temporary=0,
     stock="Common stock",
+    liabilities=None,
+    contra="TreasuryStockValue",
+    surplus="AdditionalPaidInCapital",
 ):
     label = "Common shareholders' equity" if common else "Shareholders' equity"
 
@@ -33,13 +37,13 @@ def _statement(
         [
             row("Cash", "CashAndCashEquivalentsAtCarryingValue", 5),
             row("Total assets", "Assets", 130),
-            row("Total liabilities", "Liabilities", 30),
+            "".join(row(*line) for line in (liabilities or [("Total liabilities", "Liabilities", 30)])),
             before_equity.format(fact=fact("TemporaryEquityCarryingAmountAttributableToParent", temporary)),
             f"<tr><td>{label}:</td></tr>",
             row(stock, "CommonStockValue", 10),
-            row("Retained earnings", "RetainedEarningsAccumulatedDeficit", 90),
-            row("Treasury stock", "TreasuryStockValue", 5),
-            row("Paid-in surplus", "AdditionalPaidInCapital", 5),
+            row("Retained earnings", "RetainedEarningsAccumulatedDeficit", retained),
+            row("Treasury stock" if contra == "TreasuryStockValue" else "Employee benefit trust", contra, 5),
+            row("Paid-in surplus" if surplus == "AdditionalPaidInCapital" else "Other equity", surplus, 5),
             row(f"Total {label.lower()}", "StockholdersEquity", total),
             after_total.format(fact=fact("RedeemableNoncontrollingInterestEquityCarryingAmount", 2)),
             row(f"Total liabilities and {label.lower()}", "LiabilitiesAndStockholdersEquity", 130),
@@ -56,6 +60,10 @@ def _statement(
         '<html xmlns:ix="http://www.xbrl.org/2013/inlineXBRL">'
         + context("parent", 1)
         + context("affiliate", 2)
+        + context("segment", 1).replace(
+            "</entity>",
+            '<segment><explicitMember dimension="abc:UnitAxis">abc:ConsumerMember</explicitMember></segment></entity>',
+        )
         + '<unit id="USD"><measure>iso4217:USD</measure></unit><unit id="shares"><measure>shares</measure></unit>'
         + '<unit id="par"><divide><unitNumerator><measure>iso4217:USD</measure></unitNumerator><unitDenominator>'
         + "<measure>shares</measure></unitDenominator></divide></unit>"
@@ -66,6 +74,99 @@ def _statement(
 
 def _group(**kwargs):
     return _filing_groups(_statement(**kwargs), 1, "USD", DATE).get(DATE, {})
+
+
+@pytest.mark.parametrize(
+    ("header", "reference", "amount", "valid"),
+    [
+        ("Note Reference Number", "7", "", True),
+        ("Notes", "7", "2", False),
+        ("2025", "7", "", False),
+        ("Notes", "7.5", "", False),
+    ],
+)
+def test_only_a_declared_note_reference_can_be_ignored(header, reference, amount, valid):
+    line = f"<tr><td>Commitments</td><td>{reference}</td><td>{amount}</td></tr>"
+    layout = f"<table><tr><td>Item</td><td>{header}</td><td>2025</td></tr>"
+    raw = _statement(before_equity=line).replace(b"<table>", layout.encode())
+    at = _filing_groups(raw, 1, "USD", DATE, "")[DATE]
+    assert bool(at.get("preferred")) is valid
+
+
+def test_two_liability_subtotals_do_not_double_count_their_details():
+    lines = [
+        ("Accounts payable", "AccountsPayableCurrent", 10),
+        ("Total current liabilities", "LiabilitiesCurrent", 10),
+        ("Other liabilities", "OtherLiabilitiesNoncurrent", 20),
+        ("Total noncurrent liabilities", "LiabilitiesNoncurrent", 20),
+    ]
+    for amount, valid in [(20, True), (30, False)]:
+        lines[-1] = ("Total noncurrent liabilities", "LiabilitiesNoncurrent", amount)
+        at = _filing_groups(_statement(liabilities=lines), 1, "USD", DATE, "")[DATE]
+        assert bool(at.get("preferred")) is valid
+
+
+def test_employee_trust_is_contra_equity_but_other_equity_can_include_minorities():
+    trust = "CommonStockSharesHeldInEmployeeTrust"
+    at = _filing_groups(_statement(contra=trust, surplus="OtherAdditionalCapital"), 1, "USD", DATE, "")[DATE]
+    assert at["preferred"][0].value == 0 and "minority_interest" not in at
+    assert "Employee benefit trust" in at["preferred"][0].row
+    other = _filing_groups(_statement(surplus="OtherAdditionalCapital"), 1, "USD", DATE, "")[DATE]
+    assert "minority_interest" not in other
+
+
+@pytest.mark.parametrize(
+    ("label", "tag"),
+    [
+        ("Commitments and contingencies", "CommitmentsAndContingencies"),
+        ("Preferred stock", "ConvertiblePreferredStockNonredeemableOrRedeemableIssuerOptionValue"),
+    ],
+)
+def test_zero_nonminority_lines_leave_the_parent_equity_reconciliation_intact(label, tag):
+    line = f'<ix:nonFraction contextRef="parent" name="us-gaap:{tag}" unitRef="USD">0</ix:nonFraction>'
+    raw = _statement(before_equity=f"<tr><td>{label}</td><td>{line}</td></tr>")
+    at = _filing_groups(raw, 1, "USD", DATE, "")[DATE]
+    assert at["minority_interest"][0].value == 0
+
+
+def test_convertible_preferred_carrying_amount_uses_the_filed_value():
+    tag = "ConvertiblePreferredStockNonredeemableOrRedeemableIssuerOptionValue"
+    fact = f'<ix:nonFraction contextRef="parent" name="us-gaap:{tag}" unitRef="USD" scale="6">3</ix:nonFraction>'
+    line = f"<tr><td>Convertible preferred stock</td><td>{fact}</td></tr>"
+    raw = _statement(before_equity=line, retained=87)
+    at = _filing_groups(raw, 1, "USD", DATE, "")[DATE]
+    assert at["preferred"][0].value == 3_000_000
+
+
+def test_hidden_convertible_preferred_fact_blocks_an_absence_claim():
+    tag = "ConvertiblePreferredStockNonredeemableOrRedeemableIssuerOptionValue"
+    raw = _statement(extra=f'<ix:nonFraction contextRef="parent" name="us-gaap:{tag}" unitRef="USD">3</ix:nonFraction>')
+    assert not _filing_groups(raw, 1, "USD", DATE, "")[DATE].get("preferred")
+
+
+def test_dimensioned_payables_do_not_block_equity_or_masquerade_as_debt():
+    lines = [
+        ("Accounts payable to related parties", "AccountsPayableCurrent", 20, "segment"),
+        ("Accrued taxes", "AccruedIncomeTaxesCurrent", 10),
+        ("Total liabilities", "Liabilities", 30),
+    ]
+    at = _filing_groups(_statement(liabilities=lines), 1, "USD", DATE, "")[DATE]
+    assert at["preferred"][0].value == at["minority_interest"][0].value == 0
+    assert not at.get("statement_debt") or at["statement_debt"][0].value == 0
+
+
+@pytest.mark.parametrize("tag", ["LongTermDebtNoncurrent", "OtherLiabilitiesNoncurrent"])
+def test_segment_detail_below_a_filed_liability_total_does_not_establish_consolidated_debt(tag):
+    lines = [
+        ("Accounts payable", "AccountsPayableCurrent", 10),
+        ("Consumer division", tag, 20, "segment"),
+        ("Total liabilities", "Liabilities", 30),
+    ]
+    for total, valid in [(30, True), (45, False)]:
+        lines[-1] = ("Total liabilities", "Liabilities", total)
+        at = _filing_groups(_statement(liabilities=lines), 1, "USD", DATE, "")[DATE]
+        assert bool(at.get("preferred")) is valid
+        assert not at.get("statement_debt")
 
 
 def test_an_all_common_presentation_is_not_an_explicit_preferred_carrying_fact():

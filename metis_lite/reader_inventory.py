@@ -5,16 +5,15 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
-import os
 import re
-import tempfile
 from collections.abc import Mapping, Sequence
 from itertools import chain
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urljoin, urlsplit
 
-from . import reader_ixbrl, sec
+from . import reader_ixbrl, sec, storage
+from .figures import Row, excluded_accessions
 from .text import FilingDocument as _Document
 
 DIRECTORY = "reader-inventory"
@@ -84,18 +83,11 @@ def _document_url(base: str, reference: str) -> str | None:
 
 
 def _save(path: Path, data: bytes) -> str:
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        stage = Path(stream.name)
-        stream.write(data)
-        stream.flush()
-        os.fsync(stream.fileno())
     try:
-        os.link(stage, path)
+        storage.write_bytes(path, data, immutable=True)
     except FileExistsError:
         if path.resolve() != path.absolute() or path.read_bytes() != data:
             raise ValueError(f"Existing reader evidence differs: {path}") from None
-    finally:
-        stage.unlink()
     return hashlib.sha256(data).hexdigest()
 
 
@@ -125,13 +117,9 @@ def archive_document(run_dir: Path, source_id: str, url: str, raw: bytes) -> tup
 
 
 def _collect(
-    run_dir: Path,
-    client: sec.SecClient,
-    cik: int,
-    cutoff: dt.datetime,
-    excluded: frozenset[str] = frozenset(),
-) -> dict[str, dict[str, Any]]:
-    entries: dict[str, dict[str, Any]] = {}
+    run_dir: Path, client: sec.SecClient, cik: int, cutoff: dt.datetime, excluded: frozenset[str] = frozenset()
+) -> dict[str, Row]:
+    entries: dict[str, Row] = {}
     included: set[str] = set()
 
     def add(url: str, filing: sec.Filing, accepted: dt.datetime) -> None:
@@ -171,28 +159,21 @@ def _collect(
     return entries
 
 
-def freeze(
-    run_dir: Path,
-    company: dict[str, Any],
-    cache: Path,
-    *,
-    client: sec.SecClient | None = None,
-) -> dict[str, dict[str, Any]]:
+def freeze(run_dir: Path, company: Row, cache: Path, *, client: sec.SecClient | None = None) -> dict[str, Row]:
     """Acquire selected statement filings and publish a content-addressed reader inventory once."""
     cik = int(company["cik"])
     cutoff = dt.datetime.fromisoformat(company["cutoff"])
     if cutoff.utcoffset() is None or cutoff.date().isoformat() != company["as_of"]:
         raise ValueError("Invalid inventory cutoff.")
     (run_dir / DIRECTORY).mkdir()
-    excluded = frozenset(a.replace("-", "") for a in company.get("excluded_accessions", ()))
-    entries = _collect(run_dir, client or sec.SecClient(cache), cik, cutoff, excluded)
+    entries = _collect(run_dir, client or sec.SecClient(cache), cik, cutoff, excluded_accessions(company))
     if not entries:
         raise ValueError("No eligible SEC documents for the reader inventory.")
     _save(run_dir / MANIFEST, (json.dumps(entries, indent=2, sort_keys=True) + "\n").encode())
     return load(run_dir)
 
 
-def load(run_dir: Path) -> dict[str, dict[str, Any]]:
+def load(run_dir: Path) -> dict[str, Row]:
     """Read frozen metadata and verify the exact LF-normalized content before returning it."""
     entries = json.loads((run_dir / MANIFEST).read_bytes())
     if not isinstance(entries, dict) or not entries:

@@ -13,10 +13,12 @@ from itertools import chain
 from pathlib import Path
 from typing import Any
 
-from . import captive_finance, meaning, sec, share_reconciliation, xbrl_facts
+from . import captive_finance, meaning, sec, share_reconciliation, storage, xbrl_facts
+from .figures import Row
 from .filing_types import FilingSource
 from .reference_data import FILING_REFERENCE
-from .text import html_to_text
+from .share_reconciliation import CommonListing
+from .text import html_to_text, parse_number
 
 COVER_SHARES = "dei:EntityCommonStockSharesOutstanding"
 SHARE_COUNTS = {COVER_SHARES, "us-gaap:CommonStockSharesOutstanding"}
@@ -52,20 +54,15 @@ def declared_currency(text: str) -> str:
 
 
 def _share_contexts(
-    rows: list[dict[str, Any]],
-    text: str,
-    end: str,
-    listings: list[share_reconciliation.CommonListing] | None = None,
-    *,
-    cover_only: bool = False,
-) -> list[dict[str, Any]]:
+    rows: list[Row], text: str, end: str, listings: list[CommonListing] | None = None, *, cover_only: bool = False
+) -> list[Row]:
     """Use cover classes to tell consolidated counts from a separately reported primary class."""
     cover = [r for r in rows if r["definition"] == COVER_SHARES and r["unit"] == "shares"]
     balance = [r for r in rows if r["period_end"] == end and not r["period_start"] and r["unit"] == "shares"]
 
     dimensional_cover = any(r["dimensions"] for r in cover)
 
-    def member(row: dict[str, Any]) -> str:
+    def member(row: Row) -> str:
         """Return the share-class member from a filing row with one dimension."""
         if len(row["dimensions"]) != 1:
             return ""
@@ -79,10 +76,11 @@ def _share_contexts(
 
     named = {entry["class_member"]: entry["security_class"] for entry in listings or [] if entry.get("class_member")}
 
-    def security(row: dict[str, Any]) -> str:
+    def security(row: Row, implicit: str = "") -> str:
         """Return the listed or filed economic class of the supplied share row."""
-        name = member(row)
-        return named.get(name, share_reconciliation.class_name(name))
+        if name := member(row):
+            return named.get(name, share_reconciliation.class_name(name))
+        return implicit if re.match(r"^common stock\b", row["row_text"].strip(), re.I) else ""
 
     classes = {security(r) for r in [*cover, *balance] if member(r) and r["definition"] in SHARE_COUNTS}
     balance = share_reconciliation.instant_outstanding(balance, " ".join(text.split()), multi_class=len(classes) > 1)
@@ -97,34 +95,26 @@ def _share_contexts(
     ]
     scoped = {security(r) for r in balance if member(r)}
     treasury = share_reconciliation.consolidated_treasury(text)
-    cover_classes = {security(r) if member(r) else "" for r in cover if member(r) or not r["dimensions"]}
+    cover_classes = {security(r) for r in cover if member(r) or not r["dimensions"]}
     # Assign an unqualified common row only when it is the sole class missing from the dated balance.
     residual = classes - scoped
     implicit = (
         "common" if residual == {"common"} and scoped and "common" in cover_classes and "" not in cover_classes else ""
     )
     return [
-        {
-            **r,
-            "security_class": security(r)
-            if member(r)
-            else implicit
-            if re.match(r"^common stock\b", r["row_text"].strip(), re.I)
-            else "",
-            "share_classes": sorted(classes),
-            "consolidated_treasury": treasury,
-        }
+        dict(r, security_class=security(r, implicit), share_classes=sorted(classes), consolidated_treasury=treasury)
         for r in [*balance, *later]
     ]
 
 
 def dated_sources(records: Iterable[FilingSource], as_of: str, excluded: Iterable[str]) -> Iterator[FilingSource]:
     """Keep filings with a dated accession eligible at the request cutoff."""
-    return (
-        s
-        for s in records
-        if s.get("url") and s.get("accession") and s["accession"] not in excluded and "" < s.get("filed", "") <= as_of
-    )
+    blocked = {a.replace("-", "") for a in excluded}
+    for s in records:
+        if not s.get("url") or not (accession := s.get("accession")):
+            continue
+        if "" < s.get("filed", "") <= as_of and accession.replace("-", "") not in blocked:
+            yield s
 
 
 def cache_path(cache: Path, url: str) -> Path:
@@ -171,9 +161,25 @@ def cell_text(element: ET.Element) -> str:
     return " ".join("".join(element.itertext()).replace("\u200b", "").split())
 
 
+def has_statement_amount(row: ET.Element, table: Iterable[ET.Element]) -> bool:
+    """Check for a nonzero balance, excluding an integer under a matching note-number heading."""
+    cells = list(row)[1:]
+    if len(cells) > 1 and re.fullmatch(r"[0-9]{1,3}", cell_text(cells[0])):
+        for header in table:
+            if header is row:
+                break
+            heading = cell_text(header[1]).replace(" ", "") if len(header) > 2 else ""
+            if re.fullmatch(r"notes?(?:reference)?(?:number)?", heading, re.I) and all(
+                header[i].get("colspan", "1") == row[i].get("colspan", "1") for i in (0, 1)
+            ):
+                cells = cells[1:]
+                break
+    return any(parse_number(cell_text(cell)) for cell in cells)
+
+
 def save_excerpt(run: Path, source: FilingSource, text: str) -> None:
     """Replace the dated evidence excerpt and update its indexed character count."""
-    (run / source["id"]).write_text(text, encoding="utf8")
+    storage.write_evidence(run / source["id"], text)
     updated: FilingSource = {**source, "chars": len(text)}
     index = [s for s in sec._read_index(run) if s["id"] != source["id"]]
     sec._write_index(run, [*index, updated])

@@ -6,21 +6,22 @@ import hashlib
 import json
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, cast
 
-from . import figures
+from . import figures, storage
 from . import xbrl_facts as xbrl
-from .figures import METRICS, SCALES, DerivationInput, FiledFigure
-from .filing_inputs import cache_path, include_filed_statements
+from .figures import METRICS, SCALES, DerivationInput, FiledFigure, Row
+from .filing_inputs import cache_path, dated_sources, include_filed_statements
 from .filing_types import FilingSource, row_authority
+from .reference_data import bank_method
 from .sec import COMPANY_FACTS, FORM_10K, SecClient, _read_index, _write_index
 from .text import parse_number
 from .xbrl_facts import SOURCE_ID, TAGS
 
 
-def render(name: str, data: dict[str, Any], as_of: str) -> str:
+def render(name: str, data: Row, as_of: str) -> str:
     """Render the dated company fact rows as a citable source for the named issuer."""
     head = [f"Financial data {name} filed with the SEC in structured form (XBRL company facts), read by code from "
             f"data.sec.gov on {as_of}.",
@@ -37,7 +38,7 @@ def render(name: str, data: dict[str, Any], as_of: str) -> str:
     return "\n".join(head + list(dict.fromkeys(lines))) + "\n"
 
 
-def _filter_accessions(raw: dict[str, Any], keep: Callable[[str], bool]) -> None:
+def _filter_accessions(raw: Row, keep: Callable[[str], bool]) -> None:
     for taxonomy in raw.get("facts", {}).values():
         for fact in taxonomy.values():
             for unit, values in fact["units"].items():
@@ -65,27 +66,26 @@ def download(
     else:
         raw = SecClient(cache_dir, log=log).get_json(url)
     if exclude:
-        _filter_accessions(raw, lambda accession: accession not in exclude)
+        blocked = {a.replace("-", "") for a in exclude}
+        _filter_accessions(raw, lambda accession: accession.replace("-", "") not in blocked)
 
     if str(raw.get("cik", cik)).lstrip("0") != str(cik):
         raise ValueError("Company Facts issuer does not match the requested CIK")
-    disclosures: list[dict[str, Any]] = []
+    disclosures: list[Row] = []
     currency = include_filed_statements(raw, run_dir, cache_dir, cik, as_of, exclude, scorecard_rows=disclosures)
     data = xbrl.extract(raw, as_of, currency)
     data["scorecard_disclosures"] = disclosures
     index = [s for s in _read_index(run_dir) if s["id"] != SOURCE_ID]
     data["earnings_index"] = raw.get("earnings_index", [])
     if not data["rows"]:
+        _write_index(run_dir, index)
         (run_dir / xbrl.ROWS_FILE).unlink(missing_ok=True)
         (run_dir / SOURCE_ID).unlink(missing_ok=True)
         log("The SEC holds no structured financial data that code can use for this company.")
         return 0
     text = render(name, data, as_of)
-    (run_dir / SOURCE_ID).parent.mkdir(parents=True, exist_ok=True)
-    (run_dir / SOURCE_ID).write_text(text, encoding="utf-8")
-    tmp = run_dir / (xbrl.ROWS_FILE + ".tmp")
-    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-    tmp.replace(run_dir / xbrl.ROWS_FILE)
+    storage.write_evidence(run_dir / SOURCE_ID, text)
+    storage.write(run_dir / xbrl.ROWS_FILE, data, indent=1)
     index.append({"id": SOURCE_ID, "kind": "sec", "chars": len(text), "form": "XBRL", "url": url, "structured": True,
                   "title": f"SEC structured data (XBRL company facts) for {name}, read by code on {as_of}"})  # fmt: skip
     _write_index(run_dir, index)
@@ -96,7 +96,7 @@ def download(
 ROW_KIND = {"fiscal_year": "fiscal_year", "balance_sheet_date": "instant"}
 
 
-def _issuer_filed(row: dict[str, Any]) -> bool:
+def _issuer_filed(row: Row) -> bool:
     """Whether a row carries a filing accession and a numeric SEC issuer identifier."""
     return bool(row.get("accession") and row.get("issuer", "").isdecimal())
 
@@ -104,8 +104,8 @@ def _issuer_filed(row: dict[str, Any]) -> bool:
 class _Rows:
     """Look-ups over the saved rows."""
 
-    def __init__(self, data: dict[str, Any]) -> None:
-        self.by: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    def __init__(self, data: Row) -> None:
+        self.by: dict[tuple[str, str, str], list[Row]] = {}
         self.extensions = list(
             dict.fromkeys(r["tag"] for r in data["rows"] if xbrl.CHANGE_EXTENSION.fullmatch(r["tag"]))
         )
@@ -114,7 +114,7 @@ class _Rows:
         for rows in self.by.values():
             rows.sort(key=lambda r: r["days"])
 
-    def all(self, metric: str, period_type: str, end: str) -> list[dict[str, Any]]:
+    def all(self, metric: str, period_type: str, end: str) -> list[Row]:
         """Every row that could hold this figure, whatever the tag or (for part of a year) the length."""
         kind = ROW_KIND.get(period_type, "part_year")
         tags = TAGS.get(metric, [])
@@ -124,7 +124,7 @@ class _Rows:
             tags = tags[:1]  # The combined line includes leases and cannot corroborate debt alone.
         return [r for tag in tags for r in self.by.get((tag, kind, end), [])]
 
-    def changes(self, metric: str, cash: dict[str, Any]) -> list[dict[str, Any]]:
+    def changes(self, metric: str, cash: Row) -> list[Row]:
         """Collect nonzero changes from the same filed operating cash flow column."""
         inline = "cash_flow" in cash
         keys = ("accession", "start", "unit") + (("cash_flow", "column") if inline else ())
@@ -134,7 +134,7 @@ class _Rows:
             and (r.get("cash_label") and cash.get("column") if inline else r["tag"] not in self.extensions)
         ]  # fmt: skip
 
-    def one(self, tags: list[str], period_type: str, end: str, like: int = 0) -> dict[str, Any] | None:
+    def one(self, tags: list[str], period_type: str, end: str, like: int = 0) -> Row | None:
         """Pick the first matching tag by period, using like for comparable year-to-date durations."""
         kind = ROW_KIND.get(period_type, "part_year")
         for tag in tags:
@@ -207,14 +207,14 @@ def _changes(rows: _Block, cash: float, labels: list[tuple[str, int]] | None = N
 RESIDUAL_SHARE = 0.25  # an "Other" line larger than this share of the tagged changes is not a residual
 
 
-def _operating_capital_rows(run_dir: Path, rows: _Rows, years: list[str]) -> list[tuple[str, str, dict[str, Any]]]:
+def _operating_capital_rows(run_dir: Path, rows: _Rows, years: list[str]) -> list[tuple[str, str, Row]]:
     """Select a year's tagged operating-capital changes when they are every such line of its filed statement."""
     statements: dict[str, list[_Block]] = {}
     for source in _read_index(run_dir):
         path = run_dir / source["id"]
         if source.get("form") == "10-K" and source.get("accession") and not source.get("rival") and path.is_file():
             statements.setdefault(source["accession"], []).extend(operating_capital_blocks(path.read_text("utf-8")))
-    selected: list[tuple[str, str, dict[str, Any]]] = []
+    selected: list[tuple[str, str, Row]] = []
     metric, kind = "operating_capital_change", "fiscal_year"
     for end in years:
         cash = rows.one(TAGS["operating_cash_flow"], kind, end)
@@ -242,11 +242,7 @@ def _operating_capital_rows(run_dir: Path, rows: _Rows, years: list[str]) -> lis
 
 
 def _wanted_periods(
-    bank: bool,
-    years: list[str],
-    balance_dates: list[str],
-    interim: str | None,
-    prior: str | None,
+    bank: bool, years: list[str], balance_dates: list[str], interim: str | None, prior: str | None
 ) -> list[tuple[str, str, str]]:
     """Collect metrics in statement order, with a shared schedule for company and peer reports."""
     flows = xbrl.FLOW_PERIODS
@@ -271,12 +267,8 @@ def _wanted_periods(
 
 
 def _select_rows(
-    rows: _Rows,
-    wanted: list[tuple[str, str, str]],
-    fiscal_years: list[str],
-    interim: str | None,
-    prior: str | None,
-) -> list[tuple[str, str, dict[str, Any]]]:
+    rows: _Rows, wanted: list[tuple[str, str, str]], fiscal_years: list[str], interim: str | None, prior: str | None
+) -> list[tuple[str, str, Row]]:
     selected = []
     year_tag: dict[str, str] = {}
     for metric, period_type, end in dict.fromkeys(wanted):
@@ -310,7 +302,7 @@ def _select_rows(
 
 def _credit_bridge_rows(
     rows: _Rows, balance_dates: list[str], years: list[str], bank: bool
-) -> list[tuple[str, str, dict[str, Any]]]:
+) -> list[tuple[str, str, Row]]:
     cover_dates = {
         end for tag, kind, end in rows.by if tag == "dei:EntityCommonStockSharesOutstanding" and kind == "instant"
     }
@@ -327,8 +319,8 @@ def _credit_bridge_rows(
     ]
 
 
-def _revenue_comparatives(rows: _Rows, years: list[str]) -> list[tuple[str, str, dict[str, Any]]]:
-    revenue_comparatives: list[tuple[str, str, dict[str, Any]]] = []
+def _revenue_comparatives(rows: _Rows, years: list[str]) -> list[tuple[str, str, Row]]:
+    revenue_comparatives: list[tuple[str, str, Row]] = []
     revenue_tags = ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax")
     for end in years:
         filed = rows.all("revenue", "fiscal_year", end)
@@ -343,7 +335,7 @@ def _revenue_comparatives(rows: _Rows, years: list[str]) -> list[tuple[str, str,
 
 
 def _filled_figure(
-    metric: str, period_type: str, row: dict[str, Any], currency: str, lines: set[str], source: str = SOURCE_ID
+    metric: str, period_type: str, row: Row, currency: str, lines: set[str], source: str = SOURCE_ID
 ) -> FiledFigure:
     end = row["end"]
     number = abs(row["val"]) if metric in figures.MAGNITUDES else row["val"]
@@ -378,7 +370,7 @@ def _filled_figure(
     if inputs and len(inputs) == len(derivation_rows):
         it["derivation"] = {"formula": row["formula"], "inputs": [leaf["id"] for leaf in inputs], "figures": inputs}
     optional = ("decimals", "share_classes", "common_listings", "consolidated_treasury", "components")
-    cast(dict[str, Any], it).update({key: row[key] for key in optional if row.get(key)})
+    cast(Row, it).update({key: row[key] for key in optional if row.get(key)})
     what = METRICS[metric] + (f", worked out by code as {row['derived']} (the income statement prints no "
                               "operating income line)," if row.get("derived") else "")  # fmt: skip
     when = {"fiscal_year": "the fiscal year ended", "year_to_date": f"the period from {row['start']} to",
@@ -392,12 +384,10 @@ def _filled_figure(
     return it
 
 
-def _peer_rows(
-    run: Path, cache: Path, cik: int, filing: FilingSource, bank: bool
-) -> tuple[list[dict[str, Any]], FilingSource]:
+def _peer_rows(run: Path, cache: Path, cik: int, filing: FilingSource, bank: bool) -> tuple[list[Row], FilingSource]:
     """Select comparable annual facts from this accession using the subject's filing reader."""
     cached = cache_path(cache, COMPANY_FACTS.format(cik))
-    raw: dict[str, Any] = {"cik": cik, "facts": {}}
+    raw: Row = {"cik": cik, "facts": {}}
     try:
         feed = json.loads(cached.read_bytes())
     except (FileNotFoundError, ValueError):
@@ -423,7 +413,7 @@ def _peer_rows(
     passages.update(leaf["line"] for _, _, r in selected for leaf in r.get("derivation_rows", []))
     text = "\n".join([xbrl.HEADER, *sorted(passages)]) + "\n"
     if selected:
-        (run / source).write_text(text, encoding="utf8")
+        storage.write_evidence(run / source, text)
     figures = []
     for metric, kind, row in selected:
         item = _filled_figure(metric, kind, row, data["currency"], passages, source)
@@ -438,41 +428,40 @@ def _peer_rows(
     }
 
 
-def peer_figures(run: Path, cache: Path, company: dict[str, Any], rivals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def peer_figures(run: Path, cache: Path, company: Row, rivals: Iterable[Row]) -> list[Row]:
     """Read only the annual filing saved for each verified named peer."""
     index = _read_index(run)
     original = [s for s in index if not (s.get("rival") and s.get("structured"))]
     updated = list(original)
-    figures = []
+    eligible = list(dated_sources(original, company.get("as_of") or "", company.get("excluded_accessions", ())))
+    observations = []
     for rival in rivals:
-        report = rival["report"]
-        cik = int(report["cik"])
+        report = rival.get("report") or {}
+        cik = figures.cik(report.get("cik"))
+        if not cik or cik == figures.cik(company["cik"]):
+            continue
         filings = {
             s["url"]: s
-            for s in original
+            for s in eligible
             if s.get("rival") == rival["ticker"] == report["ticker"]
             and s.get("form") in (*FORM_10K, "20-F", "40-F")
-            and s.get("filed") == report["filed"] <= company["as_of"]
+            and s["filed"] == report["filed"]
             and s.get("period") == report["period"]
-            and s.get("accession")
             and s["accession"] == report.get("accession", s["accession"])
-            and s["accession"] not in company.get("excluded_accessions", [])
             and s["url"].startswith(f"https://www.sec.gov/Archives/edgar/data/{cik}/{s['accession'].replace('-', '')}/")
         }
         # A peer observation must originate in its independently identified annual accession and currency.
-        if len(filings) == 1 and cik != company["cik"]:
-            rows, source = _peer_rows(run, cache, cik, next(iter(filings.values())), company.get("playbook") == "banks")
-            figures.extend(rows)
+        if len(filings) == 1:
+            rows, source = _peer_rows(run, cache, int(cik), next(iter(filings.values())), bank_method(company))
+            observations.extend(rows)
             if rows:
                 updated.append(source)
     if updated != index:
         _write_index(run, updated)
-    return figures
+    return observations
 
 
-def apply(
-    run_dir: Path, items: list[dict[str, Any]], bank: bool, *, historical_balances: bool = False
-) -> dict[str, Any]:
+def apply(run_dir: Path, items: list[Row], bank: bool, *, historical_balances: bool = False) -> Row:
     """Append source-bound filed figures and return the number added and reconstructed operating periods."""
     path = run_dir / xbrl.ROWS_FILE
     if not path.exists() or not (run_dir / SOURCE_ID).exists():

@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from contextlib import closing
 from datetime import date
@@ -14,12 +13,13 @@ from typing import Any, cast
 
 from . import captive_finance, input_confidence, run_settings, scenario_model, scorecard_evidence, scorecard_inputs
 from .binding import authorities
+from .figures import Row, cik
 from .financial_factors import Facts, Unavailable, _date, _measure, _number, _operating_profitability
 from .financial_factors import _ratio as _ratio
-from .market import TECHNICAL_HISTORY_DAYS, accepted_snapshot
+from .market import TECHNICAL_HISTORY_DAYS, accepted_snapshot, annual_window, report_day
+from .market_yahoo import MarketError
 from .reader import primary_rows
-from .reference_data import SCORECARD_RUBRIC
-from .research import bank_method
+from .reference_data import SCORECARD_RUBRIC, bank_method
 from .scorecard_types import (
     BusinessGrade,
     FinancialFactor,
@@ -36,7 +36,6 @@ from .scorecard_types import (
 FILENAME = "scorecard.json"
 HISTORY_FILENAME = ".scorecard-evidence.sqlite3"
 VERSION = "1.0"
-TECHNICAL_CLOSE_TOLERANCE_DAYS = 7
 FINANCIAL_WEIGHTS = (15, 15, 15, 15, 10)
 BANDS = ((80, "A"), (65, "B"), (50, "C"), (35, "D"), (0, "F"))
 POINTS = (0, 25, 50, 75, 100)
@@ -75,7 +74,7 @@ ROUTE_NEUTRAL = frozenset({"growth", "capital_allocation"})
 EQUITY_FUNDED_SIC = frozenset({"6722", "6726", "6770", "6798"})
 
 
-def route(company: dict[str, Any]) -> str:
+def route(company: Row) -> str:
     """Choose the financial rubric for the company profile."""
     if bank_method(company):
         return "bank"
@@ -109,7 +108,7 @@ def _summary(slots: Sequence[WeightedScore], *, allowed: bool = True) -> Grade:
     )  # fmt: skip
 
 
-def _raw(row: dict[str, Any]) -> dict[str, Any]:
+def _raw(row: Row) -> Row:
     fields = (
         "id", "metric", "value", "unit", "authority", "derivation", "confidence", "basis",
         "confidence_reason", "period_start", "period_end", "cross_checks",
@@ -117,7 +116,7 @@ def _raw(row: dict[str, Any]) -> dict[str, Any]:
     return {key: row[key] for key in fields if key in row}
 
 
-def _technical_grade(ticker: str | None, cutoff: date, history: list[dict[str, Any]], grade: MarketMeasure) -> None:
+def _technical_grade(ticker: str | None, cutoff: date, history: list[Row], grade: MarketMeasure) -> None:
     groups: dict[tuple[str, str, str], dict[date, set[float]]] = {}
     for r in history:
         if (
@@ -139,25 +138,15 @@ def _technical_grade(ticker: str | None, cutoff: date, history: list[dict[str, A
         return
     (source, adjustment, currency), closes = next(iter(groups.items()))
     dates = sorted(closes)
-    end = dates[-1]
-    if (
-        (cutoff - end).days > TECHNICAL_CLOSE_TOLERANCE_DAYS
-        or any((b - a).days > 14 for a, b in zip(dates, dates[1:], strict=False))
-        or any(len(values) != 1 for values in closes.values())
-    ):
+    window = annual_window(dates, cutoff)
+    if not window or any(len(values) != 1 for values in closes.values()):
         return
-    anniversary = end.replace(year=end.year - 1, day=28 if (end.month, end.day) == (2, 29) else end.day)
-    index = bisect_right(dates, anniversary) - 1
-    if index < 0 or (anniversary - dates[index]).days > TECHNICAL_CLOSE_TOLERANCE_DAYS:
-        return
-    dates = dates[index:]
-    if len(dates) < 40:
-        return
+    index, anniversary = window
     reason = "Trailing calendar-year split-adjusted price return. Dividends are excluded."
-    start = dates[0]
+    start, end = dates[index], dates[-1]
     opening, closing = (next(iter(closes[d])) for d in (start, end))
     summary = dict(
-        start=start.isoformat(), end=end.isoformat(), opening=opening, closing=closing, observations=len(dates),
+        start=start.isoformat(), end=end.isoformat(), opening=opening, closing=closing, observations=len(dates)-index,
         source=source, adjustment_basis=adjustment, currency=currency, anniversary=anniversary.isoformat(),
     )  # fmt: skip
     result = 100 * (closing / opening - 1)
@@ -169,7 +158,7 @@ def _technical_grade(ticker: str | None, cutoff: date, history: list[dict[str, A
     })  # fmt: skip
 
 
-def _market_measures(price: dict[str, Any]) -> dict[str, MarketMeasure]:
+def _market_measures(price: Row) -> dict[str, MarketMeasure]:
     market: dict[str, MarketMeasure] = {}
     valuation = "A reconciled positive base value and comparable dated price are required."
     technicals = "A full year of comparable split-adjusted prices is required. Dividends are excluded."
@@ -186,19 +175,17 @@ def _market_measures(price: dict[str, Any]) -> dict[str, MarketMeasure]:
 
 
 def _market_score(
-    company: dict[str, Any],
-    valuation: dict[str, Any],
-    price: dict[str, Any],
-    history: list[dict[str, Any]],
-    route_name: str,
-    fact_ids: set[str],
+    company: Row, valuation: Row, price: Row, history: list[Row], route_name: str, fact_ids: set[str]
 ) -> dict[str, MarketGrade]:
-    cutoff = _date(company["as_of"][:10])
+    try:
+        cutoff = report_day(company)
+    except MarketError as exc:
+        return _graded_market(_market_measures(dict(error=str(exc), history_error=str(exc))))
     ticker = company.get("ticker")
     quote_date = price.get("date", "")
     base = valuation.get("scenarios", {}).get("base", {})
     anchor = valuation.get("valuation_date", "")
-    ref: dict[str, Any] = next((row for row in valuation.get("calcs", []) if row["id"] == "value_per_share_base"), {})
+    ref: Row = next((row for row in valuation.get("calcs", []) if row["id"] == "value_per_share_base"), {})
     refs = ref.get("figure_inputs") or ref.get("inputs", [])
     rate = valuation.get("market_rate", {})
     rate_usable = rate.get("confidence") in ("Standard", "Verified") or (
@@ -266,6 +253,10 @@ def _market_score(
         card["unavailable"].append(reason)
     if not price.get("history_error"):
         _technical_grade(ticker, cutoff, history, market["technicals"])
+    return _graded_market(market)
+
+
+def _graded_market(market: dict[str, MarketMeasure]) -> dict[str, MarketGrade]:
     graded = {}
     for key, grade in market.items():
         confidence = "Estimated" if key == "valuation" else "Standard"
@@ -277,8 +268,8 @@ def _market_score(
 
 
 def _factor_evidence(
-    key: str, features: dict[str, Any], facts: Facts, label: str, value: float | None, score: float | None
-) -> list[dict[str, Any]]:
+    key: str, features: Row, facts: Facts, label: str, value: float | None, score: float | None
+) -> list[Row]:
     applicable_features = scorecard_evidence.FACTOR_FEATURES.get(key, ())
     evidence = [f for kind in applicable_features for f in features.get(kind, [])]
     facts.notes.extend(f["reason"] for f in evidence)
@@ -289,10 +280,10 @@ def _factor_evidence(
 
 
 def _financial_factor(
-    company: dict[str, Any],
+    company: Row,
     facts: Facts,
-    calcs: list[dict[str, Any]],
-    features: dict[str, Any],
+    calcs: list[Row],
+    features: Row,
     route_name: str,
     key: str,
     label: str,
@@ -302,7 +293,7 @@ def _financial_factor(
     bank = route_name == "bank"
     facts.used, facts.notes, facts.positives, facts.negatives, facts.alternate_label = {}, [], [], [], ""
     score, value, cap = None, None, None
-    measurement: dict[str, Any] = {}
+    measurement: Row = {}
     conflict = False
     anchors = PAYOUT_POINTS if bank and key == "capital_allocation" else POINTS
     try:
@@ -395,20 +386,20 @@ def _qualitative_families(qual: dict[str, QualitativeSlot]) -> list[QualitativeF
 
 
 def build(
-    company: dict[str, Any],
-    rows: list[dict[str, Any]],
-    calcs: list[dict[str, Any]],
+    company: Row,
+    rows: list[Row],
+    calcs: list[Row],
     *,
-    sources: dict[str, Any] | None = None,
-    claims: list[dict[str, Any]] | None = None,
+    sources: Row | None = None,
+    claims: list[Row] | None = None,
     fiscal_years: list[str] | None = None,
     previous: Mapping[str, Any] | None = None,
-    valuation: dict[str, Any] | None = None,
-    price: dict[str, Any] | None = None,
-    market_history: list[dict[str, Any]] | None = None,
-    evidence_history: dict[str, Any] | None = None,
-    structured: dict[str, Any] | None = None,
-    market_snapshot: dict[str, Any] | None = None,
+    valuation: Row | None = None,
+    price: Row | None = None,
+    market_history: list[Row] | None = None,
+    evidence_history: Row | None = None,
+    structured: Row | None = None,
+    market_snapshot: Row | None = None,
 ) -> Scorecard:
     """Calculate business and market grades from archived financial and research inputs."""
     regulatory = scorecard_inputs.regulatory_inputs(company, sources or {}, claims or [])
@@ -460,7 +451,7 @@ def build(
     } | scenario_model.bridge_authorities(valuation or {}).keys()
     return Scorecard(
         schema_version=1, rubric_version=VERSION, status="calculated",
-        cik=facts.cik, ticker=company.get("ticker"), as_of=company["as_of"], cutoff=company.get("cutoff", company["as_of"]),
+        cik=facts.cik, ticker=company.get("ticker"), as_of=company["as_of"], cutoff=company.get("cutoff") or company["as_of"],
         route=route_name, currency=facts.currency, fiscal_year_end=annual, fiscal_year_days=days,
         fiscal_year_weeks=days // 7 if days in (364, 371) else None,
         business=business, qualitative_history=(evidence_history or {}).get("coverage", {}),
@@ -481,7 +472,7 @@ def load(run_dir: Path) -> Scorecard:
     return cast(Scorecard, saved)
 
 
-def _history_path(run_dir: Path, company: dict[str, Any], root: Path | None) -> Path | None:
+def _history_path(run_dir: Path, company: Row, root: Path | None) -> Path | None:
     if root is None or "excluded_accessions" in company or "cutoff" in company:
         return None
     if run_dir.resolve().parent != root.resolve():
@@ -492,20 +483,19 @@ def _history_path(run_dir: Path, company: dict[str, Any], root: Path | None) -> 
     return path
 
 
-def _history(
-    db: sqlite3.Connection, company: dict[str, Any], run_dir: Path, before: int | None = None
-) -> dict[str, Any]:
+def _history(db: sqlite3.Connection, company: Row, run_dir: Path, before: int | None = None) -> Row:
+    issuer = cik(company["cik"])
     rows = db.execute(
         "SELECT run_name, cutoff, evidence FROM reports WHERE cik = ? AND cutoff <= ? "
         "AND (? IS NULL OR rowid < ?) ORDER BY cutoff, run_name, evidence",
-        (str(company["cik"]).lstrip("0"), company["as_of"], before, before),
+        (issuer, company["as_of"], before, before),
     )
-    adverse: dict[str, dict[str, Any]] = {slot: {} for slot in scorecard_evidence.SLOTS}
+    adverse: dict[str, Row] = {slot: {} for slot in scorecard_evidence.SLOTS}
     retired: dict[str, dict[str, str]] = {slot: {} for slot in scorecard_evidence.SLOTS}
-    coverage: dict[str, list[dict[str, Any]]] = {}
+    coverage: dict[str, list[Row]] = {}
     for run, cutoff, payload in rows:
         report = json.loads(payload)
-        if str(report.get("cik", company["cik"])).lstrip("0") != str(company["cik"]).lstrip("0"):
+        if cik(report.get("cik", issuer)) != issuer:
             raise RuntimeError("Saved scorecard history belongs to another issuer.")
         if run != run_dir.name:
             entry = {"run": run, "checked_negative_slots": sorted(report["negative_searches"])}
@@ -528,14 +518,12 @@ def _history(
     }
 
 
-def prior_evidence(
-    run_dir: Path, company: dict[str, Any], history_root: Path | None, *, replay: Scorecard | None = None
-) -> dict[str, Any]:
+def prior_evidence(run_dir: Path, company: Row, history_root: Path | None, *, replay: Scorecard | None = None) -> Row:
     """Read eligible evidence, stopping before the archived run's own receipt during replay."""
     if replay and replay["qualitative_history"].get("status") not in ("no_prior_report", "prior_report"):
         history_root = None
     path = _history_path(run_dir, company, history_root)
-    empty: dict[str, Any] = {"coverage": {"status": "no_prior_report" if path else "disabled", "reports": {}}}
+    empty: Row = {"coverage": {"status": "no_prior_report" if path else "disabled", "reports": {}}}
     if path is None or not path.exists():
         return empty
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
@@ -575,13 +563,13 @@ def _saved_slots(result: Scorecard) -> list[QualitativeSlot]:
     return [slot for factor in result["factors"] for slot in cast(list[QualitativeSlot], factor.get("slots", []))]
 
 
-def previous_inventory(result: Scorecard) -> dict[str, Any]:
+def previous_inventory(result: Scorecard) -> Row:
     """Use the saved source hashes while the journal supplies the dated findings."""
     slots = [{"id": s["id"], "inventory_history": s["inventory_history"]} for s in _saved_slots(result)]
     return {"cik": result["cik"], "as_of": result["as_of"], "factors": [{"slots": slots}]}
 
 
-def _journal_entry(result: Scorecard) -> dict[str, Any]:
+def _journal_entry(result: Scorecard) -> Row:
     slots = _saved_slots(result)
     return {
         "cik": result["cik"],
@@ -598,24 +586,23 @@ def _journal_entry(result: Scorecard) -> dict[str, Any]:
 
 def from_run(
     run_dir: Path,
-    company: dict[str, Any],
-    rows: list[dict[str, Any]],
-    calcs: list[dict[str, Any]],
-    claims: list[dict[str, Any]],
-    sources: dict[str, Any],
-    valuation: dict[str, Any],
-    price: dict[str, Any],
-    history: dict[str, Any],
+    company: Row,
+    rows: list[Row],
+    calcs: list[Row],
+    claims: list[Row],
+    sources: Row,
+    valuation: Row,
+    price: Row,
+    history: Row,
     previous: Mapping[str, Any] | None,
-    market_history: list[dict[str, Any]] | None = None,
+    market_history: list[Row] | None = None,
 ) -> Scorecard:
     """Calculate the run scorecard from the same inputs during generation and publication."""
     if not bank_method(company) and any(claim.get("type") == "figure" for claim in claims):
         bound = authorities(claims, sources, company)
         rows = [row for row in rows if row["id"] in bound]
-    market_path, structured_path = run_dir / "market_history.json", run_dir / "structured.json"
-    if market_history is None:
-        market_history = json.loads(market_path.read_bytes()) if market_path.exists() else []
+    structured_path = run_dir / "structured.json"
+    saved = accepted_snapshot(run_dir, company)
     return build(
         company,
         [*rows, *primary_rows(scorecard_inputs.saved_inputs(run_dir, sources), sources)],
@@ -626,22 +613,22 @@ def from_run(
         fiscal_years=[s["period"] for s in scorecard_evidence.own_sources(company, sources, annual=True).values()],
         valuation=valuation,
         price=price,
-        market_history=market_history,
+        market_history=market_history if market_history is not None else saved.get("history", []),
         evidence_history=history,
         structured=json.loads(structured_path.read_bytes()) if structured_path.is_file() else {},
-        market_snapshot=accepted_snapshot(run_dir),
+        market_snapshot=saved,
     )
 
 
 def save(
     run_dir: Path,
-    company: dict[str, Any],
-    rows: list[dict[str, Any]],
-    calcs: list[dict[str, Any]],
-    claims: list[dict[str, Any]],
-    sources: dict[str, Any],
-    valuation: dict[str, Any],
-    price: dict[str, Any],
+    company: Row,
+    rows: list[Row],
+    calcs: list[Row],
+    claims: list[Row],
+    sources: Row,
+    valuation: Row,
+    price: Row,
     *,
     history_root: Path | None = None,
 ) -> Scorecard:
@@ -650,7 +637,7 @@ def save(
     saved = load(run_dir) if stored.get("rubric_version", VERSION) == VERSION and stored else None
     previous: Mapping[str, Any] | None = saved
 
-    def calculate(history: dict[str, Any]) -> Scorecard:
+    def calculate(history: Row) -> Scorecard:
         """Return the scorecard built from the saved findings and the supplied prior history."""
         return from_run(run_dir, company, rows, calcs, claims, sources, valuation, price, history, previous)
 

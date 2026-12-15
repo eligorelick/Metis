@@ -29,7 +29,7 @@ Two reports from December 2, 2026, both marked Final and both checked figure by 
 - Research agents gather claims from the filings and the web. A separate checker accepts a claim only when its source contains the quoted passage and supports it.
 - Two AI models read the filing tables and notes independently. A figure they find is used only when both agree on what it measures and where it appears.
 - Code calculates every ratio, forecast and value. Every written sentence is checked against its sources before the report is published.
-- Nothing is shown that cannot be traced to its source, and model estimates are labeled. Missing or uncertain evidence leaves a grade blank, and the report says why. A report is not investment advice and gives no rating or price target.
+- Linked figures and claims open their supporting evidence. Estimates are labeled. If a grade is withheld, the report explains why. The report provides research for readers to check and gives no investment recommendation or price target.
 
 [Methodology](docs/methodology.md)
 

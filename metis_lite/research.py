@@ -12,48 +12,15 @@ from typing import Any
 from . import agents, run_settings, scorecard_evidence, verify, web
 from .output_schema import STRING, array, choice, stage_instructions
 from .output_schema import record as object_schema
+from .reference_data import REPORT_LABELS, company_playbook
+from .reference_data import bank_method as bank_method
+from .reference_data import playbook_for as playbook_for
+from .report_inputs import distinct_rivals, read
 
 QUESTIONS: dict[str, list[list[str]]] = json.loads(
     (Path(__file__).parent / "questions.json").read_text(encoding="utf-8")
 )
-SECTOR_NAMES = {"software": "software", "consumer": "consumer and retail", "banks": "banks",
-                "drugs": "drug makers", "insurers": "insurers", "reits": "real estate investment trusts",
-                "semis": "chip makers"}  # fmt: skip
-
-
-def bank_sic(sic: str) -> bool:
-    """Return whether a SIC supports the bank financial method."""
-    return sic in {"6021", "6022", "6029", "6035", "6036", "6710", "6711", "6712"}
-
-
-def bank_method(company: dict[str, Any]) -> bool:
-    """Use the issuer's SIC, with a saved playbook fallback for older reports without SIC."""
-    sic = str(company.get("sic") or "")
-    return bank_sic(sic) if sic else company.get("playbook") == "banks"
-
-
-def playbook_for(sic: str) -> str | None:
-    """Return the research playbook for the SEC industry code, or None for general questions."""
-    code = int(sic) if sic.isdigit() else 0
-    if bank_sic(sic):
-        return "banks"
-    # Software filings warrant separate questions on recurring revenue and customer retention.
-    if 7370 <= code <= 7379:
-        return "software"
-    if 5200 <= code <= 5999:
-        return "consumer"
-    # Drug-maker filings warrant separate questions on product approvals and patent exposure.
-    if 2833 <= code <= 2836:
-        return "drugs"
-    # Insurers are judged on underwriting, reserves and capital, which general questions do not reach
-    # (6311-6399 carry risk; agents and brokers in 6411 do not).
-    if 6311 <= code <= 6399:
-        return "insurers"
-    if code == 6798:  # REITs: leases, occupancy, FFO and the distribution requirement
-        return "reits"
-    if code == 3674:  # semiconductors: process technology, capacity and the industry cycle
-        return "semis"
-    return None
+SECTOR_NAMES = REPORT_LABELS["sector_names"]
 
 
 @dataclass
@@ -244,7 +211,10 @@ def run_all(run_dir: Path, cache_dir: Path, company: dict[str, Any], log: Any = 
             on_done: Callable[[agents.RunResult], None] | None = None, specs: list[Spec] | None = None,
             extra: str = "", scorecard_history: dict[str, Any] | None = None) -> dict[str, agents.RunResult]:  # fmt: skip
     """Run unfinished research specs for the company and return the results by stage name."""
-    sources = json.loads((run_dir / "sources" / "sec_index.json").read_text(encoding="utf-8"))
+    sources = read(run_dir / "sources" / "sec_index.json")
+    if (rivals := read(run_dir / "rivals.json")) is not None:
+        selected = {r["ticker"] for r in distinct_rivals(company, rivals) if r.get("report")}
+        sources = [s for s in sources if not s.get("rival") or s["rival"] in selected]
     out_dir = run_dir / "agents"
 
     todo = [s for s in (specs or SPECS) if not (out_dir / f"{s.name}.json").exists()]
@@ -254,7 +224,7 @@ def run_all(run_dir: Path, cache_dir: Path, company: dict[str, Any], log: Any = 
     results: dict[str, agents.RunResult] = {}
     for spec in todo:
         rules = system_prompt(spec, codex=codex)
-        prompt = task_prompt(spec, company, company.get("playbook"), sources, extra, inventory, scorecard_history)
+        prompt = task_prompt(spec, company, company_playbook(company), sources, extra, inventory, scorecard_history)
         if codex:
             prompt += _filing_packet(run_dir, _selected_filings(spec, sources))
         res = agents.run_stage(run_dir, "research",

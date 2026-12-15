@@ -7,13 +7,13 @@ import re
 from collections import Counter
 from collections.abc import Iterator
 from itertools import pairwise
-from typing import Any
 
 from . import figures, reader_inventory, xbrl_facts
+from .figures import Row
 from .filing_types import FILING_CONCEPTS
+from .reference_data import bank_method
 from .scorecard_inputs import period_days
 
-Row = dict[str, Any]
 INSTANT = "balance_sheet_date"
 FLOW = [metric for metric in xbrl_facts.FLOWS if metric != "diluted_common_income"] + [
     "consolidated_profit", "common_income", "operating_expenses", "statement_cash_interest",
@@ -149,7 +149,7 @@ def _windows(source: Row, snapshot: Row, years: list[str], latest: bool) -> list
 
 
 def _requests(source: Row, company: Row, snapshot: Row, years: list[str], latest: bool) -> Iterator[Row]:
-    bank = company.get("playbook") == "banks"
+    bank = bank_method(company)
     currency = company.get("reporting_currency") or snapshot.get("currency") or "USD"
     windows = _windows(source, snapshot, years, latest)
     for kind, start, end in windows:
@@ -170,17 +170,13 @@ def _requests(source: Row, company: Row, snapshot: Row, years: list[str], latest
 
 
 def _request(company: Row, metric: str, currency: str, kind: str, start: str, end: str) -> Row:
-    return {
-        "id": f"{metric}:{kind}:{end}",
-        "metric": metric,
-        "label": LABELS[metric],
-        "period_type": kind,
-        "start": start,
-        "end": end,
-        "unit": xbrl_facts.statement_unit(metric, currency),
-        "cik": figures.cik(company["cik"]),
-        **({"components": COMPONENTS[metric]} if metric in COMPONENTS else {}),
-    }
+    request = dict(
+        id=f"{metric}:{kind}:{end}", metric=metric, label=LABELS[metric], period_type=kind, start=start, end=end
+    )
+    request.update(unit=xbrl_facts.statement_unit(metric, currency), cik=figures.cik(company["cik"]))
+    if metric in COMPONENTS:
+        request["components"] = COMPONENTS[metric]
+    return request
 
 
 def packets(company: Row, snapshot: Row, inventory: dict[str, Row]) -> Iterator[Row]:
@@ -189,7 +185,7 @@ def packets(company: Row, snapshot: Row, inventory: dict[str, Row]) -> Iterator[
     years = sorted(
         {*years, *(day for day in snapshot.get("fiscal_years", []) if day <= company["as_of"])}, reverse=True
     )
-    bank = company.get("playbook") == "banks"
+    bank = bank_method(company)
     assigned: set[str] = set()
     for access in filings:
         documents = [(sid, row) for sid, row in inventory.items() if row["accession"] == access]

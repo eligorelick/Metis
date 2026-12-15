@@ -1,4 +1,7 @@
+import gzip
+import hashlib
 import json
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -219,6 +222,15 @@ class CutOff(Reply):
     length = 990
 
 
+class EncodedReply(Reply):
+    def __init__(self, body: bytes, encoding: str = ""):
+        self.body = body
+        self.headers = {"Content-Encoding": encoding}
+
+    def read(self, limit: int) -> bytes:
+        return self.body[:limit]
+
+
 def flaky_sec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failures: list[Any]) -> tuple[Any, Clock, list]:
     """A client whose server raises or returns each listed failure in turn, then answers."""
     clock, calls, logged = Clock(), [], []
@@ -278,6 +290,97 @@ def test_document_cut_off_part_way_is_asked_for_again_not_saved(
     with pytest.raises(OSError, match="IncompleteRead"):
         client.get("https://www.sec.gov/Archives/filing.htm")
     assert not list((tmp_path / "lasting").glob("*.url"))
+
+
+@pytest.mark.parametrize(
+    "damaged",
+    [
+        EncodedReply(b""),
+        EncodedReply(b'{"hits":'),
+        EncodedReply(b"unreadable", "unknown"),
+        EncodedReply(gzip.compress(Reply().read(0))[:-6], "gzip"),
+        EncodedReply(zlib.compress(Reply().read(0))[:-1], "deflate"),
+    ],
+)
+def test_sec_retries_incomplete_responses_before_caching(tmp_path, monkeypatch, damaged):
+    url = "https://data.sec.gov/fixture.json"
+    client, _, (requests, _) = flaky_sec(tmp_path, monkeypatch, [damaged])
+    assert client.get_json(url) == client.get_json(url) == {"hits": {"hits": []}}
+    assert requests == [url, url]
+    assert (tmp_path / hashlib.sha256(url.encode()).hexdigest()[:32]).read_bytes() == Reply().read(0)
+
+
+def test_sec_cache_recovers_from_a_truncated_file_and_decodes_deflate(tmp_path, monkeypatch):
+    url = "https://data.sec.gov/fixture.json"
+    path = tmp_path / hashlib.sha256(url.encode()).hexdigest()[:32]
+    path.write_bytes(b'{"saved":')
+    client, _, (requests, _) = flaky_sec(tmp_path, monkeypatch, [EncodedReply(zlib.compress(b'{"ok":1}'), "deflate")])
+    assert client.get_json(url) == {"ok": 1}
+    assert requests == [url]
+    assert path.read_bytes() == b'{"ok":1}'
+
+
+def test_failed_refresh_preserves_a_complete_cached_filing(tmp_path, monkeypatch):
+    url = "https://data.sec.gov/filing.htm"
+    path = tmp_path / hashlib.sha256(url.encode()).hexdigest()[:32]
+    path.write_bytes(b"original")
+    bad = EncodedReply(gzip.compress(b"new filing")[:-4], "gzip")
+    client, clock, _ = flaky_sec(tmp_path, monkeypatch, [bad] * 9)
+    clock.now = path.stat().st_mtime + 1
+    with pytest.raises(ConnectionError):
+        client.get(url, max_age=0)
+    assert path.read_bytes() == b"original"
+
+
+@pytest.mark.parametrize(("body", "reason"), [(b'{"cik":22}', "another issuer"), (b"[]", "JSON object")])
+def test_invalid_issuer_response_cannot_replace_a_valid_cache(tmp_path, monkeypatch, body, reason):
+    url = sec.SUBMISSIONS + "CIK0000000011.json"
+    path = tmp_path / hashlib.sha256(url.encode()).hexdigest()[:32]
+    path.write_bytes(b'{"cik":11}')
+    client, _, _ = flaky_sec(tmp_path, monkeypatch, [EncodedReply(body)])
+    with pytest.raises(ValueError, match=reason):
+        client.get_json(url, max_age=0)
+    assert path.read_bytes() == b'{"cik":11}'
+
+
+def test_interactive_refusal_keeps_the_shared_pause_without_blocking_the_interface(tmp_path, monkeypatch):
+    client, clock, (calls, _) = flaky_sec(tmp_path, monkeypatch, [server_error(429)])
+    interactive = sec.SecClient(tmp_path, contact=client.contact, waits=())
+    start = clock.now
+    with pytest.raises(sec.SecRefused):
+        interactive.get("https://www.sec.gov/files/company_tickers.json")
+    with pytest.raises((ConnectionError, sec.SecRefused)):
+        interactive.get("https://www.sec.gov/files/company_tickers.json")
+    assert clock.now == start and len(calls) == 1
+    client.get("https://data.sec.gov/fixture.json")
+    assert clock.now - start == sec.REFUSAL_WAITS[0] and len(calls) == 2
+
+
+def test_an_html_block_page_with_http_success_is_never_cached_as_filing_data(tmp_path, monkeypatch):
+    client, _, _ = flaky_sec(tmp_path, monkeypatch, [EncodedReply(b"  <html>Request limit</html>")])
+    interactive = sec.SecClient(tmp_path, contact=client.contact, waits=())
+    with pytest.raises(sec.SecRefused, match="HTML"):
+        interactive.get_json("https://data.sec.gov/fixture.json")
+    assert not list(tmp_path.glob("*.url"))
+
+
+def test_ambiguous_ticker_cannot_select_the_first_issuer(tmp_path, monkeypatch):
+    rows = {"1": {"ticker": "AAA-B", "cik_str": 2}, "2": {"ticker": "AAA-B", "cik_str": 1}}
+    client = sec.SecClient(tmp_path, contact="Test fixture")
+    monkeypatch.setattr(client, "get_json", lambda *_: rows)
+    with pytest.raises(RuntimeError, match="ticker AAA.B"):
+        sec.lookup_cik(client, "AAA.B")
+
+
+def test_bounded_response_is_complete_before_and_after_decompression():
+    from metis_lite.source_records import response_body
+
+    assert response_body(EncodedReply(b"1234"), 4) == b"1234"
+    assert response_body(EncodedReply(gzip.compress(b"1234"), "gzip"), 64, 4) == b"1234"
+    with pytest.raises(OSError):
+        response_body(EncodedReply(b"12345"), 4)
+    with pytest.raises(OSError):
+        response_body(EncodedReply(gzip.compress(b"12345"), "gzip"), 64, 4)
 
 
 def test_refusal_from_the_server_waits_ten_minutes_and_then_longer(

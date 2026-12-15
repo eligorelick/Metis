@@ -62,11 +62,10 @@ def _read(run: Path, name: str) -> Any:
 
 
 def _eligible(src: Row, company: Row) -> bool:
-    excluded = {acc.replace("-", "") for acc in company.get("excluded_accessions", [])}
     return (
         figures.cik(src["cik"]) == figures.cik(company["cik"])
         and src["period"] <= src["filed"] <= company["as_of"]
-        and src["accession"].replace("-", "") not in excluded
+        and src["accession"].replace("-", "") not in figures.excluded_accessions(company)
         and (not (cutoff := company.get("cutoff")) or dt.datetime.fromisoformat(src["accepted"]) <= dt.datetime.fromisoformat(cutoff))
     )  # fmt: skip
 

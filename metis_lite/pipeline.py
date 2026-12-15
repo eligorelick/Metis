@@ -7,6 +7,7 @@ import os
 import time
 from collections.abc import Mapping
 from dataclasses import asdict
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,7 @@ from . import assumptions as scenario_parameters
 from . import figures as filing_figures
 from . import valuation as valuations
 from .agents import RunResult
+from .figures import Calc, Row
 from .publication import (  # noqa: F401 - public compatibility imports
     KEY_METRICS,
     PUBLICATION,
@@ -59,6 +61,7 @@ from .publication import (  # noqa: F401 - public compatibility imports
     traces_to_evidence,
 )
 from .publication import VERSION as PUBLICATION_VERSION
+from .reference_data import FILING_REFERENCE, REPORT_LABELS
 from .report_inputs import read as _read
 from .source_records import SourceIndex
 from .writer_review import REVIEW_VERSION as REVIEW_VERSION
@@ -82,7 +85,7 @@ BASIS_ORDER = {b: i for i, b in enumerate(research.BASES)}
 MAX_RIVALS = 6
 
 
-def own_figures(items: list[dict[str, Any]], rival: bool = False) -> list[dict[str, Any]]:
+def own_figures(items: list[Row], rival: bool = False) -> list[Row]:
     """Kept figures as calculation inputs: the company's own, or (rival=True) the rivals'."""
     return [
         {**it, "value": it["number"], "company": it.get("company", "")}
@@ -94,34 +97,32 @@ def own_figures(items: list[dict[str, Any]], rival: bool = False) -> list[dict[s
     ]
 
 
-def _price_calcs(run_dir: Path, price: dict[str, Any], val: dict[str, Any], items: list[dict[str, Any]],
-                 company: dict[str, Any], rivals: list[dict[str, Any]]) -> list[dict[str, Any]]:  # fmt: skip
+def _price_calcs(run_dir: Path, price: Row, val: Row, items: list[Row], company: Row, rivals: list[Row]) -> list[Row]:
     """The price block and P/E multiples from the saved closes, the company's and its rivals' kept figures."""
     figs = own_figures(items) + own_figures(items, rival=True)
-    return market_metrics.price_calcs(market.accepted_snapshot(run_dir), price, val, figs, company, rivals)
+    return market_metrics.price_calcs(market.accepted_snapshot(run_dir, company), price, val, figs, company, rivals)
 
 
-def pick_rivals(run_dir: Path, company: dict[str, Any], cache: Path, log: Any) -> list[dict[str, Any]]:
+def pick_rivals(run_dir: Path, company: Row, cache: Path, log: Any) -> list[Row]:
     """The rivals the peers agent named, strongest basis first; code saves each SEC filer's latest annual filing."""
     path = run_dir / "rivals.json"
     if path.exists():
-        return list(_read(path))
+        return list(report_inputs.distinct_rivals(company, _read(path)))
     named = _read(run_dir / "agents" / "peers.json", {}).get("rivals", [])
-    seen, out = set(), []
-    for r in sorted(named, key=lambda r: BASIS_ORDER.get(r["basis"], 9)):
-        key = (r["ticker"] or r["name"]).upper()
-        if key in seen or r["ticker"].upper() == company["ticker"].upper():
-            continue
-        seen.add(key)
+    ranked = sorted(named, key=lambda r: BASIS_ORDER.get(r["basis"], 9))
+
+    def resolve(r: Row) -> Row:
+        """Attach the annual filing, keeping named competitors when the filing is unavailable."""
         try:
             meta = sec.add_rival(r["ticker"], run_dir, cache / "sec", log, name=r["name"], as_of=company["as_of"])
         except ConnectionError as exc:  # the SEC still failed after every retry: research it without its filing
             log(f"  {r['name']}: its SEC filing could not be downloaded ({exc}); the run goes on without it.")
             meta = None
         ticker = r["ticker"] or (meta or {}).get("ticker", "")  # a filer with no ticker: CIK<number>
-        out.append({**r, "ticker": ticker.upper(), "claim": "peers." + r["claim"], "report": meta})
-        if len(out) >= MAX_RIVALS:
-            break
+        return {**r, "ticker": ticker.upper(), "claim": "peers." + r["claim"], "report": meta}
+
+    reports = map(resolve, report_inputs.distinct_rivals(company, ranked))
+    out = list(islice(report_inputs.distinct_rivals(company, reports), MAX_RIVALS))
     _write(path, out)
     return out
 
@@ -146,7 +147,7 @@ def run(ticker: str, run_dir: Path | None = None, log: Any = print) -> Path:
         lock.release()
 
 
-def _prepare_filings(ticker: str, run_dir: Path, cache: Path, today: str, log: Any) -> dict[str, Any]:
+def _prepare_filings(ticker: str, run_dir: Path, cache: Path, today: str, log: Any) -> Row:
     company = _read(run_dir / "company.json")
     earlier = None
     if company is None:
@@ -165,7 +166,10 @@ def _prepare_filings(ticker: str, run_dir: Path, cache: Path, today: str, log: A
     if "structured" not in company:
         log("Step 1c: the financial data the company filed with the SEC in structured form")
         try:
-            rows = structured.download(company["cik"], company["name"], company["as_of"], run_dir, cache / "sec", log)
+            excluded = set(company.get("excluded_accessions", ()))
+            rows = structured.download(
+                company["cik"], company["name"], company["as_of"], run_dir, cache / "sec", log, exclude=excluded
+            )
             company["structured"] = rows > 0
             _write(run_dir / "company.json", company)
         except Exception as exc:  # the report can be made without it, and a resumed run tries again
@@ -173,16 +177,10 @@ def _prepare_filings(ticker: str, run_dir: Path, cache: Path, today: str, log: A
     return company
 
 
-def _check_research(
-    run_dir: Path,
-    company: dict[str, Any],
-    score_history: dict[str, Any],
-    log: Any,
-    record: Any,
-) -> list[dict[str, Any]] | None:
+def _check_research(run_dir: Path, company: Row, score_history: Row, log: Any, record: Any) -> list[Row] | None:
     log("Step 3: passage check and independent checker")
 
-    def checked_claims() -> list[dict[str, Any]] | None:
+    def checked_claims() -> list[Row] | None:
         """Return the current research claims once every passage has received a checker decision."""
         items, _ = verify.verify(
             run_dir, company["name"], log, on_done=record, scorecard_company=company, scorecard_history=score_history
@@ -195,7 +193,7 @@ def _check_research(
     items = checked_claims()
     if items is None:
         return None
-    failed: dict[str, list[dict[str, Any]]] = {}
+    failed: dict[str, list[Row]] = {}
     for it in items:  # once: a rejected claim goes back to its agent before it is dropped
         if it["status"] == "dropped" and it.get("reason", "").startswith(REPAIRABLE) and not it.get("repaired"):
             failed.setdefault(it["agent"], []).append(it)
@@ -229,8 +227,8 @@ def run_held(ticker: str, run_dir: Path, log: Any = print) -> Path:
     reader.check_stop(run_dir, verify_existing=True)
     invalidate_publication(run_dir)
     cache = ROOT / "cache"
-    usage: list[dict[str, Any]] = _read(run_dir / "usage.json", [])
-    state: dict[str, Any] = _read(run_dir / "state.json", {"wall_seconds": 0.0, "failures": {}})
+    usage: list[Row] = _read(run_dir / "usage.json", [])
+    state: Row = _read(run_dir / "state.json", {"wall_seconds": 0.0, "failures": {}})
 
     def record(r: RunResult) -> None:  # called as each run ends, so a stop part way loses no record
         """Persist an agent result and its failure count before checking usage."""
@@ -305,16 +303,14 @@ def run_held(ticker: str, run_dir: Path, log: Any = print) -> Path:
     return run_dir
 
 
-def _assess_figures(
-    run_dir: Path, company: dict[str, Any], items: list[dict[str, Any]], sources: dict[str, Any] | None = None
-) -> list[dict[str, Any]]:
-    rows = input_confidence.assess(
-        own_figures(items),
-        company,
-        structured=_read(run_dir / "structured.json", {}),
-        market=market.accepted_snapshot(run_dir),
-        sources=sources,
-    )
+def _assess(run_dir: Path, company: Row, figures: list[Row], sources: Row | None) -> list[Row]:
+    structured = _read(run_dir / "structured.json", {})
+    snapshot = market.accepted_snapshot(run_dir, company)
+    return input_confidence.assess(figures, company, structured=structured, market=snapshot, sources=sources)
+
+
+def _assess_figures(run_dir: Path, company: Row, items: list[Row], sources: Row | None = None) -> list[Row]:
+    rows = _assess(run_dir, company, own_figures(items), sources)
     by_id = {row["id"]: row for row in rows}
     for item in items:
         if row := by_id.get(item["id"]):
@@ -324,9 +320,7 @@ def _assess_figures(
     return rows
 
 
-def _checked_history(
-    figs: list[dict[str, Any]], bank: bool, items: list[dict[str, Any]], checks: dict[str, Any], log: Any
-) -> list[filing_figures.Calc]:
+def _checked_history(figs: list[Row], bank: bool, items: list[Row], checks: Row, log: Any) -> list[Calc]:
     notes = financial_history.figure_checks(figs, bank)
     notes.extend(f"{filing_figures.METRICS.get(i['metric'], i['metric'])}, {i['period_end']}, not comparable: {i['incompatible']}" for i in items if i.get("incompatible"))  # fmt: skip
     checks["figure_checks"] = notes
@@ -336,13 +330,8 @@ def _checked_history(
 
 
 def financial_figures(
-    run_dir: Path,
-    company: dict[str, Any],
-    items: list[dict[str, Any]],
-    log: Any,
-    *,
-    validate_authority: bool = False,
-) -> tuple[list[dict[str, Any]], list[filing_figures.Calc], dict[str, Any]]:
+    run_dir: Path, company: Row, items: list[Row], log: Any, *, validate_authority: bool = False
+) -> tuple[list[Row], list[Calc], Row]:
     """Reconcile filing figures and return the figures, historical calculations and checks."""
     bank = research.bank_method(company)
     items[:] = [it for it in items if not (it["type"] == "figure" and it.get("company"))]
@@ -357,7 +346,9 @@ def financial_figures(
     rivals = _read(run_dir / "rivals.json", [])
     if rivals:
         kept_claims = {it["id"] for it in items if it["type"] == "claim" and it["status"] == "kept"}
-        named = [r for r in rivals if r["claim"] in kept_claims and r.get("report")]
+        named = report_inputs.distinct_rivals(
+            company, (r for r in rivals if r["claim"] in kept_claims and r.get("report"))
+        )
         peer_rows = structured.peer_figures(run_dir, ROOT / "cache/sec", company, named)
         items.extend(peer_rows)
         if peer_rows:
@@ -380,60 +371,42 @@ def financial_figures(
     return figs, _checked_history(figs, bank, items, checks, log), checks
 
 
-def offered_method_limit(company: dict[str, Any]) -> str:
+def offered_method_limit(company: Row) -> str:
     """Return the reason this company is limited to research, or an empty string."""
+    limits = REPORT_LABELS["method_limits"]
     sic = str(company.get("sic", ""))
     if company.get("annual_form") in ("20-F", "40-F") or company.get("reporting_currency") not in (None, "", "USD"):
-        return "The foreign filing and listed share can use different currencies and share units. Metis has no verified valuation bridge between them."
-    if sic in {"4911", "4923", "4924", "4931", "4932", "4939", "4941"}:
-        return (
-            "Valuation not supported for this electric, gas-distribution, combined-utility or water SIC. "
-            "Metis has no utility model for rate base, allowed returns and the timing of capital recovery."
-        )
+        return str(limits["foreign"])
+    if sic in FILING_REFERENCE["utility_sics"]:
+        return str(limits["utility"])
     if sic == "6798":
-        return "For a real estate investment trust, property values and recurring funds from operations require a property valuation method that Metis does not implement."
+        return str(limits["reit"])
     if sic.startswith("63") and len(sic) == 4:
-        return "Insurance reserves, investment assets and regulatory capital require an insurance equity valuation method that Metis does not implement."
-    if company.get("research_only"):
-        return str(company["research_only"])
-    if scorecard.route(company) == "research_only":
-        return "This financial intermediary requires an equity valuation method outside the supported routes."
-    return ""
+        return str(limits["insurer"])
+    fallback = limits["financial"] if scorecard.route(company) == "research_only" else ""
+    return str(company.get("research_only") or fallback)
 
 
 def estimate(
     run_dir: Path,
-    company: dict[str, Any],
-    figs: list[dict[str, Any]],
-    hist: list[filing_figures.Calc],
-    calcs: list[dict[str, Any]],
-    sources: dict[str, Any],
+    company: Row,
+    figs: list[Row],
+    hist: list[Calc],
+    calcs: list[Row],
+    sources: Row,
     *,
     materialize: bool = True,
-) -> dict[str, Any]:
+) -> Row:
     """Build and return the run's valuation, including the source of any missing inputs."""
     bank = research.bank_method(company)
     limitation = offered_method_limit(company)
     if limitation:
-        return {
-            "method": "Research only",
-            "research_only": limitation,
-            "assumptions": {},
-            "scenarios": {},
-            "calcs": [],
-            "problems": [],
-        }
-    quarter = max(
-        (
-            s.get("period", "")
-            for s in sources.values()
-            if not s.get("rival") and not s.get("reader_inventory") and s.get("form") == "10-Q"
-        ),
-        default="",
-    )
-    share_totals = [
-        row for row in scorecard_inputs.saved_inputs(run_dir, sources) if row["metric"] == "economic_common_shares"
-    ]
+        empty: Row = dict(assumptions={}, scenarios={}, calcs=[], problems=[])
+        return dict(empty, method="Research only", research_only=limitation)
+    filings = (s for s in sources.values() if not s.get("rival") and not s.get("reader_inventory"))
+    quarter = max((s.get("period", "") for s in filings if s.get("form") == "10-Q"), default="")
+    inputs = scorecard_inputs.saved_inputs(run_dir, sources)
+    share_totals = [row for row in inputs if row["metric"] == "economic_common_shares"]
     share_totals = input_confidence.assess(share_totals, company, sources=sources)
     eligible = scenario_drivers.eligible([*figs, *share_totals], company, sources, comparatives=True)
     fiscal = valuations.fiscal_anchor(eligible, bank)
@@ -444,20 +417,14 @@ def estimate(
     get_price = market.scorecard_price if materialize else report_inputs.cached_price
     auto = market.automatic_source(run_dir, company) == "yahoo"
     basis = scenario_model.model_basis(eligible, company, ends, quarter, sources)
-    price: dict[str, Any] = {}
-    record: dict[str, Any] = {}
+    price: Row = {}
+    record: Row = {}
     if auto:
         if basis.header.get("shares"):
             first_date = basis.header["valuation_date"]
             if materialize:
                 price = get_price(run_dir, company, basis.header)
-            figs[:] = input_confidence.assess(
-                figs,
-                company,
-                structured=_read(run_dir / "structured.json", {}),
-                market=market.accepted_snapshot(run_dir),
-                sources=sources,
-            )
+            figs[:] = _assess(run_dir, company, figs, sources)
             eligible = scenario_drivers.eligible([*figs, *share_totals], company, sources, comparatives=True)
             basis = scenario_model.model_basis(eligible, company, ends, quarter, sources)
             if basis.header.get("shares"):
@@ -466,10 +433,10 @@ def estimate(
                 record = estimate_market_rate(run_dir, company, eligible, hist, basis.header, price, materialize)
         if not record:
             record = {"status": "unavailable", "reason": "The model-date share basis is unavailable."}
-    if note := market.split_note(run_dir, basis.header):  # values per share would predate the split
+    if note := market.split_note(run_dir, basis.header, company):  # values per share would predate the split
         basis.header["problems"].append(note)
     rate = record.get("rate") and {**record["rate"], "risk_free": record["treasury"]}  # sets long-run growth
-    val: dict[str, Any] = dict(scenario_model.build(basis, company, rate))
+    val: Row = dict(scenario_model.build(basis, company, rate))
     if auto:  # without market data there is no discount rate, so no case values to cross-check
         if record.get("rate"):
             scenario_model.add_market_cross_checks(val, price, record["calculations"])
@@ -482,14 +449,8 @@ def estimate(
 
 
 def estimate_market_rate(
-    run_dir: Path,
-    company: dict[str, Any],
-    figs: list[dict[str, Any]],
-    hist: list[filing_figures.Calc],
-    basis: dict[str, Any],
-    price: dict[str, Any],
-    materialize: bool,
-) -> dict[str, Any]:
+    run_dir: Path, company: Row, figs: list[Row], hist: list[Calc], basis: Row, price: Row, materialize: bool
+) -> Row:
     """Price the model's share and debt basis from a comparable quote and dated financing inputs."""
     date = basis["valuation_date"]
     if not price.get("error") and not (
@@ -509,12 +470,12 @@ def estimate_market_rate(
 
 def _write_and_review(
     run_dir: Path,
-    company: dict[str, Any],
-    kept: list[dict[str, Any]],
-    calcs: list[dict[str, Any]],
-    val: dict[str, Any],
+    company: Row,
+    kept: list[Row],
+    calcs: list[Row],
+    val: Row,
     sources: SourceIndex,
-    rivals: list[dict[str, Any]],
+    rivals: list[Row],
     log: Any,
     record: Any,
 ) -> bool:
@@ -536,14 +497,14 @@ def _write_and_review(
 
 def _reader_figures(
     run_dir: Path,
-    company: dict[str, Any],
-    items: list[dict[str, Any]],
-    figs: list[dict[str, Any]],
-    hist: list[filing_figures.Calc],
-    checks: dict[str, Any],
-    sources: dict[str, Any],
+    company: Row,
+    items: list[Row],
+    figs: list[Row],
+    hist: list[Calc],
+    checks: Row,
+    sources: Row,
     log: Any,
-) -> tuple[list[dict[str, Any]], list[filing_figures.Calc], dict[str, Any]]:
+) -> tuple[list[Row], list[Calc], Row]:
     settings = run_settings.snapshot(run_dir) or {}
     policy = settings.get("filing_reader")
     if policy is None:
@@ -569,9 +530,9 @@ def _reader_figures(
 
 def finish(
     run_dir: Path,
-    company: dict[str, Any],
-    items: list[dict[str, Any]],
-    rivals: list[dict[str, Any]],
+    company: Row,
+    items: list[Row],
+    rivals: list[Row],
     log: Any,
     record: Any,
     *,
@@ -656,13 +617,7 @@ def _layout_held(run_dir: Path, *, publish: bool) -> Path:
     review_inputs = _judgment_review_context(review_inputs, draft, writer.draft_judgments(draft, run_dir, company, val))
     facts = binding.authorities(items, sources, company)
     rows = [f for f in own_figures(items) if f["id"] in facts and (f["id"] in kept_ids or f.get("confidence_blocker"))]
-    annotated = input_confidence.assess(
-        rows,
-        company,
-        structured=_read(run_dir / "structured.json", {}),
-        market=market.accepted_snapshot(run_dir),
-        sources=sources,
-    )
+    annotated = _assess(run_dir, company, rows, sources)
     figs = [f for f in annotated if f["id"] in kept_ids and not f.get("confidence_blocker")]
     for row in annotated:
         if row.get("confidence_blocker") and not input_confidence.revenue_comparative(row):
@@ -721,11 +676,8 @@ def _layout_held(run_dir: Path, *, publish: bool) -> Path:
 
 
 def _check_saved_draft(
-    run_dir: Path,
-    company: dict[str, Any],
-    ev: dict[str, dict[str, Any]],
-    review_inputs: tuple[Any, ...],
-) -> tuple[dict[str, Any], list[dict[str, str]], dict[str, Any] | None]:
+    run_dir: Path, company: Row, ev: dict[str, Row], review_inputs: tuple[Any, ...]
+) -> tuple[Row, list[dict[str, str]], Row | None]:
     names = _names(company)
     draft = _read(run_dir / "writer.json", {})
     rv = _read(run_dir / "writer_review.json", {})

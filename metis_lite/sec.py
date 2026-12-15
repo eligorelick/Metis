@@ -23,6 +23,8 @@ from typing import Any
 
 from .filing_types import FilingDetails, FilingSource
 from .reference_data import FILING_REFERENCE
+from .source_records import response_body
+from .storage import write, write_bytes, write_evidence
 from .text import display_name, html_to_text
 
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env"  # optional settings file in the program folder
@@ -69,6 +71,17 @@ def header_safe(contact: str) -> bool:
     return contact.isprintable() and all(ord(c) < 256 for c in contact)
 
 
+def _json_object(url: str, body: bytes) -> dict[str, Any]:
+    data = json.loads(body)
+    if not isinstance(data, dict):
+        raise ValueError("Expected a JSON object from the SEC.")
+    if match := re.search(r"/CIK(\d{10})\.json$", url):
+        cik = str(data.get("cik", match[1]))
+        if not cik.isdecimal() or int(cik) != int(match[1]):
+            raise ValueError("The saved SEC data belong to another issuer.")
+    return data
+
+
 class SecClient:
     """A file cache, refusal handling and a limiter shared by every process that uses the same cache folder."""
 
@@ -80,7 +93,7 @@ class SecClient:
         """Fetch a URL through the cache. max_age None means the cached copy never expires."""
         key = hashlib.sha256(url.encode()).hexdigest()[:32]
         path = self.cache_dir / key
-        if path.exists() and (max_age is None or time.time() - path.stat().st_mtime < max_age):
+        if path.exists() and (max_age is None or max_age > 0 and time.time() - path.stat().st_mtime < max_age):
             return path.read_bytes()
         for wait in (*REFUSAL_WAITS, 0):
             try:
@@ -88,12 +101,11 @@ class SecClient:
                 break
             except SecRefused as exc:
                 self._refuse(wait or REFUSAL_WAITS[-1])  # every process using this cache pauses too
-                if not wait:  # give up, but leave the pause in place for other processes
+                if not self.waits or not wait:  # keep the shared pause even for an interactive search
                     raise
                 self.log(f"SEC refused the request ({exc}); waiting {wait // 60} minutes before retrying.")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(body)
-        (path.parent / (key + ".url")).write_text(url, encoding="utf-8")
+        write_bytes(path, body)
+        write_bytes(path.with_suffix(".url"), url.encode())
         return body
 
     def _refuse(self, seconds: float) -> None:  # the longest pause asked for wins; nothing is sent until it ends
@@ -104,6 +116,8 @@ class SecClient:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         # a slot is granted only when it is due now, so a pause set while waiting is respected
         while (wait := self._with_gate(self._take_slot)) > 0:
+            if not self.waits and wait > MIN_INTERVAL:
+                raise ConnectionError("SEC requests are paused after a refusal.")
             time.sleep(min(wait, 60.0))
 
     @staticmethod
@@ -131,9 +145,7 @@ class SecClient:
             except ValueError:  # damaged by a stop part way: start again, which only shortens a wait
                 gate = {}
             result = change(gate, time.time())
-            tmp = state.with_name(state.name + ".tmp")
-            tmp.write_text(json.dumps(gate), encoding="utf-8")
-            tmp.replace(state)
+            write(state, gate)
         finally:
             os.close(fd)
             lock.unlink()
@@ -146,13 +158,13 @@ class SecClient:
             self.requests += 1
             try:
                 with urllib.request.urlopen(req, timeout=60) as resp:
-                    body = resp.read(60_000_000)
-                    if resp.length and len(body) < 60_000_000:  # the connection closed before the document ended
-                        raise http.client.IncompleteRead(body, resp.length)
-                    if resp.headers.get("Content-Encoding") == "gzip":
-                        body = zlib.decompressobj(47).decompress(body, 200_000_000)
+                    body = response_body(resp, 60_000_000, 200_000_000)
+                if expect_json:
+                    if body.lstrip().startswith(b"<"):
+                        raise SecRefused("an HTML page came back where data was expected")
+                    _json_object(url, body)
                 break
-            except (OSError, http.client.IncompleteRead, http.client.BadStatusLine, zlib.error) as exc:
+            except (OSError, http.client.BadStatusLine, zlib.error, json.JSONDecodeError, UnicodeError) as exc:
                 code = getattr(exc, "code", 599)  # no HTTP status: the connection failed or the body was damaged
                 if code in (403, 429, 503):
                     raise SecRefused(f"HTTP {code}") from exc
@@ -160,16 +172,15 @@ class SecClient:
                     raise ConnectionError(f"The SEC could not provide {url} ({exc!r})") from exc
                 self.log(f"The SEC's servers failed ({exc!r}); retrying in {wait} seconds.")
                 time.sleep(wait)
-        if expect_json and body.lstrip()[:1] == b"<":
-            raise SecRefused("an HTML page came back where data was expected")
         return body
 
     def get_json(self, url: str, max_age: float | None = 86400) -> Any:
         """Read the cached or remote SEC URL as JSON within the supplied freshness limit."""
-        data = json.loads(self.get(url, max_age=max_age, expect_json=True))
-        if (match := re.search(r"/CIK(\d{10})\.json$", url)) and int(data.get("cik", match[1])) != int(match[1]):
-            raise ValueError("The saved SEC data belong to another issuer.")
-        return data
+        body = self.get(url, max_age=max_age, expect_json=True)
+        try:
+            return _json_object(url, body)
+        except ValueError:  # Incomplete or misfiled caches created by earlier versions.
+            return _json_object(url, self.get(url, max_age=0, expect_json=True))
 
 
 @dataclass
@@ -192,12 +203,28 @@ class Filing:
         return parse_index(client.get(f"{base}{self.accession}-index.htm").decode("utf-8", errors="replace"))
 
 
+def ticker_directory(client: SecClient) -> dict[str, tuple[int, str]]:
+    """Index unambiguous ticker-to-issuer pairs, retaining separate symbols for each class."""
+    rows = client.get_json("https://www.sec.gov/files/company_tickers.json")
+    entries: dict[str, tuple[int, str]] = {}
+    conflicts = set()
+    for row in rows.values():
+        if not isinstance(row, dict) or not isinstance(row.get("ticker"), str):
+            continue
+        ticker, cik = row["ticker"].strip().upper().replace(".", "-"), str(row.get("cik_str"))
+        if not ticker or not re.fullmatch(r"[0-9]{1,10}", cik) or not int(cik):
+            continue
+        if ticker in entries and entries[ticker][0] != int(cik):
+            conflicts.add(ticker)
+        entries[ticker] = int(cik), str(row.get("title") or "")
+    return {key: entry for key, entry in entries.items() if key not in conflicts}
+
+
 def lookup_cik(client: SecClient, ticker: str) -> int:
     """Return the SEC issuer identifier for the supplied ticker."""
-    for row in client.get_json("https://www.sec.gov/files/company_tickers.json").values():
-        if row["ticker"].upper() == ticker.upper().replace(".", "-"):
-            return int(row["cik_str"])
-    raise RuntimeError(f"No company found for ticker {ticker}.")
+    if entry := ticker_directory(client).get(ticker.strip().upper().replace(".", "-")):
+        return entry[0]
+    raise RuntimeError(f"No unique company found for ticker {ticker}.")
 
 
 def recent_filings(subs: dict[str, Any]) -> list[Filing]:
@@ -422,7 +449,7 @@ def _save_filing(client: SecClient, f: Filing, cik: int, run_dir: Path, index: l
     def save(suffix: str, body: str, url: str, title: str) -> None:
         """Write one filing part to the run and index it."""
         rel = f"sources/sec/{stem}_{suffix}.txt"
-        (run_dir / rel).write_text(body, encoding="utf-8")
+        write_evidence(run_dir / rel, body)
         index.append({"id": rel, "kind": "sec", "chars": len(body), **meta, "url": url, "title": title})
 
     url = base + f.primary
@@ -458,8 +485,6 @@ def _read_index(run_dir: Path) -> list[FilingSource]:
 
 
 def _write_index(run_dir: Path, index: Sequence[FilingSource]) -> None:
-    from .run_settings import write
-
     write(run_dir / "sources" / "sec_index.json", index, indent=1)
 
 

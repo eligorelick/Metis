@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -11,10 +11,10 @@ from typing import Any
 
 from . import figures as filing_figures
 from . import market, scorecard, scorecard_inputs, treasury
+from .figures import Row
+from .reader_inventory import canonical
 from .scorecard_types import DisplayScorecard, MarketGrade, Scorecard, ScorecardView, UnboundMarketGrade
 from .source_records import EvidenceSource
-
-Row = dict[str, Any]
 
 
 def read(path: Path, default: Any = None) -> Any:
@@ -22,10 +22,22 @@ def read(path: Path, default: Any = None) -> Any:
     return json.loads(path.read_bytes()) if path.exists() else default
 
 
-def canonical(value: Any) -> str:
-    # The saved records use JSON arrays and string keys.
-    """Serialize a record for a stable comparison across JSON round trips."""
-    return json.dumps(value, sort_keys=True, allow_nan=False)
+def distinct_rivals(company: Row, candidates: Iterable[Row]) -> Iterator[Row]:
+    """Keep the first eligible peer per issuer, including when replaying older research."""
+    listings = [company["ticker"], *(company.get("listed_tickers") or [])]
+    tickers = {ticker.upper().replace(".", "-") for ticker in listings}
+    issuers = {filing_figures.cik(company.get("cik"))}
+    names = {str(company.get("name", "")).casefold()}
+    for peer in candidates:
+        ticker = peer["ticker"].upper().replace(".", "-")
+        cik = filing_figures.cik((peer.get("report") or {}).get("cik"))
+        name = peer["name"].casefold()
+        if (ticker and ticker in tickers) or (cik in issuers if cik else name in names):
+            continue
+        tickers.add(ticker)
+        issuers.add(cik)
+        names.add(name)
+        yield peer
 
 
 cached_price = partial(market.scorecard_price, materialize=False)
@@ -89,7 +101,7 @@ class Inputs:
         try:
             saved = scorecard.load(self.run)
             c = self.company
-            identity = str(c["cik"]).lstrip("0"), c["ticker"], c["as_of"], c.get("cutoff", c["as_of"])
+            identity = filing_figures.cik(c["cik"]), c["ticker"], c["as_of"], c.get("cutoff") or c["as_of"]
             if (saved["cik"], saved["ticker"], saved["as_of"], saved["cutoff"]) != identity:
                 raise ValueError("Scorecard identity differs from run.")
             price, history = market.snapshot(self.run, c, valuation)
@@ -118,11 +130,10 @@ def _matched_market_rows(saved: Scorecard, expected: Scorecard) -> dict[str, Mar
     rows: dict[str, MarketGrade | UnboundMarketGrade] = {}
     for key, row in expected["market"].items():
         old = saved["market"][key]
-        rows[key] = (
-            old
-            if canonical(row) == canonical(old)
-            else UnboundMarketGrade(
+        if canonical(row) == canonical(old):
+            rows[key] = old
+        else:
+            rows[key] = UnboundMarketGrade(
                 status="unavailable", reason="Saved market evidence differs from this run.", unbound=True
             )
-        )
     return rows

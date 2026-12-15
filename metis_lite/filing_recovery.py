@@ -16,8 +16,7 @@ from . import filing_inputs, meaning, scorecard_inputs, sec, share_reconciliatio
 from .figures import METRICS, SCALES
 from .filing_inputs import cell_text as _text
 from .filing_types import FilingSource, filed_figure, row_authority
-from .reference_data import FILING_REFERENCE
-from .research import bank_method
+from .reference_data import FILING_REFERENCE, bank_method
 
 TABLE_PREFIX = "sources/sec/dated-table-"
 REPORT_BASES: dict[str, str] = FILING_REFERENCE["report_bases"]

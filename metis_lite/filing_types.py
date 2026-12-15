@@ -3,6 +3,7 @@
 import json
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict, cast
 
@@ -25,6 +26,21 @@ def filing_index(record: Mapping[str, Any]) -> str:
         return ""
     accession = "-".join(match.groups())
     return f"https://www.sec.gov/Archives/edgar/data/{issuer}/{''.join(match.groups())}/{accession}-index.htm"
+
+
+@dataclass(frozen=True)
+class DatedFact:
+    """One amount and its visible statement row, at the filing's reporting scale."""
+
+    value: float
+    tag: str
+    date: str
+    column: str
+    row: str
+    dimensions: tuple[tuple[str, str], ...] = ()
+    start: str = ""
+    rounding: float = 0
+    us_gaap: bool = False
 
 
 class FilingDetails(TypedDict, total=False):

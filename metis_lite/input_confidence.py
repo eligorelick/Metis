@@ -13,7 +13,7 @@ from . import figures as financial
 from .reference_data import FILING_REFERENCE
 from .same_date_claims import presentation_evidence
 from .scorecard_inputs import perimeter
-from .share_reconciliation import class_name, listed_classes, with_treasury_treatment
+from .share_reconciliation import class_name, listed_classes
 from .text import parse_number
 from .xbrl_facts import FOREIGN_ANNUALS, SOURCE_ID, filed_statement
 
@@ -65,7 +65,7 @@ def _same_amount(a: float, b: float, rounding: float = 0, tolerance: float = 0.0
 def _scope(row: Row) -> tuple[Any, ...]:
     a = _authority(row)
     return (
-        str(a.get("cik", "")).lstrip("0"),
+        financial.cik(a.get("cik")),
         row.get("unit"),
         row.get("period_start", ""),
         row.get("period_end"),
@@ -87,9 +87,9 @@ def _untested(rows: Iterable[Row], name: str, detail: str, refs: list[str] | Non
 def authority_error(row: Row, company: Row) -> str:
     """Validate the issuer, numeric observation, filing and cutoff before comparing amounts."""
     a = row.get("authority") or {}
-    cik = str(company.get("cik", "")).lstrip("0")
+    cik = financial.cik(company.get("cik"))
     day = _date(str(company.get("as_of") or company.get("cutoff", ""))[:10])
-    excluded = {x.replace("-", "") for x in company.get("excluded_accessions", [])}
+    excluded = financial.excluded_accessions(company)
     leaves = _leaves(row)
     amount: Any = row.get("number", row.get("value"))
     valid_amount = type(amount) in (int, float) and math.isfinite(amount)
@@ -100,7 +100,7 @@ def authority_error(row: Row, company: Row) -> str:
         or not cik
         or any(
             not leaf
-            or str(leaf.get("cik", "")).lstrip("0") != cik
+            or financial.cik(leaf.get("cik")) != cik
             or not (filed := _date(leaf.get("filed")))
             or filed > day
             or (_date(leaf.get("end")) or date.max) > filed
@@ -330,7 +330,7 @@ def assess(
     sources: dict[str, Any] | None = None,
 ) -> list[Row]:
     """Annotate source-validated filing observations without modifying their amounts, evidence or periods."""
-    figures = with_treasury_treatment(figures, sources or {}, company)
+    figures = financial.with_treasury_treatment(figures, sources or {}, company)
     structured = structured or {}
     rows = [_initial(r, company, structured.get("earnings_index", [])) for r in figures]
     splits = sorted(
@@ -487,7 +487,7 @@ def _recheck_filed_scale(row: Row, structured: Row) -> None:
         and f.get("filed") == a["filed"]
         and not f.get("share_components")
         and not f.get("segment_components")
-        and str(f["issuer"]).lstrip("0") == str(a["cik"]).lstrip("0")
+        and financial.cik(f["issuer"]) == financial.cik(a["cik"])
         and f["tag"].removeprefix("us-gaap:") == row["basis"].removeprefix("us-gaap:")
         and all(f.get(k, "") == a.get(k, "") for k in ("unit", "start", "end", "security_class"))
         and (f.get("dimensions") or {}) == (a.get("dimensions") or {})

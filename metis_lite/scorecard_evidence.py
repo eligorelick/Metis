@@ -11,7 +11,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any, cast
 
-from .figures import METRICS
+from .figures import METRICS, excluded_accessions
 from .figures import cik as normalize_cik
 from .filing_types import archive_cik
 from .reference_data import SCORECARD_RUBRIC
@@ -131,7 +131,7 @@ def own_sources(company: dict[str, Any], sources: dict[str, Any], *, annual: boo
         and archive_cik(s.get("url", "")) == cik
         and (not annual or (s.get("period") and s.get("form") == company.get("annual_form", "10-K")))
         and s.get("accession")
-        and s["accession"] not in company.get("excluded_accessions", [])
+        and s["accession"].replace("-", "") not in excluded_accessions(company)
         and "" < s.get("filed", "") <= _cutoff(company)
     }
 
@@ -284,7 +284,7 @@ def _matched_candidate(
 
 def eligible_filing(finding: dict[str, Any], company: dict[str, Any]) -> bool:
     """Check that a finding comes from an eligible dated company filing."""
-    if (issuer := archive_cik(finding.get("url", ""))) and issuer != str(company["cik"]).lstrip("0"):
+    if (issuer := archive_cik(finding.get("url", ""))) and issuer != normalize_cik(company["cik"]):
         raise RuntimeError("Scorecard evidence belongs to another issuer.")
     try:
         day = date.fromisoformat(finding.get("filed", ""))
@@ -293,7 +293,7 @@ def eligible_filing(finding: dict[str, Any], company: dict[str, Any]) -> bool:
     return (
         finding["filed"] == day.isoformat() <= _cutoff(company)
         and bool(finding.get("accession"))
-        and finding["accession"] not in company.get("excluded_accessions", [])
+        and finding["accession"].replace("-", "") not in excluded_accessions(company)
     )
 
 

@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Any
 
 from . import binding
-from .figures import fmt
+from .figures import excluded_accessions, fmt
 from .reference_data import REPORT_LABELS
 from .source_records import SourceIndex
 from .text import numbers_in, passage_found
@@ -41,7 +41,7 @@ def evidence(claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
     issuers = {r["ticker"]: r["name"] for r in rivals or []}
     known = company or {}
     cutoff = min(known.get("cutoff") or "9999", known.get("as_of") or "9999")[:10]
-    excluded = {a.replace("-", "") for a in known.get("excluded_accessions", [])}
+    excluded = excluded_accessions(known)
     for claim in claims:
         cid = claim["id"]
         source = (sources or {}).get(claim.get("source", ""), {})

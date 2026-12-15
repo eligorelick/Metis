@@ -367,6 +367,15 @@ def test_only_an_empty_remote_settings_file_is_accepted(fake_clis, tmp_path, con
         assert provider_auth.validation_auth(cli, env, tmp_path) == "fixture@example.test"
 
 
+def test_cli_can_resolve_windows_cache_paths_without_inheriting_credentials(monkeypatch):
+    monkeypatch.setenv("SYSTEMDRIVE", "D:")
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture")
+    child = provider_auth.environment()
+    assert child["SYSTEMDRIVE"] == "D:"
+    assert "OPENAI_API_KEY" not in child and "ANTHROPIC_API_KEY" not in child
+
+
 def test_a_contact_the_sec_header_cannot_carry_is_refused(tmp_path, monkeypatch):
     from metis_lite import app, sec
 

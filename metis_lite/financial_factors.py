@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import re
 from contextlib import suppress
-from datetime import date
 from math import prod
-from typing import Any
 
 from . import captive_finance, figures, input_confidence, scorecard_inputs
+from .figures import Row, cik
 from .financial_history import BRIDGE_BALANCES, dated_balance, primary_revenue, revenue_pair
 from .reference_data import SCORECARD_RUBRIC
 from .scorecard_inputs import FULL_FISCAL_YEAR_DAYS, period_days
 from .scorecard_inputs import finite_number as _number
+from .scorecard_inputs import iso_day as _date
 from .scorecard_inputs import perimeter as _perimeter
 
 # January 2026 NYU Stern US cohorts, unadjusted operating margin.
@@ -30,25 +30,17 @@ class Unavailable(ValueError):
     """A required input is missing, incompatible, or outside its economic domain."""
 
 
-def _date(value: Any) -> date:
-    if not isinstance(value, str):
-        raise ValueError("a date is required")
-    return date.fromisoformat(value)
-
-
-def _same_period_amount(row: dict[str, Any], other: dict[str, Any]) -> bool:
+def _same_period_amount(row: Row, other: Row) -> bool:
     return row.get("period_start", "") == other.get("period_start", "") and figures._agrees([row], [other])
 
 
 class Facts:
     """Point-in-time financial observations indexed for the sector scorecard."""
 
-    def __init__(
-        self, company: dict[str, Any], rows: list[dict[str, Any]], dates: list[str], sources: dict[str, Any]
-    ) -> None:
+    def __init__(self, company: Row, rows: list[Row], dates: list[str], sources: Row) -> None:
         self.sources = sources
         self.currency = company.get("reporting_currency", "USD")
-        self.cik = str(company["cik"]).lstrip("0")
+        self.cik = cik(company["cik"])
         self.rows = [r for r in rows if self.eligible(r, company)]
         self.comparatives = [
             r
@@ -63,16 +55,16 @@ class Facts:
             (day for day, metrics in self.balances.items() if balance_metrics.intersection(metrics)),
             default=self.annual[-1] if self.annual else "",
         )
-        self.used: dict[str, dict[str, Any]] = {}
+        self.used: dict[str, Row] = {}
         self.notes: list[str] = []
         self.positives: list[str] = []
         self.negatives: list[str] = []
         self.alternate_label = ""
-        self.valuation: dict[str, Any] = {}
+        self.valuation: Row = {}
         self.balance_estimated = False
         self.balance_range = (0.0, 0.0)
 
-    def eligible(self, row: dict[str, Any], company: dict[str, Any]) -> bool:
+    def eligible(self, row: Row, company: Row) -> bool:
         """Check whether a financial row can be used for this company and cutoff."""
         return (
             _number(row.get("value"))
@@ -82,7 +74,7 @@ class Facts:
             and not input_confidence.authority_error(row, company)
         )
 
-    def use(self, rows: list[dict[str, Any]]) -> None:
+    def use(self, rows: list[Row]) -> None:
         """Record the source rows used by the current factor."""
         self.used.update((r["id"], r) for r in rows)
         for row in rows:
@@ -92,7 +84,7 @@ class Facts:
             if (reason := row.get("confidence_blocker")) and not input_confidence.revenue_comparative(row):
                 raise Unavailable(f"Conflicting or unsupported {row['metric']} for {row['period_end']}: {reason}")
 
-    def consolidated(self, metric: str, end: str = "", annual: bool = True, basis: str = "") -> list[dict[str, Any]]:
+    def consolidated(self, metric: str, end: str = "", annual: bool = True, basis: str = "") -> list[Row]:
         """Return unsegmented, class-neutral rows on the requested measurement basis."""
         kind = "fiscal_year" if annual else "balance_sheet_date"
         if end:
@@ -103,7 +95,7 @@ class Facts:
         filed = [r for r in rows if r["id"].startswith("sec_data.primary_")] if end else []
         return filed or rows
 
-    def pick(self, metric: str, end: str, annual: bool) -> dict[str, Any]:
+    def pick(self, metric: str, end: str, annual: bool) -> Row:
         """Select and record the authoritative observation for a metric and period."""
         rows = self.consolidated(metric, end, annual)
         self.use(rows)
@@ -116,7 +108,7 @@ class Facts:
         return selected
 
     @staticmethod
-    def scope(row: dict[str, Any]) -> tuple[str, str]:
+    def scope(row: Row) -> tuple[str, str]:
         """Return the consolidation and share-class identifiers of a financial row."""
         return row.get("authority", {}).get("basis", row.get("derivation", {}).get("formula", "")), row["unit"]
 
@@ -124,7 +116,7 @@ class Facts:
         """Return the recorded metric values for the requested periods."""
         return [r["value"] for r in self.series_rows(metric, ends, annual)]
 
-    def series_rows(self, metric: str, ends: list[str], annual: bool = True) -> list[dict[str, Any]]:
+    def series_rows(self, metric: str, ends: list[str], annual: bool = True) -> list[Row]:
         """Select a comparable series of metric rows for the requested periods."""
         selected = [self.pick(metric, e, annual) for e in ends]
         if len({self.scope(r) for r in selected}) != 1:
@@ -133,7 +125,7 @@ class Facts:
             self.match_periods(ends, selected)
         return selected
 
-    def latest(self, rows: list[dict[str, Any]], metric: str, end: str) -> dict[str, Any]:
+    def latest(self, rows: list[Row], metric: str, end: str) -> Row:
         """Use the latest eligible filing for one concept, preserving unresolved conflicts."""
         if not rows:
             raise Unavailable(f"No eligible {metric} for {end}.")
@@ -147,9 +139,7 @@ class Facts:
         self.use([best])
         return best
 
-    def comparable_revenue(
-        self, ends: list[str], minimum: int | None = None, perimeter: str = ""
-    ) -> list[dict[str, Any]]:
+    def comparable_revenue(self, ends: list[str], minimum: int | None = None, perimeter: str = "") -> list[Row]:
         """Use each fiscal year's filed primary revenue concept and retain gaps in the series."""
         chosen = [self.latest(peers, "revenue", end) for end in ends if (peers := primary_revenue(
             [r for r in self.consolidated("revenue", end) if not perimeter or _perimeter(r) == perimeter]))]  # fmt: skip
@@ -161,7 +151,7 @@ class Facts:
         self.match_periods([r["period_end"] for r in chosen], chosen, check_anchors=False)
         return chosen
 
-    def revenue_cagr(self, rows: list[dict[str, Any]]) -> float:
+    def revenue_cagr(self, rows: list[Row]) -> float:
         """Annualize comparable revenue, chaining filed pairs across multi-period recasts."""
         ends = [r["period_end"] for r in rows]
         values = [r["value"] for r in rows]
@@ -211,7 +201,7 @@ class Facts:
                 return True
         return False
 
-    def match_periods(self, ends: list[str], rows: list[dict[str, Any]], *, check_anchors: bool = True) -> None:
+    def match_periods(self, ends: list[str], rows: list[Row], *, check_anchors: bool = True) -> None:
         """Check that the selected financial rows match the requested fiscal periods."""
         for end, row in zip(ends, rows, strict=True):
             start = row.get("period_start")
@@ -239,7 +229,7 @@ class Facts:
             raise Unavailable(f"Need {count} consecutive filed fiscal year ends.")
         return ends
 
-    def cash(self, ends: list[str], revenue: list[dict[str, Any]] | None = None) -> float:
+    def cash(self, ends: list[str], revenue: list[Row] | None = None) -> float:
         """Sum cash generation from complete years, retaining the original spending sign."""
         sales = {r["period_end"]: r for r in revenue or []}
         total = 0.0
@@ -253,7 +243,7 @@ class Facts:
             total += flow["value"] - sum(abs(r["value"]) for r in purchases)
         return total
 
-    def capex(self, end: str) -> list[dict[str, Any]]:
+    def capex(self, end: str) -> list[Row]:
         """Use an inclusive filed total or distinct productive-asset purchases."""
         groups = scorecard_inputs.spending_groups(self.consolidated("capital_expenditures", end))
         return [self.latest(rows, "capital spending", end) for rows in groups]
@@ -302,7 +292,7 @@ class Facts:
             raise Unavailable("The board allocation measure requires completed common buybacks.")
         return sum(abs(r["value"]) for r in dividends + buybacks)
 
-    def net_debt(self, assets: dict[str, Any]) -> float:
+    def net_debt(self, assets: Row) -> float:
         """Use the dated inputs of the equity bridge for the net financial debt measure."""
         end = assets["period_end"]
         bridge = self.valuation.get("equity_bridge") or {}
@@ -415,19 +405,19 @@ class Facts:
         return _annual_change(opening, closing, span)
 
 
-def _filed(row: dict[str, Any]) -> str:
+def _filed(row: Row) -> str:
     return input_confidence._authority(row).get("filed", "")
 
 
-def _accession(row: dict[str, Any]) -> str:
+def _accession(row: Row) -> str:
     return input_confidence._authority(row).get("accession", "").replace("-", "")
 
 
-def _tag(row: dict[str, Any]) -> str:
+def _tag(row: Row) -> str:
     return Facts.scope(row)[0].split(":")[-1]
 
 
-def _match_flows(rows: list[dict[str, Any]]) -> None:
+def _match_flows(rows: list[Row]) -> None:
     if len({(r["period_start"], r["unit"], _perimeter(r)) for r in rows}) != 1:
         raise Unavailable("Conflicting scope, period or units among the filed annual inputs.")
 
@@ -442,7 +432,7 @@ def _ratio(numerator: float, denominator: float) -> float:
     return 100 * numerator / denominator
 
 
-def _material_acquisition(f: Facts, findings: list[dict[str, Any]]) -> bool:
+def _material_acquisition(f: Facts, findings: list[Row]) -> bool:
     """Compare the largest dollar amount in each checked acquisition passage with the latest annual revenue."""
     end, acquired = f.dates(1)[0], 0.0
     for finding in findings:
@@ -456,15 +446,13 @@ def _material_acquisition(f: Facts, findings: list[dict[str, Any]]) -> bool:
     return share >= ACQUISITION_MATERIALITY
 
 
-def _operating_profitability(
-    company: dict[str, Any], facts: Facts
-) -> tuple[float, str, tuple[float, ...], dict[str, Any]]:
+def _operating_profitability(company: Row, facts: Facts) -> tuple[float, str, tuple[float, ...], Row]:
     end = facts.dates(1)[0]
     revenue = facts.comparable_revenue([end])[0]
     operating = facts.latest(facts.consolidated("operating_income", end), "operating income", end)
     _match_flows([operating, revenue])
     value = _ratio(operating["value"], revenue["value"])
-    details: dict[str, Any] = {"method": "reported_operating_margin", "period_end": end}
+    details: Row = {"method": "reported_operating_margin", "period_end": end}
     cohort = SECTOR_NORMS.get(str(company.get("sic", "")))
     if not cohort or company["as_of"][:10] < "2026-02-01":
         return value, "Reported operating margin (general anchors)", (-10, 0, 8, 18, 55), details
@@ -482,7 +470,7 @@ def _operating_profitability(
     return value, "Sector-normalized operating margin", anchors, details
 
 
-def _measure(key: str, bank: bool, f: Facts, features: dict[str, Any]) -> tuple[float, float | None]:
+def _measure(key: str, bank: bool, f: Facts, features: Row) -> tuple[float, float | None]:
     cap = None
     if key == "growth":
         if bank:

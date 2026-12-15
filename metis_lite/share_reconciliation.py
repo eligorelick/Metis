@@ -47,39 +47,6 @@ def consolidated_treasury(text: str) -> str:
     return hit[0] if hit else ""
 
 
-def with_treasury_treatment(
-    rows: list[dict[str, Any]], sources: dict[str, Any], company: dict[str, Any]
-) -> list[dict[str, Any]]:
-    """Bind consolidated treasury treatment to its own eligible filing."""
-    if not sources or not any(r["metric"] in {"common_shares_outstanding", "economic_common_shares"} for r in rows):
-        return rows
-    treasury = {}
-    cik = str(company.get("cik", "")).lstrip("0")
-    for source in sources.values():
-        filed, accession = source.get("filed"), source.get("accession")
-        if (
-            source.get("rival")
-            or source.get("reader_inventory")
-            or not filed
-            or filed > company.get("as_of", "")
-            or not accession
-            or accession in company.get("excluded_accessions", [])
-            or source.get("kind") != "sec"
-            or source.get("form", "").removesuffix("/A") not in {"10-K", "10-Q", "20-F", "40-F"}
-            or f"/data/{cik}/{accession.replace('-', '')}/" not in source.get("url", "").lower()
-        ):
-            continue
-        if treatment := consolidated_treasury(source.get("content", "")):
-            treasury[accession] = treatment
-    return [
-        dict(r, consolidated_treasury=matched)
-        if r["metric"] in {"common_shares_outstanding", "economic_common_shares"}
-        and (matched := treasury.get((r.get("authority") or r).get("accession")))
-        else r
-        for r in rows
-    ]
-
-
 def common_listings(body: bytes | ET.Element) -> list[CommonListing]:
     """Pair cover trading symbols with directly tagged common-stock titles in the same context."""
     root = ET.fromstring(body) if isinstance(body, bytes) else body

@@ -7,16 +7,16 @@ import math
 from statistics import median
 from typing import Any, cast
 
+from . import figures as financial
 from . import scorecard_inputs
 from .assumptions import DRIVERS, LONG_RUN, REINVESTMENT, REVENUE_GROWTH_CAP, SCENARIOS, parameter
 from .binding import derived_authority, filed_shape
-from .figures import Calc, _agrees, one_year_apart, preferred_at, rounded, same_value, trailing_parts
+from .figures import Calc, _agrees, one_year_apart, rounded, same_value, trailing_parts
 from .financial_factors import Facts, Unavailable
 from .financial_history import primary_revenue, revenue_pair
 from .input_confidence import CONFLICT, GROUPS, revenue_comparative
 from .reference_data import REPORT_LABELS
 from .scenario_records import DriverEvidence, DriverObservation, ObservationPeriod, ScenarioAssumption
-from .share_reconciliation import with_treasury_treatment
 from .xbrl_facts import capital_direction
 
 Row = dict[str, Any]
@@ -39,9 +39,9 @@ def eligible(
     figures: list[Row], company: Row, sources: dict[str, Any] | None = None, *, comparatives: bool = False
 ) -> list[Row]:
     """Return figures whose authority matches the issuer, dates, and measurement basis."""
-    cik = str(company.get("cik", "")).lstrip("0")
+    issuer = financial.cik(company.get("cik"))
     as_of = company.get("as_of", "")
-    excluded = company.get("excluded_accessions", [])
+    excluded = financial.excluded_accessions(company)
 
     def valid(row: Row) -> bool:
         """Return whether a figure satisfies the current issuer and filing constraints."""
@@ -64,17 +64,17 @@ def eligible(
         if not authority:
             return False
         return (
-            authority["cik"] == cik
+            financial.cik(authority["cik"]) == issuer
             and authority["end"] == row["period_end"]
             and authority["metric"] == row["metric"]
             and authority["unit"] == row.get("unit", authority["unit"])
             and authority["currency"] == row.get("currency", authority["currency"])
             and authority["currency"] in ("USD", "")
             and authority["filed"] <= as_of
-            and authority["accession"] not in excluded
+            and authority["accession"].replace("-", "") not in excluded
         )
 
-    return with_treasury_treatment([row for row in figures if valid(row)], sources or {}, company)
+    return financial.with_treasury_treatment([row for row in figures if valid(row)], sources or {}, company)
 
 
 def at(figures: list[Row], metric: str, end: str, kind: str = "balance_sheet_date") -> Row | None:
@@ -90,22 +90,6 @@ def _same_period(rows: list[Row]) -> Row | None:
     if len({(f.get("authority") or {}).get("start", f.get("period_start", "")) for f in rows}) != 1:
         return None
     return same_value(rows)
-
-
-def common_book(figures: list[Row], end: str) -> Row | None:
-    """Return reconciled common book equity and evidence for the supplied date."""
-    equity = at(figures, "total_equity", end)
-    pref = preferred_at(figures, end, verified=True)
-    if not equity or not pref or not 0 <= pref["value"] < equity["value"]:
-        return None
-    if equity["authority"]["basis"].split(":")[-1] not in ("StockholdersEquity", "total_equity"):
-        return None
-    return dict(
-        value=equity["value"] - pref["value"],
-        inputs=[equity["id"], pref["id"]],
-        formula="parent stockholders' equity less preferred carrying equity",
-        end=end,
-    )
 
 
 def _observation(value: float, rows: list[Row], formula: str, end: str) -> DriverObservation:
@@ -255,7 +239,7 @@ def observations(figures: list[Row], anchor: str, bank: bool, company: Row | Non
         if not main:
             continue
         if bank:
-            if prior and (book := common_book(figures, prior)):
+            if prior and (book := financial.book_equity(figures, prior, common=True)):
                 formula = "common earnings divided by opening common equity"
                 _add(out, end, "return_on_equity", 100 * main["value"] / book["value"], [main, book], formula)
             parts = _compatible(flow, metric, "dividends_paid")

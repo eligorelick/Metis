@@ -25,6 +25,25 @@ from metis_lite import pipeline, report, runlock, runner, verify, writer
 from metis_lite.publication import partial_reason
 from metis_lite.text import display_name
 
+
+def test_company_search_and_filing_lookup_agree_on_share_classes(tmp_path, monkeypatch):
+    app = app_mod.App(tmp_path, tmp_path / "settings.json")
+    rows = {
+        "0": None,
+        "1": {"ticker": "BAD", "cik_str": False, "title": "Berks"},
+        "2": {"ticker": "BRK-A", "cik_str": 1, "title": "Berkshire Hathaway Inc."},
+        "3": {"ticker": "BRK-B", "cik_str": "0000000001", "title": "Berkshire Hathaway Inc."},
+        "4": {"ticker": "BRK-C", "cik_str": 2, "title": "Berkshire Mining"},
+        "5": {"ticker": "BRK-C", "cik_str": 3, "title": "Berkshire Construction"},
+    }
+    monkeypatch.setattr(app_mod.run_settings, "contact", lambda _: "Test fixture")
+    monkeypatch.setattr(app_mod.sec.SecClient, "get_json", lambda *_: rows)
+    assert [m["ticker"] for m in app.resolve("berks")["matches"]] == ["BRK-A", "BRK-B"]
+    assert app.resolve("brk.b")["matches"][0]["ticker"] == "BRK-B"
+    client = app_mod.sec.SecClient(tmp_path, contact="Test fixture")
+    assert app_mod.sec.lookup_cik(client, "brk.b") == 1
+
+
 FILING = (
     "Item 8. Financial Statements\n(In millions, except per share data) | 2025 | 2024\n"
     "Total revenue | 1,200 | 1,000\nOperating income | 300 | 240\n"

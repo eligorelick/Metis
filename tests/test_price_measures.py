@@ -62,7 +62,7 @@ def test_pe_uses_only_earnings_for_the_listed_security(ticker, expected):
     ]
 
     def measure(*rows):
-        return market_metrics._price_to_earnings(company, prices, {}, rows, company)
+        return market_metrics._price_to_earnings(company, prices, {"splits": []}, rows, company)
 
     result = measure(a, b)
     if expected is None:
@@ -71,6 +71,14 @@ def test_pe_uses_only_earnings_for_the_listed_security(ticker, expected):
         assert result["value"] == expected and result["inputs"][-1] == ticker[-1]
         assert not measure(a if ticker == "S-B" else b)
         assert not measure(a, b, dict(b if ticker == "S-B" else a, value=12))
+
+
+def test_pe_requires_explicit_split_coverage_for_the_issuer():
+    snap = snapshot()
+    assert "price_to_earnings" in calcs(snap)
+    del snap["splits"]
+    measures = calcs(snap)
+    assert "price_to_earnings" not in measures and "rival_PEER_price_to_earnings" in measures
 
 
 @pytest.mark.parametrize("problem", [{"confidence_blocker": "Conflicting amounts."}, {"unit": "CAD/shares"}])
@@ -134,6 +142,134 @@ def test_each_missing_input_leaves_out_one_measure_with_its_reason():
     assert "Less than a year" in short["price_close"]["market"]["market:history"]["omitted"][0]
     assert calcs(price={"error": "x", "history_error": "The saved market snapshot does not match the run."}) == {}
     assert calcs(snapshot(history=[])) == {}
+
+
+@pytest.mark.parametrize(
+    "start, end",
+    [("2025-01-21", "2025-01-31"), ("2025-06-02", "2025-07-01")],
+)
+def test_price_returns_require_the_same_anniversary_and_continuity_as_the_grade(start, end):
+    snap = snapshot()
+    snap["history"] = [r for r in snap["history"] if not start <= r["date"] <= end]
+    got = calcs(snap)
+    assert {"price_close", "price_traded_value", "price_to_earnings"} <= got.keys()
+    assert not {"price_return", "price_spy_return", "price_drawdown", "price_high", "price_low"} & got.keys()
+    assert got["price_close"]["market"]["market:history"]["omitted"]
+
+
+@pytest.mark.parametrize(("key", "missing"), [("PEER", "splits"), ("PEER", "source_url"), ("SPY", "source_url")])
+def test_incomplete_comparison_leaves_the_other_measures_intact(key, missing):
+    snap = snapshot()
+    del snap["comparisons"][key][missing]
+    got = calcs(snap)
+    assert {"price_close", "price_return", "price_to_earnings"} <= got.keys()
+    assert ("price_spy_return" if key == "SPY" else "rival_PEER_price_to_earnings") not in got
+
+
+@pytest.mark.parametrize("bad", ["nan", 0, True, -1, float("inf"), None])
+def test_bad_market_supplements_cannot_contaminate_other_price_measures(bad):
+    snap = snapshot(dividends=[{"date": "2025-11-06", "amount": bad}])
+    snap["history"][-1]["traded_value"] = bad
+    rows = calcs(snap)
+    assert "price_return" in rows and "price_to_earnings" in rows
+    assert not {"price_traded_value", "price_dividend_yield"} & rows.keys()
+    assert not any("No dividend went ex" in s for s in rows["price_close"]["market"]["market:history"]["omitted"])
+
+
+@pytest.mark.parametrize("events", [None, [None], [{}], [{"date": "2025-04-31", "amount": 2}]])
+def test_an_incomplete_dividend_record_cannot_be_called_a_zero_dividend_year(events):
+    rows = calcs(snapshot(dividends=events))
+    assert "price_return" in rows and "price_dividend_yield" not in rows
+    assert "Dividends were not saved with these prices." in rows["price_close"]["market"]["market:history"]["omitted"]
+
+
+def test_an_empty_dividend_year_is_distinct_from_a_missing_benchmark():
+    rows = calcs(snapshot(dividends=[], comparisons=None))
+    assert {"price_return", "price_to_earnings"} <= rows.keys()
+    assert {"price_dividend_yield", "price_spy_return"}.isdisjoint(rows)
+    assert "No dividend went ex in the twelve months." in rows["price_close"]["market"]["market:history"]["omitted"]
+
+
+@pytest.mark.parametrize("comparison", [3, {"closes": [100, 105], "source_url": "https://example.test"}])
+def test_damaged_benchmark_or_peer_record_does_not_remove_the_company_price_block(comparison):
+    rows = calcs(snapshot(comparisons={"SPY": comparison, "PEER": comparison}))
+    assert {"price_return", "price_to_earnings"} <= rows.keys()
+    assert not {"price_spy_return", "rival_PEER_price_to_earnings"} & rows.keys()
+
+
+@pytest.mark.parametrize(
+    "change", [{"closes": {"2025-12-31": 28, "2026-01-2X": 30}}, {"splits": [None]}, {"splits": ["2025-06-31"]}]
+)
+def test_malformed_peer_history_leaves_the_company_pe_intact(change):
+    snap = snapshot()
+    snap["comparisons"]["PEER"].update(change)
+    rows = calcs(snap)
+    assert "price_to_earnings" in rows and "rival_PEER_price_to_earnings" not in rows
+
+
+def test_weekend_anniversary_extends_the_opening_price_but_not_the_dividends():
+    snap = snapshot(dividends=[{"date": "2024-03-30", "amount": 2.0}, {"date": "2024-06-17", "amount": 0.5}])
+    days = (dt.date(2024, 3, 27) + dt.timedelta(days=i) for i in range(370))
+    snap["history"] = [row(d.isoformat(), 50) for d in days if d.weekday() < 5 and d <= dt.date(2025, 3, 31)]
+    got = calcs(snap)
+    assert got["price_dividend_yield"]["value"] == pytest.approx(1.0)
+
+
+def test_a_fifty_two_week_high_excludes_an_older_anniversary_close():
+    snap = snapshot()
+    next(r for r in snap["history"] if r["date"] == "2025-01-30")["price"] = 800
+    got = calcs(snap)
+    assert got["price_high"]["value"] == PRICE["price"]
+    assert got["price_below_high"]["value"] == 0
+    assert got["price_return"]["value"] == pytest.approx(100 * (PRICE["price"] / 800 - 1))
+
+
+def test_a_reviewed_annual_range_survives_only_when_it_also_proves_the_52_week_extreme():
+    old = snapshot(schema_version=1)
+    fresh = calcs(snapshot(schema_version=2))
+    replay = calcs(old)
+    for key in ("price_high", "price_low"):
+        assert replay[key]["value"] == fresh[key]["value"]
+        assert "from 2025-01-30" in replay[key]["formula"]
+        assert "from 2025-01-31" in fresh[key]["formula"]
+    earlier = next(r for r in old["history"] if r["date"] == "2025-01-30")
+    for key, outside in (("price_high", 800), ("price_low", 0.01)):
+        earlier["price"] = outside
+        assert calcs(old)[key] == fresh[key]
+
+
+def test_market_value_does_not_describe_diluted_period_average_as_shares_outstanding():
+    val = {"shares": {**VAL["shares"], "diluted": True, "confidence": "Estimated"}}
+    rows = market_metrics.price_calcs(snapshot(), PRICE, val, FIGS, COMPANY, [])
+    market_value = next(k for k in rows if k["id"] == "price_market_value")
+    assert "estimated" in market_value["label"].lower()
+    assert "diluted weighted-average" in market_value["formula"]
+    assert "outstanding" not in market_value["formula"]
+
+
+@pytest.mark.parametrize("bad_close", [0, -2, None, float("inf")])
+def test_invalid_benchmark_and_rival_quotes_leave_the_company_measures_intact(bad_close):
+    snap = snapshot()
+    snap["comparisons"]["SPY"]["closes"]["2025-01-30"] = bad_close
+    snap["comparisons"]["PEER"]["closes"][DAYS[-1]] = bad_close
+    got = calcs(snap)
+    assert "price_return" in got and "price_to_earnings" in got
+    assert "price_spy_return" not in got and "rival_PEER_price_to_earnings" not in got
+
+
+def test_peer_pe_must_use_a_recent_close_available_by_the_report_cutoff():
+    snap = snapshot()
+    closes = snap["comparisons"]["PEER"]["closes"]
+    closes["2026-02-02"] = 138.0
+    company = {**COMPANY, "as_of": "2026-02-04", "cutoff": "2026-01-30"}
+
+    def ratios():
+        rows = market_metrics.price_calcs(snap, PRICE, VAL, FIGS, company, RIVALS)
+        return {r["id"]: r["value"] for r in rows}
+
+    assert ratios()["rival_PEER_price_to_earnings"] == 15
+    del closes[DAYS[-1]]
+    assert "rival_PEER_price_to_earnings" not in ratios()
 
 
 def test_peer_multiples_need_a_price_positive_eps_one_figure_and_no_later_split():

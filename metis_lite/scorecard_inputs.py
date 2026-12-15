@@ -10,7 +10,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, TypeGuard
 
-from .figures import MAGNITUDES, FigureAuthority, _filed, _scope, filed_authority, same_value
+from .figures import MAGNITUDES, FigureAuthority, Row, _filed, _scope, filed_authority, same_value
 from .filing_types import FILING_CONCEPTS, row_authority
 from .scorecard_evidence import _checked_source, own_sources
 from .xbrl_facts import fact_scope
@@ -33,9 +33,15 @@ SCORECARD_TAGS["WeightedAverageNumberOfDilutedSharesOutstanding"] = ("diluted_sh
 
 
 SOURCE = "sources/sec/structured-data.txt"
-Row = dict[str, Any]
 PeriodMetrics = dict[str, dict[str, list[Row]]]
 FULL_FISCAL_YEAR_DAYS = range(350, 379)
+
+
+def iso_day(value: Any) -> date:
+    """Require a calendar date that sorts in the same order as its saved text."""
+    if isinstance(value, str) and (day := date.fromisoformat(value)).isoformat() == value:
+        return day
+    raise ValueError("Expected an ISO calendar date.")
 
 
 def finite_number(value: Any) -> TypeGuard[int | float]:

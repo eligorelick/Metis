@@ -670,6 +670,7 @@ def test_embedded_filing_leaves_reconcile_derived_preferred_equity() -> None:
     }
     company = dict(cik=318154, as_of="2025-02-15")
     assert scenario_drivers.eligible([row], company) == [row]
+    assert scenario_drivers.eligible([row], {**company, "cik": "CIK0000318154"}) == [row]
     assert binding.authorities([row], sources, company)["derived-pref"]["value"] == 0
     for key, value in (
         ("cik", "1"),
@@ -701,7 +702,10 @@ def test_embedded_filing_leaves_reconcile_derived_preferred_equity() -> None:
         bad = {**row, **invalid}
         assert scenario_drivers.eligible([bad], company) == []
         assert binding.authorities([bad], sources, company) == {}
-    assert scenario_drivers.eligible([row], {**company, "excluded_accessions": [authority["accession"]]}) == []
+    for key in (authority["accession"], authority["accession"].replace("-", "")):
+        restricted = {**company, "excluded_accessions": [key]}
+        assert scenario_drivers.eligible([row], restricted) == []
+        assert binding.authorities([row], sources, restricted) == {}
     assert (
         binding.authorities(
             [row], {authority["source"]: {**sources[authority["source"]], "content": row["passage"]}}, company

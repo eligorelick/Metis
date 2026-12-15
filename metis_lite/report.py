@@ -13,10 +13,10 @@ from . import binding, brand, input_confidence, reader, scenario_model, scorecar
 from . import report_presentation as presentation
 from .agents import cost_label, total_cost
 from .assumptions import REVENUE_GROWTH_CAP
-from .figures import AGENT_METRICS, EXTRA_METRICS, METRICS, common_shares, fmt
+from .figures import AGENT_METRICS, EXTRA_METRICS, METRICS, Row, common_shares, fmt
 from .filing_types import filing_index
 from .market_metrics import price_gap
-from .reference_data import REPORT_LABELS
+from .reference_data import REPORT_LABELS, bank_method
 from .report_presentation import esc as esc
 from .scorecard_types import ScorecardView
 from .share_reconciliation import listed_classes
@@ -124,7 +124,7 @@ FALLBACK = {"cash_taxes": "cash_taxes_paid", "interest_expense": "statement_inte
 HISTORICAL_CALCS = REPORT_LABELS["historical_calcs"]
 
 
-def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ticker: str = "") -> str:
+def figures_table(figs: list[Row], calcs: list[Row], *, ticker: str = "") -> str:
     """Render filing figures and their historical calculations in an annual table and a latest interim table."""
     # Several filed components share the working-capital metric in one period, so no single cell can show it.
     figs = [f for f in figs if not f.get("confidence_blocker") and f["metric"] != "operating_capital_change"]
@@ -134,7 +134,7 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
     listings = [entry for f in figs for entry in f.get("common_listings", [])]
     listed = listed_classes(ticker.upper().replace(".", "-"), listings)
     multi = any(len(f.get("share_classes", [])) > 1 for f in figs)
-    by_period: dict[tuple[str, str, str], dict[str, Any]] = {}
+    by_period: dict[tuple[str, str, str], Row] = {}
     for figure in scorecard_inputs.with_spending_totals(figs):
         balance = figure["period_type"] == "balance_sheet_date"  # shown at the year or quarter end it falls on
         for kind in ("fiscal_year", "quarter") if balance else (figure["period_type"],):
@@ -214,7 +214,7 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
                     "calculated from them. Tap a cell to see its passage.</p>")  # fmt: skip
 
 
-def _latest_interim(figs: list[dict[str, Any]], last_year: str) -> list[tuple[str, str]]:
+def _latest_interim(figs: list[Row], last_year: str) -> list[tuple[str, str]]:
     """Each latest quarter or year to date after the last fiscal year, preceded by its prior-year comparative."""
     columns, quarter = list[tuple[str, str]](), set[tuple[str, str]]()
     for kind in ("quarter", "year_to_date"):
@@ -229,7 +229,7 @@ def _latest_interim(figs: list[dict[str, Any]], last_year: str) -> list[tuple[st
     return columns
 
 
-def _restatement(row: dict[str, Any]) -> str:
+def _restatement(row: Row) -> str:
     observations = re.findall(r"(\d{4}-\d\d-\d\d) \(([\d-]+)\): ([^;]+)", row["confidence_reason"])
     cik = row.get("authority", {}).get("cik", row.get("issuer", ""))
     history = " → ".join(
@@ -240,7 +240,7 @@ def _restatement(row: dict[str, Any]) -> str:
     return f"<li>{esc(name)} for {esc(row['period_end'])}. {history or 'The latest eligible filing is shown.'}</li>"
 
 
-def model_rate_block(val: dict[str, Any], ev: dict[str, Any]) -> str:
+def model_rate_block(val: Row, ev: Row) -> str:
     """Render the company-rate evidence and model comparison."""
     if not (record := val.get("market_rate")):
         return ""
@@ -265,7 +265,7 @@ def model_rate_block(val: dict[str, Any], ev: dict[str, Any]) -> str:
             "<p class='note'>Some filings may have become available after the model date.</p>")  # fmt: skip
 
 
-def sensitivity_block(val: dict[str, Any]) -> str:
+def sensitivity_block(val: Row) -> str:
     """Render the base case at other discount rates and long-run growth rates."""
     if not (grid := val.get("sensitivity")) or not grid.get("per_share"):
         return ""
@@ -289,14 +289,14 @@ def sensitivity_block(val: dict[str, Any]) -> str:
             f"<p class='note'>Every other base assumption is unchanged. A dash marks an invalid combination.{floor}</p>")  # fmt: skip
 
 
-def _model_dates(val: dict[str, Any]) -> str:
+def _model_dates(val: Row) -> str:
     model, anchor = val["valuation_date"], val.get("discount_anchor")
     if anchor and anchor != model:
         return f"balance sheet {esc(model)} · discounted to {esc(anchor)}"
     return esc(model)
 
 
-def market_block(val: dict[str, Any], grade: Mapping[str, Any], ev: dict[str, Any]) -> str:
+def market_block(val: Row, grade: Mapping[str, Any], ev: Row) -> str:
     """Compare dated closes at the same base assumptions, reusing the verified model-date solution."""
     base = val.get("scenarios", {}).get("base")
     if not base or grade.get("status") != "graded" or "calc:value_per_share_base" not in ev:
@@ -336,7 +336,7 @@ def market_block(val: dict[str, Any], grade: Mapping[str, Any], ev: dict[str, An
             f"the same financial inputs ({_model_dates(val)}). The model cannot establish a consensus forecast.</p></div>")  # fmt: skip
 
 
-def rival_block(rows: list[dict[str, Any]]) -> str:
+def rival_block(rows: list[Row]) -> str:
     """The company and its named rivals on the same measures."""
     cols = [("revenue", "Revenue, latest year"), ("growth", "Growth"),
             ("margin", rows[0].get("margin_kind", "Operating margin") if rows else ""), ("pe", "P/E, latest close")]  # fmt: skip
@@ -404,7 +404,7 @@ def _bars(points: list[tuple[str, float, str]], title: str, line: bool = False) 
     )
 
 
-def charts(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], bank: bool = False) -> str:
+def charts(figs: list[Row], calcs: list[Row], bank: bool = False) -> str:
     """Revenue, operating margin and free cash flow over the years available, from kept figures and code."""
     observations = {
         (f["period_end"], f["value"], f.get("period_start"), str(f.get("issuer") or "").lstrip("0"), f.get("currency"))
@@ -428,7 +428,7 @@ def charts(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], bank: bool =
     return f"<div class='charts'>{got}</div>" if got else ""
 
 
-def _source_title(src: dict[str, Any], fallback: str) -> str:
+def _source_title(src: Row, fallback: str) -> str:
     title = src.get("title") or re.sub(r"^https?://|[?#].*", "", presentation.source_url(src.get("url"))) or fallback
     if src.get("bridge_table"):
         return f"{title.partition(': ')[0]} · {'Item 8' if src['form'] == '10-K' else 'Financial statements'}"
@@ -439,15 +439,8 @@ def _source_title(src: dict[str, Any], fallback: str) -> str:
     return title
 
 
-def _panel_evidence(
-    kept: list[dict[str, Any]],
-    sources: dict[str, Any],
-    c: dict[str, Any],
-    calcs: list[dict[str, Any]],
-    val: dict[str, Any],
-    filed: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    ev: dict[str, Any] = {}
+def _panel_evidence(kept: list[Row], sources: Row, c: Row, calcs: list[Row], val: Row, filed: Row | None = None) -> Row:
+    ev: Row = {}
     if filed is None:
         filed = scenario_model.bridge_authorities(val)
     for ref, x in ({x["id"]: x for x in kept} | filed).items():
@@ -496,7 +489,7 @@ def _panel_evidence(
     return ev
 
 
-def _restore_evidence_aliases(score: dict[str, Any], kept: list[dict[str, Any]], ev: dict[str, Any]) -> None:
+def _restore_evidence_aliases(score: Row, kept: list[Row], ev: Row) -> None:
     bound = {json.dumps(x["authority"], sort_keys=True): x["id"] for x in kept if x.get("authority")}
     for factor in score.get("factors", []):
         for row in factor.get("inputs", []):
@@ -504,7 +497,7 @@ def _restore_evidence_aliases(score: dict[str, Any], kept: list[dict[str, Any]],
                 ev[row["id"]] = ev[ref]
 
 
-def _reader_locations(claim: dict[str, Any], sources: dict[str, Any]) -> list[dict[str, str]]:
+def _reader_locations(claim: Row, sources: Row) -> list[dict[str, str]]:
     return [
         {
             "url": presentation.source_url(sources[loc["source_id"]]["url"]),
@@ -516,7 +509,7 @@ def _reader_locations(claim: dict[str, Any], sources: dict[str, Any]) -> list[di
     ]
 
 
-def _judgment_panel(judgments: dict[str, Any]) -> dict[str, Any]:
+def _judgment_panel(judgments: Row) -> Row:
     panel = {}
     for cid, entry in judgments.items():
         row = entry["record"]
@@ -535,7 +528,7 @@ def _judgment_panel(judgments: dict[str, Any]) -> dict[str, Any]:
     return panel
 
 
-def _assessment(run: dict[str, Any], ev: dict[str, Any]) -> str:
+def _assessment(run: Row, ev: Row) -> str:
     c, sources, val, calcs = run["company"], run["sources"], run["valuation"], run["calcs"]
     score: ScorecardView = run["scorecard"]
     lead = presentation.scorecard_block(score, c, sources, ev)
@@ -549,7 +542,7 @@ def _assessment(run: dict[str, Any], ev: dict[str, Any]) -> str:
     return f'{lead}<section class="assessment" aria-labelledby="scenarios"><h2 id="scenarios">Bear, base and bull</h2>{cases}</section>'
 
 
-def _text_cell(cell: dict[str, Any], *, numeric: bool = False, narrative: bool = False, row_label: bool = False) -> str:
+def _text_cell(cell: Row, *, numeric: bool = False, narrative: bool = False, row_label: bool = False) -> str:
     text = cell.get("text", "")
     if (not numeric and not narrative and numbers_in(text)) or text.strip().lower() == MISSING:
         text = ""  # a number outside a figure column is not shown unchecked
@@ -562,14 +555,14 @@ def _text_cell(cell: dict[str, Any], *, numeric: bool = False, narrative: bool =
     return f"<{tag}{scope} class='{css} note'>{esc(text or '—')}</{tag}>"
 
 
-def _narrative(run: dict[str, Any], sections: list[dict[str, Any]]) -> list[str]:
+def _narrative(run: Row, sections: list[Row]) -> list[str]:
     c, calcs = run["company"], run["calcs"]
     body: list[str] = []
     numbers = count(1)
     quantity = re.compile(r"\(?[+−-]?(?:[A-Z]{3} )?[$€£¥]?\d[\d,.]*(?: ?[%x×kKmMbBtT]|"
                           r" (?:thousand|million|billion|trillion|bps|percentage points|shares))?\)?")  # fmt: skip
 
-    def prose(rows: list[dict[str, Any]]) -> str:
+    def prose(rows: list[Row]) -> str:
         """Render checked sentences in their display order with consecutive citations."""
         return "".join(
             f'<span class="s" data-c="{esc(" ".join(row["cites"]))}">'
@@ -606,7 +599,7 @@ def _narrative(run: dict[str, Any], sections: list[dict[str, Any]]) -> list[str]
             body.append(rival_block(run.get("rival_table", [])))
         if sec["key"] == "financials":
             table = figures_table(run["figures"], calcs, ticker=c.get("ticker", ""))
-            body.append("<h3>Key figures</h3>" + charts(run["figures"], calcs, c.get("playbook") == "banks") + table)
+            body.append("<h3>Key figures</h3>" + charts(run["figures"], calcs, bank_method(c)) + table)
         if meaning := sec.get("meaning", {}).get("sentences"):
             body.append(
                 f"<h3 class='mean'>What this means <span class='note'>(judgment)</span></h3>"
@@ -615,13 +608,13 @@ def _narrative(run: dict[str, Any], sections: list[dict[str, Any]]) -> list[str]
     return body
 
 
-def research_claims(claims: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def research_claims(claims: list[Row]) -> list[Row]:
     """Count the same research claims in the report library and the verification summary."""
     excluded = ("sec_data", "filing_reader", "code", "filing")
     return [x for x in claims if x.get("type") != "figure" and x.get("agent") not in excluded]
 
 
-def _verification_strip(run: dict[str, Any]) -> str:
+def _verification_strip(run: Row) -> str:
     from_agents = research_claims(run["claims"])
     kept = [x for x in from_agents if x["status"] == "kept"]
     checker = " and ".join(sorted({x["checker"] for x in kept if x.get("checker")})) or "none"
@@ -630,7 +623,7 @@ def _verification_strip(run: dict[str, Any]) -> str:
         f"{len(from_agents)} research claims checked, {len(from_agents) - len(kept)} dropped. Checker: {esc(checker)}.")  # fmt: skip
 
 
-def _report_limits(run: dict[str, Any]) -> list[str]:
+def _report_limits(run: Row) -> list[str]:
     checks = run.get("data_checks") or {}
     limits = [*REPORT_LABELS["report_limits"], f"The filing cutoff is {esc(run['company']['as_of'][:10])}."]
     if run["valuation"].get("schema_version"):
@@ -646,7 +639,7 @@ def _report_limits(run: dict[str, Any]) -> list[str]:
     return limits
 
 
-def fiscal_year_label(company: dict[str, Any], sources: dict[str, Any], figures: list[dict[str, Any]]) -> str:
+def fiscal_year_label(company: Row, sources: Row, figures: list[Row]) -> str:
     """Describe the latest annual period supported by the issuer's own evidence."""
     if annual := scorecard_evidence.latest_fiscal_year(company, sources, figures):
         return f"latest fiscal year ended {annual}"
@@ -654,7 +647,7 @@ def fiscal_year_label(company: dict[str, Any], sources: dict[str, Any], figures:
     return f"fiscal year ends about {month_day[:2]}/{month_day[2:]}" if month_day else "fiscal year end unavailable"
 
 
-def _grading_method(score: ScorecardView, ev: dict[str, Any]) -> str:
+def _grading_method(score: ScorecardView, ev: Row) -> str:
     if score["status"] != "calculated":
         return ""
     text = (
@@ -667,7 +660,7 @@ def _grading_method(score: ScorecardView, ev: dict[str, Any]) -> str:
     return f"<p class='note'>{meta}{year} · Reports in {esc(score['currency'])}</p>"
 
 
-def _cover_data(score: ScorecardView, val: dict[str, Any]) -> str:
+def _cover_data(score: ScorecardView, val: Row) -> str:
     """Repeat the displayed grades, scenario values and comparable closing price."""
     market: Mapping[str, Any] = score.get("market") or {}
     business = presentation.grade_text(score["business"]) if score["status"] == "calculated" else "Grade withheld"
@@ -707,7 +700,7 @@ def _print_header(name: str, ticker: str, date: str) -> str:
     return f'<style>@page{{@top-left{{content:"{company}"}}@top-right{{content:"{day}"}}}}</style>'
 
 
-def reader_attribution(proof: dict[str, Any]) -> str:
+def reader_attribution(proof: Row) -> str:
     """Name the models that located a filed figure; a single reader was seconded by the filing's own tag."""
     if len(located := proof.get("located_by", [proof["reader"], proof["checker"]])) == 1:
         return f"Located by {located[0]}, and the filing's own XBRL tag gives the same value."
@@ -720,7 +713,7 @@ def script_json(value: Any) -> str:
     return text.replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
 
 
-def build(run: dict[str, Any]) -> str:
+def build(run: Row) -> str:
     """Render the report HTML and embedded evidence panel from saved run data."""
     c, sources = run["company"], run["sources"]
     kept = [x for x in run["claims"] if x["status"] == "kept"]

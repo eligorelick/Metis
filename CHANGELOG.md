@@ -4,6 +4,11 @@
 
 ### Changes
 
+- Price returns and trend grades use the same trading dates. The 52-week range and dividend yield keep their own cutoffs when the anniversary falls on a weekend. A missing peer quote or damaged dividend history leaves the other measures available.
+- Peer comparisons count each issuer once across share classes. Bank reports use a consistent definition of revenue and margin throughout the report. Bank ratios and valuations now check the same equity balances.
+- Reports can reconcile debt listed by borrowing type and identify finance leases recorded separately in other liabilities. Conflicting balances, mismatched periods and currency changes block the affected calculations.
+- Balance-sheet checks distinguish note numbers from amounts and count liability subtotals once. They can verify preferred equity even when the filing also breaks down borrowings by business segment.
+- Filing downloads reject incomplete responses before replacing saved data. A company search returns promptly when the SEC pauses requests, and an empty filing refresh clears its obsolete source reference. Resumed reports respect filing exclusions whether the SEC accession number contains hyphens or only digits.
 - The cover dates the model values and shows how far the closing price is from the nearest available case. The report compares the price used for grading with the earlier model inputs when the dates differ.
 - Operating-company cases show the share of operating value from cash flows beyond the forecast. Where relevant, they also show the effect of a sales decline leveling out or new investment earning the cost of capital.
 - The annual forecast distinguishes reported sales from projected sales in an unfinished fiscal year and labels annualized bank returns. When comparable filings support it, a second full-year sales estimate uses the previous year's final quarter.

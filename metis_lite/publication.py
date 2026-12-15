@@ -4,14 +4,16 @@ from __future__ import annotations
 
 from hashlib import sha256
 from pathlib import Path
-from typing import Any
 
 from . import binding, market_metrics, reader, report, research, scenario_model, scorecard_evidence, verify, writer
 from . import figures as filing_figures
+from .figures import Row
 from .filing_types import archive_cik
-from .reference_data import FILING_REFERENCE, REPORT_LABELS
+from .reference_data import FILING_REFERENCE, REPORT_LABELS, company_playbook
+from .report_inputs import distinct_rivals
 from .report_inputs import read as _read
 from .source_records import SourceIndex
+from .storage import write_bytes
 from .text import company_name, normalize, passage_found, word_count
 from .verify import write_json as _write
 
@@ -20,18 +22,17 @@ from .verify import write_json as _write
 KEY_METRICS: dict[str, list[str]] = FILING_REFERENCE["key_metrics"]
 
 
-def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: list[dict[str, Any]],
-                calcs: list[dict[str, Any]], figs: list[dict[str, Any]]) -> list[dict[str, Any]]:  # fmt: skip
+def rival_table(company: Row, rivals: list[Row], kept: list[Row], calcs: list[Row], figs: list[Row]) -> list[Row]:
     """The company and its named rivals on the same measures. Cells hold (text, cites); empty when not found."""
     by_calc = {k["id"]: k for k in calcs}
     ids = {it["id"] for it in kept}
 
-    def calc_cell(cid: str | None, missing: str = "") -> dict[str, Any]:
+    def calc_cell(cid: str | None, missing: str = "") -> Row:
         """Render a rival table cell from a bound calculation ID."""
         k = by_calc.get(cid or "")
         return {"text": k["display"], "cites": ["calc:" + k["id"]]} if k else {"text": missing, "cites": []}
 
-    bank = company.get("playbook") == "banks"  # a bank: revenue is net interest plus noninterest income
+    bank = research.bank_method(company)  # a bank: revenue is net interest plus noninterest income
     margin = "net_margin" if bank else "operating_margin"
     annual = filing_figures._series(figs, "revenue", "fiscal_year")
     periods = (k.rsplit("_", 1)[1] for k in by_calc if k.startswith("total_revenue_2")) if bank else annual
@@ -44,12 +45,12 @@ def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: lis
              "growth": calc_cell(f"revenue_growth_{last}"), "margin": calc_cell(f"{margin}_{last}"), "year": last,
              "pe": calc_cell("price_to_earnings", "—"),
              "margin_kind": "Net margin" if bank else "Operating margin"}]  # fmt: skip
-    for r in rivals:
+    for r in distinct_rivals(company, (r for r in rivals if r["claim"] in ids)):
         t = r["ticker"]
         year = (r.get("report") or {}).get("period", "")
         label = f" (SEC CIK {t[3:]})" if t.startswith("CIK") else f" ({t})" if t else ""
         row = {"name": r["name"] + label,
-               "basis": {"text": r["basis"], "cites": [r["claim"]] if r["claim"] in ids else []},
+               "basis": {"text": r["basis"], "cites": [r["claim"]]},
                "revenue": calc_cell(f"rival_{t}_revenue_{year}" if year else None),
                "growth": calc_cell(f"rival_{t}_revenue_growth_{year}" if year else None),
                "margin": calc_cell(f"rival_{t}_{margin}_{year}" if year else None),
@@ -59,8 +60,7 @@ def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: lis
             own_unit = company.get("reporting_currency") or (own_rev or {}).get("currency")
             if own_unit and len(unit) == 3 and unit.upper() != own_unit:
                 row["revenue"]["text"] += f" (not comparable with {own_unit} revenue: reported in {unit.upper()})"
-        if row["basis"]["cites"]:  # only a company whose naming as a rival was itself verified
-            rows.append(row)
+        rows.append(row)
     return rows
 
 
@@ -70,7 +70,7 @@ COVERAGE = REPORT_LABELS["coverage_reasons"]
 _REASONS = REPORT_LABELS["replay_reasons"] | COVERAGE
 
 
-def partial_reason(missing: object, valuation: dict[str, Any] | None = None) -> str:
+def partial_reason(missing: object, valuation: Row | None = None) -> str:
     """Summarize one failed check. Use only known input names from the saved model."""
     checks = missing if isinstance(missing, list) else []
     key = next((k for k in _REASONS if k in checks), "")
@@ -111,7 +111,7 @@ def publication(run_dir: Path, *, body: bytes | None = None) -> tuple[str, Path 
     return "pending", None
 
 
-def _published_files_match(run_dir: Path, html: Path, state: dict[str, Any], body: bytes | None) -> bool:
+def _published_files_match(run_dir: Path, html: Path, state: Row, body: bytes | None) -> bool:
     results = _read(run_dir / "acceptance.json")
     return bool(
         (html.stat().st_size if body is None else len(body)) == state["size"]
@@ -133,13 +133,8 @@ def invalidate_publication(run_dir: Path) -> None:
 
 
 def _bind_layout_evidence(
-    company: dict[str, Any],
-    calcs: list[dict[str, Any]],
-    val: dict[str, Any],
-    facts: dict[str, Any],
-    historical: dict[str, Any],
-    limitation: str,
-) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    company: Row, calcs: list[Row], val: Row, facts: Row, historical: Row, limitation: str
+) -> tuple[list[Row], Row]:
     all_calcs = calcs + val.get("calcs", [])
     market_facts = market_metrics.market_authorities(val, company)
     # The caller discarded the saved model if its independent rebuild disagreed.
@@ -165,14 +160,9 @@ def _bind_layout_evidence(
 
 
 def _layout_coverage(
-    run_dir: Path,
-    company: dict[str, Any],
-    sources: SourceIndex,
-    figs: list[dict[str, Any]],
-    val: dict[str, Any],
-    comparable_rows: int,
+    run_dir: Path, company: Row, sources: SourceIndex, figs: list[Row], val: Row, comparable_rows: int
 ) -> tuple[list[str], bool]:
-    playbook = company.get("playbook")
+    playbook = company_playbook(company)
     annual = scorecard_evidence.latest_fiscal_year(company, dict(sources), figs)
     have = {
         f["metric"]
@@ -191,7 +181,7 @@ def _layout_coverage(
     return missing, set(key) <= have
 
 
-def _issuer_matches(run: dict[str, Any], ev: dict[str, Any], html: str) -> bool:
+def _issuer_matches(run: Row, ev: Row, html: str) -> bool:
     company = run["company"]
     own = filing_figures.cik(company.get("cik"))
     sources = run["sources"]
@@ -221,56 +211,38 @@ def _issuer_matches(run: dict[str, Any], ev: dict[str, Any], html: str) -> bool:
 
 
 def _publish_report(
-    run_dir: Path,
-    report_data: dict[str, Any],
-    items: list[dict[str, Any]],
-    ev: dict[str, Any],
-    score_matches: bool,
-    model_matches: bool,
-    has_key_metrics: bool,
+    run_dir: Path, data: Row, items: list[Row], ev: Row, score_matches: bool, model_matches: bool, has_key_metrics: bool
 ) -> Path:
-    report_data["errata"] = _read(run_dir / "report_errata.json", [])
-    html = report.build({**report_data, "integrity": "verified"})
-    results = acceptance(report_data, items, ev, html)
+    data["errata"] = _read(run_dir / "report_errata.json", [])
+    html = report.build({**data, "integrity": "verified"})
+    results = acceptance(data, items, ev, html)
     failed = [name for name, ok in results.items() if not ok and name not in COVERAGE]
     results["saved scorecard matches report evidence"] = score_matches and report.presentation.grades_present(
-        report_data["scorecard"], html
+        data["scorecard"], html
     )
     results["saved model matches report evidence"] = model_matches
     results["every key metric has typed filing evidence"] = has_key_metrics
     _write(run_dir / "acceptance.json", results)
     missing = sorted(k for k, ok in results.items() if not ok)
-    status = "partial" if missing or report_data["missing"] else "verified"
+    status = "partial" if missing or data["missing"] else "verified"
     if status == "partial":
-        reason = partial_reason(missing, report_data.get("valuation"))
-        html = report.build({**report_data, "integrity": status, "partial_reason": reason})
-    if not _issuer_matches(report_data, ev, html):
+        reason = partial_reason(missing, data.get("valuation"))
+        html = report.build({**data, "integrity": status, "partial_reason": reason})
+    if not _issuer_matches(data, ev, html):
         failed.append("The report contains a name, fiscal year-end or evidence from another issuer.")
     if failed:
         _write(run_dir / PUBLICATION, {"state": "failed", "failed": failed})
         raise RuntimeError("Report integrity checks failed: " + "; ".join(failed))
-    out = run_dir / f"{report_data['company']['ticker']}-report.html"
+    out = run_dir / f"{data['company']['ticker']}-report.html"
     payload = html.encode("utf8")
-    staged = out.with_suffix(".html.tmp")
     reader_ids = sorted(item["id"] for item in items if item.get("reader_verification"))
-    staged.write_bytes(payload)
-    staged.replace(out)
-    _write(
-        run_dir / PUBLICATION,
-        {
-            "version": VERSION,
-            "state": status,
-            "file": out.name,
-            "size": len(payload),
-            "sha256": sha256(payload).hexdigest(),
-            "missing_checks": missing,
-            "reader_ids": reader_ids,
-        },
-    )
+    write_bytes(out, payload)
+    receipt = dict(version=VERSION, state=status, file=out.name, size=len(payload), sha256=sha256(payload).hexdigest())
+    _write(run_dir / PUBLICATION, {**receipt, "missing_checks": missing, "reader_ids": reader_ids})
     return out
 
 
-def traces_to_evidence(ev: dict[str, Any], calcs: list[dict[str, Any]]) -> bool:
+def traces_to_evidence(ev: Row, calcs: list[Row]) -> bool:
     """Every calculation's inputs lead, through other calculations, to kept evidence."""
     inputs = {"calc:" + k["id"]: k["inputs"] for k in calcs}
 
@@ -285,7 +257,7 @@ def traces_to_evidence(ev: dict[str, Any], calcs: list[dict[str, Any]]) -> bool:
     return all(ok(i, frozenset()) for i in inputs)
 
 
-def acceptance(run: dict[str, Any], items: list[dict[str, Any]], ev: dict[str, Any], html: str) -> dict[str, bool]:
+def acceptance(run: Row, items: list[Row], ev: Row, html: str) -> dict[str, bool]:
     """The checks a finished report must pass. Recomputed from the saved files on every layout."""
     sections, sources, val = run["report"]["sections"], run["sources"], run["valuation"]
     calcs = run["calcs"] + val.get("calcs", [])
@@ -298,10 +270,13 @@ def acceptance(run: dict[str, Any], items: list[dict[str, Any]], ev: dict[str, A
     kept = [it for it in items if it["status"] == "kept"]
     pages = verify.page_groups(sources)
     web_words: dict[str, int] = {}
-    for it in {(pages.get(it["source"], it["source"]), normalize(it["passage"])): it for it in kept
-               if verify.capped(sources.get(it["source"], {}))}.values():  # fmt: skip
-        page = pages.get(it["source"], it["source"])
-        web_words[page] = web_words.get(page, 0) + word_count(it["passage"])
+    passages = {
+        (pages.get(it["source"]) or it["source"], normalize(it["passage"])): it["passage"]
+        for it in kept
+        if verify.capped(sources.get(it["source"], {}))
+    }
+    for (page, _), passage in passages.items():
+        web_words[page] = web_words.get(page, 0) + word_count(passage)
     return {
         "every section is present": keys & shown == required,
         "every sentence cites kept evidence": all(x["cites"] and all(c in ev for c in x["cites"]) for x, _ in units),

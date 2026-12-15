@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from metis_lite import scorecard, scorecard_evidence, scorecard_inputs, structured, verify, xbrl_facts
+from metis_lite import figures, scorecard, scorecard_evidence, scorecard_inputs, structured, verify, xbrl_facts
 
 DEVELOPMENT = ("COST", "EXPE", "JPM", "NVDA", "O", "TSM")
 
@@ -20,12 +20,8 @@ def replay_inputs(run: Path, sec_cache: Path | None = None) -> tuple[dict, list,
     if sec_cache:
         url = f"https://data.sec.gov/api/xbrl/companyfacts/CIK{company['cik']:010d}.json"
         raw = json.loads((sec_cache / hashlib.sha256(url.encode()).hexdigest()[:32]).read_bytes())
-        for namespace in raw["facts"].values():
-            for fact in namespace.values():
-                for unit, values in fact["units"].items():
-                    fact["units"][unit] = [
-                        value for value in values if value.get("accn") not in company.get("excluded_accessions", [])
-                    ]
+        excluded = figures.excluded_accessions(company)
+        structured._filter_accessions(raw, lambda accession: accession.replace("-", "") not in excluded)
         data = xbrl_facts.extract(raw, company["as_of"], company["reporting_currency"])
         extra = [*data["rows"], *data["scorecard_revisions"]]
         have = {(r["metric"], r["period_end"]) for r in rows}

@@ -479,6 +479,149 @@ def test_preferred_fact_uses_carrying_value_and_rejects_rounded_redemption_amoun
     assert not preferred_fact("Noncontrolling interest", "PreferredStockValue")
 
 
+def unclassified_statement(debt, *, total=150, extra=(), lease_total=24, finance=9, other_note=(), other_cell=""):
+    def table(rows):
+        return (
+            "<table>"
+            + "".join(
+                f'<tr><td>{label}</td><td><nonFraction name="{tag}" contextRef="c" unitRef="usd">'
+                f"{value}</nonFraction></td></tr>"
+                for label, tag, value in rows
+            )
+            + "</table>"
+        )
+
+    balance = table(
+        [
+            ("Total assets", "us-gaap:Assets", 200),
+            ("Accounts payable", "us-gaap:AccountsPayableCurrent", 26),
+            ("Other liabilities", "us-gaap:OtherLiabilities", 24),
+            *debt,
+            *extra,
+            ("Total liabilities", "us-gaap:Liabilities", total),
+            ("Shareholders' equity", "us-gaap:StockholdersEquity", 200 - total),
+            ("Liabilities and equity", "us-gaap:LiabilitiesAndStockholdersEquity", 200),
+        ]
+    )
+    if other_cell:
+        marker = "<tr><td>Total liabilities</td>"
+        balance = balance.replace(marker, f"<tr><td>Subordinated loans</td><td>{other_cell}</td></tr>{marker}")
+    leases = table(
+        [
+            ("Operating lease liabilities", "us-gaap:OperatingLeaseLiability", 24 - finance),
+            ("Finance lease liabilities", "us-gaap:FinanceLeaseLiability", finance),
+            ("Total other liabilities", "us-gaap:OtherLiabilities", lease_total),
+        ]
+    )
+    end = "2025-09-30"
+    xml = f"""<html><context id="c"><entity><identifier>1</identifier></entity>
+    <period><instant>{end}</instant></period></context><unit id="usd"><measure>iso4217:USD</measure></unit>
+    <context id="other"><entity><identifier>1</identifier></entity>
+    <period><instant>{end}</instant></period></context>
+    <context id="dim"><entity><identifier>1</identifier><segment>
+    <explicitMember dimension="abc:RegionAxis">abc:USMember</explicitMember></segment></entity>
+    <period><instant>{end}</instant></period></context>{balance}{leases}{table(other_note)}</html>"""
+    if other_cell:
+        xml = xml.replace("<nonFraction ", '<nonFraction decimals="0" ')
+    source = dict(id="sources/sec/balance.txt", period=end, filed="2025-11-01", accession="0001-25-001")
+    return {r["metric"]: r for r in _statement_claims(xml.encode(), source, 1, "USD", False, "")}
+
+
+@pytest.mark.parametrize(
+    "debt",
+    [
+        [("Notes payable, net", "us-gaap:NotesPayable", 85), ("Term loans", "us-gaap:LoansPayable", 15)],
+        [
+            ("Revolving credit facilities and commercial paper", "abc:RevolvingCreditFacilityAndCommercialPaper", 10),
+            ("Term loans, net", "us-gaap:LoansPayable", 13),
+            ("Mortgages payable, net", "us-gaap:SecuredDebt", 12),
+            ("Notes payable, net", "us-gaap:NotesPayable", 65),
+        ],
+    ],
+)
+def test_unclassified_borrowings_and_finance_leases_must_reconcile_separately(debt):
+    rows = unclassified_statement(debt)
+    borrowing = rows["statement_debt"]
+    assert borrowing["number"] == 100 and len(borrowing["context"].splitlines()) == len(debt)
+    assert finance_lease_scope([borrowing], {})[0] == "outside debt"
+    assert "OtherLiabilities" in borrowing["context"]
+    for broken in [
+        dict(total=160),
+        dict(extra=[("Subordinated borrowing", "abc:Funding", 8)], total=158),
+        dict(extra=[("Term loans", "us-gaap:LoansPayable", 13)], total=163),
+        dict(extra=[("Total current liabilities", "us-gaap:LiabilitiesCurrent", 24)], total=174),
+    ]:
+        assert "statement_debt" not in unclassified_statement(debt, **broken)
+    broken_note = unclassified_statement(debt, lease_total=25)
+    assert finance_lease_scope([broken_note["statement_debt"]], {})[0] == "unknown"
+
+
+@pytest.mark.parametrize(
+    "cell",
+    [
+        "2",
+        '<nonFraction name="us-gaap:LoansPayable" contextRef="dim" unitRef="usd">2</nonFraction>',
+        '<nonFraction name="us-gaap:LoansPayable" contextRef="other" unitRef="usd">2</nonFraction>',
+    ],
+)
+def test_rounding_cannot_hide_an_unclassified_liability(cell):
+    rows = unclassified_statement([("Notes payable", "us-gaap:NotesPayable", 100)], total=152, other_cell=cell)
+    assert "statement_debt" not in rows
+
+
+def test_instrument_borrowings_reject_similar_local_tags_and_ambiguous_notes():
+    assert "statement_debt" not in unclassified_statement([], total=50)
+    assert "statement_debt" not in unclassified_statement([("Notes payable", "abc:NotesPayable", 100)])
+    debt = [("Notes payable", "us-gaap:NotesPayable", 100)]
+    rows = unclassified_statement(debt, other_note=[("Finance leases", "us-gaap:FinanceLeaseLiability", 7)])
+    assert finance_lease_scope([rows["statement_debt"]], {})[0] == "unknown"
+    assert "finance_lease_total" not in rows
+
+
+def test_reconciled_lease_proof_preserves_the_amount_for_the_debt_bridge():
+    rows = unclassified_statement([("Notes payable", "us-gaap:NotesPayable", 100)], finance=9.123456)
+    assert "FinanceLeaseLiability 9.123456" in rows["statement_debt"]["context"]
+    assert rows["finance_lease_total"]["number"] == 9.123456
+    for tag, expected in [("OtherLiabilities", "outside debt"), ("NotesPayable", "unknown")]:
+        placement = [("Current", tag), ("Noncurrent", tag)]
+        lease = dict(rows["finance_lease_total"], lease_placement=placement)
+        assert finance_lease_scope([rows["statement_debt"]], {"finance_lease_total": lease})[0] == expected
+
+
+def test_equity_bridge_bounds_conflicting_lease_placement_in_a_reconciled_note():
+    rows = unclassified_statement([("Notes payable", "us-gaap:NotesPayable", 100)])
+    for row in rows.values():
+        row.update(value=row["number"], confidence="Standard", basis=row["authority"]["basis"])
+    end = "2025-09-30"
+    claims = _bridge(list(rows.values()), end)["claims"]
+    assert claims["finance leases"]["value"] == 9
+    assert claims["finance leases"]["cik"] == "1" and claims["finance leases"]["currency"] == "USD"
+    assert claims["finance leases"]["inputs"] == [rows["finance_lease_total"]["id"]]
+    rows["finance_lease_total"]["lease_placement"] = [("Current", "NotesPayable"), ("Noncurrent", "NotesPayable")]
+    adjustment = _bridge(list(rows.values()), end)["claims"]["finance leases"]
+    assert adjustment["state"] == "bounded" and adjustment["value"] == 0 and adjustment["upper"] == 9
+
+
+@pytest.mark.parametrize("duplicate_id", ["a", "z"])
+def test_agreeing_lease_amounts_cannot_hide_opposing_placement_evidence(duplicate_id):
+    from metis_lite.financial_history import debt_and_leases
+    from metis_lite.input_confidence import standard_balance
+
+    claims = unclassified_statement([("Notes payable", "us-gaap:NotesPayable", 100)])
+    for row in claims.values():
+        row.update(value=row["number"], confidence="Standard", basis=row["authority"]["basis"])
+    end = "2025-09-30"
+    location = [("Current", "NotesPayable"), ("Noncurrent", "NotesPayable")]
+    duplicate = dict(claims["finance_lease_total"], id=duplicate_id, lease_placement=location)
+    rows = [*claims.values(), duplicate]
+    for ordered in (rows, rows[::-1]):
+        debt = standard_balance(ordered, "statement_debt", end)
+        leases, adjusted = debt_and_leases(ordered, end, debt)
+        assert leases["finance_lease_total"].value == 9 and adjusted is None
+        claim = _bridge(ordered, end)["claims"]["finance leases"]
+        assert claim["state"] == "bounded" and claim["value"] == 0 and claim["upper"] == 9
+
+
 def test_finance_lease_scope_checks_combined_debt_and_avoids_a_second_deduction():
     debt = {
         "id": "debt",
@@ -490,6 +633,8 @@ def test_finance_lease_scope_checks_combined_debt_and_avoids_a_second_deduction(
     current = {"id": "lease", "value": 25, "authority": {"accession": "filing"}}
     assert finance_lease_scope([debt], {"finance_lease_current": current})[0] == "within debt"
     assert finance_lease_scope([debt], {"finance_lease_current": {**current, "value": 17}})[0] == "unknown"
+    debt["lease_placement"] = [("outside debt", "Separate finance leases")]
+    assert finance_lease_scope([debt], {"finance_lease_current": current})[0] == "unknown"
 
 
 @pytest.mark.parametrize(

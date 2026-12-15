@@ -7,7 +7,39 @@ from pathlib import Path
 
 import pytest
 
-from metis_lite import binding, contexts, financial_history, pipeline, sec, verify
+from metis_lite import (
+    binding,
+    contexts,
+    figures,
+    filing_inputs,
+    financial_history,
+    pipeline,
+    scorecard_evidence,
+    sec,
+    verify,
+)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_an_excluded_filing_stays_out_of_financial_and_qualitative_evidence(reverse):
+    dashed = "0000000020-26-000001"
+    compact = dashed.replace("-", "")
+    accession, excluded = (compact, dashed) if reverse else (dashed, compact)
+    company = {"cik": 20, "as_of": "2026-03-31", "excluded_accessions": [excluded]}
+    url = f"https://www.sec.gov/Archives/edgar/data/20/{compact}/annual.htm"
+    blocked = dict(kind="sec", accession=accession, url=url, filed="2026-02-01")
+    allowed = dict(blocked, accession=dashed[:-1] + "2", url=url.replace(compact, compact[:-1] + "2"))
+    sources = filing_inputs.dated_sources([allowed, blocked], company["as_of"], iter([excluded]))
+    assert list(sources) == [allowed]
+    assert not scorecard_evidence.eligible_filing(blocked, company)
+    assert scorecard_evidence.eligible_filing(allowed, company)
+    assert scorecard_evidence.own_sources(company, {"a": allowed, "b": blocked}) == {"a": allowed}
+
+    shares = [{"metric": "common_shares_outstanding", "accession": excluded}]
+    filing = dict(blocked, form="10-K", content="Shares held by subsidiaries are treated as treasury stock.")
+    assert figures.with_treasury_treatment(shares, {"b": filing}, company) == shares
+    eligible = figures.with_treasury_treatment(shares, {"b": filing}, {**company, "excluded_accessions": []})
+    assert "treated as treasury stock" in eligible[0]["consolidated_treasury"]
 
 
 @pytest.mark.parametrize(("ticker", "cik"), [("SUB", 10), ("QCOM", 804328)])
@@ -83,7 +115,12 @@ def test_named_peer_uses_only_its_saved_annual_accession(tmp_path: Path, monkeyp
     pipeline.financial_figures(tmp_path, company, items, print)
     assert [r["id"] for r in items] == before
 
-    for unavailable in ({**company, "as_of": "2026-01-01"}, {**company, "excluded_accessions": [accession]}):
+    for unavailable in (
+        {**company, "as_of": "2026-01-01"},
+        {**company, "excluded_accessions": [accession]},
+        {**company, "excluded_accessions": [accession.replace("-", "")]},
+    ):
+        assert not binding.authorities(peers, sources, unavailable)
         pipeline.financial_figures(tmp_path, unavailable, items, print)
         assert not pipeline.own_figures(items, rival=True)
     feed["cik"] = 30

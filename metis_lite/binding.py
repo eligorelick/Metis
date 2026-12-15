@@ -11,7 +11,7 @@ from typing import Any, cast
 
 from . import reader, reader_statements, share_reconciliation
 from . import xbrl_facts as xbrl
-from .figures import MAGNITUDES, METRICS, SCALES, cik, filed_shape, fmt
+from .figures import MAGNITUDES, METRICS, SCALES, Row, cik, excluded_accessions, filed_shape, fmt
 from .filing_recovery import PRIMARY_TAGS, REPORT_BASES, TABLE_PREFIX
 from .reference_data import FILING_REFERENCE
 from .same_date_claims import BASES as BRIDGE_BASES
@@ -25,14 +25,14 @@ BRIDGE_FLOWS = {"statement_interest", "statement_cash_interest", "statement_cons
 PERIOD_LENGTHS = {"fiscal_year": (350, 380), "quarter": (65, 105), "year_to_date": (65, 349)}
 
 
-def amount(authority: dict[str, Any]) -> float:
+def amount(authority: Row) -> float:
     """Read a numeric authority value after checking its scale."""
     if authority["scale"] not in SCALES or isinstance(authority["value"], bool):
         raise ValueError("invalid figure value or scale")
     return float(authority["value"])
 
 
-def _structured_amount(authority: dict[str, Any], cells: list[str]) -> float | None:
+def _structured_amount(authority: Row, cells: list[str]) -> float | None:
     """Read one formatted filing row only when its concept, units, date and accession agree."""
     if (
         len(cells) != 6
@@ -49,12 +49,7 @@ def _structured_amount(authority: dict[str, Any], cells: list[str]) -> float | N
 
 
 def _derived_leaves_match(
-    row: dict[str, Any],
-    authorities: list[dict[str, Any]],
-    issuer: str,
-    cutoff: str,
-    excluded: list[str],
-    sources: SourceIndex | None,
+    row: Row, authorities: list[Row], issuer: str, cutoff: str, excluded: frozenset[str], sources: SourceIndex | None
 ) -> bool:
     first = authorities[0]
     if sources is not None:
@@ -79,7 +74,7 @@ def _derived_leaves_match(
         if (
             cik(authority["cik"]) != issuer
             or authority["filed"] > cutoff
-            or authority["accession"] in excluded
+            or authority["accession"].replace("-", "") in excluded
             or any(authority[key] != first[key] for key in ("start", "end", "filed", "accession", "source"))
             or row.get("source") != first["source"]
         ):
@@ -90,7 +85,7 @@ def _derived_leaves_match(
     return True
 
 
-def _segment_sum(leaves: list[dict[str, Any]], tag: str, currency: str) -> float | None:
+def _segment_sum(leaves: list[Row], tag: str, currency: str) -> float | None:
     count = len(leaves) // 2
     parts, assets = leaves[:count], leaves[count:]
     if count < 2 or len(assets) != count + 1 or assets[-1].get("dimensions"):
@@ -119,12 +114,7 @@ def _segment_sum(leaves: list[dict[str, Any]], tag: str, currency: str) -> float
 
 
 def _evaluate_derivation(
-    row: dict[str, Any],
-    authorities: list[dict[str, Any]],
-    metric: str | None,
-    period_type: str,
-    currency: str,
-    formula: Any,
+    row: Row, authorities: list[Row], metric: str | None, period_type: str, currency: str, formula: Any
 ) -> float | None:
     first = authorities[0]
     tags = [a["basis"].removeprefix("us-gaap:") for a in authorities]
@@ -188,11 +178,7 @@ def _evaluate_derivation(
     return None
 
 
-def derived_authority(
-    row: dict[str, Any],
-    company: dict[str, Any] | None,
-    sources: SourceIndex | None = None,
-) -> dict[str, Any] | None:
+def derived_authority(row: Row, company: Row | None, sources: SourceIndex | None = None) -> Row | None:
     """Recompute supported producer derivations from their typed embedded filing leaves."""
     derivation = row.get("derivation")
     if not isinstance(derivation, dict) or row.get("incompatible") or row.get("status") not in (None, "kept"):
@@ -211,7 +197,7 @@ def derived_authority(
     first = authorities[0]
     issuer = cik(row.get("issuer"))
     cutoff = (company or {}).get("as_of", "9999-12-31")
-    excluded = (company or {}).get("excluded_accessions", [])
+    excluded = excluded_accessions(company or {})
     currency, metric, period_type = (row.get(k) for k in ("currency", "metric", "period_type"))
     shares = metric == "common_shares_outstanding"
     if (
@@ -269,7 +255,7 @@ def derived_authority(
     }
 
 
-def _bridge_amount(claim: dict[str, Any], authority: dict[str, Any], source: Mapping[str, Any]) -> float | None:
+def _bridge_amount(claim: Row, authority: Row, source: Mapping[str, Any]) -> float | None:
     context = claim.get("context")
     unit = authority["unit"]
     cells = authority["passage"].split(" | ")
@@ -314,13 +300,7 @@ def _bridge_amount(claim: dict[str, Any], authority: dict[str, Any], source: Map
     return total if parse_number(cells[2]) == total else None
 
 
-def _printed_value_matches(
-    a: dict[str, Any],
-    src: EvidenceSource,
-    metric: str,
-    period_type: str,
-    value: float,
-) -> bool:
+def _printed_value_matches(a: Row, src: EvidenceSource, metric: str, period_type: str, value: float) -> bool:
     basis = a["basis"]
     # Compare in the printed units. Scaling a decimal back up can lose a digit in binary floating point.
     expected = value / SCALES[a["scale"]]
@@ -373,11 +353,7 @@ def _printed_value_matches(
 
 
 def figure_context_matches(
-    figure: dict[str, Any],
-    authority: dict[str, Any],
-    source: Mapping[str, Any],
-    company: dict[str, Any] | None,
-    sources: SourceIndex | None = None,
+    figure: Row, authority: Row, source: Mapping[str, Any], company: Row | None, sources: SourceIndex | None = None
 ) -> bool:
     """Check that an observation and its filing identify the same issuer, period, metric and units."""
     issuer, currency = cik(authority["cik"]), authority["currency"]
@@ -393,7 +369,7 @@ def figure_context_matches(
         return False
     if company and (
         authority["filed"][:10] > company.get("as_of", "9999-12-31")[:10]
-        or authority["accession"] in company.get("excluded_accessions", [])
+        or authority["accession"].replace("-", "") in excluded_accessions(company)
     ):
         return False
     return bool(
@@ -424,13 +400,11 @@ def figure_context_matches(
     )
 
 
-def authorities(
-    claims: list[dict[str, Any]], sources: SourceIndex, company: dict[str, Any] | None = None
-) -> dict[str, dict[str, Any]]:
+def authorities(claims: list[Row], sources: SourceIndex, company: Row | None = None) -> dict[str, Row]:
     """Validate producer-supplied authority against the saved figure and its source."""
     figures = [f for f in claims if f.get("type") == "figure"]
     counts = Counter(f["id"] for f in figures)
-    valid: dict[str, dict[str, Any]] = {}
+    valid: dict[str, Row] = {}
     texts: dict[str, str] = {}
     for claim in figures:
         fid = claim["id"]
@@ -455,9 +429,7 @@ def authorities(
     return valid
 
 
-def _filed_observation(
-    f: dict[str, Any], sources: SourceIndex, company: dict[str, Any] | None, texts: dict[str, str]
-) -> dict[str, Any] | None:
+def _filed_observation(f: Row, sources: SourceIndex, company: Row | None, texts: dict[str, str]) -> Row | None:
     a = f["authority"]
     if not filed_shape(a) or f.get("incompatible") or f.get("status") != "kept":
         return None
@@ -491,9 +463,10 @@ def _filed_observation(
     return {**a, "period_type": period_type}
 
 
-def display(a: dict[str, Any]) -> str:
+def display(a: Row) -> str:
     """Format an authoritative figure in the scale and unit used for display."""
-    metric, unit, value = a["metric"], a["unit"], amount(a)
+    unit: str = a["unit"]
+    metric, value = a["metric"], amount(a)
     if metric in MAGNITUDES:
         value = abs(value)
     if metric in REPORT_BASES and a.get("source", "").startswith(TABLE_PREFIX):
@@ -505,7 +478,7 @@ def display(a: dict[str, Any]) -> str:
     return rendered + " per share" if unit.endswith("/shares") else rendered
 
 
-def _valid_scenario_parameters(calc: dict[str, Any]) -> bool:
+def _valid_scenario_parameters(calc: Row) -> bool:
     model = calc.get("model")
     if model is None:
         return not calc["id"].startswith("value_per_share_")
@@ -545,12 +518,12 @@ def output_currency(unit: str) -> str | None:
     return match[1] if match else None
 
 
-def calc_authorities(calcs: list[dict[str, Any]], figures: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def calc_authorities(calcs: list[Row], figures: dict[str, Row]) -> dict[str, Row]:
     """Validate each calculation against the ultimate filing inputs of its arithmetic."""
     by_id = {"calc:" + c["id"]: c for c in calcs}
     figures = {**{k: v for c in calcs for k, v in (c.get("market") or {}).items()}, **figures}  # saved market closes
     duplicate = {cid for cid, count in Counter("calc:" + c["id"] for c in calcs).items() if count > 1}
-    valid: dict[str, dict[str, Any]] = {}
+    valid: dict[str, Row] = {}
     resolved: dict[str, frozenset[str]] = {}
 
     def resolve(cid: str, seen: frozenset[str]) -> frozenset[str]:
@@ -620,7 +593,7 @@ def calc_authorities(calcs: list[dict[str, Any]], figures: dict[str, dict[str, A
     return valid
 
 
-def figure_phrase(a: dict[str, Any], issuer: str) -> str:
+def figure_phrase(a: Row, issuer: str) -> str:
     """Format a sourced figure with the issuer, measure and period."""
     label = METRICS.get(a["metric"]) or reader_statements.LABELS[a["metric"]]
     if a.get("security_class"):
@@ -632,7 +605,7 @@ def figure_phrase(a: dict[str, Any], issuer: str) -> str:
     return f"{issuer} {label} for {period} was {display(a)}"
 
 
-def calc_scope(atom: dict[str, Any]) -> tuple[str, str, str]:
+def calc_scope(atom: Row) -> tuple[str, str, str]:
     """Return the issuer, period and scenario labels of a calculation."""
     lineage = atom["lineage"]
     periods = ", ".join(
@@ -642,7 +615,7 @@ def calc_scope(atom: dict[str, Any]) -> tuple[str, str, str]:
     return f"SEC CIK {lineage['cik']}", atom["label"], periods
 
 
-def calc_display(atom: dict[str, Any]) -> str:
+def calc_display(atom: Row) -> str:
     """Format a calculation output with its declared unit."""
     unit = atom["unit"]
     if unit.endswith("/shares") or unit == "usd_per_share":
@@ -650,7 +623,7 @@ def calc_display(atom: dict[str, Any]) -> str:
     return str(atom["display"])
 
 
-def calc_phrase(atom: dict[str, Any]) -> str:
+def calc_phrase(atom: Row) -> str:
     """Format a calculation with its measured output and any scenario label."""
     issuer, label, periods = calc_scope(atom)
     return f"{issuer} {label} using {periods} was {calc_display(atom)}"

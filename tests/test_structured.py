@@ -318,6 +318,65 @@ def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
+def test_compact_exclusion_filters_company_facts_before_selection(run, monkeypatch):
+    from metis_lite import pipeline
+
+    entry = dict(year(2025, 80 * M), accn="0000000001-26-000007")
+    feed = {"cik": 1, "facts": {"us-gaap": facts({"Revenues": [entry]})}}
+    monkeypatch.setattr(FakeSec, "get_json", lambda *_: feed)
+    company = dict(cik=1, name="Example Co", as_of="2026-11-17", ticker="EXM", history=True)
+    assert structured.download(1, company["name"], company["as_of"], run, run / "cache") > 0
+    pipeline._write(run / "company.json", dict(company, excluded_accessions=["000000000126000007"]))
+    resumed = pipeline._prepare_filings("EXM", run, run / "cache", "2026-11-18", lambda _: None)
+    assert not resumed["structured"]
+    assert not (run / xbrl_facts.ROWS_FILE).exists()
+
+
+def test_empty_structured_refresh_removes_the_stale_source_reference(run, monkeypatch):
+    monkeypatch.setattr(FakeSec, "get_json", lambda *_: {"cik": 1, "facts": {}})
+    index = run / "sources/sec_index.json"
+    retained = {"id": "sources/sec/annual.txt", "kind": "sec"}
+    index.write_text(json.dumps([retained, *json.loads(index.read_bytes())]), encoding="utf8")
+    assert structured.download(1, "Example Co", "2026-11-17", run, run / "cache") == 0
+    assert json.loads(index.read_bytes()) == [retained]
+    assert not (run / xbrl_facts.SOURCE_ID).exists()
+    assert not (run / xbrl_facts.ROWS_FILE).exists()
+
+
+@pytest.mark.parametrize("error", [OSError, PermissionError])
+def test_interrupted_refresh_leaves_the_existing_statement_intact(run, monkeypatch, error):
+    source = run / xbrl_facts.SOURCE_ID
+    original = source.read_bytes()
+    replace = Path.replace
+
+    def interrupted(path, target):
+        if target == source:
+            raise error("File unavailable")
+        return replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", interrupted)
+    before = set(source.parent.iterdir())
+    with pytest.raises(error, match="File unavailable"):
+        structured.download(1, "Updated name", "2026-11-17", run, run / "cache")
+    assert source.read_bytes() == original
+    assert set(source.parent.iterdir()) == before
+
+
+@pytest.mark.parametrize("newline", [b"\r\n", b"\n"])
+def test_unchanged_excerpts_keep_the_original_review_fingerprint(tmp_path, newline):
+    from metis_lite import filing_inputs
+
+    source = {"id": "sources/sec/reconciled.txt", "kind": "sec"}
+    path = tmp_path / source["id"]
+    path.parent.mkdir(parents=True)
+    original = newline.join([b"Sales | 50", b"Expenses | 20", b""])
+    path.write_bytes(original)
+    filing_inputs.save_excerpt(tmp_path, source, "Sales | 50\nExpenses | 20\n")
+    assert path.read_bytes() == original
+    filing_inputs.save_excerpt(tmp_path, source, "Sales | 51\nExpenses | 20\n")
+    assert path.read_bytes() == original.replace(b"50", b"51")
+
+
 def scaled_fixture_value(value: str, scale: str) -> float:
     amount = parse_number(value)
     assert amount is not None

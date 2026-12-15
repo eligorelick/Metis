@@ -3,8 +3,8 @@ from typing import Any
 
 import pytest
 
+from metis_lite import contexts, financial_history, market_metrics, xbrl_facts
 from metis_lite import figures as filing_figures
-from metis_lite import financial_history, market_metrics, xbrl_facts
 from metis_lite.figures import filed_authority
 from metis_lite.scorecard_inputs import finite_number
 from metis_lite.text import parse_number
@@ -114,6 +114,33 @@ def test_net_debt_needs_one_date() -> None:
     assert "net_debt" not in by_id(financial_history.history(figs, bank=False))  # type: ignore[arg-type]
 
 
+def test_net_debt_reconciles_marketables_before_subtracting_them():
+    end = "2025-12-31"
+    line = fig("statement_marketable_debt", end, 4.0, "balance_sheet_date")
+    other = fig("statement_marketable_debt", end, 7.0, "balance_sheet_date")
+    other["id"] = "another-filing"
+    net = by_id(financial_history.history(FIGS, False))["net_debt"]
+    assert by_id(financial_history.history([*FIGS, line, line], False))["net_debt"] == net - 4
+    for rows in ([line, other], [other, line]):
+        assert "net_debt" not in by_id(financial_history.history([*FIGS, *rows], False))
+    for change in ({"cik": "2"}, {"currency": "CAD"}):
+        foreign = dict(line, authority={**line["authority"], **change})
+        assert "net_debt" not in by_id(financial_history.history([*FIGS, foreign], False))
+
+
+@pytest.mark.parametrize("bank", [True, False])
+def test_rival_growth_does_not_cross_a_currency_change(bank):
+    metrics = ["net_interest_income", "noninterest_income"] if bank else ["revenue"]
+    rows = [
+        dict(fig(metric, day, amount), company="PEER", currency=currency)
+        for day, amount, currency in [("2024-12-31", 80, "USD"), ("2025-12-31", 110, "CAD")]
+        for metric in metrics
+    ]
+    found = by_id(financial_history.rival_calcs(rows))
+    assert "rival_PEER_revenue_2025-12-31" in found
+    assert "rival_PEER_revenue_growth_2025-12-31" not in found
+
+
 def test_rival_calcs() -> None:
     figs = [{**fig("revenue", "2025-12-31", 110.0), "company": "RVA"}, {**fig("revenue", "2024-12-31", 100.0), "company": "RVA"},
             {**fig("operating_income", "2025-12-31", 11.0), "company": "RVA"}]  # fmt: skip
@@ -189,6 +216,39 @@ TTM_FIGS = [
     fig("preferred_equity", "2026-09-30", 0.0, "balance_sheet_date"),
     fig("common_shares_outstanding", "2026-09-30", 10., "balance_sheet_date"),
 ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("metric", "omitted"),
+    [
+        ("revenue", "ttm_operating_margin"),
+        ("capital_expenditures", "ttm_free_cash_flow"),
+        ("depreciation_amortization", "ttm_ebitda"),
+    ],
+)
+def test_trailing_ratios_reconcile_the_full_period_not_just_the_last_day(metric, omitted):
+    rows = [
+        dict(f, period_end="2025-09-27") if f["metric"] == metric and f["period_end"] == "2025-09-30" else f
+        for f in TTM_FIGS
+    ]
+    assert filing_figures.trailing(rows, metric)
+    found = by_id(financial_history.history(rows, bank=False))
+    assert "ttm_operating_income" in found and omitted not in found
+
+
+def test_trailing_history_does_not_guess_between_comparative_periods():
+    extra = fig("revenue", "2025-09-27", 85, "year_to_date")
+    for rows in ([extra, *TTM_FIGS], [*TTM_FIGS, extra]):
+        assert not filing_figures.trailing_parts(rows, "revenue")
+
+
+def test_trailing_history_checks_the_issuer_and_currency_of_the_source():
+    rows = [dict(f, authority={"cik": "01", "currency": "USD"}) for f in TTM_FIGS if f["metric"] == "revenue"]
+    current = next(f for f in rows if f["period_end"] == "2026-09-30")
+    assert filing_figures.trailing(rows, "revenue")
+    for cik, currency in [(2, "USD"), (1, "EUR")]:
+        current["authority"] = {"cik": cik, "currency": currency}
+        assert not filing_figures.trailing(rows, "revenue")
 
 
 def test_the_latest_twelve_months() -> None:
@@ -308,9 +368,67 @@ def test_average_common_equity_uses_common_earnings_and_both_books() -> None:
         fig("preferred_equity", "2022-12-31", 10, "balance_sheet_date"),
         fig("common_income", "2023-12-31", 24),
         fig("net_income", "2023-12-31", 25),
+        fig("net_income", "2022-12-31", 22),
     ]
-    r = next(c for c in financial_history.history(figs, True) if c.id == "return_on_equity_2023-12-31")
-    assert r.value == 20 and len(r.inputs) == 5
+    bank = {c.id: c for c in financial_history.history(figs, True)}
+    roe = bank["return_on_equity_2023-12-31"]
+    assert roe.value == 20 and len(roe.inputs) == 5
+    growth = bank["equity_growth_2023-12-31"]
+    assert growth.value == pytest.approx(40) and set(growth.inputs) == {f["id"] for f in figs[:4]}
+    general = by_id(financial_history.history(figs, False))
+    assert general["equity_growth_2023-12-31"] == pytest.approx(100 * (150 / 110 - 1))
+
+
+@pytest.mark.parametrize("metric", ["statement_preferred", "total_equity"])
+def test_bank_ratios_do_not_depend_on_the_order_of_conflicting_disclosures(metric):
+    start, end = "2024-12-31", "2025-12-31"
+    facts = [
+        fig("total_equity", start, 110, "balance_sheet_date"),
+        fig("total_equity", end, 150, "balance_sheet_date"),
+        fig("preferred_equity", start, 10, "balance_sheet_date"),
+        fig("preferred_equity", end, 10, "balance_sheet_date"),
+        fig("common_income", end, 24),
+        fig("net_income", end, 25),
+        fig("net_income", start, 20),
+    ]
+    conflict = dict(fig(metric, end, 30, "balance_sheet_date"), id="other_disclosure")
+    for rows in ([*facts, conflict], [conflict, *facts]):
+        result = by_id(financial_history.history(rows, True))
+        assert {f"equity_growth_{end}", f"return_on_equity_{end}"}.isdisjoint(result)
+        reported = by_id(financial_history.history([*rows, fig("reported_roe", end, 15)], True))
+        assert reported[f"return_on_equity_{end}"] == 15
+
+
+def test_matching_equity_disclosures_keep_a_consistent_basis_across_years():
+    facts = []
+    for day, equity, key in [("2024-12-31", 110, "a"), ("2025-12-31", 150, "z")]:
+        facts.extend(
+            [
+                dict(fig(metric, day, 24), currency="USD", issuer="1", definition=metric)
+                for metric in ("common_income", "net_income")
+            ]
+        )
+        for metric, amount, basis, other in [
+            ("total_equity", equity, "StockholdersEquity", "total_equity"),
+            ("preferred_equity", 10, "PreferredStockValue", "PreferredStockValueOutstanding"),
+        ]:
+            row = fig(metric, day, amount, "balance_sheet_date")
+            facts.append(dict(row, id=key + row["id"], definition=basis, authority=dict(row["authority"], basis=basis)))
+            facts.append(dict(row, id="m" + row["id"], definition=other, authority=dict(row["authority"], basis=other)))
+    for rows in (facts, facts[::-1]):
+        notes = []
+        results = by_id(contexts.checked(financial_history.history(rows, True), rows, notes))
+        assert not notes
+        assert results["equity_growth_2025-12-31"] == pytest.approx(40)
+        assert results["return_on_equity_2025-12-31"] == pytest.approx(20)
+
+
+def test_common_book_excludes_consolidated_equity_that_includes_other_owners():
+    day = "2025-12-31"
+    total = fig("total_equity", day, 100, "balance_sheet_date")
+    preferred = fig("preferred_equity", day, 10, "balance_sheet_date")
+    total["authority"]["basis"] = "us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"
+    assert filing_figures.book_equity([total, preferred], day, common=True) is None
 
 
 @pytest.mark.parametrize("component", ["long_term_debt", "current_debt"])

@@ -10,11 +10,14 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import cache
 from importlib.resources import files
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from .source_records import response_body
 
 SOURCE = "Yahoo Finance (historical daily chart)"
 SOURCE_ID = "yahoo"
@@ -60,7 +63,7 @@ def _get(url: str) -> Any:
     for attempt in range(2):
         try:
             with _open(request, timeout=12) as response:
-                return json.loads(response.read(8_000_000))
+                return json.loads(response_body(response, 8_000_000))
         except urllib.error.HTTPError as exc:
             status = exc.code
             retry = exc.headers.get("Retry-After", "1") if exc.headers else "1"
@@ -104,17 +107,18 @@ def _instant(value: str) -> dt.datetime:
     return stamp
 
 
-def cutoff(company: dict[str, Any], *, now: dt.datetime | None = None) -> dt.datetime:
-    """Return the price observation cutoff for the company and optional current time."""
+def cutoff(company: dict[str, Any], *, now: dt.datetime | None = None, replay: bool = False) -> dt.datetime:
+    """Apply the report limits in exchange time and cap live observations at the current instant."""
     try:
-        dates = [company["as_of"]]
+        limits = [_instant(company["as_of"])]
         if company.get("cutoff"):
-            dates.append(company["cutoff"])
+            limits.append(_instant(company["cutoff"]))
         if now is not None and now.utcoffset() is None:
             raise ValueError
-        limits = [now or dt.datetime.now(dt.UTC), *(_instant(value) for value in dates)]
+        if not replay:
+            limits.append(now or dt.datetime.now(dt.UTC))
         return min(stamp.astimezone(dt.UTC) for stamp in limits).astimezone(eastern())
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         raise MarketError("A valid market cutoff is required.") from None
 
 
@@ -143,6 +147,7 @@ class Chart:
     fetched_at: dt.datetime
     traded: dict[dt.date, float] = field(default_factory=dict)  # close x shares traded, in dollars
     dividends: dict[dt.date, float] = field(default_factory=dict)  # by ex-dividend date
+    dividends_complete: bool = True
 
     def available_at(self, day: dt.date) -> dt.datetime:
         """Return the closing timestamp for a session in Eastern time."""
@@ -177,6 +182,8 @@ def _parse(data: Any, key: str, start: dt.date, fetched: dt.datetime, url: str, 
         if any(meta.get(k) != v for k, v in dict(symbol=key, currency="USD", exchangeTimezoneName=EASTERN,
                                                 instrumentType=instrument_type, dataGranularity="1d").items()):  # fmt: skip
             raise MarketError("Yahoo Finance symbol, exchange, currency or instrument metadata did not match the run.")
+        if key == "SPY" and instrument_type == "ETF" and mic != "ARCX":
+            raise MarketError("Yahoo Finance did not return the expected NYSE Arca listing for SPY.")
         (quote,) = result["indicators"]["quote"]
         closes: dict[dt.date, float] = {}
         traded, volumes = {}, dict(zip(result["timestamp"], quote.get("volume") or [], strict=False))
@@ -191,8 +198,13 @@ def _parse(data: Any, key: str, start: dt.date, fetched: dt.datetime, url: str, 
             closes[day] = value
             if type(volume := volumes.get(ts)) is int and volume > 0:
                 traded[day] = value * volume
-        dividends = {_epoch(e["date"]).date(): float(e["amount"]) for e in result.get("events", {}).get("dividends", {}).values()
-                     if type(e.get("date")) is int and type(e.get("amount")) in (int, float) and e["amount"] > 0}  # fmt: skip
+        payments = result.get("events", {}).get("dividends", {})
+        dividends = {}
+        if isinstance(payments, dict):
+            for event in payments.values():
+                with suppress(KeyError, TypeError, OverflowError, OSError, ValueError):
+                    dividends[_epoch(event["date"]).date()] = _positive(event["amount"])
+        complete = isinstance(payments, dict) and len(dividends) == len(payments)
         splits: dict[dt.datetime, float] = {}
         for event in result.get("events", {}).get("splits", {}).values():
             stamp = _epoch(event["date"])
@@ -214,7 +226,7 @@ def _parse(data: Any, key: str, start: dt.date, fetched: dt.datetime, url: str, 
         raise MarketError("Yahoo Finance returned missing or inconsistent daily bars or split events.") from None
     if not closes:
         raise MarketError("Yahoo Finance returned no daily closes for the listed symbol.")
-    return Chart(key, mic, closes, splits, end, url, fetched, traded, dividends)
+    return Chart(key, mic, closes, splits, end, url, fetched, traded, dividends, complete)
 
 
 def chart(ticker: str, start: dt.date, *, instrument_type: str = "EQUITY") -> Chart:
@@ -257,6 +269,6 @@ def quarterly_cap(ticker: str, end: dt.date) -> dict[str, Any]:
                 fetched_at=dt.datetime.now(dt.UTC).isoformat(),
                 ticker=ticker,
             )
-    except (MarketError, KeyError, ValueError, TypeError, OverflowError):
+    except (MarketError, AttributeError, KeyError, ValueError, TypeError, OverflowError):
         pass
     return {}

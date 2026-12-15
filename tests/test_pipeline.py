@@ -219,6 +219,118 @@ def test_context_names_the_subheading_of_a_balance_sheet_row() -> None:
     assert "Long-term liabilities:" in verify.context_for("Debt | 7 | 8", text)
 
 
+def test_scorecard_and_writer_accept_the_same_issuer_identifier(tmp_path):
+    company = {"ticker": "TEST", "cik": "CIK000001", "as_of": "2026-01-30"}
+    score = pipeline.scorecard.build(company, [], [])
+    assert score["cik"] == "1"
+    assert "grade:business" in writer.judgment_context(tmp_path, {**company, "cik": 1}, {}, score=score)
+
+
+@pytest.mark.parametrize(
+    ("sic", "saved", "bank"), [("6021", None, True), ("7371", "banks", False), ("", "banks", True)]
+)
+def test_required_figures_use_the_same_sector_as_the_grade(tmp_path, sic, saved, bank):
+    from metis_lite.publication import KEY_METRICS, _layout_coverage
+
+    company = {"sic": sic, "playbook": saved, "cik": 1}
+    figs = [dict(metric=m, period_end="2025-12-31", period_type="fiscal_year") for m in KEY_METRICS["banks"]]
+    missing, covered = _layout_coverage(tmp_path, company, {}, figs, {}, 5)
+    assert covered is bank and bool(missing) is not bank
+
+
+def test_peer_identity_normalizes_sec_prefixes_without_grouping_unknown_issuers(tmp_path):
+    peers = [
+        dict(name=symbol, ticker=symbol, report={"cik": cik})
+        for symbol, cik in [("OWN", "CIK0001"), ("PR", "CIK0003"), ("PR-B", 3), ("ONE", None), ("TWO", None)]
+    ]
+    selected = list(pipeline.report_inputs.distinct_rivals({"ticker": "EXM", "cik": 1}, peers))
+    assert [p["ticker"] for p in selected] == ["PR", "ONE", "TWO"]
+    assert pipeline.structured.peer_figures(tmp_path, tmp_path, {"cik": 1}, selected) == []
+
+
+def test_research_omits_filings_of_rejected_peer_aliases(tmp_path, monkeypatch):
+    research = pipeline.research
+    company = {"ticker": "EXM", "cik": 1}
+    rivals = [dict(name=t, ticker=t, report={"cik": c}) for t, c in [("OWN", 1), ("PRA", 2), ("PRB", 2)]]
+    sources = [{"id": "issuer"}] + [{"id": r["ticker"], "rival": r["ticker"]} for r in rivals]
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "sources/sec_index.json").write_text(json.dumps(sources), encoding="utf-8")
+    (tmp_path / "rivals.json").write_text(json.dumps(rivals), encoding="utf-8")
+
+    def check_prompt(spec, company, playbook, selected, *args):
+        assert [s["id"] for s in selected] == ["issuer", "PRA"]
+        raise StopIteration
+
+    monkeypatch.setattr(research, "task_prompt", check_prompt)
+    monkeypatch.setattr(research, "_codex_research", lambda _: True)
+    with pytest.raises(StopIteration):
+        research.run_all(tmp_path, tmp_path, company, specs=[next(s for s in research.SPECS if s.name == "business")])
+
+
+def test_peer_selection_and_saved_reports_count_distinct_issuers(tmp_path, monkeypatch):
+    company = dict(ticker="EXM", listed_tickers=["EXM", "EXM-B"], cik=1, name="Example", as_of="2026-11-30")
+    symbols = ["EXM.B", "OTHER", "PRA", "PRB", "NEXT", "LAST"]
+    named = [
+        dict(name=f"Competitor {i}", ticker=t, basis="named as a competitor elsewhere", claim=f"C{i}")
+        for i, t in enumerate(symbols)
+    ]
+    reports = {t: {"ticker": t, "cik": cik} for t, cik in zip(symbols, [1, "0000000001", 2, 2, 3, 4], strict=True)}
+    calls = []
+
+    def add_rival(ticker, *args, **kwargs):
+        calls.append(ticker)
+        return reports[ticker]
+
+    (tmp_path / "agents").mkdir()
+    (tmp_path / "agents/peers.json").write_text(json.dumps({"rivals": named}), encoding="utf-8")
+    monkeypatch.setattr(pipeline.sec, "add_rival", add_rival)
+    monkeypatch.setattr(pipeline, "MAX_RIVALS", 3)
+    chosen = pipeline.pick_rivals(tmp_path, company, tmp_path, lambda *_: None)
+    assert [r["ticker"] for r in chosen] == ["PRA", "NEXT", "LAST"]
+    assert "EXM.B" not in calls
+    saved = [dict(r, report=reports[r["ticker"]]) for r in named]
+    (tmp_path / "rivals.json").write_text(json.dumps(saved), encoding="utf-8")
+    assert [r["ticker"] for r in pipeline.pick_rivals(tmp_path, company, tmp_path, print)] == ["PRA", "NEXT", "LAST"]
+    kept = [{"id": r["claim"]} for r in saved if r["ticker"] != "PRA"]
+    table = pipeline.rival_table(company, saved, kept, [], [])
+    assert [row["name"] for row in table] == [
+        "Example",
+        "Competitor 3 (PRB)",
+        "Competitor 4 (NEXT)",
+        "Competitor 5 (LAST)",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("sic", "playbook", "bank"), [("6021", None, True), ("", "banks", True), ("7371", "banks", False)]
+)
+def test_competitor_margins_follow_the_financial_method(sic, playbook, bank):
+    company = dict(name="Example", ticker="EXM", sic=sic, playbook=playbook)
+    calcs = [{"id": "total_revenue_2025-12-31", "display": "$145 million"}]
+    row = pipeline.rival_table(company, [], [], calcs, [])[0]
+    assert row["margin_kind"] == ("Net margin" if bank else "Operating margin")
+    assert row["revenue"]["text"] == ("$145 million" if bank else "")
+
+
+@pytest.mark.parametrize(
+    ("playbook", "codes"),
+    [
+        ("banks", (6021, 6022, 6029, 6035, 6036, 6710, 6711, 6712)),
+        ("software", (7370, 7379)),
+        ("drugs", (2833, 2836)),
+        ("consumer", (5200, 5999)),
+        ("insurers", (6311, 6399)),
+        ("reits", (6798,)),
+        ("semis", (3674,)),
+        (None, (2832, 2837, 5199, 6000, 6020, 6037, 6310, 6411, 6797, 7380)),
+    ],
+)
+def test_sic_ranges_select_consistent_research_questions(playbook, codes):
+    for code in codes:
+        assert pipeline.research.playbook_for(str(code)) == playbook
+        assert pipeline.research.bank_method({"sic": str(code)}) is (playbook == "banks")
+
+
 def test_rival_table_keeps_rows_with_evidence() -> None:
     company = {"name": "Example Co", "ticker": "EXM"}
     kept = [{"id": "peers.c1", "agent": "peers", "type": "claim", "question": "G08.01", "text": "x"}]

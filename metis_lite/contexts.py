@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Any
 
 from . import scorecard_inputs
 from .binding import derived_authority, figure_context_matches, filed_shape
-from .figures import Calc, fmt
+from .figures import Calc, Row, fmt
 from .source_records import SourceIndex
 
 
-def validate(items: list[dict[str, Any]], company: dict[str, Any], sources: SourceIndex) -> None:
+def validate(items: list[Row], company: Row, sources: SourceIndex) -> None:
     """Mark archived figures whose filed authority cannot support their quoted context."""
     spans: dict[tuple[str, str, str], set[str]] = defaultdict(set)
     canonical: dict[tuple[str, str, str], set[str]] = defaultdict(set)
@@ -48,9 +47,7 @@ def validate(items: list[dict[str, Any]], company: dict[str, Any], sources: Sour
             i["incompatible"] = "the series changes reporting currency"
 
 
-def checked(
-    calcs: list[Calc], figs: list[dict[str, Any]], notes: list[str], known: list[Calc] | None = None
-) -> list[Calc]:
+def checked(calcs: list[Calc], figs: list[Row], notes: list[str], known: list[Calc] | None = None) -> list[Calc]:
     """Reject arithmetic on mixed issuers, currencies or a measure that changes definition."""
     by_id = {i["id"]: i for i in figs}
     lineage = {cid: {cid} for cid in by_id}
@@ -93,7 +90,7 @@ def checked(
     return out
 
 
-def trace(calcs: list[dict[str, Any]], figs: list[dict[str, Any]], extra: dict[str, Any] | None = None) -> None:
+def trace(calcs: list[Row], figs: list[Row], extra: Row | None = None) -> None:
     """Store the source context once per leaf and refer to it by ID at every arithmetic step."""
     leaves = {i: {i} for i in (*(f["id"] for f in figs), *(extra or {}))}
     for k in calcs:

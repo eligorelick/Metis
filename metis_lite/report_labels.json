@@ -1,4 +1,187 @@
 {
+  "annual_measures": {
+    "total_revenue": {
+      "label": "Total revenue",
+      "unit": "usd",
+      "formula": "net interest income + noninterest income"
+    },
+    "free_cash_flow": {
+      "label": "Free cash flow",
+      "unit": "usd",
+      "formula": "cash from operations - capital spending"
+    },
+    "fcf_margin": {
+      "label": "Free cash flow margin",
+      "unit": "percent",
+      "formula": "free cash flow / revenue"
+    },
+    "efficiency_ratio": {
+      "label": "Efficiency ratio",
+      "unit": "percent",
+      "formula": "noninterest expense / (net interest income + noninterest income)"
+    },
+    "reported_roe": {
+      "label": "Reported return on average common equity",
+      "unit": "percent",
+      "formula": "reported by the bank",
+      "id": "return_on_equity"
+    },
+    "bank_roe": {
+      "label": "Calculated return on average common equity",
+      "unit": "percent",
+      "formula": "common earnings / mean opening and closing common equity",
+      "id": "return_on_equity"
+    },
+    "return_on_equity": {
+      "label": "Return on equity",
+      "unit": "percent",
+      "formula": "net income / shareholders' equity at the same year end"
+    },
+    "common_equity_growth": {
+      "label": "Common equity growth",
+      "unit": "percent",
+      "formula": "closing common equity / opening common equity - 1",
+      "id": "equity_growth"
+    },
+    "equity_growth": {
+      "label": "Growth in shareholders' equity",
+      "unit": "percent",
+      "formula": "equity at this year end / equity a year earlier - 1"
+    },
+    "tax_rate": {
+      "label": "Effective tax rate",
+      "unit": "percent",
+      "formula": "provision for income taxes / income before income taxes"
+    },
+    "fcff": {
+      "label": "Cash flow to all investors",
+      "unit": "usd",
+      "formula": "cash from operations - capital spending + interest expense x (1 - effective tax rate)"
+    },
+    "cash_conversion": {
+      "label": "Cash flow to all investors / after-tax operating profit",
+      "unit": "percent",
+      "formula": "FCFF / after-tax operating profit"
+    },
+    "reinvestment_rate": {
+      "label": "Implied net reinvestment",
+      "unit": "percent",
+      "formula": "one minus cash flow to all investors / after-tax operating profit"
+    },
+    "ebitda": {
+      "label": "EBITDA (operating income before depreciation and amortization)",
+      "unit": "usd",
+      "formula": "operating income + depreciation and amortization"
+    },
+    "interest_cover": {
+      "label": "Interest cover: operating income / gross interest expense",
+      "unit": "multiple",
+      "formula": "operating income / gross interest expense, before interest income"
+    },
+    "fcf_after_stock_pay": {
+      "label": "Free cash flow after stock-based compensation",
+      "unit": "usd",
+      "formula": "cash from operations - capital spending - stock-based compensation (a cost paid in shares, which cash from operations leaves out)"
+    },
+    "cash_returned": {
+      "label": "Cash returned to shareholders",
+      "unit": "usd",
+      "formula": "dividends paid + share repurchases"
+    },
+    "net_margin": {
+      "label": "Net margin",
+      "unit": "percent",
+      "formula": "net income / revenue"
+    },
+    "operating_margin": {
+      "label": "Operating margin",
+      "unit": "percent",
+      "formula": "operating income / revenue"
+    },
+    "gross_margin": {
+      "label": "Gross margin",
+      "unit": "percent",
+      "formula": "gross profit / revenue"
+    }
+  },
+  "method_limits": {
+    "foreign": "The foreign filing and listed share can use different currencies and share units. Metis has no verified valuation bridge between them.",
+    "utility": "Valuation not supported for this electric, gas-distribution, combined-utility or water SIC. Metis has no utility model for rate base, allowed returns and the timing of capital recovery.",
+    "reit": "For a real estate investment trust, property values and recurring funds from operations require a property valuation method that Metis does not implement.",
+    "insurer": "Insurance reserves, investment assets and regulatory capital require an insurance equity valuation method that Metis does not implement.",
+    "financial": "This financial intermediary requires an equity valuation method outside the supported routes."
+  },
+  "sector_names": {
+    "software": "software",
+    "consumer": "consumer and retail",
+    "banks": "banks",
+    "drugs": "drug makers",
+    "insurers": "insurers",
+    "reits": "real estate investment trusts",
+    "semis": "chip makers"
+  },
+  "price_measures": {
+    "close": {
+      "label": "Latest close on {date}",
+      "unit": "usd_per_share",
+      "formula": "daily close, split-adjusted"
+    },
+    "high": {
+      "label": "52-week closing high, on {date}",
+      "unit": "usd_per_share",
+      "formula": "highest close from {start} to {end}"
+    },
+    "low": {
+      "label": "52-week closing low, on {date}",
+      "unit": "usd_per_share",
+      "formula": "lowest close from {start} to {end}"
+    },
+    "below_high": {
+      "label": "Latest close below the 52-week closing high",
+      "unit": "percent",
+      "formula": "100 x (1 - close on {end} / high on {peak})"
+    },
+    "average": {
+      "label": "Average close over the {sessions} sessions to {date}",
+      "unit": "usd_per_share",
+      "formula": "mean of the closes from {start} to {end}"
+    },
+    "return": {
+      "label": "Price return from {opening} to {date}",
+      "unit": "percent",
+      "formula": "100 x (close / close a year earlier - 1); split-adjusted, dividends excluded"
+    },
+    "spy_return": {
+      "label": "S&P 500 proxy (SPY) price return from {opening} to {date}",
+      "unit": "percent",
+      "formula": "100 x (SPY close / SPY close a year earlier - 1); split-adjusted, dividends excluded"
+    },
+    "drawdown": {
+      "label": "Largest fall from an earlier closing high, {peak} to {trough}",
+      "unit": "percent",
+      "formula": "100 x (1 - close / highest earlier close), largest from {start} to {end}"
+    },
+    "dividend_yield": {
+      "label": "Dividend yield, twelve months to {date}",
+      "unit": "percent",
+      "formula": "100 x the ${total:g} a share with ex-dates from {first} to {last} / latest close"
+    },
+    "market_value": {
+      "label": "{label} at the {date} close",
+      "unit": "usd",
+      "formula": "close x {shares}"
+    },
+    "traded_value": {
+      "label": "Average daily traded value over the 50 sessions to {date}",
+      "unit": "usd",
+      "formula": "mean of close x shares traded in each session"
+    },
+    "to_earnings": {
+      "label": "{ticker} P/E: close on {date} / diluted EPS for the fiscal year ended {fiscal}",
+      "unit": "multiple",
+      "formula": "close / diluted earnings per share"
+    }
+  },
   "forecast": {
     "headings": {
       "revenue": "Revenue",

@@ -177,6 +177,7 @@
     "ShortTermInvestments"
   ],
   "preferred_tags": [
+    "ConvertiblePreferredStockNonredeemableOrRedeemableIssuerOptionValue",
     "PreferredStockIncludingAdditionalPaidInCapital",
     "PreferredStockIncludingAdditionalPaidInCapitalNetOfDiscount",
     "PreferredStockRedeemableAndNonRedeemableValue",
@@ -330,6 +331,30 @@
     "RedeemableNoncontrollingInterestEquityCarryingAmount",
     "TemporaryEquityCarryingAmount",
     "TemporaryEquityCarryingAmountAttributableToParent"
+  ],
+  "debt_instruments": {
+    "us-gaap:LoansPayable": ["term loans", "loans payable", "term loans payable"],
+    "us-gaap:NotesPayable": ["notes payable", "senior notes payable", "unsecured notes payable"],
+    "us-gaap:SecuredDebt": ["mortgages payable", "mortgage loans payable", "secured debt"],
+    "us-gaap:UnsecuredDebt": ["unsecured debt", "unsecured notes"],
+    "RevolvingCreditFacilityAndCommercialPaper": [
+      "revolving credit facility and commercial paper",
+      "revolving credit facilities and commercial paper"
+    ]
+  },
+  "unclassified_payables": [
+    "AccountsPayable",
+    "AccountsPayableAndAccruedLiabilitiesCurrentAndNoncurrent",
+    "BelowMarketLeaseNet",
+    "DividendsPayableCurrentAndNoncurrent",
+    "OtherLiabilities"
+  ],
+  "other_liability_components": [
+    "DeferredCreditsAndOtherLiabilities",
+    "FinanceLeaseLiability",
+    "OperatingLeaseLiability",
+    "OtherSundryLiabilities",
+    "SecurityDepositLiability"
   ],
   "separate_liabilities": [
     "AccountsPayableCurrent",

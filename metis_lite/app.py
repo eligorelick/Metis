@@ -44,22 +44,15 @@ def _permanent_reader_stop(d: Path) -> bool:
 
 
 def _step_done(d: Path, index: int) -> bool:
-    if index == 0:
-        return (d / "sources/sec_index.json").exists()
     if index == 1:
         return all((d / "agents" / f"{name}.json").exists() for name, _ in AGENTS if name != "rivals")
     if index == 2:
         rivals = _json(d / "rivals.json", list)
         return rivals is not None and (not rivals or (d / "agents/rivals.json").exists())
-    if index == 3:
-        return (d / "claims.json").exists()
-    if index == 4:
-        return (d / "valuation.json").exists()
-    if index == 5:
-        return (d / "writer.json").exists()
     if index == 6:
         return bool((_json(d / "writer_review.json") or {}).get("complete"))
-    return (d / "acceptance.json").exists()
+    files = {0: "sources/sec_index.json", 3: "claims.json", 4: "valuation.json", 5: "writer.json"}
+    return (d / files.get(index, "acceptance.json")).exists()
 
 
 def _attempt(status: dict[str, Any]) -> list[Any]:
@@ -137,11 +130,8 @@ class App:
                 data = self.settings()
                 if "report" in body:
                     updates = run_settings.validate(body["report"], partial=True)
-                    if set(updates) == set(run_settings.STAGES):
-                        data["report"] = updates
-                    else:
-                        saved = run_settings.validate(data.get("report", {}), partial=True)
-                        data["report"] = {**saved, **updates}
+                    saved = {} if set(updates) == set(run_settings.STAGES) else data.get("report", {})
+                    data["report"] = {**run_settings.validate(saved, partial=True), **updates}
                 if "filing_reader" in body:
                     if body["filing_reader"] is None:
                         data.pop("filing_reader", None)
@@ -150,12 +140,11 @@ class App:
                 if "filing_reader_mode" in body:
                     data["filing_reader_mode"] = run_settings.reader_mode(body["filing_reader_mode"])
                 if {"report", "filing_reader", "filing_reader_mode"} & body.keys():
-                    report = {**run_settings.defaults(), **run_settings.validate(data.get("report", {}), partial=True)}
-                    policy = validate_policy(data["filing_reader"]) if "filing_reader" in data else {}
-                    codex = any(choice["provider"] == "codex" for choice in report.values()) or (
-                        data.get("filing_reader_mode", "automatic") == "automatic"
-                        and "codex" in (policy.get("provider"), policy.get("checker_provider"))
-                    )
+                    report = run_settings.validate(data.get("report", {}), partial=True)
+                    reader = validate_policy(data["filing_reader"]) if "filing_reader" in data else None
+                    policy = None if data.get("filing_reader_mode") == "disabled" else reader
+                    routes = run_settings.choices({"report": report, "filing_reader": policy})
+                    codex = any(choice["provider"] == "codex" for choice in routes)
                     catalog = codex_auth.status()["models"] if codex else {}
                     run_settings.validate_catalog(run_settings.initial(data, catalog), catalog)
             except ValueError as exc:
@@ -201,21 +190,13 @@ class App:
         alternatives = {}
         for case in run_settings.FILING_MODELS:
             policy = run_settings.reader_default(case)
-            if policy:
-                for role in ("reader", "checker"):
-                    provider = (
-                        policy.get("checker_provider", policy["provider"]) if role == "checker" else policy["provider"]
-                    )
-                    available = auth[provider] == "Signed in" and (
-                        provider == "claude" or "low" in codex["models"].get(policy[role]["model"], ())
-                    )
-                    if not available:
-                        policy = None
-                        break
-            checker = (
-                run_settings.defaults(case)["checking"]["model"] if policy else settings["report"]["checking"]["model"]
-            )
-            alternatives[case] = {"policy": policy, "checker": checker}
+            for choice in run_settings.choices({"report": {}, "filing_reader": policy}):
+                provider, efforts = choice["provider"], codex["models"].get(choice["model"], ())
+                if auth[provider] != "Signed in" or (provider == "codex" and choice["effort"] not in efforts):
+                    policy = None
+                    break
+            plan = run_settings.defaults(case) if policy else settings["report"]
+            alternatives[case] = {"policy": policy, "checker": plan["checking"]["model"]}
         return {"report": settings["report"], "defaults": run_settings.defaults(),
                 "models": {"claude": run_settings.MODELS, "codex": list(codex["models"])},
                 "sign_in": auth, "sign_in_case": run_settings.sign_in_case(auth),
@@ -236,29 +217,26 @@ class App:
 
     def resolve(self, query: str) -> dict[str, Any]:
         """Return SEC-listed companies matching the input ticker or name."""
-        from .sec import SecClient
-
-        q = query.strip()
-        if not q:
+        up = query.strip().upper()
+        if not up:
             return {"matches": []}
         try:
-            client = SecClient(
+            client = sec.SecClient(
                 ROOT / "cache" / "sec", contact=run_settings.contact(self.settings()), log=lambda *_: None, waits=()
             )
-            rows = list(client.get_json("https://www.sec.gov/files/company_tickers.json").values())
+            rows = sec.ticker_directory(client)
         except Exception:
             return {"matches": [], "error": "The SEC's list of companies could not be loaded. Check the internet "
                                             "connection and the SEC contact, then try again."}  # fmt: skip
-        up = q.upper()
-        words = re.findall(r"[A-Z0-9]+", up)
+        words = [re.compile(rf"\b{w}") for w in re.findall(r"[A-Z0-9]+", up)]
         scored = []
-        for r in rows:
-            t, title = str(r["ticker"]).upper(), str(r["title"])
+        for t, (_, title) in rows.items():
+            name = title.upper()
             if t == up.replace(".", "-"):
                 score = 0
-            elif title.upper().startswith(up):
+            elif name.startswith(up):
                 score = 1
-            elif words and all(re.search(rf"\b{re.escape(w)}", title.upper()) for w in words):
+            elif words and all(w.search(name) for w in words):
                 score = 2
             else:
                 continue

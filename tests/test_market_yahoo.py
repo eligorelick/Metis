@@ -50,6 +50,155 @@ def no_independent_capitalization(monkeypatch):
     monkeypatch.setattr(market_yahoo, "quarterly_cap", lambda *_: None)
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"ticker": "OTHER"},
+        {"instrument": "XNYS:COST"},
+        {"currency": "CAD"},
+        {"basis": "total_return"},
+        {"adjustment_basis": "a different split basis"},
+        {"price": 0},
+        {"price": 31.0},
+        {"provider_symbol": "OTHER"},
+        {"source": "different source"},
+        {"source_url": ""},
+        {"fetched_at": "2020-01-01T14:00:00-05:00"},
+        {
+            "adjustment_available_at": "2023-06-13T18:00:00-04:00",
+            "adjustment_basis": "XNAS:COST:split-only:2023-06-13T18:00:00-04:00",
+        },
+        {"raw_close": -30.0},
+        {"available_at": "2023-06-15T16:00:00-04:00"},
+        {"date": "2023-06-13"},
+    ],
+)
+def test_a_saved_close_must_match_the_tape_even_if_both_saved_copies_agree(tmp_path, monkeypatch, change):
+    rows = [("2023-06-12", 30, 30), ("2023-06-13", 33, 33), ("2023-06-14", 34, 34)]
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: payload(rows))
+    assert market.scorecard_price(tmp_path, COMPANY, VALUATION)["price"] == 34.0
+    path = tmp_path / "market_snapshot.json"
+    saved = json.loads(path.read_bytes())
+    saved["history"][0].update(change)
+    path.write_text(json.dumps(saved), encoding="utf8")
+    (tmp_path / "market_history.json").write_text(json.dumps(saved["history"]), encoding="utf8")
+    price, history = market.snapshot(tmp_path, COMPANY, VALUATION)
+    assert "history_error" in price and not history
+
+
+def test_invalid_market_cutoff_is_an_unavailable_input(tmp_path):
+    from metis_lite import scorecard
+
+    company = {**COMPANY, "cutoff": "??"}
+    quote, history = market.snapshot(tmp_path, company, VALUATION, materialize=True)
+    assert "cutoff" in quote["history_error"] and not history
+    card = scorecard.build(company, [], [], price=quote, market_history=history)
+    assert all(g["status"] == "unavailable" and "cutoff" in g["reason"] for g in card["market"].values())
+
+
+def test_a_saved_snapshot_cannot_override_an_invalid_cutoff(tmp_path, monkeypatch):
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: payload([("2023-06-13", 33, 33)]))
+    market.scorecard_price(tmp_path, COMPANY, VALUATION)
+    path = tmp_path / "market_snapshot.json"
+    saved = json.loads(path.read_bytes())
+    assert market.accepted_snapshot(tmp_path, COMPANY)
+    path.write_text(json.dumps(dict(saved, cutoff="?")), encoding="utf8")
+    assert not market.accepted_snapshot(tmp_path, {**COMPANY, "cutoff": "?"})
+
+
+@pytest.mark.parametrize("damage", ["splits", "legacy", "predates_close", "unsupported_version"])
+def test_current_snapshot_requires_split_history_and_full_price_identity(tmp_path, monkeypatch, damage):
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: payload([("2023-06-13", 33, 33)]))
+    market.scorecard_price(tmp_path, COMPANY, VALUATION)
+    path = tmp_path / "market_snapshot.json"
+    snap = json.loads(path.read_bytes())
+    if damage == "splits":
+        del snap["splits"]
+    elif damage == "unsupported_version":
+        snap["schema_version"] = True
+    elif damage == "predates_close":
+        snap["history"][0]["fetched_at"] = snap["fetched_at"] = "2023-06-13T10:00:00-04:00"
+        (tmp_path / "market_history.json").write_text(json.dumps(snap["history"]), encoding="utf8")
+    else:
+        row = snap["history"][0]
+        for field in ("adjustment_available_at", "adjustment_basis", "price", "basis", "source_url", "fetched_at"):
+            del row[field]
+        row.update(raw_close=4000, source="Another instrument")
+        (tmp_path / "market_history.json").write_text(json.dumps(snap["history"]), encoding="utf8")
+    path.write_text(json.dumps(snap), encoding="utf8")
+    price, history = market.snapshot(tmp_path, COMPANY, VALUATION)
+    assert not history and "history_error" in price
+    assert not market.accepted_snapshot(tmp_path, COMPANY)
+
+
+def test_benchmark_requires_spy_listing_for_both_returns_and_beta(tmp_path, monkeypatch):
+    def fetch(request, **kwargs):
+        rows = [("2023-06-13", 33, 33)]
+        if "/chart/SPY?" in request.full_url:
+            return payload(rows, symbol="SPY", exchange="NMS", type_="ETF")
+        return payload(rows)
+
+    monkeypatch.setattr(market_yahoo, "_open", fetch)
+    assert market.scorecard_price(tmp_path, COMPANY, VALUATION)["price"] == 33.0
+    spy = market.accepted_snapshot(tmp_path, COMPANY)["comparisons"]["SPY"]
+    assert "NYSE Arca" in spy["error"] and "closes" not in spy
+    assert "NYSE Arca" in market.model_beta(tmp_path, COMPANY, VALUATION["valuation_date"])["error"]
+
+
+@pytest.mark.parametrize(
+    "events",
+    [
+        None,
+        [42],
+        {"a": None},
+        {"a": {"date": stamp("2023-03-16"), "amount": None}},
+        {"a": {"date": 10**40, "amount": 0.5}},
+        {"a": {"date": stamp("2023-03-16"), "amount": float("inf")}},
+        {"a": {"date": stamp("2023-03-16"), "amount": 0.5}, "b": {"date": stamp("2023-06-13")}},
+    ],
+)
+def test_corrupt_dividends_leave_closes_available_without_an_incomplete_yield(tmp_path, monkeypatch, events):
+    from metis_lite import market_metrics
+
+    start = dt.date(2022, 6, 13)
+    rows = [((start + dt.timedelta(days=n)).isoformat(), 33, 33) for n in range(367)]
+    raw = json.loads(payload(rows).read())
+    raw["chart"]["result"][0]["events"]["dividends"] = events
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: BytesIO(json.dumps(raw).encode()))
+    price = market.scorecard_price(tmp_path, COMPANY, VALUATION)
+    snap = market.accepted_snapshot(tmp_path, COMPANY)
+    measures = {c["id"]: c for c in market_metrics.price_calcs(snap, price, {}, [], COMPANY, [])}
+    assert "price_return" in measures and "price_dividend_yield" not in measures
+    omitted = measures["price_close"]["market"]["market:history"]["omitted"]
+    assert "Dividends were not saved with these prices." in omitted
+
+
+def test_an_empty_price_history_cannot_carry_unverified_splits(tmp_path, monkeypatch):
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: payload([("2023-06-13", 33, 33)]))
+    market.scorecard_price(tmp_path, COMPANY, VALUATION)
+    path = tmp_path / "market_snapshot.json"
+    captured = json.loads(path.read_bytes())
+    captured.update(history=[], splits=[{"effective_at": "2023-06-14", "new_shares_per_old_share": 10}])
+    path.write_text(json.dumps(captured), encoding="utf8")
+    (tmp_path / "market_history.json").write_text("[]", encoding="utf8")
+    assert not market.split_note(tmp_path, VALUATION, COMPANY)
+    assert not market.accepted_snapshot(tmp_path, COMPANY)
+
+
+def test_damaged_history_cannot_change_share_checks_or_the_saved_grade(tmp_path, monkeypatch):
+    from metis_lite import scorecard
+
+    sessions = [("2023-06-12", 30, 30), ("2023-06-13", 33, 33)]
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: payload(sessions, splits=[split("2023-06-14", 8)]))
+    market.scorecard_price(tmp_path, COMPANY, VALUATION)
+    (tmp_path / "market_history.json").write_text("[", encoding="utf8")
+    price, history = market.snapshot(tmp_path, COMPANY, VALUATION)
+    assert not history and price["history_error"]
+    monkeypatch.setattr(scorecard, "build", lambda *args, **kwargs: kwargs)
+    inputs = scorecard.from_run(tmp_path, COMPANY, [], [], [], {}, VALUATION, price, {}, None)
+    assert not inputs["market_history"] and not inputs["market_snapshot"].get("splits")
+
+
 def test_yahoo_cutoff_without_system_or_site_timezone_data():
     result = subprocess.run(
         [
@@ -250,6 +399,8 @@ def test_versioned_beta_uses_one_chart_per_symbol_and_replays(tmp_path, monkeypa
         assert result["observations"][-1]["start_date"] == "2023-06-01"
         assert _usable_beta(result, date)
         assert not _usable_beta({**result, "basis": "total returns"}, date)
+        assert not _usable_beta({**result, "benchmark_fetched_at": "2019-01-01T09:00:00-05:00"}, date)
+        assert not _usable_beta({k: v for k, v in result.items() if k != "benchmark_fetched_at"}, date)
         earlier = {**result["observations"][0], "start_date": "2010-01-01"}
         assert not _usable_beta({**result, "observations": [earlier, *result["observations"][1:]]}, date)
     assert market.model_beta(tmp_path, company, date) == result

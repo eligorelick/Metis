@@ -9,10 +9,11 @@ import os
 import re
 import time
 from pathlib import Path
-from tempfile import mkstemp
 from typing import Any
 
 from . import codex_auth, codex_transport, market_yahoo, provider_auth
+from .storage import read as read
+from .storage import write as write
 
 OPUS = "claude-opus-5-5"
 FABLE = "claude-fable-5-2"
@@ -51,9 +52,7 @@ def reader_access(policy: dict[str, Any]) -> dict[str, str]:
 
 
 def _billing(settings: dict[str, Any]) -> dict[str, str]:
-    providers = {choice["provider"] for choice in settings["report"].values()}
-    if reader := settings.get("filing_reader"):
-        providers.update((reader["provider"], reader.get("checker_provider", reader["provider"])))
+    providers = {choice["provider"] for choice in choices(settings)}
     return {provider: BILLING[provider] for provider in BILLING if provider in providers}
 
 
@@ -231,37 +230,6 @@ def switch_model(directory: Path, role: str, model: str, reason: str = "") -> di
         raise ValueError(f"Switching the {role} stage to {model} isn't supported for this report.") from error
     write(directory / SWITCHES, switches)
     return result
-
-
-def write(path: Path, data: Any, *, immutable: bool = False, indent: int = 2, ensure_ascii: bool = True) -> None:
-    """Atomically write data as JSON to path, requiring a new file when immutable is set."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = mkstemp(dir=path.parent)
-    tmp = Path(name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=indent, ensure_ascii=ensure_ascii)
-        if immutable:
-            os.link(tmp, path)
-        else:
-            for wait in (0.05, 0.1, 0.2, 0.4):  # Windows refuses the replace while another program reads the file
-                with contextlib.suppress(PermissionError):
-                    tmp.replace(path)
-                    break
-                time.sleep(wait)
-            else:
-                tmp.replace(path)
-    finally:
-        tmp.unlink(missing_ok=True)
-
-
-def read(path: Path) -> dict[str, Any]:
-    """Load a JSON object from path, or return an empty dictionary if it is unavailable or invalid."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
 
 
 def read_defaults(path: Path) -> dict[str, Any]:

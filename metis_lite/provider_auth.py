@@ -26,7 +26,7 @@ def environment() -> dict[str, str]:
     # CLI discovery, the user's local sign-in and the SEC contact are the only host inputs.
     allow = {"PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "USERPROFILE",
              "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "HOME", "LANG", "LC_ALL", "PROGRAMFILES",
-             "EDGAR_CONTACT"}  # fmt: skip
+             "SYSTEMDRIVE", "EDGAR_CONTACT"}  # fmt: skip
     env = {k: v for k, v in os.environ.items() if k.upper() in allow}
     return dict(env, CLAUDE_CODE_DISABLE_CLAUDE_MDS="1", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", PYTHONIOENCODING="utf-8")
 

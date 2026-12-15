@@ -15,17 +15,15 @@ from typing import Any, cast
 
 from . import scenario_drivers as drivers
 from .assumptions import DRIVERS, POLICY_VERSION, REVENUE_GROWTH_CAP, SCENARIOS, coverage, parameter
-from .figures import Calc, rounded, trailing_parts
+from .figures import Calc, Row, book_equity, rounded, trailing_parts
 from .financial_history import BRIDGE_BALANCES, dated_balance
 from .input_confidence import GROUPS, valuation_share_counts, valuation_share_restriction, weakest
 from .market_metrics import price_calc
-from .reference_data import REPORT_LABELS
-from .research import bank_method
+from .reference_data import REPORT_LABELS, bank_method
 from .scenario_records import DriverObservation, ScenarioOutcome, ScenarioResult
 from .scorecard_inputs import finite_number
 from .valuation import CASE_NAMES, bank_rows, dcf_rows, fiscal_anchor, present_value, sensitivity, solve
 
-Row = dict[str, Any]
 OUT_OF_ORDER = "At this company's record, faster growth lowers value, so the three cases do not form a range."
 
 
@@ -71,7 +69,7 @@ def fiscal_periods(anchor: str, fiscal_end: str, ends: list[dt.date]) -> tuple[l
     return periods, (ends[0] - measured).days / (ends[0] - prior).days
 
 
-def _bridge(figures: list[Row], end: str, sources: dict[str, Any] | None = None) -> Row:
+def _bridge(figures: list[Row], end: str, sources: Row | None = None) -> Row:
     """Return the equity bridge and the filed state of each required senior claim."""
     components, assumptions, claims, problems = [], [], {}, []
     treatments = {
@@ -153,7 +151,7 @@ class ModelBasis:
 
 
 def model_basis(figs: list[Row], company: Row, ends: list[dt.date], reported_quarter: str,
-                sources: dict[str, Any] | None = None) -> ModelBasis:  # fmt: skip
+                sources: Row | None = None) -> ModelBasis:  # fmt: skip
     """Resolve the filed model date and common denominator before requesting a market quote."""
     bank = bank_method(company)
     fiscal = fiscal_anchor(figs, bank)
@@ -225,18 +223,12 @@ def _materiality(
 
 
 def _dated_opening(
-    figs: list[Row],
-    bank: bool,
-    fiscal: str,
-    anchor: str,
-    ends: list[dt.date],
-    shares: Row,
-    sources: dict[str, Any] | None = None,
+    figs: list[Row], bank: bool, fiscal: str, anchor: str, ends: list[dt.date], shares: Row, sources: Row | None = None
 ) -> OpeningModel:
     start: Row | None
     if bank:
         dated = [f for f in figs if f["period_end"] == anchor]
-        book = drivers.common_book([f for f in dated if f.get("confidence") in ("Standard", "Verified")], anchor)
+        book = book_equity([f for f in dated if f.get("confidence") in ("Standard", "Verified")], anchor, common=True)
         if not book or any(f["metric"] in ("redeemable_minority", "convertible_debt") and f["value"] for f in dated):
             raise ValueError(f"Reconciled common book equity was unavailable at {anchor}")
         start = dict(**book, period=f"common book at {anchor}")

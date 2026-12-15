@@ -7,6 +7,59 @@ from metis_lite.assumptions import DRIVERS, LONG_RUN, REINVESTMENT, parameter
 from metis_lite.scenario_records import DriverEvidence
 
 
+@pytest.mark.parametrize("problem", ["missing", "null", "conflict", "other-date", "other-symbol", "valid"])
+def test_independent_market_capitalization_requires_one_matching_observation(monkeypatch, problem):
+    from metis_lite import market_yahoo
+
+    point = dict(currencyCode="USD", asOfDate="2025-12-31", reportedValue={"raw": 123.0})
+    result = dict(meta={"symbol": ["TST"]}, quarterlyMarketCap=[point])
+    if problem == "null":
+        result["quarterlyMarketCap"] = [None]
+    elif problem == "missing":
+        result["meta"] = None
+    elif problem == "other-date":
+        point["asOfDate"] = "2025-12-30"
+    elif problem == "other-symbol":
+        result["meta"] = {"symbol": ["OTHER"]}
+    elif problem == "conflict":
+        result["quarterlyMarketCap"].append(dict(point, reportedValue={"raw": 124}))
+    monkeypatch.setattr(market_yahoo, "_get", lambda url: {"timeseries": {"result": [result]}})
+    cap = market_yahoo.quarterly_cap("TST", dt.date(2025, 12, 31))
+    if problem == "valid":
+        assert (cap["value"], cap["as_of_date"], cap["ticker"]) == (123.0, "2025-12-31", "TST")
+    else:
+        assert cap == {}
+
+
+def test_market_equity_identifies_a_diluted_average(monkeypatch):
+    from metis_lite import market_metrics
+
+    day = "2025-12-31"
+    shares = {"diluted": True, "value": 100.0, "period_end": day, "inputs": ["shares"]}
+    val = {"valuation_date": day, "shares": shares}
+    monkeypatch.setattr(market_metrics, "_usable_beta", lambda *_: True)
+    rate = {"rate": 4.0, "date": day, "source": "fixture"}
+    beta = {"raw": 1.0, "index": "SPY", "weeks": 52, "end": day, "source": "fixture"}
+    record = market_metrics.model_capital([], [], val, {"price": 8, "date": day}, rate, beta, bank=True)
+    equity = next(r for r in record["calculations"] if r["id"] == "model_market_equity")
+    assert equity["value"] == 800
+    assert "diluted weighted-average" in equity["formula"] and "Estimated" in equity["label"]
+
+
+@pytest.mark.parametrize("field,day", [("rate", "2025-12-16"), ("price", "2025-12-23"), ("price", "2026-01-01")])
+def test_capital_cost_rejects_stale_or_future_market_inputs(monkeypatch, field, day):
+    from metis_lite import market_metrics
+
+    anchor = "2025-12-31"
+    val = {"valuation_date": anchor, "shares": {"value": 100, "inputs": ["shares"], "period_end": anchor}}
+    monkeypatch.setattr(market_metrics, "_usable_beta", lambda *_: True)
+    beta = {"raw": 1.0, "index": "SPY", "weeks": 52, "end": anchor, "source": "fixture"}
+    rate = {"rate": 4, "date": day if field == "rate" else anchor, "source": "fixture"}
+    price = {"price": 8, "date": day if field == "price" else anchor, "source": "fixture"}
+    record = market_metrics.model_capital([], [], val, price, rate, beta, bank=True)
+    assert record["status"] == "unavailable"
+
+
 def test_beta_requires_recent_returns_from_distinct_adjacent_weeks():
     from metis_lite.market_metrics import _usable_beta
 
@@ -28,6 +81,12 @@ def test_beta_requires_recent_returns_from_distinct_adjacent_weeks():
     assert not _usable_beta({**beta, "raw": 1}, "2025-12-31")
     assert not _usable_beta({**beta, "observations": observations[:-1]}, "2025-12-31")
     assert not _usable_beta(beta, "2026-02-01")
+    changed = [*observations]
+    shared = dt.date.fromisoformat(observations[2]["date"])
+    changed[3] = {**observations[3], "start_date": (shared - dt.timedelta(days=1)).isoformat()}
+    assert not _usable_beta({**beta, "observations": changed}, "2025-12-31")
+    changed[3] = {**observations[3], "stock_return": -2, "benchmark_return": -1}
+    assert not _usable_beta({**beta, "observations": changed}, "2025-12-31")
     observations[3]["start_date"] = observations[0]["start_date"]
     assert not _usable_beta(beta, "2025-12-31")
 
@@ -43,6 +102,50 @@ def test_treasury_selects_nominal_observation_at_or_before_model_date(tmp_path, 
     assert "home.treasury.gov" in selected["source"]
     monkeypatch.setattr(treasury, "_year", lambda year: None)
     assert treasury.model_yield(tmp_path, "2026-01-01") == selected
+
+
+def test_treasury_xml_uses_ten_year_yield_and_skips_missing_days(tmp_path, monkeypatch):
+    from io import BytesIO
+
+    from metis_lite import treasury
+
+    feed = b"""<feed xmlns:m="meta" xmlns:d="data">
+    <m:properties><d:NEW_DATE>2026-05-22T00:00:00</d:NEW_DATE>
+        <d:BC_2YEAR>3.92</d:BC_2YEAR><d:BC_10YEAR>4.43</d:BC_10YEAR></m:properties>
+    <m:properties><d:NEW_DATE>2026-05-25</d:NEW_DATE><d:BC_10YEAR /></m:properties>
+    <m:properties><d:NEW_DATE>2026-05-26</d:NEW_DATE><d:BC_10YEAR>4.51</d:BC_10YEAR></m:properties>
+    </feed>"""
+    monkeypatch.setattr(treasury.urllib.request, "urlopen", lambda *a, **kw: BytesIO(feed))
+    result = treasury.model_yield(tmp_path, "2026-05-25")
+    assert (result["date"], result["rate"]) == ("2026-05-22", 4.43)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"date": "2026-01-02"},
+        {"date": "2026-01-18"},
+        {"date": "2026-01-99"},
+        {"rate": True},
+        {"rate": float("nan")},
+        {"rate": "4.6"},
+        {"rate": None},
+    ],
+)
+def test_saved_treasury_yields_must_meet_the_same_date_and_value_rules(tmp_path, monkeypatch, change):
+    from metis_lite import treasury
+    from tools import release_validation
+
+    path = tmp_path / "treasury-ten-year-2026-01-17.json"
+    row = {"date": "2026-01-16", "rate": 4.6, "source": treasury._url("2026"), "as_of": "2026-01-17"}
+    pipeline._write(path, row | change)
+    saved = path.read_bytes()
+    assert not release_validation._treasury_output(path, row["as_of"])
+    assert "error" in treasury.model_yield(tmp_path, row["as_of"], cached_only=True)
+    assert path.read_bytes() == saved
+    monkeypatch.setattr(treasury, "_year", lambda year: [(row["date"], row["rate"])])
+    assert treasury.model_yield(tmp_path, row["as_of"]) == row
+    assert release_validation._treasury_output(path, row["as_of"])
 
 
 def test_treasury_falls_back_to_the_federal_reserve_copy_when_the_treasury_is_down(tmp_path, monkeypatch):
@@ -266,6 +369,7 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
             fetched_at="2026-02-27T17:00:00-05:00",
             end=end.isoformat(),
             end_available_at="2025-12-26T16:00:00-05:00",
+            benchmark_fetched_at="2026-02-27T17:00:01-05:00",
             index="SPY",
             source="Fixture weekly closes",
             observations=observations,
