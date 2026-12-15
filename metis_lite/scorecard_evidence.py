@@ -15,11 +15,20 @@ from .figures import METRICS
 from .figures import cik as normalize_cik
 from .filing_types import archive_cik
 from .scorecard_types import QualitativeSlot
-from .text import WRAP, normalize, parse_number, passage_found
+from .text import WRAP, normalize, normalized_source, parse_number, passage_found
 
 _FACTORS = json.loads(Path(__file__).with_name("qualitative_factors.json").read_bytes())
 SLOTS = {key: row["family"] for key, row in _FACTORS.items()}
-GUIDES = {key: row["evidence"] for key, row in _FACTORS.items()}
+_BUSINESS_SCOPE = (
+    " For a finding about just one business, name it and cite evidence that it accounts for at least 10% of"
+    " company revenue or operating profit. Exclude moves below 1% in a single quarter."
+)
+GUIDES = {
+    key: row["evidence"]
+    + (_BUSINESS_SCOPE if row["family"] == "moat" else "")
+    + " Give at least two findings covering the strongest evidence for and against."
+    for key, row in _FACTORS.items()
+}
 
 
 # Each trigger combines an exposure with an observed event or an active structural restriction.
@@ -323,12 +332,13 @@ def bind_claims(
             claim["scorecard_binding"] = {"sightings": sightings}
 
 
-def verdict_digest(claim: dict[str, Any], source: Mapping[str, Any]) -> str:
+def verdict_digest(claim: dict[str, Any], source: Mapping[str, Any], *, legacy_sec: bool = False) -> str:
     """Hash the claim and source material that a qualitative verdict covers."""
     fields = ("id", "question", "source", "passage", "text", "score_event", "score_candidate", "scorecard_binding")
+    dates = ("url", "accession", "filed") + (() if legacy_sec else ("published",))
     evidence = {
         "claim": {key: claim.get(key) for key in fields},
-        "filing": {key: source.get(key) for key in ("url", "accession", "filed", "published")},
+        "filing": {key: source.get(key) for key in dates},
         "source_sha256": _hash(source["content"]),
     }
     return _hash(json.dumps(evidence, sort_keys=True))
@@ -337,6 +347,14 @@ def verdict_digest(claim: dict[str, Any], source: Mapping[str, Any]) -> str:
 def _checked_source(claim: dict[str, Any], filed: dict[str, Any]) -> dict[str, Any] | None:
     source = filed.get(claim.get("source", ""))
     if not source or claim.get("status") != "kept" or claim.get("incompatible"):
+        return None
+    if not claim.get("check_reason") or claim.get("checker") in (None, "", "none"):
+        return None
+    verdict = claim.get("scorecard_verdict")
+    # Older SEC verdicts bound the filing date before web research added a publication date.
+    legacy = source.get("kind") == "sec" and "published" not in source
+    if (claim.get("question", "").startswith("scorecard.") and verdict != verdict_digest(claim, source)
+            and not (legacy and verdict == verdict_digest(claim, source, legacy_sec=True))):  # fmt: skip
         return None
     return source if passage_found(claim.get("passage") or "", source["content"]) else None
 
@@ -368,20 +386,16 @@ ANNUAL_AMOUNT = re.compile(
 FILED_SCALE = re.compile(r"\(amounts in (thousands|millions|billions)\b", re.I)
 
 
-def _paired_delivery(claims: list[dict[str, Any]], filed: dict[str, Any]) -> Iterator[dict[str, Any]]:
-    """Compute delivery of an explicit filed annual target independently of claim tags."""
+def _paired_delivery(reviewed: list[dict[str, Any]], filed: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Compare a checked annual target and actual independently of claim tags."""
     plans: dict[tuple[str, str, str], dict[Any, Any]] = {}
     outcomes: dict[tuple[str, str, str], dict[Any, Any]] = {}
-    for claim in sorted(claims, key=lambda row: row["id"]):
-        if not claim.get("check_reason") or claim.get("checker") in (None, "", "none"):
-            continue
-        if not (source := _checked_source(claim, filed)) or source.get("form") != "10-K":
-            continue
-        scored = claim.get("question", "").startswith("scorecard.")
-        if scored and claim.get("scorecard_verdict") != verdict_digest(claim, source):
+    for claim in sorted(reviewed, key=lambda row: row["id"]):
+        source = filed[claim["source"]]
+        if source.get("form") != "10-K":
             continue
         passage = " ".join(claim["passage"].split())
-        above = normalize(source["content"]).partition(normalize(passage))[0]
+        above = normalized_source(source["content"]).partition(normalize(passage))[0]
         scales = set(FILED_SCALE.findall(above))
         if len(scales) != 1:
             continue
@@ -433,10 +447,13 @@ def _classify_claims(
             if event := finding.get("event"):
                 assigned.setdefault(event, slot)
     candidates: dict[str, list[dict[str, Any]]] = {slot: [] for slot in SLOTS}
-    for claim in sorted([*claims, *_paired_delivery(claims, filed)], key=lambda c: c["id"]):
+    passages: dict[str, str] = {}
+    reviewed = [c for c in claims if _checked_source(c, filed)]
+    for claim in sorted([*reviewed, *_paired_delivery(reviewed, filed)], key=lambda c: c["id"]):
         match = QUESTION.fullmatch(claim.get("question", ""))
-        if not match or match[1] not in SLOTS or not (source := _checked_source(claim, filed)):
+        if not match or match[1] not in SLOTS:
             continue
+        source = filed[claim["source"]]
         slot, stance = match.groups()
         passage, reason = claim["passage"].strip(), claim.get("text", "").strip()
         if not reason:
@@ -447,20 +464,16 @@ def _classify_claims(
         # The event key identifies the same economic event across claims and accessions.
         event = candidate.get("economic_event") or claim.get("score_event", "").strip().lower() or passage_id
         binding = claim.get("scorecard_binding") or {}
-        has_verdict = (
-            claim.get("checker") not in (None, "", "none")
-            and bool(claim.get("check_reason"))
-            and claim.get("scorecard_verdict") == verdict_digest(claim, source)
-        )
-        checked = bool(sightings) and has_verdict and binding.get("sightings") == sightings
-        if sightings and stance != "resolution" and (checked or (history is None and stance != "screened")):
+        checked = bool(sightings) and binding.get("sightings") == sightings
+        if checked and stance != "resolution":
             inventory[slot]["candidate_dispositions"][candidate_id].append(claim["id"])
         if stance not in ("screened", "resolution"):
             for identity in (event, passage_id):
                 other = assigned.setdefault(identity, slot)
                 if other != slot:
                     blocked.update((slot, other))
-        verified = has_verdict and eligible_filing(source, company)
+            event = passages.setdefault(passage_id, event)
+        verified = eligible_filing(source, company)
         candidates[slot].append(
             {
                 **_filed_finding(claim, source),

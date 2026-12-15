@@ -15,6 +15,36 @@ def annual(metric, value, year, *, start=None, basis=None):
     }
 
 
+def test_filed_total_revenue_and_its_sales_component_do_not_conflict_in_model_inputs():
+    sales = dict(
+        annual("revenue", 950, 2025, basis="us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"),
+        id="sec_data.primary_sales",
+    )
+    total = dict(annual("revenue", 1000, 2025, basis="us-gaap:Revenues"), id="sec_data.primary_total")
+    rows = [sales, total] + [
+        annual(metric, value, 2025)
+        for metric, value in dict(
+            operating_income=200,
+            pretax_income=180,
+            income_tax_expense=36,
+            capital_expenditures=55,
+            depreciation_amortization=35,
+            working_capital_investment=4,
+        ).items()
+    ]
+    end = "2025-12-31"
+    assert drivers.at(rows, "revenue", end, "fiscal_year") == total
+    history = drivers.observations(rows, end, False)
+    assert history["operating_margin"][0]["value"] == 20
+    assert history["operating_margin"][0]["inputs"] == [total["id"], "operating_income-2025"]
+    assert history["tax_rate"][0]["value"] == 20
+    assert history["reinvestment_rate"][0]["amount"] == 24
+
+    rows.append(dict(total, id="sec_data.primary_conflicting_total", value=1100))
+    assert drivers.at(rows, "revenue", end, "fiscal_year") is None
+    assert not drivers.observations(rows, end, False)
+
+
 def test_effective_tax_proxy_uses_a_separate_comparable_series():
     figures = [
         annual(metric, value, year)
@@ -99,6 +129,35 @@ def _cash_flow_run(tmp_path, changes, text=CASH_FLOW, **extra):
     return structured._operating_capital_rows(tmp_path, structured._Rows({"rows": rows}), ["2025-12-31"])
 
 
+@pytest.mark.parametrize("case", ["spacers", "final-subtotal", "royalties", "fractional-millions"])
+def test_working_capital_reconciles_to_the_exact_printed_cash_flow_column(tmp_path, case):
+    text = CASH_FLOW
+    changes = dict(CHANGES)
+    cash = 555e6
+    if case == "spacers":
+        text = text.replace("liabilities:", "liabilities: | \u200b").replace(" | ", " | \u200b | ")
+        text = text.replace("Trade accounts", "\u200b | \u200b\nTrade accounts")
+    elif case == "final-subtotal":
+        text = text.replace(
+            "Net cash used by operating activities from discontinued operations | — | — | (5)",
+            "Total adjustments | 55 | 25 | 30",
+        )
+    elif case == "royalties":
+        text = text.replace("Trade accounts payable", "Contributor royalties payable")
+        changes["IncreaseDecreaseInRoyaltiesPayable"] = changes.pop("IncreaseDecreaseInAccountsPayableTrade")
+    else:
+        text = text.replace("555", "1,500.1")
+        cash = 1_500_100_000
+    rows = _cash_flow_run(tmp_path, changes, text, NetCashProvidedByUsedInOperatingActivities=cash)
+    assert {f["tag"]: f["val"] for _, _, f in rows} == changes
+
+
+@pytest.mark.parametrize("caption", ["Total adjustments", "Net cash settlement", "Other adjustments"])
+def test_an_intermediate_label_cannot_hide_an_unreconciled_change(tmp_path, caption):
+    text = CASH_FLOW.replace("Net cash used", f"{caption} | 2 | 1 | 2\nOther assets | 4 | 5 | 6\nNet cash used")
+    assert not _cash_flow_run(tmp_path, CHANGES, text)
+
+
 def test_working_capital_uses_every_tagged_line_of_the_footed_statement(tmp_path):
     selected = _cash_flow_run(tmp_path, CHANGES)
     assert {(metric, kind) for metric, kind, _ in selected} == {("operating_capital_change", "fiscal_year")}
@@ -173,6 +232,24 @@ def test_an_other_non_cash_adjustment_is_not_a_working_capital_change(tmp_path):
                              "Depreciation and amortization | 50 | 50 | 50\nOther | 4 | 1 | 1\n")  # fmt: skip
     selected = _cash_flow_run(tmp_path, CHANGES, text, OtherOperatingActivitiesCashFlowStatement=4e6)
     assert {row["tag"] for _, _, row in selected} == set(CHANGES)
+
+
+def test_other_above_changes_must_not_match_a_different_line_of_the_same_amount(tmp_path):
+    text = (
+        _with_other(4)
+        .replace("Other | 4", "Lease recovery | 4")
+        .replace("Changes in assets", "Other | 4 | 1 | 1\nChanges in assets")
+    )
+    cash = {"NetCashProvidedByUsedInOperatingActivities": 559e6}
+    assert not _cash_flow_run(tmp_path, CHANGES, text, OtherOperatingActivitiesCashFlowStatement=4e6, **cash)
+
+
+def test_an_intermediate_amount_cannot_impersonate_the_operating_cash_total(tmp_path):
+    # A change happens to equal the cash flow fact, but the printed subtotal contradicts it.
+    text = CASH_FLOW.replace("Net cash used by", "Advances | 555 | 4 | 2\nNet cash used by").replace(
+        "activities | 555", "activities | 998"
+    )
+    assert not _cash_flow_run(tmp_path, CHANGES, text)
 
 
 def _reinvestment(changes, components=3, *, derived=False):
@@ -255,12 +332,16 @@ def test_deere_style_same_period_segment_amount_does_not_replace_total():
     assert structured._Rows({"rows": [row, segment]}).one([row["tag"]], "fiscal_year", row["end"]) is None
 
 
-def test_costco_style_interim_must_share_the_fiscal_opening():
-    fiscal, interim = "2024-09-01", "2025-05-11"
+@pytest.mark.parametrize(
+    "interim,days,expected_rows",
+    [("2025-05-11", 251, 2), ("2025-08-17", 349, 1)],  # 350 inclusive days fall in the fiscal-year window.
+)
+def test_interim_starts_at_the_fiscal_opening_and_stays_below_a_full_year(interim, days, expected_rows):
+    fiscal = "2024-09-01"
     annual = dict(tag="Revenues", kind="fiscal_year", start="2023-09-04", end=fiscal, days=363, val=400)
     wanted = [("revenue", "fiscal_year", fiscal), ("revenue", "year_to_date", interim)]
-    for start, expected in (("2024-09-02", 2), ("2024-09-03", 1)):
-        partial = dict(annual, kind="part_year", start=start, end=interim, days=251, val=300)
+    for start, expected in (("2024-09-02", expected_rows), ("2024-09-03", 1)):
+        partial = dict(annual, kind="part_year", start=start, end=interim, days=days, val=300)
         selected = structured._select_rows(
             structured._Rows({"rows": [annual, partial]}), wanted, [fiscal], interim, None
         )

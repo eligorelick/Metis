@@ -51,6 +51,45 @@ def calcs(snap=None, price=PRICE, figs=FIGS):
     return {k["id"]: k for k in market_metrics.price_calcs(snapshot() if snap is None else snap, price, VAL, figs, COMPANY, RIVALS)}  # fmt: skip
 
 
+@pytest.mark.parametrize("ticker,expected", [("S-B", 15), ("S.A", 0.01), ("S", None)])
+def test_pe_uses_only_earnings_for_the_listed_security(ticker, expected):
+    company = {**COMPANY, "ticker": ticker}
+    prices = [row("2025-12-31", 25), row("2026-01-30", 30)]
+    listings = [dict(symbol=f"S-{letter}", security_class=letter) for letter in "AB"]
+    a, b = [
+        dict(eps("", value, fid=letter), common_listings=listings, authority={"security_class": letter})
+        for letter, value in [("A", 3000), ("B", 2)]
+    ]
+
+    def measure(*rows):
+        return market_metrics._price_to_earnings(company, prices, {}, rows, company)
+
+    result = measure(a, b)
+    if expected is None:
+        assert not result and not measure(a)
+    else:
+        assert result["value"] == expected and result["inputs"][-1] == ticker[-1]
+        assert not measure(a if ticker == "S-B" else b)
+        assert not measure(a, b, dict(b if ticker == "S-B" else a, value=12))
+
+
+@pytest.mark.parametrize("problem", [{"confidence_blocker": "Conflicting amounts."}, {"unit": "CAD/shares"}])
+def test_pe_cannot_substitute_last_year_when_the_latest_eps_is_unusable(problem):
+    earlier = eps("", 9.0, "2025-01-31", fid="earlier")
+    assert "price_to_earnings" in calcs(figs=[earlier])
+    assert "price_to_earnings" not in calcs(figs=[earlier, {**eps("", 10.0), **problem}])
+
+
+def test_pe_requires_earnings_for_the_latest_filed_year_even_when_the_line_is_absent():
+    earlier = eps("", 9.0, "2025-01-31", fid="earlier")
+    later_revenue = {**eps("", 100), "metric": "revenue", "unit": "USD"}
+    assert "price_to_earnings" not in calcs(figs=[earlier, later_revenue])
+    # The peer's latest annual filing date is known even if no other lines were readable.
+    snap = snapshot()
+    snap["comparisons"]["PEER"]["closes"]["2024-12-31"] = 20.0
+    assert "rival_PEER_price_to_earnings" not in calcs(snap, figs=[eps("PEER", 2, "2024-12-31")])
+
+
 def test_each_measure_comes_from_the_saved_closes_with_its_dates():
     got = calcs()
     close, start = float(len(DAYS) + 99), DAYS[DAYS.index("2025-01-30")]

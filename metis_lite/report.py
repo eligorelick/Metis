@@ -9,10 +9,11 @@ from datetime import date
 from itertools import count
 from typing import Any
 
-from . import binding, brand, input_confidence, reader, scenario_model, scorecard_evidence
+from . import binding, brand, input_confidence, reader, scenario_model, scorecard_evidence, scorecard_inputs
 from . import report_presentation as presentation
 from .agents import cost_label, total_cost
 from .figures import AGENT_METRICS, EXTRA_METRICS, METRICS, common_shares, fmt
+from .reference_data import REPORT_LABELS
 from .report_presentation import esc as esc
 from .scorecard_types import ScorecardView
 from .share_reconciliation import listed_classes
@@ -117,18 +118,7 @@ s.tabIndex=0;s.setAttribute('role','button');s.onkeydown=ev=>{if(ev.key==='Enter
 TABLE_METRICS = [*AGENT_METRICS, *EXTRA_METRICS, "finance_lease_total", "operating_lease_total", "common_shares_outstanding",
                  "managed_net_interest_income", "ffo", "normalized_ffo", "reported_roe"]  # fmt: skip
 FALLBACK = {"cash_taxes": "cash_taxes_paid", "interest_expense": "statement_interest"}
-HISTORICAL_CALCS = {
-    "revenue_growth": "Revenue growth",
-    "gross_margin": "Gross margin",
-    "operating_margin": "Operating margin",
-    "net_margin": "Net margin",
-    "fcf_margin": "Free cash flow margin",
-    "efficiency_ratio": "Efficiency ratio",
-    "ebitda": "EBITDA",
-    "interest_cover": "Interest cover (operating income / gross interest expense)",
-    "fcf_after_stock_pay": "Free cash flow after stock-based compensation",
-    "cash_returned": "Cash returned to shareholders",
-}
+HISTORICAL_CALCS = REPORT_LABELS["historical_calcs"]
 
 
 def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ticker: str = "") -> str:
@@ -142,7 +132,7 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
     listed = listed_classes(ticker.upper().replace(".", "-"), listings)
     multi = any(len(f.get("share_classes", [])) > 1 for f in figs)
     by_period: dict[tuple[str, str, str], dict[str, Any]] = {}
-    for figure in figs:
+    for figure in scorecard_inputs.with_spending_totals(figs):
         balance = figure["period_type"] == "balance_sheet_date"  # shown at the year or quarter end it falls on
         for kind in ("fiscal_year", "quarter") if balance else (figure["period_type"],):
             key = figure["metric"], kind, figure["period_end"]
@@ -190,7 +180,8 @@ def figures_table(figs: list[dict[str, Any]], calcs: list[dict[str, Any]], *, ti
                             amount += f" per Class {security}{equivalent} share"
                         elif multi and not security:
                             amount += " (filed share class unspecified)"
-                    cells[col] = _cell(f["id"], origin, amount)
+                    ids = f["inputs"] if metric == "capital_expenditures" else [f["id"]]
+                    cells[col] = _cell(" ".join(ids), "Calculated" if len(ids) > 1 else origin, amount)
             if point and cells:  # a balance has no year-to-date value
                 cells |= {col: "<td class='n note'>—</td>" for col in columns if col[0] == "year_to_date"}
             basis = f" <span class='small'>({'as of date shown' if point else 'year ended'})</span>"
@@ -755,7 +746,7 @@ def build(run: dict[str, Any]) -> str:
 {_cover_data(run["scorecard"], run["valuation"])}</header>
 <div class="narrative">
 <p class="notice">{narrative_notice} Forecasts and the valuation range depend on assumptions.</p>
-{'<p class="note">This report is Partial: some required evidence or checks are missing, as listed under Limits of this report.</p>' if run.get("integrity") == "partial" else ""}
+{('<p class="note"><strong>Partial report.</strong> ' + esc(run.get("partial_reason", "")) + ' See <a href="#limits">Limits of this report</a>.</p>') if run.get("integrity") == "partial" else ""}
 <p class="note tapnote">Select a linked figure or sentence to see its sources and calculations. Tags: Verified, confirmed
 by a second independent reading; Calculated, worked out from filed figures; Estimated, rests on an approximation;
 Located by AI, found in the filing by an AI reader and checked. Untagged figures are as filed.</p>

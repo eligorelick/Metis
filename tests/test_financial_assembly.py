@@ -1,8 +1,32 @@
 """Regression tests for selecting and reconciling comparable filed observations."""
 
+from copy import deepcopy
+
 import pytest
 
-from metis_lite import binding, figures, filing_inputs, input_confidence
+from metis_lite import binding, figures, filing_inputs, input_confidence, structured, xbrl_facts
+
+
+def test_scaled_filing_amount_binds_in_its_printed_units_without_a_dollar_tolerance():
+    # Multiplying the float 16,781.1 by a million lands just below the exact filed amount.
+    period = "fiscal year ended 2024-02-03 (2023-01-29 to 2024-02-03)"
+    filing = "10-K filed 2026-03-16 0000935703-26-000025"
+    authority = dict(
+        source="sources/sec/primary-table-0000935703-26-000025.txt",
+        basis="us-gaap:Revenues",
+        scale="millions",
+        unit="USD",
+        filed="2026-03-16",
+        accession="0000935703-26-000025",
+        start="2023-01-29",
+        end="2024-02-03",
+        column="c-5",
+        passage=f"Revenue | us-gaap:Revenues | {period} | 16,781.1 | US dollars, in millions | {filing} | Column c-5",
+    )
+    src = {"structured": True, "filing_table": True}
+    assert binding._printed_value_matches(authority, src, "revenue", "fiscal_year", 16_781_100_000)
+    for wrong in (16_781_100_001, 16_781_099_999, 16_781_100, -16_781_100_000):
+        assert not binding._printed_value_matches(authority, src, "revenue", "fiscal_year", wrong)
 
 
 def test_deere_style_operating_subtotal_reopens_its_exact_expense_leaves():
@@ -322,6 +346,27 @@ def test_the_share_count_is_in_the_listed_class(ticker, value):
     assert shares["count_class"] == ticker[-1] and shares["ratio_unit_class"] == "B"  # ratios keep their own unit
 
 
+def test_latest_cover_uses_filed_conversion_and_keeps_the_proof():
+    filed = _berkshire()
+    cover = _berkshire("2026-10-28", 480_476, 1_403_805_594, 0, "0001193125-26-452412")
+    for row in cover:
+        row["share_classes"] = ["A", "B"]
+        row["authority"].update(basis="dei:EntityCommonStockSharesOutstanding", filed="2026-11-01")
+    rows = input_confidence.assess([*filed, *cover], dict(cik="123", ticker="BRK-B", as_of="2026-11-10"))
+    shares = input_confidence.valuation_share_counts(rows, "2026-09-30", ticker="BRK-B")
+    assert (shares["value"], shares["period_end"]) == (2_124_519_594, "2026-10-28")
+    assert set(shares["inputs"]) == {r["id"] for r in rows}
+
+
+def test_conflicting_class_rights_withhold_the_valuation_count():
+    filed = _berkshire()
+    changed = _berkshire("2024-12-31", 546_189, 892_234_000, 1_438_223, "0000950170-25-025210")
+    assert not input_confidence.valuation_share_counts(filed + changed, "2025-12-31", ticker="BRK-B")
+    assert not figures.common_shares(filed + _filed_eps(*filed[:2]), "2025-12-31")
+    duplicate = {**changed[-1], "id": "conflict", "value": 2_000_000}
+    assert not figures.common_shares([*filed, *changed, duplicate], "2025-12-31")
+
+
 def test_per_class_eps_in_a_fixed_whole_ratio_in_every_period():
     day = "2026-10-03"
     a, b = _class_row("A", 10), _class_row("B", 3_000)
@@ -334,8 +379,13 @@ def test_per_class_eps_in_a_fixed_whole_ratio_in_every_period():
     two_years = [eps(a, 3_000.0, 2026), eps(b, 2.0, 2026), eps(a, 1_500.0, 2025), eps(b, 1.0, 2025)]
     shares = figures.common_shares([a, b, *two_years], day)
     assert shares["value"] == 10 * 1_500 + 3_000 and shares["class_ratios"] == {"A": 1_500, "B": 1}
+    assert set(shares["ids"]) == {r["id"] for r in [a, b, *two_years]}
+    old = [eps(a, 1_500.0, 2024), eps(b, 1.0, 2024)]
+    assert not figures.common_shares([a, b, *old, *two_years[2:]], day)
     assert not figures.common_shares([a, b, *two_years[:2]], day)  # one period cannot show the ratio is fixed
     assert not figures.common_shares([a, b, *two_years[:3], eps(b, 1.5, 2025)], day)  # the ratio changed
+    assert not figures.common_shares([a, b, *two_years[:2], eps(a, 1_501.0, 2025), eps(b, 1.0, 2025)], day)
+    assert not figures.common_shares([a, b, *_filed_eps(a, b), *two_years[2:]], day)
     assert not figures.common_shares([a, b, *two_years[:2], eps(a, 2.1, 2025), eps(b, 2.0, 2025)], day)
     cents = [eps(a, 0.05, 2026), eps(b, 0.02, 2026), eps(a, 0.05, 2025), eps(b, 0.02, 2025)]
     assert not figures.common_shares([a, b, *cents], day)  # 2.5 times rounds to 2 only inside the cent rounding
@@ -345,6 +395,21 @@ def _segment_fact(definition, value, member=None, axis="srt:ProductOrServiceAxis
     return dict(definition="us-gaap:" + definition, period_start="", period_end="2026-09-30", unit="USD", signed=value,
                 dimensions={axis: "brka:" + member} if member else {}, column="c", decimals="-6", printed="1",
                 exponent=6)  # fmt: skip
+
+
+@pytest.mark.parametrize("precision", ["--6", "-5000", "²", "INF", ""])
+def test_unusable_filed_precision_cannot_reconcile_different_segment_totals(precision):
+    rows = [{"signed": amount, "decimals": precision} for amount in (10, 12, 23)]
+    assert not xbrl_facts.assets_reconcile(rows)
+    rows[-1]["signed"] = 22
+    assert xbrl_facts.assets_reconcile(rows)
+
+
+def test_explicit_positive_decimals_set_rounding_in_segment_comparisons():
+    rows = [{"signed": amount, "decimals": "+2"} for amount in (1.01, 1.01, 2.03)]
+    assert xbrl_facts.assets_reconcile(rows)
+    rows[-1]["signed"] = 2.04
+    assert not xbrl_facts.assets_reconcile(rows)
 
 
 def test_a_balance_filed_only_by_segment_is_summed_when_the_segments_make_up_the_company():
@@ -369,3 +434,47 @@ def test_a_balance_filed_only_by_segment_is_summed_when_the_segments_make_up_the
     assert not filing_inputs.segment_totals([*facts, *other], concepts)  # two breakdowns disagree on the total
     agree = [{**o, "signed": f["signed"]} for o, f in zip(other, facts[1:], strict=True)]
     assert len(filing_inputs.segment_totals([*facts, *agree], concepts)) == 1  # they agree: one total
+    assert not filing_inputs.segment_totals([{**facts[0], "signed": 1_400_000e6}, *facts], concepts)
+
+
+def test_segment_cash_reopens_all_balances_and_reconciles_assets():
+    tag = "CashCashEquivalentsAndShortTermInvestments"
+    facts = [_segment_fact("Assets", 110e6)]
+    for name, assets, cash in (("EastMember", 50, 13), ("WestMember", 60, 18)):
+        facts.extend([_segment_fact("Assets", assets * 1e6, name), _segment_fact(tag, cash * 1e6, name)])
+    [total] = filing_inputs.segment_totals(facts, {"us-gaap:" + tag})
+    company = dict(cik=123, as_of="2026-11-01", reporting_currency="USD")
+    r = dict(
+        total,
+        tag=tag,
+        end="2026-09-30",
+        start="",
+        val=total["signed"],
+        kind="instant",
+        form="10-Q",
+        filed="2026-10-30",
+        accession="0000000123-26-000123",
+    )
+    xbrl_facts._identify_rows(company, [r])
+    text = structured.render("Example", {"rows": [r]}, company["as_of"])
+    sources = {structured.SOURCE_ID: dict(kind="sec", structured=True, content=text, cik="123")}
+    claim = structured._filled_figure("cash_investments_total", "balance_sheet_date", r, "USD", set(text.splitlines()))
+    checked = binding.authorities([claim], sources, company)[claim["id"]]
+    assert checked["value"] == 31e6 and not checked.get("dimensions") and not checked.get("column")
+    assert len(checked["derivation"]["figures"]) == 5
+    rows = input_confidence.assess([claim], company, sources=sources)
+    assert input_confidence.standard_balance(rows, "cash", r["end"])["value"] == 31e6
+    for index, edits in [
+        (0, {"value": 1}),
+        (1, {"dimensions": facts[1]["dimensions"]}),
+        (2, {"column": "x"}),
+        (3, {"basis": "us-gaap:Liabilities"}),
+        (4, {"value": 400e6}),
+        (4, {"decimals": "-10"}),
+    ]:
+        fake = deepcopy(claim)
+        fake["derivation"]["figures"][index]["authority"].update(edits)
+        assert not binding.authorities([fake], sources, company)
+    proof = claim["derivation"]["figures"][-1]["authority"]["passage"]
+    sources[structured.SOURCE_ID]["content"] = text.replace(proof, "")
+    assert not binding.authorities([claim], sources, company)

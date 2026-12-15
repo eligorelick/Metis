@@ -338,8 +338,8 @@ async function renderList() {
   document.getElementById("rep-count").textContent = runs.length ? `${runs.length} report${runs.length === 1 ? "" : "s"}` : "";
   const html = runs.length ? runs.map((r) => {
     const claims = r.checked ? `${r.kept} of ${r.claims} claims kept` : "";
-    return `<li class="record"><a class="entry columns" aria-label="${esc(r.name)}, ${esc(r.label)}" data-state="${esc(r.state)}" data-run="${esc(r.id)}" href="${runLink(r)}">
-      <span class="company">${esc(r.name)}<small>${claims}</small></span><span class="ticker">${esc(r.ticker)}</span>
+    return `<li class="record"><a class="entry columns" aria-label="${esc(r.name)}, ${esc(r.label)}" aria-description="${esc(r.reason || "")}" data-state="${esc(r.state)}" data-run="${esc(r.id)}" href="${runLink(r)}">
+      <span class="company">${esc(r.name)}<small>${[claims, esc(r.reason || "")].filter(Boolean).join(" · ")}</small></span><span class="ticker">${esc(r.ticker)}</span>
       <span class="date">${niceDate(r.date)}</span><span class="state" data-state="${esc(r.state)}"><i></i>${esc(r.label)}</span>
       <span class="row-action">${r.report ? "Open report" : "View run"} ${icon.back}</span></a>
       <details class="row-details" name="run-preview" data-id="${esc(r.id)}"><summary aria-label="Run details for ${esc(r.name)}">${icon.back}</summary><div class="row-preview">Loading run details…</div></details></li>`;
@@ -559,7 +559,7 @@ async function report(id) {
     <aside class="rail" aria-label="Report sections">
       ${allReports}
       <h1>${esc(r.name)}</h1><p class="sub">${esc(r.ticker)}, ${niceDate(r.date)}</p>
-      <p class="sub">${r.label}</p>
+      <p class="sub">${esc(r.label)}</p>${r.reason ? `<p class="sub">${esc(r.reason)}</p>` : ""}
       <div class="actions"><button class="btn primary" id="pdf" type="button" disabled>${icon.pdf}Save as PDF</button></div>
       <p class="pdf-hint">In the print window, choose Save as PDF.</p>
       <nav aria-label="Report contents"><ul class="toc" id="toc"></ul></nav>

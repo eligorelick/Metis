@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any
 
+from . import scorecard_inputs
 from .binding import derived_authority, figure_context_matches, filed_shape
 from .figures import Calc, fmt
 from .source_records import SourceIndex
@@ -59,8 +60,12 @@ def checked(
         leaves = set().union(*(lineage.get(cid, set()) for cid in k.inputs))
         inputs = [by_id[cid] for cid in leaves]
         definitions: dict[str, set[str]] = defaultdict(set)
-        for f in inputs:
-            definitions[f["metric"]].add(f["definition"].split(":")[-1])
+        # Compare whole capital-spending definitions across periods, retaining the individual filed lines.
+        spending = {f["id"] for f in inputs if f["metric"] == "capital_expenditures"}
+        for f in scorecard_inputs.with_spending_totals(inputs):
+            if f["metric"] == "capital_expenditures":
+                spending.difference_update(f["inputs"])
+            definitions[f["metric"]].add(f["definition"].removeprefix("us-gaap:"))
         reason = ""
         if any(cid in refused for cid in k.inputs):
             reason = "an input calculation was refused"
@@ -70,7 +75,7 @@ def checked(
             reason = "inputs are for different issuers"
         elif len({f["currency"] for f in inputs if f["currency"]}) > 1:
             reason = "inputs use different currencies"
-        elif any(len(defs) > 1 for defs in definitions.values()):
+        elif spending or any(len(defs) > 1 for defs in definitions.values()):
             reason = "the filing definition changes between inputs"
         if reason:
             notes.append(f"{k.label} not comparable: {reason}")

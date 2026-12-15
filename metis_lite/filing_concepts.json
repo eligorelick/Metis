@@ -56,9 +56,6 @@
       "PaymentsForCapitalizedSoftware"
     ],
     [
-      "PaymentsToAcquireIntangibleAssets"
-    ],
-    [
       "PaymentsToAcquireEquipmentOnLease",
       "PaymentsToAcquireEquipmentLeasedToOthers"
     ]
@@ -203,6 +200,23 @@
     "CommercialPaper": "short"
   },
   "labelled_components": {
+    "LongTermDebtToFinancingTrusts": [
+      [
+        "long-term debt to financing trusts"
+      ],
+      "noncurrent"
+    ],
+    "ConvertibleLongTermNotesPayable": [
+      [
+        "convertible notes",
+        "convertible notes, net",
+        "convertible notes, net of current portion",
+        "convertible senior notes",
+        "convertible senior notes, net",
+        "convertible senior notes, net of current portion"
+      ],
+      "noncurrent"
+    ],
     "EquitySecuritiesFvNi": [
       [
         "marketable equity securities"
@@ -258,5 +272,80 @@
     "operating_expenses": "Total operating expenses below gross profit",
     "interest_expense": "Gross interest expense on borrowings before interest income. Use the gross note row if net on the face.",
     "asset_disposal_proceeds": "Proceeds from disposals of productive assets"
-  }
+  },
+  "additional_tags": {
+    "CommonStockSharesOutstanding": [
+      "common_shares_outstanding",
+      "Common shares outstanding"
+    ],
+    "PreferredStockSharesOutstanding": [
+      "preferred_shares",
+      "Preferred shares outstanding"
+    ],
+    "PreferredStockValue": [
+      "preferred_equity",
+      "Preferred equity"
+    ],
+    "PreferredStockValueOutstanding": [
+      "preferred_equity",
+      "Preferred equity outstanding"
+    ],
+    "PaymentsOfDividendsCommonStock": [
+      "dividends_paid",
+      "Cash dividends paid on common stock"
+    ]
+  },
+  "cet1_labels": {
+    "cet1_ratio": [
+      "\\b(?:CET1|common equity tier 1) (?:capital )?ratio\\b",
+      "\\bbinding\\b"
+    ],
+    "cet1_minimum": [
+      "\\b(?:CET1|common equity tier 1)\\b.{0,100}\\b(?:minimum|required|requirement)\\b",
+      "\\binclud(?:es|ing)\\b.{0,55}\\bbuffers?\\b"
+    ],
+    "cet1_stressed_ratio": [
+      "\\bstressed (?:CET1|common equity tier 1) (?:capital )?ratio\\b",
+      "\\b(?:unrealized|unrecognized)\\b"
+    ]
+  },
+  "interest_components": [
+    ["interest expense of financial products", "FinancingInterestExpense", "FinancialProductsMember"],
+    ["interest expense excluding financial products", "InterestExpenseNonoperating", "AllOtherExcludingFinancialProductsMember"]
+  ],
+  "debt_note_components": {
+    "DebtLongtermAndShorttermCombinedAmount": "statement_debt",
+    "LongTermDebtCurrent": "maturity",
+    "ShortTermBorrowings": "short",
+    "FinanceLeaseLiability": "lease_total",
+    "FinanceLeaseLiabilityCurrent": "lease_current",
+    "FinanceLeaseLiabilityNoncurrent": "lease_noncurrent"
+  },
+  "debt_sections": {
+    "short-term borrowings:": "short",
+    "long-term debt due within one year:": "maturity",
+    "long-term debt due after one year:": "noncurrent"
+  },
+  "temporary_equity_tags": [
+    "RedeemableNoncontrollingInterestEquityCarryingAmount",
+    "TemporaryEquityCarryingAmount",
+    "TemporaryEquityCarryingAmountAttributableToParent"
+  ],
+  "separate_liabilities": [
+    "AccountsPayableCurrent",
+    "AccruedIncomeTaxesCurrent",
+    "AccruedIncomeTaxesNoncurrent",
+    "AccruedSalariesAndBenefitsCurrent",
+    "ContractWithCustomerLiabilityCurrent",
+    "ContractWithCustomerLiabilityNoncurrent",
+    "CurrentEmployeeBenefitLiabilities",
+    "DeferredCompensationLiabilityClassifiedNoncurrent",
+    "DeferredIncomeTaxLiabilitiesNet",
+    "DeferredRevenueCurrent",
+    "DeferredRevenueNoncurrent",
+    "EmployeeRelatedLiabilitiesCurrent",
+    "IncomeTaxesPayable",
+    "OperatingLeaseLiabilityCurrent",
+    "OperatingLeaseLiabilityNoncurrent"
+  ]
 }

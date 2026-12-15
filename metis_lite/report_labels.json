@@ -1,4 +1,15 @@
 {
+  "replay_reasons": {
+    "saved model matches report evidence": "The valuation could not be reproduced.",
+    "saved scorecard matches report evidence": "The grades could not be verified."
+  },
+  "coverage_reasons": {
+    "valuation range computed in three scenarios": "Valuation range unavailable.",
+    "the company and at least four verified named rivals": "Fewer than four verified competitors.",
+    "every section is present": "One or more research sections are missing.",
+    "every section ends with a What this means paragraph": "A section lacks a concluding assessment.",
+    "every key metric has typed filing evidence": "A key financial figure lacks filing evidence."
+  },
   "slot_names": {
     "retention": "Customer retention and switching costs",
     "pricing": "Pricing durability",
@@ -147,5 +158,36 @@
       "saved (scorecard|market)",
       "The saved grade could not be checked against the evidence for this report"
     ]
-  ]
+  ],
+  "historical_calcs": {
+    "revenue_growth": "Revenue growth",
+    "gross_margin": "Gross margin",
+    "operating_margin": "Operating margin",
+    "net_margin": "Net margin",
+    "fcf_margin": "Free cash flow margin",
+    "efficiency_ratio": "Efficiency ratio",
+    "ebitda": "EBITDA",
+    "interest_cover": "Interest cover (operating income / gross interest expense)",
+    "fcf_after_stock_pay": "Free cash flow after stock-based compensation",
+    "cash_returned": "Cash returned to shareholders"
+  },
+  "driver_requirements": {
+    "revenue_growth": "two consecutive years of comparable filed revenue",
+    "operating_margin": "a year of filed operating profit and revenue for the same period",
+    "tax_rate": "a year of filed income tax, paid or expensed, on positive pretax income",
+    "reinvestment_per_added_sales": "a year of filed capital spending, depreciation and working-capital changes with positive after-tax operating profit, and comparable revenue growth for the same year",
+    "discount_rate": "a dated Treasury yield, the share's beta and a comparable closing price",
+    "cost_of_equity": "a dated Treasury yield, the share's beta and a comparable closing price",
+    "terminal_growth": "a dated Treasury yield and the company's revenue growth",
+    "long_term_growth": "a dated Treasury yield",
+    "return_on_equity": "a year of common earnings and reconciled opening common equity",
+    "payout_rate": "a year of filed common distributions and positive common earnings",
+    "long_run_reinvestment_per_added_sales": "the reinvestment record, operating margin, tax rate and discount rate"
+  },
+  "driver_uses": {
+    "revenue_growth": "Growth beyond 20% either way is held at 20%, because such rates rarely last. Year-one growth then moves in equal steps to the long-run growth rate by year ten",
+    "operating_margin": "The margin starts at the latest twelve months' and moves in equal steps to the case margin by year five, so a single unusual year neither sets the base case nor is ignored",
+    "return_on_equity": "Return on equity starts at the latest year's and moves to the case value by year five, then to the cost of equity by year ten, as competition erodes returns above it",
+    "payout_rate": "Payout is a policy rather than a result, so the cases differ by return on equity instead"
+  }
 }

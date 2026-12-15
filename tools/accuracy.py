@@ -9,7 +9,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Protocol
 
-from metis_lite import figures, pipeline, verify
+from metis_lite import figures, pipeline, scorecard_inputs, verify
 from metis_lite import figures as filing_figures
 from metis_lite.financial_history import debt_and_leases
 
@@ -35,7 +35,6 @@ TRAILING = {
 }
 BALANCE = {
     "fv.minorityInterest": "minority_interest",
-    "fv.preferred": "preferred_equity",
     "fv.openingBookValue": "total_equity",
     "fv.nonOperatingInvestments": "long_term_investments",
 }
@@ -74,7 +73,7 @@ def _flow_windows(figs: list[dict[str, Any]], metric: str) -> dict[tuple[str, st
         out[start, end] = dict(
             value=abs(row["value"]) if metric in filing_figures.MAGNITUDES else row["value"],
             unit=row["unit"],
-            ids=[row["id"]],
+            ids=row.get("inputs", [row["id"]]) if metric == "capital_expenditures" else [row["id"]],
             definition=row["definition"],
         )
         for (current_start, later), cur in ytd.items():
@@ -112,7 +111,7 @@ def _annual_observations(figs: list[dict[str, Any]], add: _AddObservation, *, ba
                 end,
                 abs(f["value"]) if metric in filing_figures.MAGNITUDES else f["value"],
                 f["unit"],
-                [f["id"]],
+                f.get("inputs", [f["id"]]) if metric == "capital_expenditures" else [f["id"]],
                 f["definition"],
             )
     for f in figs:
@@ -158,6 +157,8 @@ def _balance_observations(figs: list[dict[str, Any]], byid: dict[str, dict[str, 
         if f["period_type"] == "balance_sheet_date":
             balances.setdefault(f["period_end"], []).append(f)
     for end, at in balances.items():
+        if pref := figures.preferred_at(at, end, verified=True):
+            add("fv.preferred", "", end, pref["value"], pref["unit"], [pref["id"]], pref["definition"])
         lease, debt = debt_and_leases(at, end, figures.debt_total(at))
         for name, cid in BALANCE_CALCS.items():
             if cid in lease:
@@ -170,7 +171,7 @@ def _balance_observations(figs: list[dict[str, Any]], byid: dict[str, dict[str, 
                 add(name, "", end, lease_calc.value, byid[ids[0]]["unit"], ids, lease_calc.formula)
         cash = figures.cash_total(at)
         _, cash_subtotals = figures._bridge_rows(
-            [f for f in at if f.get("authority", {}).get("basis") == CASH_SUBTOTAL], {"cash_investments_total"}
+            [f for f in at if (f.get("authority") or {}).get("basis") == CASH_SUBTOTAL], {"cash_investments_total"}
         )
         if filed := figures.same_value(cash_subtotals):
             add(
@@ -236,7 +237,7 @@ def _annual_fcf(
                 *period,
                 cash_flow["value"] - abs(f["value"]),
                 cash_flow["unit"],
-                [cash_flow["id"], f["id"]],
+                [cash_flow["id"], *f.get("inputs", [f["id"]])],
                 "cash from operations less " + f["definition"],
             )
 
@@ -249,8 +250,10 @@ def observations(
     bank: bool = False,
 ) -> dict[str, list[dict[str, Any]]]:
     """Group checked figures, calculations and optional filing supplements by panel metric."""
-    supplement = supplement or []
-    raw_figures = figs
+    # The report keeps rejected rows for audit. They cannot supply a figure through either path.
+    blocked = {r["id"] for r in figs if r.get("confidence_blocker")}
+    supplement = [r for r in supplement or [] if r["id"] not in blocked and not r.get("confidence_blocker")]
+    raw_figures = [r for r in figs if r["id"] not in blocked]
     # A recovered cash-flow table and the panel supplement can bind the same filing context.
     # Use the filed tag to compare that fiscal amount with tagged prior/interim periods.
     filing_rows = {r["id"]: r for r in supplement}
@@ -260,7 +263,7 @@ def observations(
         and (other := filing_rows.get("filing:" + f["id"].removeprefix("sec_data.table_")))
         and all(f.get(k) == other.get(k) for k in ("issuer", "metric", "unit", "value", "period_start", "period_end"))
         else f
-        for f in figs
+        for f in raw_figures
     ]
     comparable_capex = [
         current
@@ -310,6 +313,7 @@ def observations(
             )
         )
 
+    figs = scorecard_inputs.with_spending_totals(figs)
     _annual_observations(figs, add, bank=bank)
     _trailing_observations(figs, add, bank=bank)
     for f in supplement:
@@ -330,7 +334,7 @@ def observations(
         cash_flow = [r for r in figs if r["metric"] == "operating_cash_flow"]
         _annual_fcf([*cash_flow, *comparable_capex], result, add)
     for c in calcs:
-        if c["id"].startswith("free_cash_flow_") and c["inputs"]:
+        if c["id"].startswith("free_cash_flow_") and c["inputs"] and blocked.isdisjoint(c["inputs"]):
             f = byid[c["inputs"][0]]
             add("fcf.fy", f["period_start"], f["period_end"], c["value"], f["unit"], c["inputs"], c["formula"])
     _balance_observations(figs, byid, add)

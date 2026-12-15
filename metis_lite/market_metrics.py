@@ -11,6 +11,7 @@ from .figures import Calc, _series, rounded, trailing
 from .input_confidence import standard_balance
 from .market import BETA_VERSION, beta_window_slope
 from .scorecard_inputs import finite_number as _number
+from .share_reconciliation import listed_classes
 
 EQUITY_RISK_PREMIUM = 5.0  # percent: a stated convention, inside the 4% to 6% range in common use
 BETA_WEIGHT = 0.67  # the measured beta is moved a third of the way to 1, the usual adjustment
@@ -161,17 +162,23 @@ def _price_to_earnings(rival: dict[str, Any], rows: list[dict[str, Any]], snap: 
     if mine:
         splits = [s["effective_at"][:10] for s in snap.get("splits", [])]
         record = {"closes": {r["date"]: r["price"] for r in rows}, "splits": splits}
-    key = ("diluted_eps", "fiscal_year", "USD/shares", "" if mine else ticker)
-    eps = [f for f in figs if (f["metric"], f["period_type"], f.get("unit"), f["company"]) == key]
-    eps.sort(key=lambda f: (f["period_end"], not f["id"].startswith("reader")))
+    annual = [f for f in figs if f["period_type"] == "fiscal_year" and f["company"] == ("" if mine else ticker)]
+    year_end = (rival.get("report") or {}).get("period") or max((f["period_end"] for f in annual), default="")
     closes = record.get("closes")
-    if not eps or eps[-1]["value"] <= 0 or not closes:
+    if not closes or not min(closes) <= year_end <= max(closes) or any(day > year_end for day in record["splits"]):
         return None
-    latest, year_end = eps[-1], eps[-1]["period_end"]
-    if min(closes) > year_end or any(split > year_end for split in record["splits"]):
+    eps = [f for f in annual if f["metric"] == "diluted_eps" and f["period_end"] == year_end]
+    if any((f.get("authority") or {}).get("security_class") for f in eps):
+        listings = [entry for f in eps for entry in f.get("common_listings", [])]
+        classes = listed_classes(ticker.upper().replace(".", "-"), listings)
+        if len(classes) != 1:
+            return None
+        eps = [f for f in eps if (f.get("authority") or {}).get("security_class") in classes]
+    if any(f.get("confidence_blocker") or f.get("unit") != "USD/shares" for f in eps):
         return None
-    if {f["value"] for f in eps if f["period_end"] == year_end} != {latest["value"]}:
+    if len({f["value"] for f in eps}) != 1 or eps[0]["value"] <= 0:
         return None
+    latest = max(eps, key=lambda f: not f["id"].startswith("reader"))
     on = max(closes)
     return _measure(rows[-1], "price_to_earnings" if mine else f"rival_{ticker}_price_to_earnings",
                     f"{ticker} P/E: close on {long_date(on)} / diluted EPS for the fiscal year ended "

@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import pipeline
+from . import pipeline, run_settings
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -28,8 +28,6 @@ def main(argv: list[str] | None = None) -> int:
     switch.add_argument("model")
     a = p.parse_args(argv)
     if a.command == "switch-model":
-        from . import run_settings
-
         try:
             run_settings.switch_model(Path(a.run_dir), a.role, a.model, "usage limit")
         except ValueError as error:
@@ -38,8 +36,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"The {a.role} role now uses {a.model}. Run the report command again to resume.")
         return 0
     if a.command == "layout":
-        print(pipeline.layout(Path(a.run_dir)))
-        return pipeline.print_acceptance(Path(a.run_dir))
+        try:
+            print(pipeline.layout(Path(a.run_dir)))
+            return pipeline.print_acceptance(Path(a.run_dir))
+        except (OSError, RuntimeError, ValueError) as error:
+            print(error, file=sys.stderr)
+            return 1
     run_dir = pipeline.run(a.ticker, Path(a.run_dir) if a.run_dir else None, lambda m: print(m, flush=True))
     if pipeline.publication(run_dir)[0] == "pending":
         print(

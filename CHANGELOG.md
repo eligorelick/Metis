@@ -10,11 +10,19 @@
 - A balance the company files only by segment, such as Berkshire's cash, is summed into a company total when the same segments' total assets add up to the consolidated total assets.
 - Insurers are checked for the key figures their statements have under SEC Regulation S-X Article 7: equity and cash in place of operating income and long-term debt, which an insurer's statements do not present.
 - Revenue growth and share dilution are graded for insurers, REITs and other companies on the research-only route. Margins, cash flow, leverage and the business grade stay withheld there.
-- A moat finding about one business of a company with several counts only when that business is at least a tenth of revenue or operating profit, the ASC 280 threshold for a reportable segment. A move under one percent in one quarter is not a finding. Lawsuits, verdicts, accidents and disasters no longer count as missed plans.
+- A moat finding about one business of a company with several counts only when that business is at least a tenth of revenue or operating profit, a Métis scoring convention. A move under one percent in one quarter is not a finding. Lawsuits, verdicts, accidents and disasters no longer count as missed plans.
 - `python -m metis_lite switch-model RUN_DIR STAGE MODEL` moves the research, writing or checking stage of an unfinished report to another model of the same subscription, such as when one model reaches its usage limit. The switch is recorded with the report's settings. The filing reader's pair stays fixed, because its sealed answers are keyed to that pair.
 
 ### Fixes
 
+- Partial reports identify a missing check in the library and sidebar. A saved report with a failed check cannot appear as Completed. Malformed claim rows or web source records in a report with filing-reader evidence no longer prevent the library from loading. Métis also checks the contents of newly published HTML files when reopening them, including changes that leave the file size unchanged.
+- The `layout` command preserves a report from an earlier format when it cannot reproduce the valuation or scorecard. It explains incompatible saved evidence without a traceback.
+- Cash-flow history, business grades and valuation now use consistent capital spending. The reader recognizes qualifying capital-improvements lines, checks separately reported depreciation and amortization, and reconciles signed company-specific working-capital changes.
+- The balance sheet retains proof for segment totals, recognizes debt that already includes finance leases and checks the listed share class before using class-specific earnings. Conflicting conversion ratios block a combined count. The reader recognizes long-term convertible notes and checks amounts split between related and unrelated parties before totaling borrowings.
+- Scorecard findings need a matching independent verdict. A repeated passage counts once. Saved filing evidence from earlier releases remains usable when its original checks still match.
+- Checkers reuse the normalized text of recently cited sources while the content is unchanged. Publication rechecks whole numbers and words, including short financial table cells.
+- The report and forecasts use consolidated revenue when a filing also lists a contract-sales component. Capital spending totals link to each contributing line.
+- Filing comparisons use the printed scale. Trailing cash flows keep fiscal years separate from rolling twelve-month columns. P/E stays blank when the latest year lacks usable diluted earnings.
 - A share count that changes by less than half a percent a year counts as flat for capital allocation, instead of grading Taiwan Semiconductor's 0.0025% a year a D.
 - Share growth is not graded for REITs, funds, business development companies and blank-check companies, which grow by issuing shares.
 - Micron's working-capital changes are read: a "Change in" heading counts like "Changes in", and a small "Other" line printed under it counts when its filed amount matches. Its reinvestment had been unobserved.

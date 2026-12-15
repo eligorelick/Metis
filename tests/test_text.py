@@ -25,6 +25,13 @@ def test_ellipsis_and_short_passages_fail() -> None:
     assert not passage_found("10%", SOURCE)
 
 
+def test_short_filed_cells_keep_the_same_word_and_number_boundaries() -> None:
+    assert passage_found("Revenue | 20", "Revenue | 20", figure=True)
+    assert not passage_found("Revenue | 20", "Revenue | 20")
+    assert not passage_found("Revenue | 20", "Revenue | 200", figure=True)
+    assert not passage_found("", "Revenue | 20", figure=True)
+
+
 def test_passage_cut_from_inside_a_number_fails() -> None:
     source = "Net sales were $1.5 million in fiscal 2025, and operating income was $2,115 million. Growth—15% of sales."
     for cut in ("5 million in fiscal 2025", "115 million.", "Net sales were $1", "income was $2,1"):
@@ -32,6 +39,12 @@ def test_passage_cut_from_inside_a_number_fails() -> None:
     whole = ("$1.5 million in fiscal 2025", "operating income was $2,115 million.", "in fiscal 2025, and operating")
     for passage in (*whole, "15% of sales."):
         assert passage_found(passage, source), passage
+    for amount in ("1.5", "1,500"):
+        full = f"Expenses fell {amount} million dollars."
+        assert not passage_found(full[: len("Expenses fell 1.")], full)
+        assert not passage_found(full[len("Expenses fell 1") :], full)
+        assert passage_found(full, full)
+    assert passage_found("Expenses fell 1.", "Expenses fell 1. Demand improved.")
 
 
 def test_passage_across_line_break() -> None:

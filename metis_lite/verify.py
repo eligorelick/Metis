@@ -129,11 +129,12 @@ YEAR_RE = re.compile(r"\b(19|20)\d\d\b")
 
 def load_sources(run_dir: Path) -> dict[str, EvidenceSource]:
     """Load saved filing and web metadata with the archived text and its digest."""
-    out: dict[str, EvidenceSource] = {
-        s["id"]: s for s in json.loads((run_dir / "sources" / "sec_index.json").read_text(encoding="utf-8"))
-    }
+    index = json.loads((run_dir / "sources" / "sec_index.json").read_bytes())
+    out: dict[str, EvidenceSource] = {s["id"]: s for s in index}
     for meta in (run_dir / "sources" / "web").glob("*.json"):
-        m = json.loads(meta.read_text(encoding="utf-8"))
+        m: EvidenceSource = json.loads(meta.read_bytes())
+        if not isinstance(m, dict) or not isinstance(m.get("url"), str) or not isinstance(m.get("id"), str):
+            raise ValueError(f"Invalid web source metadata in {meta.name}.")
         m.setdefault("title", m["url"])
         url = urllib.parse.urlparse(m["url"])  # only a filed document counts as an SEC filing
         m["kind"] = "sec" if sec_host((url.hostname or "").lower()) and sec_filing(url.path) else "web"
@@ -302,6 +303,8 @@ def item_block(it: dict[str, Any], sources: SourceIndex, company: str = "") -> s
     question = it.get("question", "")
     if question.startswith("scorecard."):
         binding = it.get("scorecard_binding") or {}
+        if guide := scorecard_evidence.GUIDES.get(question.split(".")[1]):
+            block.append(f"Apply these grading criteria. {guide}")
         block += [
             f"Proposed scorecard classification: {question}. Event: {it.get('score_event') or 'unspecified'}.",
             f"Proposed scorecard candidate ID: {it.get('score_candidate') or 'none'}. Cited source ID: {it['source']}.",

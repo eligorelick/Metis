@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from . import agents, brand, codex_auth, pipeline, reader, run_settings, runlock, runner, sec
+from .publication import partial_reason
 from .reader_provider import validate_policy
 from .text import company_name, display_name
 
@@ -48,7 +49,7 @@ STEPS = [  # (markers in the progress log, plain words)
 
 
 def _research_claim(row: dict[str, Any]) -> bool:
-    return row.get("type") != "figure" and row.get("agent") not in {"sec_data", "filing_reader", "code", "filing"}
+    return row.get("type") != "figure" and row.get("agent") not in ("sec_data", "filing_reader", "code", "filing")
 
 
 def _permanent_reader_stop(d: Path) -> bool:
@@ -348,8 +349,11 @@ class App:
             or _issuer_error(d)
         ):
             return {"report": ""}
-        label = "Completed" if marker["state"] == "verified" else "Partial report"
+        partial = marker["state"] == "partial"
+        label = "Partial report" if partial else "Completed"
+        reason = partial_reason(marker.get("missing_checks"), _json(d / "valuation.json")) if partial else ""
         return {"name": company_name(company) or ticker, "ticker": ticker, "label": label,
+                "reason": reason,
                 "date": d.name[-10:], "report": f"/runs/{d.name}/{ticker}-report.html"}  # fmt: skip
 
     def _state(self, d: Path) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -378,15 +382,17 @@ class App:
         if identity_error:
             company, status = {}, {**status, "error": identity_error, "issuer_error": True}
         integrity, report = ("failed", None) if identity_error else pipeline.publication(d)
-        if not alive and not report and (_json(d / pipeline.PUBLICATION) or {}).get("state") in ("verified", "partial"):
+        marker = _json(d / pipeline.PUBLICATION) or {}
+        if not alive and not report and marker.get("state") in ("verified", "partial"):
             integrity = "failed"
         state = "running" if alive else "finished" if report else "stopped"
         cancelled = state == "stopped" and str(status.get("error", "")).startswith("Cancelled.")
         labels = {"verified": "Completed", "partial": "Partial report", "failed": "Integrity failed"}
         label = "In progress" if alive else labels.get(integrity, "Cancelled" if cancelled else "Stopped")
+        reason = partial_reason(marker.get("missing_checks")) if integrity == "partial" and not alive else ""
         updated = max(_modified(d / name) for name in ("", "app_run.json", "usage.json", "acceptance.json"))
         return {"id": d.name, "ticker": _label(company.get("ticker"), ticker), "name": company_name(company) or ticker,
-                "date": date, "state": state, "label": label, "claims": len(claims), "kept": kept, "checked": checked,
+                "date": date, "state": state, "label": label, "reason": reason, "claims": len(claims), "kept": kept, "checked": checked,
                 "can_cancel": bool(pid), "integrity": "pending" if alive else integrity,
                 "report": f"/runs/{d.name}/{report.name}" if report and state == "finished" else "",
                 "updated": updated, "revision": [state, *_attempt(status)],
@@ -660,7 +666,7 @@ class Handler(BaseHTTPRequestHandler):
                 if report := next((p for p in directory.glob("*-report.html") if p.name == filename), None):
                     with contextlib.suppress(FileNotFoundError):
                         payload = report.read_bytes()
-                        if pipeline.publication(directory)[1] == report:
+                        if pipeline.publication(directory, body=payload)[1] == report:
                             if url.query == "viewer":
                                 head, end, body = payload.partition(b"</head>")
                                 head = re.sub(

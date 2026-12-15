@@ -6,6 +6,7 @@ import html
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from functools import lru_cache
 from html.parser import HTMLParser
 from typing import TYPE_CHECKING
 
@@ -247,24 +248,24 @@ def normalize(s: str) -> str:
     return s.strip().casefold()
 
 
-def passage_found(passage: str, source_text: str) -> bool:
+# Hundreds of passages can cite one filing. Key the bounded cache by exact content, never by path.
+normalized_source = lru_cache(maxsize=16)(normalize)
+
+
+def passage_found(passage: str, source_text: str, *, figure: bool = False) -> bool:
     """True when the passage appears word for word (after normalize) in the source text."""
     p = normalize(passage)
-    if len(p) < 12 or "..." in p or "…" in passage:
+    if len(p) < (1 if figure else 12) or "..." in p or "…" in passage:
         return False
-    src = normalize(source_text)
+    src = normalized_source(source_text)
     start = src.find(p)
     while start >= 0:  # whole words only: "profitable" must not match inside "unprofitable"
         end = start + len(p)
         before, after = src[max(0, start - 2) : start], src[end : end + 2]
         # A digit at either edge must not continue a number outside the passage, as in 1.5 or 2,115.
-        before_ok = not (p[0].isalnum() and before[-1:].isalnum()) and not (
-            p[0].isdigit() and before[-1:] in (".", ",") and before[:1].isdigit()
-        )
-        after_ok = not (p[-1].isalnum() and after[:1].isalnum()) and not (
-            p[-1].isdigit() and after[:1] in (".", ",") and after[1:].isdigit()
-        )
-        if before_ok and after_ok:
+        cuts_word = p[0].isalnum() and before[-1:].isalnum() or p[-1].isalnum() and after[:1].isalnum()
+        edges = (before + p[:2], p[-2:] + after)
+        if not cuts_word and not any(re.search(r"\d[.,]\d", edge) for edge in edges):
             return True
         start = src.find(p, start + 1)
     return False

@@ -40,15 +40,14 @@ class DatedFact:
     date: str
     column: str
     row: str
-    dimensions: tuple[str, ...] = ()
+    dimensions: tuple[tuple[str, str], ...] = ()
     start: str = ""
     rounding: float = 0
+    us_gaap: bool = False
 
 
 _CARRYING_COMPONENTS = FILING_CONCEPTS["carrying_components"]
-_LABELLED_COMPONENTS = {
-    tag: (set(labels), component) for tag, (labels, component) in FILING_CONCEPTS["labelled_components"].items()
-}
+_LABELLED_COMPONENTS = FILING_CONCEPTS["labelled_components"]
 
 
 def classify(label: str, tag: str) -> str | None:
@@ -166,19 +165,9 @@ def _row_text(row: ET.Element) -> str:
     return " | ".join(filter(None, map(_text, row)))
 
 
-_DEBT_SECTIONS = {
-    "short-term borrowings:": "short",
-    "long-term debt due within one year:": "maturity",
-    "long-term debt due after one year:": "noncurrent",
-}
-
-
 def _supplement_debt(facts: dict[meaning.FactKey, DatedFact], groups: dict[str, dict[str, list[DatedFact]]]) -> None:
     """Bind a missing current maturity to a note that repeats the face statement's noncurrent carrying debt."""
-    for tag, role in (("DebtLongtermAndShorttermCombinedAmount", "statement_debt"),
-                      ("LongTermDebtCurrent", "maturity"), ("ShortTermBorrowings", "short"),
-                      ("FinanceLeaseLiability", "lease_total"), ("FinanceLeaseLiabilityCurrent", "lease_current"),
-                      ("FinanceLeaseLiabilityNoncurrent", "lease_noncurrent")):  # fmt: skip
+    for tag, role in FILING_CONCEPTS["debt_note_components"].items():
         peers = [f for f in facts.values() if f.tag == tag and not f.dimensions]
         for f in _one_per_date(peers):
             at = groups[f.date]
@@ -210,6 +199,7 @@ def _one_per_date(facts: list[DatedFact]) -> list[DatedFact]:
 
 def _groups(table: list[ET.Element], rows: list[list[DatedFact]]) -> dict[str, dict[str, list[DatedFact]]]:
     by_date: dict[str, dict[str, list[DatedFact]]] = defaultdict(lambda: defaultdict(list))
+    splits: dict[tuple[str, str], list[DatedFact]] = defaultdict(list)
     section = ""
     classified = any(f.tag == "AssetsCurrent" and not f.dimensions for row in rows for f in row)
     current_assets, noncurrent_assets = True, False
@@ -217,23 +207,26 @@ def _groups(table: list[ET.Element], rows: list[list[DatedFact]]) -> dict[str, d
         label = _text(tr[0]).casefold() if len(tr) else ""
         if not len(tr) or not (label or group):
             continue
-        section = _DEBT_SECTIONS.get(
+        section = FILING_CONCEPTS["debt_sections"].get(
             label, section if label in {"financial products", "machinery, power & energy"} else ""
         )
         tags = {f.tag for f in group if not f.dimensions}
         candidates: dict[str, list[DatedFact]] = defaultdict(list)
         for f in group:
             role = classify(label, f.tag)
+            if not role and re.search(r"\b(?:finance|capital) lease (?:liabilit|obligation)", label):
+                role = "separate_lease_line"
             if preferred_fact(label, f.tag) or (_PREFERRED_LINE.match(label) and f.tag in _TEMPORARY):
                 role = "preferred"
             if (role in {"cash", "investments", "marketable_equity"} and not current_assets
                 or role == "marketable_equity" and not classified
                 or role == "marketable_debt" and not noncurrent_assets):  # fmt: skip
                 continue
-            if f.dimensions and not (
-                (section and section == role and len(f.dimensions) == 1)
-                or (role == "preferred" and len(f.dimensions) == 1 and f.dimensions[0].endswith("PreferredStockMember"))
-            ):
+            member = f.dimensions[0][1] if len(f.dimensions) == 1 else ""
+            preferred = role == "preferred" and member.endswith("PreferredStockMember")
+            if f.dimensions and not (member and section == role or preferred):
+                if role in {"maturity", "current_total", "noncurrent", "short"}:
+                    splits[f.date, role].append(f)
                 continue
             if role:
                 candidates[role].append(f)
@@ -242,6 +235,14 @@ def _groups(table: list[ET.Element], rows: list[list[DatedFact]]) -> dict[str, d
                 by_date[fact.date][role].append(fact)
         if {"AssetsCurrent", "Assets"} & tags:
             current_assets, noncurrent_assets = False, "Assets" not in tags
+    axis = "us-gaap:RelatedPartyTransactionsByRelatedPartyAxis"
+    for (day, role), parts in splits.items():
+        members = {dict(f.dimensions).get(axis) for f in parts if len(f.dimensions) == 1 and f.value >= 0}
+        complete = len(parts) == 2 and members == {"us-gaap:RelatedPartyMember", "us-gaap:NonrelatedPartyMember"}
+        if complete and _agrees(parts, by_date[day].get(role, parts)):
+            by_date[day].setdefault(role, parts)
+        elif complete or (role not in by_date[day] and any(f.value for f in parts)):
+            by_date[day]["unresolved_debt"].extend(parts)
     return by_date
 
 
@@ -269,23 +270,11 @@ _PARENT_COMPONENT = re.compile(
     r"CommonStock|PreferredStock|AdditionalPaidInCapital|RetainedEarnings|AccumulatedOtherComprehensive|TreasuryStock"
 )
 _EQUITY = {"Equity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"}
-_TEMPORARY = {
-    "TemporaryEquityCarryingAmount",
-    "TemporaryEquityCarryingAmountAttributableToParent",
-    "RedeemableNoncontrollingInterestEquityCarryingAmount",
-}
+_TEMPORARY = set(FILING_CONCEPTS["temporary_equity_tags"])
 _TOTAL = "LiabilitiesAndStockholdersEquity"
 _LEASE_BOUND = "Finance lease upper bound"
 _LIABILITY_TOTALS = {"LiabilitiesCurrent", "LiabilitiesNoncurrent"}
-_SEPARATE = {
-    "AccountsPayableCurrent", "IncomeTaxesPayable", "DeferredIncomeTaxLiabilitiesNet",
-    "OperatingLeaseLiabilityCurrent", "OperatingLeaseLiabilityNoncurrent",
-    "ContractWithCustomerLiabilityCurrent", "ContractWithCustomerLiabilityNoncurrent",
-    "DeferredRevenueCurrent", "DeferredRevenueNoncurrent", "AccruedIncomeTaxesCurrent",
-    "CurrentEmployeeBenefitLiabilities", "AccruedSalariesAndBenefitsCurrent",
-    "AccruedIncomeTaxesNoncurrent",
-    "EmployeeRelatedLiabilitiesCurrent", "DeferredCompensationLiabilityClassifiedNoncurrent",
-}  # fmt: skip
+_SEPARATE = set(FILING_CONCEPTS["separate_liabilities"])
 
 
 def _borrowing_tag(tag: str) -> bool:
@@ -409,7 +398,7 @@ def _presentation_claims(
         if "lease liability" in f.row.lower() and not classify(f.row.partition(" | ")[0], f.tag)
     }
     tagged = [f for f in index.values() if f.date == end and _borrowing_tag(f.tag) and f.tag not in lease_tags
-              and not any("LettersOfCredit" in member for member in f.dimensions)]  # fmt: skip
+              and not any("LettersOfCredit" in member for _, member in f.dimensions)]  # fmt: skip
     notes = [clause for clause in re.split(r"(?<=[.!?])\s+|[;\n]", saved) if _ZERO_LINES[_DEBT].search(clause)]
     day = date.fromisoformat(end)
     dated = re.compile(rf"\b(?:{day:%B}|{day:%b}\.?)\s+0?{day.day},?\s+{day.year}\b", re.I)
@@ -458,7 +447,7 @@ def _filing_groups(
     balance = meaning.fact_index(f for f in filing.dated_facts(end, currency) if not f["period_start"])
     facts = {
         key: DatedFact(f["signed"], key[0].split(":")[-1], f["period_end"], key[1], f["row_text"] or f["printed"],
-                       tuple(f["dimensions"].values()), rounding=figures._precision(f))
+                       tuple(f["dimensions"].items()), rounding=figures._precision(f), us_gaap=key[0].startswith("us-gaap:"))
         for key, f in balance.items()
     }  # fmt: skip
     asset_tables = {}
@@ -520,6 +509,19 @@ def _claim(parts: list[DatedFact], metric: str, source: FilingSource, cik: int, 
     return {**claim, "text": presentation_evidence(dict(claim)) or claim["text"]}
 
 
+def _includes_leases(parts: list[DatedFact]) -> bool:
+    """Require both GAAP debt-and-lease concepts and a current caption covering long-term maturities."""
+    if len(parts) != 2 or not all(f.us_gaap and not f.dimensions for f in parts):
+        return False
+    long, current = parts
+    return (
+        (long.tag, current.tag) == (_COMBINED, "DebtCurrent")
+        and long.column == current.column
+        and bool(re.search(r"\bcurrent (?:portion|maturities) of long[ -]term debt\b", current.row.split("|")[0], re.I))
+        and not re.search(r"\bexclud|\bexcept\b", long.row + " " + current.row, re.I)
+    )
+
+
 def _statement_claims(
     raw: bytes | meaning.InlineFiling,
     src: FilingSource,
@@ -544,8 +546,9 @@ def _statement_claims(
                     proposed["statement_marketable_equity"] = at["marketable_equity"]
             if len(at.get("marketable_debt", [])) == 1:
                 proposed["statement_marketable_debt"] = at["marketable_debt"]
-            face = debt_parts(at)
-            proposed[_DEBT] = at.get(_DEBT, []) or face or at.get("noncurrent", []) + at.get("short", [])
+            proposed[_DEBT] = at.get(_DEBT, [])
+            if not proposed[_DEBT] and "unresolved_debt" not in at:
+                proposed[_DEBT] = debt_parts(at) or at.get("noncurrent", []) + at.get("short", [])
             lease = at.get("lease_total") or at.get("lease_current", []) + at.get("lease_noncurrent", [])
             combined = any("Lease" in f.tag and "financing obligation" not in f.row.lower() for f in proposed[_DEBT])
             if lease and not combined:
@@ -553,6 +556,8 @@ def _statement_claims(
                 proposed["finance_lease_" + (term or "total")] = lease
         for metric, parts in proposed.items():
             if parts and (claim := _claim(parts, metric, src, cik, currency)):
+                if metric == _DEBT and not lease and not at.get("separate_lease_line") and _includes_leases(parts):
+                    claim["lease_placement"] = [("within debt", f"DebtCurrent and {_COMBINED}")]
                 if metric in ("statement_cash", _DEBT):
                     for name in (_LEASE_BOUND, "Current finance lease upper bound", "Carrying borrowings upper bound", "Preferred equity upper bound"):  # fmt: skip
                         if bound := at.get(name):
@@ -562,10 +567,7 @@ def _statement_claims(
 
 
 _GROSS_INTEREST = {"us-gaap:InterestExpense", "us-gaap:InterestExpenseNonoperating"}
-_INTEREST_COMPONENTS = {
-    ("interest expense of financial products", "FinancingInterestExpense", "FinancialProductsMember"),
-    ("interest expense excluding financial products", "InterestExpenseNonoperating", "AllOtherExcludingFinancialProductsMember"),
-}  # fmt: skip
+_INTEREST_COMPONENTS = {tuple(row) for row in FILING_CONCEPTS["interest_components"]}
 
 
 def _interest_from_net(filing: meaning.InlineFiling, facts: dict[meaning.FactKey, Any]) -> list[DatedFact]:
@@ -655,7 +657,11 @@ def _saved_statements(
 ) -> Iterator[tuple[FilingSource, str | None, meaning.InlineFiling | None]]:
     forms = {"10-K", "10-Q", "10-K/A", "10-Q/A"}
     excluded = company.get("excluded_accessions", [])
-    sources = {s["url"]: s for s in filing_inputs.primary_sources(run, company["as_of"], excluded, forms)}
+    sources: dict[str, FilingSource] = {}
+    paths: dict[str, list[Path]] = defaultdict(list)
+    for s in filing_inputs.primary_sources(run, company["as_of"], excluded, forms):
+        sources[s["url"]] = s
+        paths[s["url"]].append(run / s["id"])
     manifest = run / reader_inventory.MANIFEST
     inventory = json.loads(manifest.read_bytes()) if manifest.is_file() else {}
     by_url = {r["url"]: (sid, r) for sid, r in inventory.items()}
@@ -666,12 +672,13 @@ def _saved_statements(
             sources.setdefault(r["url"], {**r, "id": sid, "kind": "sec"})
     for url, source in sources.items():
         sid, archived = by_url.get(url, ("", {}))
-        path = run / source["id"]
-        text = path.read_text(encoding="utf8") if path.is_file() else None
+        items = paths.get(url, [run / source["id"]])
+        texts = [p.read_text(encoding="utf8") for p in items if p.is_file()]
+        text = "\n".join(texts) if texts else None
         doc = filing_inputs.read_inline(filing_inputs.cache_path(cache, url), cik)
         if not doc and reader_inventory._SOURCE_ID.fullmatch(sid) and (digest := archived.get("raw_sha256")):
             doc = filing_inputs.read_inline(run / (sid + ".html"), cik, digest)
-        yield source, text, doc
+        yield {**source, "title": f"Form {source['form']} for {source['period']}"}, text, doc
 
 
 def apply_report(run: Path, cache: Path, company: dict[str, Any], items: list[dict[str, Any]]) -> None:
@@ -681,9 +688,11 @@ def apply_report(run: Path, cache: Path, company: dict[str, Any], items: list[di
         return
     statements = list(_saved_statements(run, cache, company, cik))
     snapshot = run / xbrl_facts.ROWS_FILE
-    rows = json.loads(snapshot.read_bytes()).get("rows", []) if snapshot.is_file() else []
+    data = json.loads(snapshot.read_bytes()) if snapshot.is_file() else {}
+    rows = data.get("rows", [])
+    # A rolling twelve-month column in a 10-Q has annual duration but does not close a fiscal year.
     fiscal_ends = {s["period"] for s, _, _ in statements if s.get("form") in {"10-K", "10-K/A"}}
-    fiscal_ends.update(r["end"] for r in rows if r.get("kind") == "fiscal_year")
+    fiscal_ends.update(data.get("fiscal_years", []))
     tags = {r["tag"].split(":")[-1] for r in rows}
     tags.update(n.get("name", "").split(":")[-1] for _, _, doc in statements if doc for n in doc.root.iter())
     lease_tags = tags - {_COMBINED, _COMBINED + "Current", "LongTermDebtAndFinanceLeasesNoncurrent"}

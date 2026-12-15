@@ -2,46 +2,22 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import hashlib
 import json
 import re
-from collections.abc import Callable, Iterable
+from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
-from .figures import (
-    BRIDGE_METRICS,
-    MAGNITUDES,
-    METRICS,
-    SCALES,
-    DerivationInput,
-    FiledFigure,
-    _precision,
-)
+from . import figures
+from . import xbrl_facts as xbrl
+from .figures import METRICS, SCALES, DerivationInput, FiledFigure
 from .filing_inputs import cache_path, include_filed_statements
 from .filing_types import FilingSource, row_authority
 from .sec import COMPANY_FACTS, FORM_10K, SecClient, _read_index, _write_index
 from .text import parse_number
-from .xbrl_facts import (
-    AGENT,
-    ANNUAL_TAX_TAGS,
-    CHECKER,
-    DERIVED,
-    FLOWS,
-    FLOWS_BANK,
-    HEADER,
-    OPERATING_CAPITAL_COMPONENTS,
-    OPERATING_CAPITAL_RESIDUAL,
-    PART_YEAR,
-    PART_YEAR_BANK,
-    ROWS_FILE,
-    SOURCE_ID,
-    TAGS,
-    extract,
-    fact_scope,
-    unit_label,
-)
+from .xbrl_facts import SOURCE_ID, TAGS
 
 
 def render(name: str, data: dict[str, Any], as_of: str) -> str:
@@ -49,21 +25,16 @@ def render(name: str, data: dict[str, Any], as_of: str) -> str:
     head = [f"Financial data {name} filed with the SEC in structured form (XBRL company facts), read by code from "
             f"data.sec.gov on {as_of}.",
             "Each row is one value the company filed, under the SEC's own data tag, taken from the latest filing "
-            f'that reports the period. Rows tagged "{DERIVED}" are worked out by code from other rows.', HEADER]  # fmt: skip
+            f'that reports the period. Rows tagged "{xbrl.DERIVED}" are worked out by code from other rows.', xbrl.HEADER]  # fmt: skip
     if data.get("foreign_research"):
         head.insert(-1, "Foreign reporting research using foreign filings and the declared reporting currency.")
     lines = [r["line"] for r in data["rows"]]
-    lines += [
-        leaf["line"]
-        for r in data["rows"]
-        if r.get("share_components") or r.get("segment_components")
-        for leaf in r["derivation_rows"]
-    ]
+    lines.extend(leaf["line"] for r in data["rows"] for leaf in r.get("derivation_rows", []))
     if data.get("scorecard_revisions"):
         lines += ["Earlier filing observations for comparison with the latest reported amounts."]
         lines += [r["line"] for r in data["scorecard_revisions"]]
     lines += [r["line"] for r in data.get("scorecard_disclosures", [])]
-    return "\n".join(head + lines) + "\n"
+    return "\n".join(head + list(dict.fromkeys(lines))) + "\n"
 
 
 def _filter_accessions(raw: dict[str, Any], keep: Callable[[str], bool]) -> None:
@@ -100,21 +71,21 @@ def download(
         raise ValueError("Company Facts issuer does not match the requested CIK")
     disclosures: list[dict[str, Any]] = []
     currency = include_filed_statements(raw, run_dir, cache_dir, cik, as_of, exclude, scorecard_rows=disclosures)
-    data = extract(raw, as_of, currency)
+    data = xbrl.extract(raw, as_of, currency)
     data["scorecard_disclosures"] = disclosures
     index = [s for s in _read_index(run_dir) if s["id"] != SOURCE_ID]
     data["earnings_index"] = raw.get("earnings_index", [])
     if not data["rows"]:
-        (run_dir / ROWS_FILE).unlink(missing_ok=True)
+        (run_dir / xbrl.ROWS_FILE).unlink(missing_ok=True)
         (run_dir / SOURCE_ID).unlink(missing_ok=True)
         log("The SEC holds no structured financial data that code can use for this company.")
         return 0
     text = render(name, data, as_of)
     (run_dir / SOURCE_ID).parent.mkdir(parents=True, exist_ok=True)
     (run_dir / SOURCE_ID).write_text(text, encoding="utf-8")
-    tmp = run_dir / (ROWS_FILE + ".tmp")
+    tmp = run_dir / (xbrl.ROWS_FILE + ".tmp")
     tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-    tmp.replace(run_dir / ROWS_FILE)
+    tmp.replace(run_dir / xbrl.ROWS_FILE)
     index.append({"id": SOURCE_ID, "kind": "sec", "chars": len(text), "form": "XBRL", "url": url, "structured": True,
                   "title": f"SEC structured data (XBRL company facts) for {name}, read by code on {as_of}"})  # fmt: skip
     _write_index(run_dir, index)
@@ -135,6 +106,9 @@ class _Rows:
 
     def __init__(self, data: dict[str, Any]) -> None:
         self.by: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+        self.extensions = list(
+            dict.fromkeys(r["tag"] for r in data["rows"] if xbrl.CHANGE_EXTENSION.fullmatch(r["tag"]))
+        )
         for r in [*data["rows"], *data.get("scorecard_revisions", [])]:
             self.by.setdefault((r["tag"], r["kind"], r["end"]), []).append(r)
         for rows in self.by.values():
@@ -143,7 +117,22 @@ class _Rows:
     def all(self, metric: str, period_type: str, end: str) -> list[dict[str, Any]]:
         """Every row that could hold this figure, whatever the tag or (for part of a year) the length."""
         kind = ROW_KIND.get(period_type, "part_year")
-        return [r for tag in TAGS.get(metric, []) for r in self.by.get((tag, kind, end), [])]
+        tags = TAGS.get(metric, [])
+        if metric == "operating_capital_change":
+            tags = tags + self.extensions
+        if metric == "long_term_debt" and (tags[0], kind, end) in self.by:
+            tags = tags[:1]  # The combined line includes leases and cannot corroborate debt alone.
+        return [r for tag in tags for r in self.by.get((tag, kind, end), [])]
+
+    def changes(self, metric: str, cash: dict[str, Any]) -> list[dict[str, Any]]:
+        """Collect nonzero changes from the same filed operating cash flow column."""
+        inline = "cash_flow" in cash
+        keys = ("accession", "start", "unit") + (("cash_flow", "column") if inline else ())
+        return [
+            r for r in self.all(metric, "fiscal_year", cash["end"])
+            if r["val"] and all(r.get(k) == cash.get(k) for k in keys)
+            and (r.get("cash_label") and cash.get("column") if inline else r["tag"] not in self.extensions)
+        ]  # fmt: skip
 
     def one(self, tags: list[str], period_type: str, end: str, like: int = 0) -> dict[str, Any] | None:
         """Pick the first matching tag by period, using like for comparable year-to-date durations."""
@@ -157,21 +146,23 @@ class _Rows:
                 rows = [r for r in rows if abs(r["days"] - like) <= 10]
             if rows:
                 # Competing annual tax periods can change the accrual numerator at the same closing date.
-                if period_type == "fiscal_year" and tag in ANNUAL_TAX_TAGS and len({r["start"] for r in rows}) != 1:
+                annual_tax = period_type == "fiscal_year" and tag in xbrl.ANNUAL_TAX_TAGS
+                if annual_tax and len({r["start"] for r in rows}) > 1:
                     return None
                 same_period = [r for r in rows if r["start"] == rows[-1]["start"]]
                 # Different economic scopes can share a date and concept without being comparable.
-                if len({fact_scope(r) for r in same_period}) > 1 and len({r["val"] for r in same_period}) > 1:
+                if len({xbrl.fact_scope(r) for r in same_period}) > 1 and len({r["val"] for r in same_period}) > 1:
                     return None
                 last = max(same_period, key=lambda r: r.get("filed", ""))
                 latest = [r for r in same_period if r.get("filed") == last.get("filed")]
                 if any(r["val"] != last["val"] for r in latest):  # a rounded repeat, e.g. "$11.2 billion", agrees
-                    last = min(latest, key=_precision)  # within its stated precision with the exact figure
-                return last if all(abs(r["val"] - last["val"]) <= _precision(r) for r in latest) else None
+                    last = min(latest, key=figures._precision)  # within its stated precision with the exact figure
+                return last if all(abs(r["val"] - last["val"]) <= figures._precision(r) for r in latest) else None
         return None
 
 
 _Block = list[tuple[str, list[float]]]
+_SUBTOTAL = re.compile(r"total adjustments|net cash .*\b(continuing|discontinued) (operations|operating activities)")
 
 
 def _amounts(line: list[str], width: int) -> list[float] | None:
@@ -182,7 +173,9 @@ def _amounts(line: list[str], width: int) -> list[float] | None:
 
 def operating_capital_blocks(content: str) -> list[_Block]:
     """Return the labelled amount rows printed under each "Change(s) in ..." heading of a filed statement."""
-    lines = [line.strip().split(" | ") for line in content.splitlines() if line.strip()]
+    # Some filings put a zero-width space in every spacer cell, including the heading.
+    lines = [[cell for cell in line.strip().split(" | ") if cell != "\u200b"] for line in content.splitlines()]
+    lines = [row for row in lines if any(row)]
     blocks: list[_Block] = []
     for index, line in enumerate(lines):
         if len(line) == 1 and re.search(r"\bchanges? in\b", line[0], re.I):
@@ -195,13 +188,19 @@ def operating_capital_blocks(content: str) -> list[_Block]:
     return blocks
 
 
-def _changes(rows: _Block, cash: float) -> list[int]:
+def _changes(rows: _Block, cash: float, labels: list[tuple[str, int]] | None = None) -> list[int]:
     """Return one column's changes, in filed units, above the row that prints the filed operating cash flow."""
-    for position, (_, totals) in enumerate(rows):
+    for position, (label, totals) in enumerate(rows):
+        if "cash" not in label or "discontinued" in label or not ("operat" in label or label == "cash from activities"):
+            continue
+        terms = rows[:position]
+        while terms and _SUBTOTAL.fullmatch(terms[-1][0]):
+            terms.pop()
         for column, total in enumerate(totals):
-            if total and cash / total in SCALES.values():
-                end = next((i for i, row in enumerate(rows[:position]) if row[0].startswith("net cash")), position)
-                return sorted(round(cells[column] * cash / total) for _, cells in rows[:end] if cells[column])
+            if total and (scale := next((n for n in SCALES.values() if cash / n == total), None)):
+                printed = [(name, round(cells[column] * scale)) for name, cells in terms if cells[column]]
+                if Counter(labels or []) <= Counter(printed):
+                    return sorted(value for _, value in printed)
     return []
 
 
@@ -221,18 +220,24 @@ def _operating_capital_rows(run_dir: Path, rows: _Rows, years: list[str]) -> lis
         cash = rows.one(TAGS["operating_cash_flow"], kind, end)
         if not cash or cash["unit"] != "USD" or rows.all("working_capital_investment", kind, end):
             continue
-        same = ("accession", "start", "unit")
-        group = [f for f in rows.all(metric, kind, end) if f["val"] and all(f[k] == cash[k] for k in same)]
-        effects = [round(OPERATING_CAPITAL_COMPONENTS[f["tag"]] * f["val"]) for f in group]
-        printed = [_changes(block, cash["val"]) for block in statements.get(cash["accession"], [])]
-        if group and sorted(effects) not in printed:
-            # an "Other" line printed under the same heading, small beside the tagged changes
-            other = [f for f in rows.all("operating_capital_residual", kind, end) if all(f[k] == cash[k] for k in same)]
-            extra = [round(OPERATING_CAPITAL_RESIDUAL[f["tag"]] * f["val"]) for f in other]
-            if len(other) == 1 and abs(extra[0]) <= RESIDUAL_SHARE * sum(map(abs, effects)):
-                group, effects = [*group, *other], [*effects, *extra]
-        if group and sorted(effects) in printed:
-            selected.extend((metric, kind, {**f, "components": len(group)}) for f in group)
+        group = rows.changes(metric, cash)
+        if not group:
+            continue
+        effects = [round(xbrl.capital_direction(f["tag"]) * f["val"]) for f in group]
+        labels = [(f["cash_label"], v) for f, v in zip(group, effects, strict=True) if f.get("cash_label")]
+        blocks = statements.get(cash["accession"], [])
+        if not any(sorted(effects) == _changes(block, cash["val"], labels) for block in blocks):
+            other = rows.changes("operating_capital_residual", cash)
+            if len(other) != 1 or other[0].get("cash_label", "other") not in {"other", "other, net"}:
+                continue
+            extra = round(xbrl.capital_direction(other[0]["tag"]) * other[0]["val"])
+            if abs(extra) > RESIDUAL_SHARE * sum(map(abs, effects)):
+                continue
+            labels.append((other[0].get("cash_label", "other"), extra))
+            if not any(sorted([*effects, extra]) == _changes(block, cash["val"], labels) for block in blocks):
+                continue
+            group += other
+        selected.extend((metric, kind, {**f, "components": len(group)}) for f in group)
     return selected
 
 
@@ -243,38 +248,25 @@ def _wanted_periods(
     interim: str | None,
     prior: str | None,
 ) -> list[tuple[str, str, str]]:
-    def periods(metrics: str, kind: str, ends: Iterable[str]) -> None:
-        """Index source observations by their filing period."""
-        wanted.extend((metric, kind, end) for metric in metrics.split() for end in ends)
-
-    bank_flows = " revenue operating_cash_flow capital_expenditures" if bank else ""
-    wanted = [(metric, "fiscal_year", end) for metric in (FLOWS_BANK if bank else FLOWS) for end in years]
-    annual = "cash_taxes cash_taxes_paid working_capital_investment statement_cash_interest consolidated_profit common_income property_sale_gains property_impairment"
-    periods(annual + bank_flows, "fiscal_year", years)
+    """Collect metrics in statement order, with a shared schedule for company and peer reports."""
+    flows = xbrl.FLOW_PERIODS
+    extra = flows["bank_extra"] if bank else []
+    annual = (xbrl.FLOWS_BANK if bank else xbrl.FLOWS) + flows["additional_annual"] + extra
+    wanted = [(m, "fiscal_year", end) for m in annual for end in years]
     if interim and prior:
-        periods("consolidated_profit common_income" + bank_flows, "year_to_date", [interim, prior])
-        periods(" ".join(PART_YEAR_BANK if bank else PART_YEAR), "year_to_date", [interim, prior])
+        partial = flows["income"] + extra + flows["bank_part_year" if bank else "part_year"]
+        wanted.extend((m, "year_to_date", end) for m in partial for end in (interim, prior))
     if interim:
         wanted.append(("diluted_shares", "quarter", interim))
 
     balance = "balance_sheet_date"
-    periods("total_equity preferred_equity", balance, dict.fromkeys([*years, *balance_dates]))
+    dates = dict.fromkeys([*years, *balance_dates])
+    wanted.extend((m, balance, end) for m in ("total_equity", "preferred_equity") for end in dates)
     if not bank:
-        periods("long_term_debt_total", balance, balance_dates)
-    headline = (
-        "total_deposits total_assets"
-        if bank
-        else "cash_and_equivalents short_term_investments long_term_debt current_debt"
-    )
-    for end in balance_dates:
-        periods(headline, balance, [end])
-    periods(
-        "cash_investments_total finance_lease_total operating_lease_total finance_lease_current finance_lease_noncurrent "
-        "operating_lease_current operating_lease_noncurrent minority_interest short_borrowings long_term_investments "
-        "convertible_debt pension_claim redeemable_minority",
-        balance,
-        balance_dates,
-    )
+        wanted.extend(("long_term_debt_total", balance, end) for end in balance_dates)
+    headline = xbrl.BALANCE_METRICS["bank" if bank else "general"]
+    wanted.extend((m, balance, end) for end in balance_dates for m in headline)
+    wanted.extend((m, balance, end) for m in xbrl.BALANCE_METRICS["common"] for end in balance_dates)
     return wanted
 
 
@@ -288,35 +280,31 @@ def _select_rows(
     selected = []
     year_tag: dict[str, str] = {}
     for metric, period_type, end in dict.fromkeys(wanted):
-        tags = [*TAGS[metric], *([DERIVED] if metric == "operating_income" else [])]
+        tags = [*TAGS[metric], *([xbrl.DERIVED] if metric == "operating_income" else [])]
         if metric == "preferred_equity":
             tags.append("NoPreferredSharesOutstanding")
+        if metric == "depreciation_amortization":
+            tags.append(xbrl.DA_SUM)
         like = 0
         if period_type == "year_to_date":
-            # Part of a year is added to and taken from the fiscal year to make the latest twelve months, so it
-            # must be the same line: only the tag behind the latest fiscal-year figure is used.
+            # Both interim columns must use the fiscal year's tag to calculate a trailing amount.
             if metric not in year_tag:
                 continue
             tags = [year_tag[metric]]
-        if period_type == "year_to_date" and end == prior:  # the same stretch of the year as the latest one
-            latest_part = rows.one(tags, "year_to_date", interim or "")
-            if not latest_part:
-                continue
-            like = latest_part["days"]
+            if end == prior:
+                if not (latest_part := rows.one(tags, period_type, interim or "")):
+                    continue
+                like = latest_part["days"]
         row = rows.one(tags, period_type, end, like)
-        if row and period_type == "year_to_date":
-            # An interim flow must begin at the fiscal opening before it can be joined to annual data.
-            prev = max((e for e in fiscal_years if e < end), default=None)
-            if not prev or row["start"] != (dt.date.fromisoformat(prev) + dt.timedelta(days=1)).isoformat():
-                continue
-        if (
-            row
-            and not row.get("share_components")
-            and (metric not in BRIDGE_METRICS or row.get("derivation_rows") or not _issuer_filed(row))
-        ):
-            selected.append((metric, period_type, row))
-            if (period_type, end) == ("fiscal_year", fiscal_years[-1]):
-                year_tag.setdefault(metric, row["tag"])
+        if not row or row.get("share_components"):
+            continue
+        if period_type == "year_to_date" and not xbrl.fiscal_year_to_date(row["start"], end, fiscal_years):
+            continue
+        if metric in figures.BRIDGE_METRICS and _issuer_filed(row) and not row.get("derivation_rows"):
+            continue
+        selected.append((metric, period_type, row))
+        if (period_type, end) == ("fiscal_year", fiscal_years[-1]):
+            year_tag.setdefault(metric, row["tag"])
     return selected
 
 
@@ -328,7 +316,7 @@ def _credit_bridge_rows(
     }
     return [
         (metric, "balance_sheet_date", r)
-        for metric in sorted(BRIDGE_METRICS | {"total_assets"})
+        for metric in sorted(figures.BRIDGE_METRICS | {"total_assets"})
         for end in sorted(
             set(balance_dates)
             | (cover_dates if metric == "common_shares_outstanding" else set())
@@ -358,13 +346,13 @@ def _filled_figure(
     metric: str, period_type: str, row: dict[str, Any], currency: str, lines: set[str], source: str = SOURCE_ID
 ) -> FiledFigure:
     end = row["end"]
-    number = abs(row["val"]) if metric in MAGNITUDES else row["val"]
-    it: FiledFigure = {"id": f"{AGENT}.{metric}_{period_type}_{end}", "agent": AGENT, "type": "figure", "question": "figures",
+    number = abs(row["val"]) if metric in figures.MAGNITUDES else row["val"]
+    it: FiledFigure = {"id": f"{xbrl.AGENT}.{metric}_{period_type}_{end}", "agent": xbrl.AGENT, "type": "figure", "question": "figures",
           "metric": metric, "period_type": period_type, "period_end": end, "value": row["value"],
-          "scale": row["scale"], "source": source, "passage": row["line"], "context": HEADER, "company": "",
+          "scale": row["scale"], "source": source, "passage": row["line"], "context": xbrl.HEADER, "company": "",
           "period_start":row["start"],"unit":row["unit"],"definition":row["tag"],"issuer":row.get("issuer",""),
-          "filing":row.get("accession") or row["line"],"sign_convention":"magnitude" if metric in MAGNITUDES else "as filed",
-          "currency":"" if row["unit"]=="shares" else currency,"number": float(number), "status": "kept", "source_kind": "sec", "checker": CHECKER,
+          "filing":row.get("accession") or row["line"],"sign_convention":"magnitude" if metric in figures.MAGNITUDES else "as filed",
+          "currency":"" if row["unit"]=="shares" else currency,"number": float(number), "status": "kept", "source_kind": "sec", "checker": xbrl.CHECKER,
           "check_reason": "read by code from the data the company filed with the SEC",
           "structured": {"status": "filled", "tag": row["tag"]}}  # fmt: skip
     if row.get("row_id") and (_issuer_filed(row) or row.get("derivation_rows")):
@@ -372,20 +360,20 @@ def _filled_figure(
         suffix = hashlib.sha256(repr((row["row_id"], row["line"], refs)).encode()).hexdigest()[:16]
         it["id"] += "_" + suffix
     authority = row_authority(row, metric, source)
-    plain = (
-        not row.get("derived")
-        and not row.get("share_components")
-        and not row.get("segment_components")
-        and row["tag"] != "NoPreferredSharesOutstanding"
-    )
-    if authority and plain:
-        it["authority"] = authority
     derivation_rows = row.get("derivation_rows", [])
+    if (
+        authority
+        and not derivation_rows
+        and not any(row.get(k) for k in ("formula", "derived", "segment_components", "share_components"))
+    ):
+        it["authority"] = authority
     inputs: list[DerivationInput] = []
     for leaf in derivation_rows:
         leaf_metric = next((m for m, tags in TAGS.items() if leaf["tag"] in tags), leaf["tag"])
         leaf_authority = row_authority(leaf, leaf_metric, source)
         if leaf_authority and leaf["line"] in lines:
+            if row.get("segment_components"):
+                leaf_authority["decimals"] = leaf.get("decimals", "")
             inputs.append({"id": leaf["row_id"], "authority": leaf_authority})
     if inputs and len(inputs) == len(derivation_rows):
         it["derivation"] = {"formula": row["formula"], "inputs": [leaf["id"] for leaf in inputs], "figures": inputs}
@@ -395,7 +383,7 @@ def _filled_figure(
                               "operating income line)," if row.get("derived") else "")  # fmt: skip
     when = {"fiscal_year": "the fiscal year ended", "year_to_date": f"the period from {row['start']} to",
             "quarter": "the quarter (three months) ended", "balance_sheet_date": "the balance sheet date"}[period_type]  # fmt: skip
-    unit = "per share" if row["unit"] == "USD/shares" else unit_label(row["unit"], "units")
+    unit = "per share" if row["unit"] == "USD/shares" else xbrl.unit_label(row["unit"], "units")
     it["text"] = (
         f"{what} for {when} {end} was {row['value']}"
         + ("" if row["scale"] == "units" else f" {row['scale'][:-1]}")
@@ -423,7 +411,7 @@ def _peer_rows(
         _filter_accessions(raw, lambda accession: accession == filing["accession"])
 
     currency = include_filed_statements(raw, run, cache, cik, filing["filed"], source=filing)
-    data = extract(raw, filing["filed"], currency)
+    data = xbrl.extract(raw, filing["filed"], currency)
     current = filing["period"]
     years = [end for end in data["fiscal_years"] if end <= current][-2:]
     metrics = ["net_interest_income", "noninterest_income", "net_income"] if bank else ["revenue", "operating_income"]
@@ -433,7 +421,7 @@ def _peer_rows(
     source = f"sources/sec/peer-facts-{Path(filing['id']).stem}.txt"
     passages = {r["line"] for _, _, r in selected}
     passages.update(leaf["line"] for _, _, r in selected for leaf in r.get("derivation_rows", []))
-    text = "\n".join([HEADER, *sorted(passages)]) + "\n"
+    text = "\n".join([xbrl.HEADER, *sorted(passages)]) + "\n"
     if selected:
         (run / source).write_text(text, encoding="utf8")
     figures = []
@@ -486,7 +474,7 @@ def apply(
     run_dir: Path, items: list[dict[str, Any]], bank: bool, *, historical_balances: bool = False
 ) -> dict[str, Any]:
     """Append source-bound filed figures and return the number added and reconstructed operating periods."""
-    path = run_dir / ROWS_FILE
+    path = run_dir / xbrl.ROWS_FILE
     if not path.exists() or not (run_dir / SOURCE_ID).exists():
         return {}
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -497,7 +485,7 @@ def apply(
         if (
             item["type"] == "figure"
             and not item.get("company")
-            and item.get("agent") not in (AGENT, "filing")
+            and item.get("agent") not in (xbrl.AGENT, "filing")
             and not item.get("reader_verification")
         ):
             item["incompatible"] = (
@@ -522,7 +510,7 @@ def apply(
         (metric, kind, prior)
         for metric, kind, row in selected
         for prior in rows.by[row["tag"], row["kind"], row["end"]]
-        if prior.get("accession") and fact_scope(prior) == fact_scope(row) and prior is not row
+        if prior.get("accession") and xbrl.fact_scope(prior) == xbrl.fact_scope(row) and prior is not row
     ]
     for metric, period_type, row in [*selected, *bridge_rows, *comparatives, *revenue_comparatives, *working_capital]:
         if row["line"] not in lines:
@@ -532,6 +520,6 @@ def apply(
             items.append(dict(it))
             ids.add(it["id"])
             filled += 1
-    derived = sorted(it["period_end"] for it in items if it.get("agent") == AGENT
-                     and it.get("structured", {}).get("tag") == DERIVED and it["period_type"] == "fiscal_year")  # fmt: skip
+    derived = sorted(it["period_end"] for it in items if it.get("agent") == xbrl.AGENT
+                     and it.get("structured", {}).get("tag") == xbrl.DERIVED and it["period_type"] == "fiscal_year")  # fmt: skip
     return {"filled": filled, "derived_operating_income": derived}

@@ -255,27 +255,8 @@ class Facts:
 
     def capex(self, end: str) -> list[dict[str, Any]]:
         """Use an inclusive filed total or distinct productive-asset purchases."""
-        tags: dict[str, list[dict[str, Any]]] = {}
-        rows = self.consolidated("capital_expenditures", end)
-        if filed := any(r["id"].startswith("sec_data.primary_") for r in rows):
-            accession = _accession(max(rows, key=_filed))
-            rows = [r for r in rows if _accession(r) == accession]
-        for row in rows:
-            tag = _tag(row).replace("PaymentsToAcquirePropertyAndEquipment", "PaymentsToAcquirePropertyPlantAndEquipment")  # fmt: skip
-            if filed and tag != "PaymentsToAcquireProductiveAssets":
-                tag = row["context"]
-            tags.setdefault(tag, []).append(row)
-        if total := tags.get("PaymentsToAcquireProductiveAssets"):
-            return [self.latest(total, "total capital spending", end)]
-        if filed:
-            return [self.latest(peers, "capital spending", end) for peers in tags.values()]
-        components = [
-            self.latest(tags[tag], "capital spending", end)
-            for group in scorecard_inputs.CAPEX_COMPONENTS
-            if (tag := next((t for t in group if t in tags), ""))
-        ]
-        primary = tags.get("capital_expenditures") or tags.get("Purchases of property and equipment in investing cash flows")  # fmt: skip
-        return components or ([self.latest(primary, "capital spending", end)] if primary else [])
+        groups = scorecard_inputs.spending_groups(self.consolidated("capital_expenditures", end))
+        return [self.latest(rows, "capital spending", end) for rows in groups]
 
     def revenue_growth(self) -> float:
         """Measure CAGR across the latest four filed revenue observations."""
@@ -385,7 +366,7 @@ class Facts:
             return self.diluted_change()
         first, last = ends[0], ends[-1]
         metrics = {"common_shares_outstanding", "economic_common_shares", "diluted_eps"}
-        rows = [r for r in self.rows if r["metric"] in metrics and r["period_end"] in (first, last)]
+        rows = [r for r in self.rows if r["metric"] in metrics and first <= r["period_end"] <= last]
         a, b = (figures.common_shares(rows, day) for day in (first, last))
         if (not a or not b or a["classes"] != b["classes"] or a.get("equal_eps_classes") != b.get("equal_eps_classes")
                 or a.get("class_ratios") != b.get("class_ratios")):  # fmt: skip

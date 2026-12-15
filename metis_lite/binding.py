@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from . import reader, reader_statements, share_reconciliation
+from . import xbrl_facts as xbrl
 from .figures import MAGNITUDES, METRICS, SCALES, cik, filed_shape, fmt
 from .filing_recovery import PRIMARY_TAGS, REPORT_BASES, TABLE_PREFIX
 from .reference_data import FILING_REFERENCE
@@ -17,15 +18,7 @@ from .same_date_claims import BASES as BRIDGE_BASES
 from .same_date_claims import NONCURRENT_MARKETABLE_TAGS
 from .source_records import EvidenceSource, SourceIndex
 from .text import NUM_RE, normalize, parse_number
-from .xbrl_facts import (
-    FOREIGN_ANNUALS,
-    OPERATING_CAPITAL_EFFECTS,
-    TAGS,
-    filed_statement,
-    statement_unit,
-    unit_label,
-    value_text,
-)
+from .xbrl_facts import TAGS
 
 PERIODS: dict[str, str] = FILING_REFERENCE["period_labels"]
 BRIDGE_FLOWS = {"statement_interest", "statement_cash_interest", "statement_consolidated_pretax"}
@@ -44,10 +37,13 @@ def _structured_amount(authority: dict[str, Any], cells: list[str]) -> float | N
     if (
         len(cells) != 6
         or cells[1] != authority["basis"]
-        or cells[4] != unit_label(authority["unit"], authority["scale"])
+        or cells[4] != xbrl.unit_label(authority["unit"], authority["scale"])
         or any(authority[key] not in cells[5] for key in ("filed", "accession"))
         or any(authority[key] not in cells[2] for key in ("start", "end"))
     ):
+        return None
+    context = re.search(r" \? context (\S+)", cells[5])
+    if context and context[1] != authority.get("column"):
         return None
     return parse_number(cells[3])
 
@@ -89,9 +85,37 @@ def _derived_leaves_match(
         ):
             return False
         printed = _structured_amount(authority, authority["passage"].split(" | "))
-        if printed is None or printed * SCALES[authority["scale"]] != authority["value"]:
+        if printed != authority["value"] / SCALES[authority["scale"]]:
             return False
     return True
+
+
+def _segment_sum(leaves: list[dict[str, Any]], tag: str, currency: str) -> float | None:
+    count = len(leaves) // 2
+    parts, assets = leaves[:count], leaves[count:]
+    if count < 2 or len(assets) != count + 1 or assets[-1].get("dimensions"):
+        return None
+    members: list[tuple[str, str]] = []
+    for i, a in enumerate(leaves):
+        dims = a.get("dimensions", {})
+        if (
+            a["basis"] != "us-gaap:" + (tag if i < count else "Assets")
+            or a["unit"] != currency
+            or a.get("security_class")
+            or not a.get("column")
+            or not isinstance(dims, dict)
+            or not a["passage"].endswith(xbrl.segment_context(a))
+        ):
+            return None
+        if i < 2 * count:
+            if len(dims) != 1 or not all(isinstance(v, str) and v for v in (*dims, *dims.values())):
+                return None
+            members.extend(dims.items())
+    if members[:count] != members[count:] or len(set(members)) != count or len({k for k, _ in members}) != 1:
+        return None
+    if xbrl.assets_reconcile([dict(a, signed=a["value"]) for a in assets]):
+        return sum(a["value"] for a in parts)
+    return None
 
 
 def _evaluate_derivation(
@@ -105,6 +129,25 @@ def _evaluate_derivation(
     first = authorities[0]
     tags = [a["basis"].removeprefix("us-gaap:") for a in authorities]
     vals = [a["value"] for a in authorities]
+    if formula == xbrl.SEGMENT_SUM and period_type == "balance_sheet_date":
+        tag = row.get("definition")
+        if metric and tag in TAGS.get(metric, []):
+            return _segment_sum(authorities, tag, currency)
+        return None
+    if metric == "depreciation_amortization" and formula == row.get("definition") == xbrl.DA_SUM:
+        if (
+            len(tags) == 2
+            and tags[1] == "AmortizationOfIntangibleAssets"
+            and xbrl.separate_depreciation(tags[0], first["passage"].partition(" | ")[0])
+            and [a["metric"] for a in authorities] == [metric, tags[1]]
+            and first.get("column")
+            and first["column"] == authorities[1].get("column")
+            and min(vals) >= 0
+            and period_type != "balance_sheet_date"
+            and all(a["unit"] == currency and not a.get("dimensions") for a in authorities)
+        ):
+            return sum(vals)
+        return None
     if metric == "preferred_equity":
         if (
             period_type != "balance_sheet_date"
@@ -190,8 +233,10 @@ def derived_authority(
     ):
         return None
 
-    foreign = (company or {}).get("annual_form", "").removesuffix("/A") in FOREIGN_ANNUALS
-    if not all(filed_statement(a, {}, foreign, sources.values() if sources is not None else None) for a in authorities):
+    foreign = (company or {}).get("annual_form", "").removesuffix("/A") in xbrl.FOREIGN_ANNUALS
+    if not all(
+        xbrl.filed_statement(a, {}, foreign, sources.values() if sources is not None else None) for a in authorities
+    ):
         return None
     if not _derived_leaves_match(row, authorities, issuer, cutoff, excluded, sources):
         return None
@@ -211,7 +256,7 @@ def derived_authority(
     ):
         return None
     return {
-        **first,
+        **{k: v for k, v in first.items() if shares or k not in ("column", "dimensions", "decimals")},
         "metric": metric,
         "basis": row["definition"],
         "value": calculated,
@@ -277,7 +322,8 @@ def _printed_value_matches(
     value: float,
 ) -> bool:
     basis = a["basis"]
-    factor = SCALES[a["scale"]]
+    # Compare in the printed units. Scaling a decimal back up can lose a digit in binary floating point.
+    expected = value / SCALES[a["scale"]]
     cells = a["passage"].split(" | ")
     if src.get("structured"):
         if src.get("filing_table"):
@@ -288,7 +334,11 @@ def _printed_value_matches(
                 "balance_sheet_date": f"at {a['end']}",
                 "fiscal_year": f"fiscal year ended {a['end']} ({a['start']} to {a['end']})",
             }.get(period_type)
-            if primary and metric in {"revenue", "diluted_eps"} and period_type in ("year_to_date", "quarter"):
+            if (
+                primary
+                and metric in {"revenue", "diluted_eps", "capital_expenditures"}
+                and period_type in ("year_to_date", "quarter")
+            ):
                 period = f"{a['start']} to {a['end']}"
             label = METRICS[metric]
             if primary and metric == "diluted_eps":
@@ -311,14 +361,15 @@ def _printed_value_matches(
             ):
                 return False
             cells = cells[:6]
-        elif basis.removeprefix("us-gaap:") not in (
-            OPERATING_CAPITAL_EFFECTS if metric == "operating_capital_change" else TAGS.get(metric, [])
-        ):  # an operating-capital change can be the "Other" residual printed with the changes
+        elif metric == "operating_capital_change":
+            if not xbrl.capital_direction(basis):
+                return False
+        elif basis.removeprefix("us-gaap:") not in TAGS.get(metric, []):
             return False
         printed = [_structured_amount(a, cells)]
     else:
         printed = [parse_number(token.group()) for token in NUM_RE.finditer(a["passage"])]
-    return any(raw is not None and (abs(raw) if metric in MAGNITUDES else raw) * factor == value for raw in printed)
+    return any(raw is not None and (abs(raw) if metric in MAGNITUDES else raw) == expected for raw in printed)
 
 
 def figure_context_matches(
@@ -331,7 +382,7 @@ def figure_context_matches(
     """Check that an observation and its filing identify the same issuer, period, metric and units."""
     issuer, currency = cik(authority["cik"]), authority["currency"]
     metric = authority["metric"]
-    unit = statement_unit(metric, currency)
+    unit = xbrl.statement_unit(metric, currency)
     embedded = re.search(r"(?:/edgar/data/|/companyfacts/CIK)(\d+)(?:/|\.json)", source.get("url", ""), re.I)
     source_cik = cik(source.get("cik") or (embedded[1] if embedded else ""))
     peer = figure.get("company") or ""
@@ -364,10 +415,10 @@ def figure_context_matches(
         and (not own or not currency or currency == own.get("reporting_currency", "USD"))
         and all(authority[key] == figure.get(key) for key in ("source", "passage"))
         and source.get("kind") == "sec"
-        and filed_statement(
+        and xbrl.filed_statement(
             authority,
             source,
-            ((own or {}).get("annual_form") or source.get("form", "")).removesuffix("/A") in FOREIGN_ANNUALS,
+            ((own or {}).get("annual_form") or source.get("form", "")).removesuffix("/A") in xbrl.FOREIGN_ANNUALS,
             sources.values() if sources is not None else None,
         )
     )
@@ -432,10 +483,7 @@ def _filed_observation(
             return None
     if not math.isfinite(value) or value != f.get("number") or a.get("inputs") or a.get("formula") or f.get("derived"):
         return None
-    if metric in BRIDGE_BASES and (
-        metric not in {"statement_cash_interest", "redeemable_minority", "finance_lease_total"}
-        or src.get("bridge_table")
-    ):
+    if metric in BRIDGE_BASES and (src.get("bridge_table") or metric not in TAGS):
         if _bridge_amount(f, a, src) != value:
             return None
     elif not _printed_value_matches(a, src, metric, period_type, value):
@@ -450,7 +498,7 @@ def display(a: dict[str, Any]) -> str:
         value = abs(value)
     if metric in REPORT_BASES and a.get("source", "").startswith(TABLE_PREFIX):
         scale = a["scale"]
-        digits, _ = value_text(value / SCALES[scale], unit + "/shares")
+        digits, _ = xbrl.value_text(value / SCALES[scale], unit + "/shares")
         prefix = "$" if unit == "USD" else unit + " "
         return prefix + digits + ("" if scale == "units" else " " + scale.removesuffix("s"))
     rendered = fmt(value, {"USD": "usd", "USD/shares": "usd_per_share"}.get(unit, unit))

@@ -10,16 +10,15 @@ from datetime import date
 from pathlib import Path
 from typing import Any, TypeGuard
 
-from .figures import MAGNITUDES, FigureAuthority, filed_authority
+from .figures import MAGNITUDES, FigureAuthority, _filed, _scope, filed_authority, same_value
 from .filing_types import FILING_CONCEPTS, row_authority
-from .scorecard_evidence import own_sources
-from .text import passage_found
+from .scorecard_evidence import _checked_source, own_sources
 from .xbrl_facts import fact_scope
 
 # Scope-specific concepts. Generic provisions and gross charge-offs are different measures.
-CREDIT_TAGS, DECLARED_DIVIDEND_TAGS, REVENUE_TAGS, BORROWING_TAGS, CAPITAL_TAGS = (
-    {key: (metric, label) for key, (metric, label) in FILING_CONCEPTS[group].items()}
-    for group in ("credit_tags", "declared_dividend_tags", "revenue_tags", "borrowing_tags", "capital_tags")
+CREDIT_TAGS, DECLARED_DIVIDEND_TAGS, REVENUE_TAGS, BORROWING_TAGS, CAPITAL_TAGS, ADDITIONAL_TAGS = (
+    {key: (metric, label) for key, (metric, label) in FILING_CONCEPTS[group + "_tags"].items()}
+    for group in ("credit", "declared_dividend", "revenue", "borrowing", "capital", "additional")
 )
 REVENUE_TOTALS = ("Revenues", "RegulatedAndUnregulatedOperatingRevenue", "Revenue", "SalesRevenueNet")
 CAPEX_COMPONENTS = tuple(tuple(group) for group in FILING_CONCEPTS["capex_components"])
@@ -27,17 +26,7 @@ CAPEX_TAGS = {
     tag: ("capital_expenditures", "Capital spending")
     for tag in ("PaymentsToAcquireProductiveAssets", *(tag for group in CAPEX_COMPONENTS for tag in group))
 }
-EXTRA_TAGS = {
-    **REVENUE_TAGS,
-    **CREDIT_TAGS,
-    **DECLARED_DIVIDEND_TAGS,
-    **CAPITAL_TAGS,
-    "CommonStockSharesOutstanding": ("common_shares_outstanding", "Common shares outstanding"),
-    "PreferredStockSharesOutstanding": ("preferred_shares", "Preferred shares outstanding"),
-    "PreferredStockValue": ("preferred_equity", "Preferred equity"),
-    "PreferredStockValueOutstanding": ("preferred_equity", "Preferred equity outstanding"),
-    "PaymentsOfDividendsCommonStock": ("dividends_paid", "Cash dividends paid on common stock"),
-}
+EXTRA_TAGS = REVENUE_TAGS | CREDIT_TAGS | DECLARED_DIVIDEND_TAGS | CAPITAL_TAGS | ADDITIONAL_TAGS
 SCORECARD_TAGS = EXTRA_TAGS | BORROWING_TAGS | CAPEX_TAGS
 SCORECARD_TAGS.update(dict.fromkeys(REVENUE_TOTALS, ("revenue", "Reported revenue")))
 SCORECARD_TAGS["WeightedAverageNumberOfDilutedSharesOutstanding"] = ("diluted_shares", "Diluted shares")
@@ -66,6 +55,60 @@ def period_metrics(rows: list[Row], kind: str = "fiscal_year") -> PeriodMetrics:
         if row["period_type"] == kind:
             periods.setdefault(row["period_end"], {}).setdefault(row["metric"], []).append(row)
     return periods
+
+
+def spending_groups(rows: list[Row]) -> list[list[Row]]:
+    """Group alternative observations of each distinct spending line, preferring an inclusive total."""
+    if len({_scope(r) for r in rows}) != 1 or not all(r.get("authority") for r in rows):
+        return []
+    primary = [r for r in rows if r["id"].startswith("sec_data.primary_")]
+    if primary:
+        latest = max(map(_filed, primary))
+        rows = [r for r in primary if _filed(r) == latest]
+        if len({(r["authority"]["accession"], r["authority"]["column"]) for r in rows}) != 1:
+            return []
+    tags: dict[str, list[Row]] = {}
+    for row in rows:
+        tag = row["authority"]["basis"].split(":")[-1]
+        if tag == "PaymentsToAcquirePropertyAndEquipment":
+            tag = "PaymentsToAcquirePropertyPlantAndEquipment"
+        if primary and tag != "PaymentsToAcquireProductiveAssets":
+            tag = row["context"]
+        tags.setdefault(tag, []).append(row)
+    if total := tags.get("PaymentsToAcquireProductiveAssets"):
+        if primary and any(abs(r["value"]) > abs(total[0]["value"]) for r in rows):
+            return []
+        return [total]
+    if primary:
+        return list(tags.values())
+    groups = [tags[t] for group in CAPEX_COMPONENTS if (t := next((k for k in group if k in tags), ""))]
+    fallback = tags.get("capital_expenditures") or tags.get(
+        "Purchases of property and equipment in investing cash flows"
+    )
+    return groups or ([fallback] if fallback else [])
+
+
+def with_spending_totals(figures: list[Row]) -> list[Row]:
+    """Give history and reinvestment the same spending lines, preserving every contributing figure ID."""
+    out = []
+    periods: dict[tuple[str, str], list[Row]] = {}
+    for row in figures:
+        if row["metric"] != "capital_expenditures":
+            out.append(row)
+        else:
+            periods.setdefault((row["period_type"], row["period_end"]), []).append(row)
+    for rows in periods.values():
+        groups = spending_groups(rows) if len(rows) > 1 else [rows]
+        parts = [f for group in groups if (f := same_value(group))]
+        if len(parts) != len(groups) or len({(f.get("period_start"), perimeter(f)) for f in parts}) != 1:
+            continue
+        total = dict(parts[0], inputs=[r["id"] for r in parts])
+        if len(parts) > 1:
+            total.pop("authority", None)
+            total["value"] = sum(abs(r["value"]) for r in parts)
+            total["definition"] = " + ".join(sorted(r["authority"]["basis"].removeprefix("us-gaap:") for r in parts))
+        out.append(total)
+    return out
 
 
 def consolidated(row: dict[str, Any]) -> bool:
@@ -99,27 +142,17 @@ def saved_inputs(run_dir: Path, sources: dict[str, Any]) -> list[dict[str, Any]]
         return []
     data = json.loads(path.read_bytes())
     rows = [*data["rows"], *data.get("scorecard_revisions", []), *data.get("scorecard_disclosures", [])]
-    return [
-        r
-        for r in typed_rows(rows, lines)
-        if r["period_type"] != "fiscal_year" or r["period_end"] in data["fiscal_years"]
-    ]
+    years = set(data["fiscal_years"])
+    return [r for r in typed_rows(rows, lines) if r["period_type"] != "fiscal_year" or r["period_end"] in years]
 
 
 def _filed_measure(figure_id: str, authority: FigureAuthority, kind: str, approach: str) -> Row:
     metric, value = authority["metric"], authority["value"]
     return dict(
-        id=figure_id,
-        authority=authority,
-        metric=metric,
-        value=abs(value) if metric in MAGNITUDES else value,
-        period_end=authority["end"],
-        period_start=authority["start"],
-        period_type=kind,
-        unit=authority["unit"],
-        currency=authority["currency"],
-        regulatory_approach=approach,
-    )
+        id=figure_id, authority=authority, metric=metric, regulatory_approach=approach,
+        value=abs(value) if metric in MAGNITUDES else value, unit=authority["unit"], currency=authority["currency"],
+        period_start=authority["start"], period_end=authority["end"], period_type=kind,
+    )  # fmt: skip
 
 
 def typed_rows(rows: list[dict[str, Any]], lines: set[str]) -> list[dict[str, Any]]:
@@ -132,12 +165,9 @@ def typed_rows(rows: list[dict[str, Any]], lines: set[str]) -> list[dict[str, An
     out = []
     for row in rows:
         tag = row["tag"]
-        metric = (
-            row.get("scorecard_revision_metric")
-            or revisions.get((tag, fact_scope(row)))
-            or SCORECARD_TAGS.get(tag, ("", ""))[0]
-        )
-        if row.get("share_components") or row.get("segment_components") or not metric or row["line"] not in lines:
+        revision = row.get("scorecard_revision_metric") or revisions.get((tag, fact_scope(row)))
+        metric = revision or SCORECARD_TAGS.get(tag, ("", ""))[0]
+        if row.get("derivation_rows") or not metric or row["line"] not in lines:
             continue
         authority = row_authority(row, metric, SOURCE)
         if authority is None:
@@ -156,17 +186,7 @@ def typed_rows(rows: list[dict[str, Any]], lines: set[str]) -> list[dict[str, An
 
 # The stated requirement must already include buffers. A reported regulatory minimum alone
 # and a ratio from an unnamed regulatory approach do not authorize a buffer calculation.
-CET1_LABELS = {
-    "cet1_ratio": (r"\b(?:CET1|common equity tier 1) (?:capital )?ratio\b", r"\bbinding\b"),
-    "cet1_minimum": (
-        r"\b(?:CET1|common equity tier 1)\b.{0,100}\b(?:minimum|required|requirement)\b",
-        r"\binclud(?:es|ing)\b.{0,55}\bbuffers?\b",
-    ),
-    "cet1_stressed_ratio": (
-        r"\bstressed (?:CET1|common equity tier 1) (?:capital )?ratio\b",
-        r"\b(?:unrealized|unrecognized)\b",
-    ),
-}
+CET1_LABELS = FILING_CONCEPTS["cet1_labels"]
 
 
 def regulatory_inputs(
@@ -177,14 +197,11 @@ def regulatory_inputs(
     filed = own_sources(company, sources)
     for claim in claims:
         metric = claim.get("question", "").removeprefix("scorecard.feature.")
-        if metric not in CET1_LABELS or claim.get("status") != "kept" or claim.get("incompatible"):
+        if metric not in CET1_LABELS or not (source := _checked_source(claim, filed)):
             continue
         source_id = claim.get("source", "")
-        source = filed.get(source_id)
         passage = " ".join(claim.get("passage", "").split())
-        if not source or not source.get("period") or not passage:
-            continue
-        if not passage_found(passage, source.get("content", "")):
+        if not source.get("period"):
             continue
         approach = re.findall(r"\b(standardized|advanced) approach\b", passage, re.I)
         amounts = re.findall(r"(?<![\d.])(\d+(?:\.\d+)?)\s*%", passage)
@@ -203,19 +220,10 @@ def regulatory_inputs(
             continue
         basis = f"filing:reported {metric} under {approach[0].lower()} approach"
         authority = filed_authority(
-            cik=str(company["cik"]),
-            metric=metric,
-            basis=basis,
-            start="",
-            end=end,
-            filed=source["filed"],
-            accession=source["accession"],
-            unit="percent",
-            scale="units",
-            value=value,
-            source=source_id,
-            passage=claim["passage"],
-        )
+            cik=str(company["cik"]), metric=metric, basis=basis, start="", end=end,
+            filed=source["filed"], accession=source["accession"], unit="percent", scale="units",
+            value=value, source=source_id, passage=claim["passage"],
+        )  # fmt: skip
         if authority and 0 <= value <= 100:
             immutable = hashlib.sha256(repr(authority).encode()).hexdigest()[:20]
             out.append(

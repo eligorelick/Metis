@@ -133,15 +133,15 @@ def cache_path(cache: Path, url: str) -> Path:
 
 
 def primary_sources(run: Path, as_of: str, excluded: Iterable[str], forms: Iterable[str]) -> list[FilingSource]:
-    """Select at most one original filing per URL, ordered by the date the issuer filed it."""
-    sources = {
-        s["url"]: s
+    """Select original filing items, ordered by filing date and item."""
+    sources = (
+        s
         for s in dated_sources(sec._read_index(run), as_of, excluded)
         if s.get("form", "") in forms
         and s.get("period")
         and not (s.get("rival") or s.get("structured") or s.get("bridge_table") or s.get("filing_table"))
-    }
-    return sorted(sources.values(), key=lambda s: (s["filed"], s.get("id", "")))
+    )
+    return sorted(sources, key=lambda s: (s["filed"], s["id"]))
 
 
 def read_inline(path: Path, cik: int, digest: str = "") -> meaning.InlineFiling | None:
@@ -218,25 +218,24 @@ def include_filed_statements(
         shares = _share_contexts(rows, text, src.get("period", ""), listings)
         consolidated = (r for r in rows if not r["dimensions"] and r["definition"] not in SHARE_COUNTS)
         for r in chain(consolidated, shares, segment_totals(rows, concepts)):
-            if r["definition"] not in concepts or (r["definition"] == COVER_SHARES and r["period_end"] > src["filed"]):
+            if r.get("cash_label") and xbrl_facts.CHANGE_EXTENSION.fullmatch(r["definition"]):
+                raw.setdefault("change_extensions", {})[r["definition"]] = (
+                    "operating_capital_change",
+                    r["cash_label"],
+                )
+            elif r["definition"] not in concepts or (
+                r["definition"] == COVER_SHARES and r["period_end"] > src["filed"]
+            ):
                 continue
             ns, _, tag = r["definition"].partition(":")
             units = raw["facts"].setdefault(ns, {}).setdefault(tag, {"units": {}})["units"]
-            units.setdefault(r["unit"], []).append(
-                dict(
-                    start=r["period_start"],
-                    end=r["period_end"],
-                    accn=src["accession"],
-                    val=r["signed"],
-                    filed=src["filed"],
-                    form=src["form"],
-                    **{key: r[key] for key in INLINE_FIELDS},
-                    **{key: r.get(key, default) for key, default in SHARE_FIELDS.items()},
-                    common_listings=listings
-                    if tag == share_reconciliation.OUTSTANDING or r["definition"] == COVER_SHARES
-                    else [],
-                )
-            )
+            is_share = tag == share_reconciliation.OUTSTANDING or r["definition"] == COVER_SHARES
+            units.setdefault(r["unit"], []).append(dict(
+                start=r["period_start"], end=r["period_end"], val=r["signed"], common_listings=listings if is_share else [],
+                accn=src["accession"], filed=src["filed"], form=src["form"],
+                **{k: r[k] for k in (*INLINE_FIELDS, "cash_flow", "cash_label", "segment_assets") if k in r},
+                **{k: r.get(k, default) for k, default in SHARE_FIELDS.items()},
+            ))  # fmt: skip
     _filter_operating_scope(raw, segment_operating, consolidated_operating)
     _recheck_vintages(raw, cache, cik, as_of, sources)
     return currency
@@ -249,35 +248,34 @@ def segment_totals(rows: list[dict[str, Any]], concepts: set[str]) -> list[dict[
     and every segment files the balance once."""
     instant = [r for r in rows if not r["period_start"] and r["definition"] in concepts | {"us-gaap:Assets"}]
     consolidated = {(r["definition"], r["period_end"], r["unit"]) for r in instant if not r["dimensions"]}
-    totals = {
-        (r["period_end"], r["unit"]): r for r in instant if r["definition"] == "us-gaap:Assets" and not r["dimensions"]
-    }
+    totals: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     by: dict[tuple[str, str, str, str], dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
     for r in instant:
-        if len(r["dimensions"]) == 1:
+        if r["definition"] == "us-gaap:Assets" and not r["dimensions"]:
+            totals[r["period_end"], r["unit"]].append(r)
+        elif len(r["dimensions"]) == 1:
             [(axis, member)] = r["dimensions"].items()
             if not axis.endswith(("ClassOfStockAxis", "EquityComponentsAxis")):
                 by[r["definition"], r["period_end"], r["unit"], axis][member].append(r)
     found: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
     for (definition, end, unit, axis), members in by.items():
-        total = totals.get((end, unit))
+        balances = totals[end, unit]
         assets = by.get(("us-gaap:Assets", end, unit, axis), {})
-        if definition == "us-gaap:Assets" or (definition, end, unit) in consolidated or not total or len(members) < 2:
+        if definition == "us-gaap:Assets" or (definition, end, unit) in consolidated or len(members) < 2:
             continue
         if set(assets) != set(members) or any(
-            len({f["signed"] for f in group}) != 1 for group in (*assets.values(), *members.values())
+            len({f["signed"] for f in group}) != 1 for group in (balances, *assets.values(), *members.values())
         ):
             continue
-        parts = [group[0] for group in assets.values()]
-        slack = sum(share_reconciliation.rounding(f) for f in (*parts, total))
-        if abs(sum(f["signed"] for f in parts) - total["signed"]) > slack:
+        parts = [assets[m][0] for m in sorted(members)] + [balances[0]]
+        if not xbrl_facts.assets_reconcile(parts):
             continue
         facts = [members[m][0] for m in sorted(members)]
-        precision = [int(d) for f in facts if str(d := f.get("decimals", "")).lstrip("-").isdigit()]
+        precision = [int(d) for f in facts if share_reconciliation.DECIMALS.fullmatch(str(d := f.get("decimals", "")))]
         found[definition, end, unit].append({**facts[0], "dimensions": {}, "column": "", "printed": "",
                     "signed": sum(f["signed"] for f in facts),
                     "decimals": str(min(precision)) if len(precision) == len(facts) else "",  # unknown, never exact
-                    "segment_components": facts})  # fmt: skip
+                    "segment_components": facts, "segment_assets": parts})  # fmt: skip
     # two breakdowns that both make up the company must give the same total, or neither is used
     return [sums[0] for sums in found.values()
             if all(abs(r["signed"] - sums[0]["signed"]) <= sum(map(share_reconciliation.rounding,
@@ -541,10 +539,8 @@ def _filed_basic_eps_numerators(facts: list[dict[str, Any]], end: str) -> list[d
         def rounding(row: dict[str, Any]) -> float:
             """Return half a unit at the filed precision."""
             decimals = row["decimals"]
-            if decimals == "INF":
-                return 0.0
-            if decimals.lstrip("-").isdigit():
-                return 0.5 * 10 ** -int(decimals)
+            if decimals == "INF" or share_reconciliation.DECIMALS.fullmatch(decimals):
+                return share_reconciliation.rounding(row)
             return 0.5 * 10 ** (row["exponent"] - len(row["printed"].partition(".")[2]))
 
         tolerance = rounding(income) + abs(eps["signed"]) * rounding(shares)
@@ -631,28 +627,13 @@ def scorecard_disclosures(
             start, end, val, unit = (observation[k] for k in ("period_start", "period_end", "signed", "unit"))
             column, decimals = observation["column"], observation["decimals"]
         line = f"{src['accession']} | {src['url']} | {basis} | {start} to {end} | {' '.join(passage.split())}"
-        out.append(
-            {
-                "row_id": "sec_data.disclosure_"
-                + hashlib.sha256(repr((cik, metric, unit, val, line)).encode()).hexdigest()[:20],
-                "issuer": str(cik),
-                "tag": basis,
-                "scorecard_revision_metric": metric,
-                "start": start,
-                "end": end,
-                "filed": src["filed"],
-                "accession": src["accession"],
-                "unit": unit,
-                "scale": "units",
-                "kind": "fiscal_year" if start else "instant",
-                "val": val,
-                "line": line,
-                "share_classes": classes,
-                "regulatory_approach": approach,
-                "column": column,
-                "decimals": decimals,
-            }
-        )
+        digest = hashlib.sha256(repr((cik, metric, unit, val, line)).encode()).hexdigest()[:20]
+        out.append(dict(
+            row_id="sec_data.disclosure_" + digest, issuer=str(cik), tag=basis, scorecard_revision_metric=metric,
+            start=start, end=end, kind="fiscal_year" if start else "instant",
+            filed=src["filed"], accession=src["accession"], line=line, column=column,
+            unit=unit, scale="units", val=val, decimals=decimals, share_classes=classes, regulatory_approach=approach,
+        ))  # fmt: skip
 
     end = src.get("period", "")
     if not end or end > src["filed"]:

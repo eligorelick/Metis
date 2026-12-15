@@ -64,7 +64,8 @@
       "dei:EntityCommonStockSharesOutstanding"
     ],
     "long_term_debt": [
-      "LongTermDebtNoncurrent"
+      "LongTermDebtNoncurrent",
+      "LongTermDebtAndCapitalLeaseObligations"
     ],
     "current_debt": [
       "LongTermDebtCurrent"
@@ -231,6 +232,8 @@
     ]
   },
   "helpers": {
+    "Depreciation": "Depreciation",
+    "AmortizationOfIntangibleAssets": "Amortization of intangible assets",
     "PreferredStockSharesOutstanding": "Preferred shares outstanding",
     "Liabilities": "Total liabilities",
     "AccountsPayableCurrent": "Trade accounts payable",
@@ -275,6 +278,7 @@
     "IncreaseDecreaseInOtherOperatingCapitalNet": -1,
     "IncreaseDecreaseInAccountsPayable": 1,
     "IncreaseDecreaseInAccountsPayableTrade": 1,
+    "IncreaseDecreaseInRoyaltiesPayable": 1,
     "IncreaseDecreaseInAccountsPayableRelatedParties": 1,
     "IncreaseDecreaseInAccountsPayableAndAccruedLiabilities": 1,
     "IncreaseDecreaseInAccountsPayableAndOtherOperatingLiabilities": 1,
@@ -306,7 +310,38 @@
     "IncreaseDecreaseInOtherNoncurrentAssetsAndLiabilitiesNet": -1,
     "IncreaseDecreaseInIncomeTaxes": 1
   },
+  "balance_metrics": {
+    "general": ["cash_and_equivalents", "short_term_investments", "long_term_debt", "current_debt"],
+    "bank": ["total_deposits", "total_assets"],
+    "common": [
+      "cash_investments_total",
+      "finance_lease_total",
+      "operating_lease_total",
+      "finance_lease_current",
+      "finance_lease_noncurrent",
+      "operating_lease_current",
+      "operating_lease_noncurrent",
+      "minority_interest",
+      "short_borrowings",
+      "long_term_investments",
+      "convertible_debt",
+      "pension_claim",
+      "redeemable_minority"
+    ]
+  },
   "flow_periods": {
+    "income": ["consolidated_profit", "common_income"],
+    "bank_extra": ["revenue", "operating_cash_flow", "capital_expenditures"],
+    "additional_annual": [
+      "cash_taxes",
+      "cash_taxes_paid",
+      "working_capital_investment",
+      "statement_cash_interest",
+      "consolidated_profit",
+      "common_income",
+      "property_sale_gains",
+      "property_impairment"
+    ],
     "annual": [
       "diluted_common_income",
       "revenue",
@@ -361,6 +396,9 @@
     ]
   },
   "paired_statement_overrides": {
+    "long_term_debt": [
+      "LongTermDebtNoncurrent"
+    ],
     "net_income": [
       "NetIncomeLoss",
       "ifrs-full:ProfitLossAttributableToOwnersOfParent"

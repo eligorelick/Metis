@@ -300,6 +300,8 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
     page = pipeline.layout(gated).read_text(encoding="utf-8")
     assert "calc:value_per_share_" not in page and "value per common share" not in page
     assert "Valuation not available." in page and growth in page
+    assert "Valuation range unavailable." in page.split('<h2 id="model">')[0]
+    assert 'href="#limits"' in page
     prompt = pipeline.writer.task(company, [], [], gated_val, {}, [])
     assert "Valuation not available, so state no value per share: " + growth in prompt
     down = tmp_path / "DOWN"  # AMZN, December 2026: the Treasury feed was down, and no later step can repeat its error

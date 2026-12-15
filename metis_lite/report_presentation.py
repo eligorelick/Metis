@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping, Sequence
 from html import escape
-from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
 
@@ -16,13 +14,13 @@ from .figures import METRICS, fmt, rounded
 from .input_confidence import weakest
 from .market_metrics import long_date
 from .narrative_checks import style_amounts
+from .reference_data import REPORT_LABELS as _LABELS
 from .scenario_model import comparable_model_quote
 from .scenario_records import ScenarioResult
 from .scorecard_types import CalculatedScorecard, Factor, Grade, MarketGrade, ScorecardView, UnboundMarketGrade
 from .text import company_name
 from .valuation import CASE_NAMES
 
-_LABELS = json.loads(Path(__file__).with_name("report_labels.json").read_bytes())
 SLOT_NAMES = _LABELS["slot_names"]
 Row = dict[str, Any]
 FINANCIAL_LABELS = _LABELS["financial_labels"]

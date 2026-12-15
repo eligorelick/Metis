@@ -22,6 +22,7 @@ from playwright import sync_api
 
 from metis_lite import app as app_mod
 from metis_lite import pipeline, runlock, runner, verify, writer
+from metis_lite.publication import partial_reason
 from metis_lite.text import display_name
 
 FILING = (
@@ -205,12 +206,74 @@ def test_stopped_run_shows_cancelled_checkpoint(app: app_mod.App, browser: Any) 
         page.close()
 
 
+@pytest.mark.parametrize("extra", [{}, {"missing_checks": None}, {"missing_checks": 1}])
+def test_partial_viewer_handles_an_incomplete_publication_record(app: app_mod.App, tmp_path: Path, extra):
+    directory = shutil.copytree(app.runs_root / "EXM-2026-11-17", tmp_path / "EXM-2026-11-17")
+    (directory / pipeline.PUBLICATION).write_text(
+        json.dumps({"state": "partial", "file": "EXM-report.html", **extra}), encoding="utf8"
+    )
+    assert app.viewer(directory)["reason"] == "Some required evidence is missing."
+    assert app.summary(directory)["report"] == ""
+
+
+@pytest.mark.parametrize("claims", [[None], {"id": "not-a-list"}, [{"agent": []}]])
+def test_malformed_reader_claims_do_not_hide_other_reports(runs_root: Path, tmp_path: Path, claims):
+    saved = shutil.copytree(runs_root / "EXM-2026-11-17", tmp_path / "EXM-2026-11-17")
+    broken = shutil.copytree(saved, tmp_path / "EXM-2026-11-18")
+    marker = pipeline._read(broken / pipeline.PUBLICATION)
+    pipeline._write(broken / pipeline.PUBLICATION, {**marker, "reader_ids": ["reader.1"]})
+    pipeline._write(broken / "claims.json", claims)
+
+    library = app_mod.App(tmp_path, tmp_path / "settings.json")
+    entries = {entry["id"]: entry for entry in library.runs()}
+    assert entries[saved.name]["report"]
+    assert entries[broken.name]["label"] == "Integrity failed"
+    assert not entries[broken.name]["report"]
+
+
+def test_document_request_checks_the_exact_bytes_it_serves(app, monkeypatch):
+    directory = app.runs_root / "EXM-2026-11-17"
+    path = directory / "EXM-report.html"
+    read = Path.read_bytes
+    first = True
+
+    def replaced_during_request(file):
+        nonlocal first
+        raw = read(file)
+        if file == path and first:
+            first = False
+            return raw[:-1] + bytes([raw[-1] ^ 1])
+        return raw
+
+    monkeypatch.setattr(Path, "read_bytes", replaced_during_request)
+    with serve(app) as base:
+        url = f"{base}/runs/{directory.name}/{path.name}"
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(url, timeout=5)
+        assert exc.value.code == 404
+        with urllib.request.urlopen(url, timeout=5) as response:
+            assert response.read() == read(path)
+
+
+def test_partial_reason_prioritizes_the_missing_rate_over_dependent_forecasts() -> None:
+    missing = ["valuation range computed in three scenarios"]
+    problems = [
+        "No evidence supports the long run reinvestment per added sales, which needs the discount rate.",
+        "No evidence supports the discount rate, which needs a dated Treasury yield and beta.",
+        "No evidence supports the terminal growth, which needs a dated Treasury yield.",
+    ]
+    assert partial_reason(missing, {"problems": problems}) == (
+        "Valuation range unavailable. Missing evidence for discount rate."
+    )
+
+
 @pytest.mark.parametrize(
     ("state", "label"),
     [
         ("verified", "Completed"),
         ("partial", "Partial report"),
         ("tampered", "Integrity failed"),
+        ("inconsistent", "Integrity failed"),
     ],
 )
 def test_saved_report_states(tmp_path: Path, app: app_mod.App, browser: Any, state: str, label: str) -> None:
@@ -223,20 +286,35 @@ def test_saved_report_states(tmp_path: Path, app: app_mod.App, browser: Any, sta
             page.get_by_text("No reports yet.", exact=False).wait_for()
             d = shutil.copytree(saved, app.runs_root / saved.name)
             marker = d / pipeline.PUBLICATION
-            if state == "legacy":
-                marker.unlink()
-            elif state == "tampered":
+            if state == "tampered":
                 (d / "EXM-report.html").write_text("<h1>Invalid report</h1>", encoding="utf-8")
             else:
                 publication = json.loads(marker.read_text(encoding="utf-8"))
-                marker.write_text(json.dumps({**publication, "state": state}), encoding="utf-8")
-            page.get_by_role("link", name=f"Example Widgets Corp, {label}").press("Enter")
-            if state == "tampered":
+                if state == "partial":
+                    missing = "valuation range computed in three scenarios"
+                    (d / "acceptance.json").write_text(json.dumps({missing: False}), encoding="utf8")
+                    publication["missing_checks"] = [missing]
+                    problem = "No evidence supports the reinvestment per added sales, which needs a year of data."
+                    (d / "valuation.json").write_text(json.dumps({"problems": [problem]}), encoding="utf8")
+                if state == "verified":
+                    (d / "acceptance.json").write_text(json.dumps({"every section is present": True}), encoding="utf8")
+                    publication["missing_checks"] = []
+                publication["state"] = "verified" if state == "inconsistent" else state
+                marker.write_text(json.dumps(publication), encoding="utf-8")
+            entry = page.get_by_role("link", name=f"Example Widgets Corp, {label}")
+            if state == "partial":
+                sync_api.expect(entry).to_contain_text("Valuation range unavailable.")
+                sync_api.expect(entry).to_have_accessible_description("Valuation range unavailable.")
+            entry.press("Enter")
+            if state in ("tampered", "inconsistent"):
                 sync_api.expect(page.get_by_role("status").filter(has_text=label)).to_be_visible()
                 assert page.locator("iframe").count() == 0
                 assert page.request.get(base + f"/runs/{d.name}/EXM-report.html").status == 404
             else:
                 page.get_by_text(label, exact=True).wait_for()
+                if state == "partial":
+                    sync_api.expect(page.locator(".rail")).to_contain_text("Valuation range unavailable.")
+                    sync_api.expect(page.locator(".rail")).to_contain_text("reinvestment per dollar of added sales")
                 frame = page.frame_locator("#frame")
                 frame.get_by_role("heading", level=1).wait_for()
                 toc_link = page.get_by_role("navigation", name="Report contents").get_by_role("link").first
@@ -831,9 +909,10 @@ def test_direct_reader_checks_the_document_once_and_uses_local_fonts(app, browse
     calls = []
     validate = pipeline.publication
 
-    def counted(directory):
+    def counted(directory, *, body):
+        assert body == (directory / "EXM-report.html").read_bytes()
         calls.append(directory.name)
-        return validate(directory)
+        return validate(directory, body=body)
 
     monkeypatch.setattr(pipeline, "publication", counted)
     with serve(app) as base:

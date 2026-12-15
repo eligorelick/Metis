@@ -11,6 +11,7 @@ from metis_lite.market_metrics import cost_of_capital
 from metis_lite.same_date_claims import (
     BASES,
     _reported_interest,
+    _saved_statements,
     _statement_claims,
     apply_report,
     classify,
@@ -21,6 +22,65 @@ from metis_lite.same_date_claims import (
 from metis_lite.scenario_model import _bridge
 from metis_lite.scorecard import build
 from metis_lite.sec import _write_index
+
+
+@pytest.mark.parametrize("form", ["10-Q", "10-K"])
+def test_combined_statement_evidence_uses_the_filing_period_instead_of_a_section_title(tmp_path, form):
+    source = dict(
+        form=form,
+        url="https://www.sec.gov/Archives/edgar/data/1/quarter.htm",
+        accession="0000000001-26-000001",
+        filed="2026-10-30",
+        period="2026-09-30",
+    )
+    (tmp_path / "sources/sec").mkdir(parents=True)
+    sections = []
+    for index, name in enumerate(("Cover", "Statements", "Exhibits")):
+        sid = f"sources/sec/part-{index}.txt"
+        sections.append(dict(source, id=sid, title=f"Form {form}: {name}"))
+        (tmp_path / sid).write_text(name, encoding="utf8")
+    _write_index(tmp_path, sections)
+    [(combined, text, _)] = _saved_statements(tmp_path, tmp_path, {"as_of": "2026-11-01"}, 1)
+    assert combined["title"] == f"Form {form} for 2026-09-30"
+    assert combined["filed"] == source["filed"] and combined["url"] == source["url"]
+    assert text.splitlines() == ["Cover", "Statements", "Exhibits"]
+
+
+def test_quarter_and_year_to_date_spending_ignore_rolling_twelve_month_columns(tmp_path):
+    source = dict(
+        id="sources/sec/quarter.txt",
+        kind="sec",
+        accession="0000000001-26-000001",
+        form="10-Q",
+        filed="2026-10-30",
+        period="2026-09-30",
+        url="https://www.sec.gov/Archives/edgar/data/1/quarter.htm",
+    )
+    (tmp_path / "sources/sec").mkdir(parents=True)
+    _write_index(tmp_path, [source])
+    rolling = dict(kind="fiscal_year", form="10-Q", tag="Revenues", end="2026-06-30")
+    (tmp_path / "structured.json").write_text(json.dumps({"rows": [rolling], "fiscal_years": ["2025-12-31"]}))
+    raw = '<html><unit id="u"><measure>USD</measure></unit>'
+    for name, month in (("q", "07"), ("ytd", "01")):
+        raw += (
+            f'<context id="{name}"><identifier>1</identifier><startDate>2026-{month}-01</startDate>'
+            "<endDate>2026-09-30</endDate></context>"
+        )
+    raw += "<table>"
+    for tag in (
+        "NetCashProvidedByUsedInOperatingActivities",
+        "PaymentsToAcquireProductiveAssets",
+        "NetCashProvidedByUsedInInvestingActivities",
+    ):
+        raw += f"<tr><td>{tag}</td>"
+        for name, value in (("q", 77), ("ytd", 175)):
+            raw += f'<td><nonFraction name="us-gaap:{tag}" contextRef="{name}" unitRef="u">{value}</nonFraction></td>'
+        raw += "</tr>"
+    cache_path(tmp_path, source["url"]).write_text(raw + "</table></html>")
+    items = []
+    apply_report(tmp_path, tmp_path, {**COMPANY, "reporting_currency": "USD", "as_of": "2026-11-11"}, items)
+    spending = {f["period_type"]: f["number"] for f in items if f["metric"] == "capital_expenditures"}
+    assert spending == {"quarter": 77, "year_to_date": 175}
 
 
 def test_gross_interest_from_part_of_net_interest_disclosure():
@@ -101,7 +161,10 @@ def test_scorecard_and_equity_bridge_use_the_same_filed_lease_placement(
         for tag, amount in rows
     )
     (tmp_path / "sources/sec").mkdir(parents=True)
-    _write_index(tmp_path, [source])
+    # The note can precede signatures or other items from the same filing.
+    last = {**source, "id": "sources/sec/signatures.txt"}
+    _write_index(tmp_path, [source, last])
+    (tmp_path / last["id"]).write_text("Signed by the CFO", encoding="utf8")
     (tmp_path / source["id"]).write_text(filing, encoding="utf8")
     raw = (raw + f"<table>{table}</table></html>").encode()
     if current == "OtherLiabilitiesCurrent":
@@ -262,6 +325,81 @@ def test_dated_borrowings_from_reconciling_statement_and_debt_notes(note, face_d
 
 
 @pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("split-current", 100),
+        ("consolidated-current", 100),
+        ("conflicting-total", None),
+        ("unconfirmed-short", None),
+        ("split-noncurrent", 106),
+        ("missing-side", None),
+        ("unrelated-axis", None),
+        ("duplicate-side", None),
+        ("different-date", None),
+    ],
+)
+def test_split_borrowings_need_complementary_parties_or_a_consolidated_line(case, expected):
+    from metis_lite.figures import debt_total
+
+    end = "2026-06-30"
+
+    def context(key, member=""):
+        segment = (
+            '<segment><explicitMember dimension="us-gaap:RelatedPartyTransactionsByRelatedPartyAxis">'
+            f"us-gaap:{member}Member</explicitMember></segment>"
+            if member
+            else ""
+        )
+        if case == "unrelated-axis":
+            segment = segment.replace("RelatedPartyTransactionsByRelatedPartyAxis", "StatementBusinessSegmentsAxis")
+        date = "2025-12-31" if key == "n" and case == "different-date" else end
+        return (
+            f'<context id="{key}"><entity><identifier>1</identifier>{segment}</entity>'
+            f"<period><instant>{date}</instant></period></context>"
+        )
+
+    def row(tag, value, key="all", caption=""):
+        concept = tag if ":" in tag else "us-gaap:" + tag
+        return (
+            f'<tr><td>{caption or tag}</td><td><nonFraction name="{concept}" contextRef="{key}" unitRef="usd">'
+            f"{value}</nonFraction></td></tr>"
+        )
+
+    if case == "split-noncurrent":
+        lines = (
+            row("ShortTermBorrowings", 6)
+            + row("LongTermDebtAndCapitalLeaseObligationsCurrent", 40)
+            + row("LongTermDebtNoncurrent", 58, "n")
+            + row("issuer:LongTermDebtToFinancingTrusts", 2, "r", "Long-term debt to financing trusts")
+        )
+    else:
+        lines = row("LongTermDebtCurrent", 30, "r") + row("LongTermDebtNoncurrent", 60)
+        if case != "missing-side":
+            lines += row("LongTermDebtCurrent", 10, "n")
+        if case in ("consolidated-current", "conflicting-total"):
+            lines += row("LongTermDebtCurrent", 40 if case == "consolidated-current" else 45)
+        if case == "unconfirmed-short":
+            lines += row("ShortTermBorrowings", 5, "r")
+    other = "RelatedParty" if case == "duplicate-side" else "NonrelatedParty"
+    raw = f"""<html>{context("all")}{context("r", "RelatedParty")}{context("n", other)}
+        <unit id="usd"><measure>iso4217:USD</measure></unit>
+        <table>{row("Assets", 500)}{lines}{row("LiabilitiesAndStockholdersEquity", 500)}</table></html>"""
+    source = dict(id="sources/sec/balance.txt", period=end, filed="2026-08-01", accession="0001-26-001")
+    claims = _statement_claims(raw.encode(), source, 1, "USD", False)
+    debt = [r for r in claims if r["metric"] == "statement_debt"]
+    assert [r["number"] for r in debt] == ([] if expected is None else [expected])
+    if case == "consolidated-current":
+        assert debt[0]["context"].count("all | LongTermDebtCurrent | ") == 1
+        assert len(debt[0]["context"].splitlines()) == 2
+    if expected is None:
+        # A separate consolidated filing fact can still establish debt without adding overlapping members.
+        noncurrent = fig("long_term_debt", end, 60, stock=True, filed=source["filed"])
+        total = fig("long_term_debt_total", end, 100, stock=True, filed=source["filed"])
+        assert debt_total([noncurrent]) is None
+        assert debt_total([noncurrent, total])["ids"] == [total["id"]]
+
+
+@pytest.mark.parametrize(
     ("metric", "name", "values"),
     [
         # Saved carrying balances in millions. The fixture dates exercise the annual-to-quarter fallback.
@@ -319,6 +457,10 @@ def test_dated_claim_estimate_uses_latest_balance_and_current_filed_bound(metric
 def test_classifies_only_carrying_debt_and_current_liquid_investments():
     assert classify("Debt due after one year (Note 14)", "LongTermDebtAndCapitalLeaseObligations") == "noncurrent"
     assert classify("Loans and notes payable", "NotesAndLoansPayable") == "short"
+    assert classify("Convertible senior notes", "ConvertibleLongTermNotesPayable") == "noncurrent"
+    assert classify("Convertible notes, net", "ConvertibleLongTermNotesPayable") == "noncurrent"
+    assert classify("Fair value of convertible notes", "ConvertibleLongTermNotesPayable") is None
+    assert classify("Convertible senior notes", "ConvertibleLongTermNotesPayableFairValue") is None
     assert classify("Long-term debt fair value", "LongTermDebtFairValue") is None
     assert classify("Marketable securities", "MarketableSecurities") == "investments"
     assert classify("Non-marketable equity investments", "NonmarketableEquitySecuritiesCarryingValue") is None
@@ -348,6 +490,72 @@ def test_finance_lease_scope_checks_combined_debt_and_avoids_a_second_deduction(
     current = {"id": "lease", "value": 25, "authority": {"accession": "filing"}}
     assert finance_lease_scope([debt], {"finance_lease_current": current})[0] == "within debt"
     assert finance_lease_scope([debt], {"finance_lease_current": {**current, "value": 17}})[0] == "unknown"
+
+
+@pytest.mark.parametrize(
+    "variation,expected",
+    [
+        ("combined", "included"),
+        ("narrow-current", "bounded"),
+        ("other-debt", "bounded"),
+        ("issuer-tag", "bounded"),
+        ("separate", "bounded"),
+        ("different-column", "bounded"),
+        ("excluded", "bounded"),
+        ("separate-line", "bounded"),
+    ],
+)
+def test_joint_current_and_noncurrent_lease_tags_require_matching_face_rows(variation, expected):
+    from metis_lite.financial_history import dated_balance, history
+
+    end = "2026-09-30"
+    source = dict(id="sources/sec/q.txt", period=end, filed="2026-10-29", accession="0000000001-26-000279")
+    caption = (
+        "Notes and loans payable"
+        if variation == "narrow-current"
+        else "Current portion of long-term debt and short-term borrowings (Note 6)"
+    )
+    if variation == "excluded":
+        caption += ", excluding leases"
+    long = "LongTermDebtNoncurrent" if variation == "other-debt" else "LongTermDebtAndCapitalLeaseObligations"
+    rows = [
+        ("Cash", "CashAndCashEquivalentsAtCarryingValue", 2537),
+        ("Total assets", "Assets", 34126),
+        (caption, "DebtCurrent", 933),
+        ("Accounts payable", "AccountsPayableCurrent", 2492),
+        ("Other accrued liabilities", "OtherLiabilitiesCurrent", 3160),
+        ("Total current liabilities", "LiabilitiesCurrent", 6585),
+        ("Long-term debt", long, 7267),
+        ("Other liabilities", "OtherLiabilitiesNoncurrent", 5986),
+        ("Total liabilities", "Liabilities", 19838),
+        ("Common stock", "CommonStockValue", 14288),
+        ("Equity", "StockholdersEquity", 14288),
+        ("Liabilities and equity", "LiabilitiesAndStockholdersEquity", 34126),
+    ]
+    table = ""
+    if variation == "separate-line":
+        rows.insert(4, ("Current finance lease liabilities", "LeaseObligationDue", 200))
+    for label, tag, value in rows:
+        prefix = "issuer" if variation == "issuer-tag" and tag == "DebtCurrent" else "us-gaap"
+        column = "other" if variation == "different-column" and tag == long else "c"
+        table += f'<tr><td>{label}</td><td><nonFraction contextRef="{column}" unitRef="usd" name="{prefix}:{tag}" scale="6">{value}</nonFraction></td></tr>'
+    contexts = "".join(
+        f'<context id="{key}"><identifier>1</identifier><instant>{end}</instant></context>' for key in ("c", "other")
+    )
+    xml = f'<html>{contexts}<unit id="usd"><measure>USD</measure></unit><table>{table}</table></html>'
+    claims = _statement_claims(xml.encode(), source, 1, "USD", False, "")
+    inputs = [{**c, "value": c["number"], "confidence": "Standard", "basis": c["definition"]} for c in claims]
+    debt = next(c for c in inputs if c["metric"] == "statement_debt")
+    if variation == "separate":
+        debt["lease_placement"] = [("Current", "OtherLiabilitiesCurrent"), ("Noncurrent", "OtherLiabilitiesNoncurrent")]
+    lease = dated_balance(inputs, "finance_lease_total", "finance leases", end)
+    assert lease["state"] == expected
+    if expected == "included":
+        assert lease["value"] == 0
+        net = next(c for c in history(inputs, False) if c.id == "net_debt")
+        assert net.value == 5663e6
+    else:
+        assert lease["upper"] > 0
 
 
 def test_bridge_binding_recomputes_parts_and_accepts_windows_newlines():

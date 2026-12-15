@@ -6,27 +6,8 @@ from collections import defaultdict
 from operator import itemgetter
 from typing import Any, cast
 
-from . import scorecard_inputs
-from .figures import (
-    METRICS,
-    TRAILING_FORMULA,
-    BridgeTotal,
-    Calc,
-    _reconcile,
-    _scope,
-    _series,
-    cash_total,
-    common_shares,
-    debt_total,
-    fmt,
-    one_year_apart,
-    preferred_at,
-    reconciled_groups,
-    rounded,
-    same_value,
-    trailing,
-    trailing_parts,
-)
+from . import figures, scorecard_inputs
+from .figures import METRICS, TRAILING_FORMULA, BridgeTotal, Calc, _scope, _series, one_year_apart, trailing
 from .input_confidence import SUPERSEDED, standard_balance
 from .reference_data import FILING_REFERENCE
 from .same_date_claims import claim_bound, finance_lease_bound, finance_lease_scope, presentation_evidence
@@ -45,7 +26,7 @@ def _annual_series(figs: list[dict[str, Any]]) -> dict[str, dict[str, dict[str, 
 
 
 def _trailing_diluted_eps(figs: list[dict[str, Any]]) -> Calc | None:
-    income, shares = (trailing_parts(figs, metric) for metric in ("diluted_common_income", "diluted_shares"))
+    income, shares = (figures.trailing_parts(figs, metric) for metric in ("diluted_common_income", "diluted_shares"))
     if not income or not shares:
         return None
     periods = [(f.get("period_start"), f["period_end"], _scope(f)[0]) for f in shares]
@@ -119,7 +100,7 @@ def figure_checks(figs: list[dict[str, Any]], bank: bool) -> list[str]:
     dates = {r["period_end"] for r in figs if r["metric"] == "common_shares_outstanding"
              and len(r.get("share_classes", [])) > 1 and r["period_end"] in fy["revenue"]}  # fmt: skip
     for end in sorted(dates):
-        if not common_shares(figs, end):
+        if not figures.common_shares(figs, end):
             notes.append(
                 f"The combined common share count at {end} is withheld. The filing needs dated counts and, for each outstanding class, diluted EPS that is equal or keeps one fixed whole-number ratio in every period it prints."
             )
@@ -138,14 +119,14 @@ def figure_checks(figs: list[dict[str, Any]], bank: bool) -> list[str]:
                 eps_unit = eps.get("unit", "usd_per_share")
                 eps_unit = "usd_per_share" if eps_unit == "USD/shares" else eps_unit
                 notes.append(f"{numerator_label} divided by diluted shares for the year to {end} is "
-                             f"{fmt(implied, eps_unit)}, but the diluted earnings per share figure is "
-                             f"{fmt(eps['value'], eps_unit)}; one of the three figures may be in the wrong "
+                             f"{figures.fmt(implied, eps_unit)}, but the diluted earnings per share figure is "
+                             f"{figures.fmt(eps['value'], eps_unit)}; one of the three figures may be in the wrong "
                              "units or belong to another line.")  # fmt: skip
     for end, pre in sorted(fy["pretax_income"].items()):
         tax = fy["income_tax_expense"].get(end)
         if tax and pre["value"] > 0 and not -5 <= tax["value"] / pre["value"] * 100 <= 60:
             notes.append(f"The effective tax rate for the year to {end} works out at "
-                         f"{rounded(tax['value'] / pre['value'] * 100, 1, grouping=False)}%, outside the usual range; the tax line may be "
+                         f"{figures.rounded(tax['value'] / pre['value'] * 100, 1, grouping=False)}%, outside the usual range; the tax line may be "
                          "a benefit, or may be printed with the opposite sign.")  # fmt: skip
     for metric in ("revenue", "diluted_shares", "net_interest_income"):
         ends = sorted(fy[metric])
@@ -192,8 +173,8 @@ def debt_and_leases(
         name = kind + "_lease_total"
         candidates = [f for f in at if f["metric"].startswith(kind + "_lease_")]
         scopes = {_scope(f) for f in candidates}
-        groups = (reconciled_groups(candidates) or {}) if len(scopes) == 1 and all(f["value"] >= 0 for f in candidates) else {}  # fmt: skip
-        rows = _reconcile(groups, name, kind + "_lease_current", kind + "_lease_noncurrent")
+        groups = (figures.reconciled_groups(candidates) or {}) if len(scopes) == 1 and all(f["value"] >= 0 for f in candidates) else {}  # fmt: skip
+        rows = figures._reconcile(groups, name, kind + "_lease_current", kind + "_lease_noncurrent")
         if rows:
             leases[name] = Calc(
                 name,
@@ -204,10 +185,12 @@ def debt_and_leases(
                 [r["id"] for r in rows],
             )
         if kind == "finance" and adjusted and (candidates or finance_lease_bound(at)):
+            selected = [f for f in at if f["id"] in adjusted["ids"]]
+            if not candidates and finance_lease_scope(selected, {}, filing)[0] == "within debt":
+                continue
             if not rows or scopes != {(adjusted["cik"], adjusted["currency"])}:
                 adjusted = None
             elif leases[name].value:
-                selected = [f for f in at if f["id"] in adjusted["ids"]]
                 adjusted = _lease_adjustment(adjusted, selected, groups, leases[name], filing)
     operating = leases.get("operating_lease_total")
     if adjusted and operating and "finance_lease_total" in leases:
@@ -247,11 +230,11 @@ def dated_balance(
         return dict(state="unresolved", value=None, inputs=[])
     if not latest or latest.get("state") in ("bounded", "included", "unresolved") or latest["value"] > face:
         return dict(state="bounded", value=0, upper=face, low=0, high=face, inputs=[],
-                    evidence=f"{name.capitalize()} at {end} has a filed upper bound of {fmt(face, 'usd')}.")  # fmt: skip
+                    evidence=f"{name.capitalize()} at {end} has a filed upper bound of {figures.fmt(face, 'usd')}.")  # fmt: skip
     value, day = latest["value"], latest["period_end"]
     return {**latest, "state": "estimated", "confidence": "Estimated", "upper": max(value, face - value),
             "low": -value, "high": face - value,
-            "evidence": f"{name.capitalize()} at {end} uses {fmt(value, 'usd')} filed at {day}."}  # fmt: skip
+            "evidence": f"{name.capitalize()} at {end} uses {figures.fmt(value, 'usd')} filed at {day}."}  # fmt: skip
 
 
 def _balance_at(rows: list[dict[str, Any]], metric: str, end: str, sources: dict[str, Any]) -> dict[str, Any] | None:
@@ -269,7 +252,7 @@ def _balance_at(rows: list[dict[str, Any]], metric: str, end: str, sources: dict
         face = claim_bound(rows, "Finance leases")
         if partial[0]["metric"] == "finance_lease_noncurrent" and (current := claim_bound(rows, "Current finance lease")) is not None:  # fmt: skip
             face = min(face, floor + current) if face is not None else floor + current
-        receipt = dict(period_end=end, inputs=[partial[0]["id"]], evidence=f"Separately filed finance leases are at least {fmt(floor, 'usd')} at {end}.")  # fmt: skip
+        receipt = dict(period_end=end, inputs=[partial[0]["id"]], evidence=f"Separately filed finance leases are at least {figures.fmt(floor, 'usd')} at {end}.")  # fmt: skip
         if face is None or face < floor:
             return dict(receipt, state="unresolved", value=None)
         return dict(receipt, state="estimated", value=floor, upper=face-floor, low=0, high=face-floor,
@@ -333,11 +316,11 @@ def revenue_pair(
     basis = (later.get("authority") or {}).get("basis")
     for key in sorted(filings, key=lambda k: (k[0], k[1], k[2] == basis, k[2], k[3]), reverse=True):
         periods = filings[key]
-        if (old := same_value(periods[ends[0]])) and (new := same_value(periods[ends[1]])):
+        if (old := figures.same_value(periods[ends[0]])) and (new := figures.same_value(periods[ends[1]])):
             if (
                 not revised
                 and key[2] != (earlier.get("authority") or {}).get("basis")
-                and not same_value([old, earlier])
+                and not figures.same_value([old, earlier])
             ):
                 return None
             return old, new
@@ -380,9 +363,9 @@ def _revenue_history(
         if ocf and capex and not bank:  # a bank's operating cash flow moves with its balance sheet
             fcf = ocf["value"] - abs(capex["value"])
             out.append(Calc(f"free_cash_flow_{end}", f"Free cash flow, year to {end}", fcf, "usd",
-                            "cash from operations - capital spending", [ocf["id"], capex["id"]]))  # fmt: skip
+                            "cash from operations - capital spending", [ocf["id"], *capex["inputs"]]))  # fmt: skip
             out.append(Calc(f"fcf_margin_{end}", f"Free cash flow margin, year to {end}", fcf / r["value"] * 100,
-                            "percent", "free cash flow / revenue", [ocf["id"], capex["id"], r["id"]]))  # fmt: skip
+                            "percent", "free cash flow / revenue", [ocf["id"], *capex["inputs"], r["id"]]))  # fmt: skip
         if bank and (expense := fy["noninterest_expense"].get(end)):
             out.append(Calc(f"efficiency_ratio_{end}", f"Efficiency ratio, year to {end}",
                             expense["value"] / r["value"] * 100, "percent",
@@ -403,7 +386,7 @@ def _revenue_history(
 
 def _balance_history(figs: list[dict[str, Any]], out: list[Calc]) -> tuple[str, Calc] | None:
     latest = max((f["period_end"] for f in figs if f["period_type"] == "balance_sheet_date"), default="")
-    cash, debt = cash_total(figs), debt_total(figs)
+    cash, debt = figures.cash_total(figs), figures.debt_total(figs)
     leases, adjusted = debt_and_leases(figs, latest, debt)
     out.extend(leases.values())
     if cash:
@@ -447,7 +430,7 @@ def _equity_history(
         elif bank:
             income = fy["common_income"].get(end)
             prior = next((d for d in equity if d < end and one_year_apart(d, end)), "")
-            old_pref, pref = preferred_at(figs, prior), preferred_at(figs, end)
+            old_pref, pref = figures.preferred_at(figs, prior), figures.preferred_at(figs, end)
             if eq and prior and income and pref and old_pref:
                 average = (eq["value"] + equity[prior]["value"] - pref["value"] - old_pref["value"]) / 2
                 if average > 0:
@@ -463,7 +446,7 @@ def _equity_history(
         if not one_year_apart(prev, cur):
             continue
         if bank:
-            opening, closing = preferred_at(figs, prev), preferred_at(figs, cur)
+            opening, closing = figures.preferred_at(figs, prev), figures.preferred_at(figs, cur)
             if opening and closing:
                 start_common = equity[prev]["value"] - opening["value"]
                 if start_common > 0:
@@ -499,7 +482,7 @@ def _annual_cash_and_profit(
             fcff = ocf["value"] - abs(capex["value"]) + interest["value"] * after_tax_factor
             add("fcff", "Cash flow to all investors", fcff, "usd",
                 "cash from operations - capital spending + interest expense x (1 - effective tax rate)",
-                [ocf["id"], capex["id"], interest["id"], tax["id"], pre["id"]])  # fmt: skip
+                [ocf["id"], *capex["inputs"], interest["id"], tax["id"], pre["id"]])  # fmt: skip
             if op and op["value"] * after_tax_factor > 0:
                 conversion = 100 * fcff / (op["value"] * after_tax_factor)
                 add("cash_conversion", "Cash flow to all investors / after-tax operating profit", conversion, "percent",
@@ -517,7 +500,7 @@ def _annual_cash_and_profit(
             add("fcf_after_stock_pay", "Free cash flow after stock-based compensation",
                 ocf["value"] - abs(capex["value"]) - abs(stock_pay["value"]), "usd",
                 "cash from operations - capital spending - stock-based compensation (a cost paid in "
-                "shares, which cash from operations leaves out)", [ocf["id"], capex["id"], stock_pay["id"]])  # fmt: skip
+                "shares, which cash from operations leaves out)", [ocf["id"], *capex["inputs"], stock_pay["id"]])  # fmt: skip
         dividends, buybacks = fy["dividends_paid"].get(end), fy["share_repurchases"].get(end)
         # One cash flow line alone is shown under its own name; it is never presented as the total.
         if dividends and buybacks:
@@ -541,7 +524,7 @@ def _leverage_and_deposits(net_debt: tuple[str, Calc] | None, ends: list[str], b
 def history(figs: list[dict[str, Any]], bank: bool) -> list[Calc]:
     """Return growth, margins and ratios with input IDs from verified company figures."""
     out: list[Calc] = []
-    usable = [r for r in figs if not r.get("confidence_blocker")]
+    usable = scorecard_inputs.with_spending_totals([r for r in figs if not r.get("confidence_blocker")])
     fy = _annual_series(usable)
     rev = _revenue_history(figs, fy, bank, out)
     ends = sorted(rev)
@@ -555,7 +538,7 @@ def history(figs: list[dict[str, Any]], bank: bool) -> list[Calc]:
         for row in out:
             if row.unit in ("usd", "usd_per_share"):
                 row.unit = currency if row.unit == "usd" else currency + "/shares"
-                row.display = fmt(row.value, row.unit)
+                row.display = figures.fmt(row.value, row.unit)
     return out
 
 

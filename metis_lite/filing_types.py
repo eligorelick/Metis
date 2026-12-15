@@ -49,19 +49,10 @@ def row_authority(row: Mapping[str, Any], metric: str, source: str, *, basis: st
     if not basis:
         basis = row["tag"] if ":" in row["tag"] else "us-gaap:" + row["tag"]
     authority = filed_authority(
-        cik=row.get("issuer", ""),
-        metric=metric,
-        basis=basis,
-        start=row["start"],
-        end=row["end"],
-        filed=row["filed"],
-        accession=row.get("accession", ""),
-        unit=row["unit"],
-        scale=row["scale"],
-        value=row["val"],
-        source=source,
-        passage=row["line"],
-    )
+        cik=row.get("issuer", ""), metric=metric, basis=basis, start=row["start"], end=row["end"],
+        filed=row["filed"], accession=row.get("accession", ""), unit=row["unit"], scale=row["scale"],
+        value=row["val"], source=source, passage=row["line"],
+    )  # fmt: skip
     if authority:
         optional = ("column", "dimensions", "security_class")
         cast(dict[str, Any], authority).update({key: row[key] for key in optional if row.get(key)})
@@ -80,31 +71,11 @@ def filed_figure(
 ) -> FiledFigure:
     """Build a report observation from the exact same fields the source validator will rebind."""
     return FiledFigure(
-        id=figure_id,
-        type="figure",
-        agent="sec_data",
-        question="figures",
-        company="",
-        metric=authority["metric"],
-        period_type=period_type,
-        period_start=authority["start"],
-        period_end=authority["end"],
-        value=printed,
-        number=authority["value"],
-        scale=authority["scale"],
-        definition=authority["basis"],
-        issuer=authority["cik"],
-        currency=authority["currency"],
-        unit=authority["unit"],
-        sign_convention="as filed",
-        source=authority["source"],
-        source_kind="sec",
-        passage=authority["passage"],
-        context=context,
-        filing=authority["accession"],
-        status="kept",
-        checker=checker,
-        check_reason=reason,
-        text=text,
-        authority=authority,
-    )
+        id=figure_id, type="figure", agent="sec_data", question="figures", company="",
+        metric=authority["metric"], definition=authority["basis"], issuer=authority["cik"],
+        period_type=period_type, period_start=authority["start"], period_end=authority["end"],
+        value=printed, number=authority["value"], scale=authority["scale"], sign_convention="as filed",
+        currency=authority["currency"], unit=authority["unit"], filing=authority["accession"],
+        source=authority["source"], source_kind="sec", passage=authority["passage"], context=context,
+        status="kept", checker=checker, check_reason=reason, text=text, authority=authority,
+    )  # fmt: skip

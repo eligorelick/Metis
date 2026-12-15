@@ -8,6 +8,7 @@ import itertools
 import json
 import math
 import re
+from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from functools import cache
@@ -24,6 +25,7 @@ ROWS_FILE = "structured.json"
 CHECKER = "code, from the SEC's structured data"
 HEADER = "Measure | SEC data tag | Period | Value | Unit | Filing"
 DERIVED = "derived by code"
+DA_SUM = "Depreciation and amortization from separate cash flow lines"
 
 # For each metric, the SEC data tags that can hold it, most usual first. A figure is filled from the tag that
 # already matched the agents' figures for that metric, so a filled series stays on the company's own line.
@@ -38,6 +40,7 @@ TAGS["operating_capital_change"] = list(OPERATING_CAPITAL_COMPONENTS)
 OPERATING_CAPITAL_RESIDUAL: dict[str, int] = _CATALOG["operating_capital_residual"]
 TAGS["operating_capital_residual"] = list(OPERATING_CAPITAL_RESIDUAL)
 OPERATING_CAPITAL_EFFECTS = {**OPERATING_CAPITAL_COMPONENTS, **OPERATING_CAPITAL_RESIDUAL}
+CHANGE_EXTENSION = re.compile(r"(?!(?:us-gaap|ifrs-full|dei):)[\w.-]+:IncreaseDecreaseIn[A-Z]\w*")
 TAGS["cash_taxes_paid"] = ["IncomeTaxesPaid"]
 
 IFRS_TAGS: dict[str, list[str]] = _CATALOG["ifrs"]
@@ -52,6 +55,11 @@ ANNUAL_TAX_TAGS = {
 US_STATEMENTS = {"10-K", "10-KT", "10-Q", "10-QT"}  # a transition report files the stub period
 FOREIGN_ANNUALS = {"20-F", "40-F"}
 FOREIGN_STATEMENTS = FOREIGN_ANNUALS | {"6-K"}
+
+
+def capital_direction(tag: str) -> int:
+    """Return the cash sign for a change. Issuer extensions require a matching signed statement row."""
+    return 1 if CHANGE_EXTENSION.fullmatch(tag) else OPERATING_CAPITAL_EFFECTS.get(tag.removeprefix("us-gaap:"), 0)
 
 
 def _annual_form(records: Iterable[Mapping[str, Any]]) -> str:
@@ -153,10 +161,10 @@ def _reporting_basis(raw: dict[str, Any], as_of: str) -> tuple[bool, str]:
 # Lines used only to work out operating income where the income statement prints none.
 HELPERS: dict[str, str] = _CATALOG["helpers"]
 YEARS_KEPT = 6
-FLOWS: list[str] = _CATALOG["flow_periods"]["annual"]
-FLOWS_BANK: list[str] = _CATALOG["flow_periods"]["bank_annual"]
-PART_YEAR: list[str] = _CATALOG["flow_periods"]["part_year"]
-PART_YEAR_BANK: list[str] = _CATALOG["flow_periods"]["bank_part_year"]
+FLOW_PERIODS: dict[str, list[str]] = _CATALOG["flow_periods"]
+BALANCE_METRICS: dict[str, list[str]] = _CATALOG["balance_metrics"]
+FLOWS = FLOW_PERIODS["annual"]
+FLOWS_BANK = FLOW_PERIODS["bank_annual"]
 UNIT_WORDS = {"USD": "US dollars", "USD/shares": "US dollars per share", "shares": "shares"}
 
 
@@ -237,7 +245,7 @@ def _tag_periods(data: dict[str, Any], tag: str, as_of: str, unit: str) -> Itera
     candidates = [r for r in fact_units(data, tag).get(unit, []) if dated_fact(r, as_of) and statement_source(data, r)]
     inline_dates = {r["end"] for r in candidates if r.get("column")}
     periods: dict[tuple[Any, ...], dict[tuple[Any, ...], dict[str, Any]]] = {}
-    for r in sorted(candidates, key=lambda r: bool(r.get("column"))):
+    for r in sorted(candidates, key=lambda r: (bool(r.get("column")), "cash_flow" in r)):
         start, end, filed = r.get("start", ""), r.get("end", ""), r.get("filed", "")
         if not isinstance(r.get("val"), int | float) or not math.isfinite(r["val"]) or (start and start >= end):
             continue
@@ -255,72 +263,60 @@ def _tag_periods(data: dict[str, Any], tag: str, as_of: str, unit: str) -> Itera
         yield list(records.values())
 
 
-def _share_derivation(row: dict[str, Any]) -> None:
-    components = row.get("share_components")
-    if not components:
-        return
-    leaves = []
-    for fact in components:
-        tag = fact["definition"]
-        value, scale = value_text(fact["signed"], "shares")
-        leaf = {
-            **{key: row[key] for key in ("start", "end", "kind", "unit", "issuer", "accession", "filed")},
-            "tag": tag,
-            "val": fact["signed"],
-            "value": value,
-            "scale": scale,
-            "row_id": row["row_id"] + "." + tag.split(":")[-1],
-            "dimensions": fact["dimensions"],
-            "column": fact["column"],
-        }
-        filing = f"{row['form']} filed {row['filed']} {row['accession']} ? context {fact['column']}"
-        if fact["row_text"]:
-            filing += " ? " + " ".join(fact["row_text"].split()).replace("|", "/")
-        leaf["line"] = _line("Common share component", tag, leaf, filing)
-        leaves.append(leaf)
-    formula = share_reconciliation.SUBTRACTIONS[leaves[1]["tag"].split(":")[-1]]
-    row["derivation_rows"] = leaves
-    row["formula"] = formula
-    row["line"] = _line(
-        f"Common shares worked out as {formula}",
-        "us-gaap:" + row["tag"],
-        row,
-        f"{row['form']} filed {row['filed']} {row['accession']}",
+SEGMENT_SUM = "Sum of segment balances whose assets reconcile to consolidated assets"
+
+
+def assets_reconcile(facts: list[dict[str, Any]]) -> bool:
+    """Check the segment assets against the final consolidated asset figure at filed precision."""
+    amounts = [f["signed"] for f in facts]
+    return (
+        min(amounts) >= 0
+        and amounts[-1] > 0
+        and abs(sum(amounts[:-1]) - amounts[-1]) <= sum(map(share_reconciliation.rounding, facts))
     )
 
 
-def _segment_derivation(row: dict[str, Any]) -> None:
-    components = row.get("segment_components")
-    if not components:
+def segment_context(fact: dict[str, Any]) -> str:
+    """Identify the filed scope and rounding of a balance used in a segment sum."""
+    dimensions = fact.get("dimensions") or {}
+    scope = ", ".join(f"{k}={v}" for k, v in dimensions.items()) or "consolidated"
+    return f" ? context {fact.get('column')} ? {scope} ? decimals {fact.get('decimals', '')}"
+
+
+def _component_derivation(row: dict[str, Any]) -> None:
+    shares = row.get("share_components")
+    parts = shares or row.get("segment_components")
+    if not parts:
         return
+    filing = f"{row['form']} filed {row['filed']} {row['accession']}"
     leaves = []
-    for fact in components:
-        member = next(iter(fact["dimensions"].values()))
+    for index, fact in enumerate([*parts, *row.get("segment_assets", [])]):
+        tag = fact["definition"]
         value, scale = value_text(fact["signed"], row["unit"])
         leaf = {
-            **{key: row[key] for key in ("start", "end", "kind", "unit", "issuer", "accession", "filed")},
-            "tag": fact["definition"],
-            "val": fact["signed"],
-            "value": value,
-            "scale": scale,
-            "row_id": row["row_id"] + "." + member.split(":")[-1],
-            "dimensions": fact["dimensions"],
-            "column": fact["column"],
-        }
-        filing = f"{row['form']} filed {row['filed']} {row['accession']} ? context {fact['column']} ? segment {member}"
-        leaf["line"] = _line(statement_concepts()[row["tag"]][1] + ", one segment", fact["definition"], leaf, filing)
+            **{k: row[k] for k in ("start", "end", "kind", "unit", "issuer", "accession", "filed")},
+            **{k: fact[k] for k in ("dimensions", "column")},
+            "tag": tag, "val": fact["signed"], "value": value, "scale": scale, "decimals": fact.get("decimals", ""),
+        }  # fmt: skip
+        if shares:
+            label, suffix = "Common share component", tag.split(":")[-1]
+            context = f" ? context {fact['column']}"
+            if fact["row_text"]:
+                context += " ? " + " ".join(fact["row_text"].split()).replace("|", "/")
+        else:
+            label, suffix = statement_concepts()[tag.removeprefix("us-gaap:")][1], str(index)
+            context = segment_context(fact)
+        leaf["row_id"] = row["row_id"] + "." + suffix
+        leaf["line"] = _line(label, tag, leaf, filing + context)
         leaves.append(leaf)
-    names = ", ".join(next(iter(f["dimensions"].values())).split(":")[-1].removesuffix("Member") for f in components)
     row["derivation_rows"] = leaves
-    row["formula"] = (
-        f"sum of the amounts filed for each segment ({names}), whose total assets add up to the company's total assets"
+    row["formula"] = share_reconciliation.SUBTRACTIONS[leaves[1]["tag"].split(":")[-1]] if shares else SEGMENT_SUM
+    label = (
+        f"Common shares worked out as {row['formula']}"
+        if shares
+        else statement_concepts()[row["tag"]][1] + ", summed across the segments"
     )
-    row["line"] = _line(
-        statement_concepts()[row["tag"]][1] + ", summed across the segments",
-        "us-gaap:" + row["tag"],
-        row,
-        f"{row['form']} filed {row['filed']} {row['accession']}",
-    )
+    row["line"] = _line(label, "us-gaap:" + row["tag"], row, filing)
 
 
 def statement_unit(metric: str, currency: str) -> str:
@@ -416,7 +412,7 @@ def _repeats(row: dict[str, Any], exact: dict[str, Any]) -> bool:
 def _fact_rows(data: dict[str, Any], as_of: str, currency: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     rows: list[dict[str, Any]] = []
     revisions: list[dict[str, Any]] = []
-    for tag, (metric, _) in statement_concepts().items():
+    for tag, (metric, _) in (statement_concepts() | data.get("change_extensions", {})).items():
         unit = "shares" if tag == "PreferredStockSharesOutstanding" else statement_unit(metric, currency)
         for peers in _tag_periods(data, tag, as_of, unit):
             peers = [r for r in peers if r["accession"]] or peers
@@ -428,10 +424,50 @@ def _fact_rows(data: dict[str, Any], as_of: str, currency: str) -> tuple[list[di
                 revisions.extend(
                     dict(r, scorecard_revision_metric=metric) for r in peers if r["filed"] < latest and r["accession"]
                 )
-    # Depreciation alone is not depreciation and amortization when amortization is filed separately.
-    amortized = {(r.get("start"), r["end"]) for r in fact_units(data, "AmortizationOfIntangibleAssets").get(currency, [])
-                 if r.get("val") and dated_fact(r, as_of)}  # fmt: skip
-    return [r for r in rows if r["tag"] != "Depreciation" or (r["start"], r["end"]) not in amortized], revisions
+    return rows, revisions
+
+
+def separate_depreciation(tag: str, caption: str) -> bool:
+    """Require an explicit exclusion before treating a combined tag as a separate expense."""
+    return tag == "Depreciation" or (
+        tag in {"DepreciationAndAmortization", "DepreciationDepletionAndAmortization"}
+        and caption == "depreciation and amortization, excluding amortization of intangible assets"
+    )
+
+
+def _depreciation(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Combine two distinct expenses only in the same filed operating cash flow column."""
+    groups: dict[tuple[Any, ...], list[dict[str, Any]]] = defaultdict(list)
+    result = []
+    for row in rows:
+        if row["tag"] in TAGS["depreciation_amortization"] or row["tag"] == "AmortizationOfIntangibleAssets":
+            groups[fact_scope(row)].append(row)
+        else:
+            result.append(row)
+    for group in groups.values():
+        amort = [r for r in group if r["tag"] == "AmortizationOfIntangibleAssets"]
+        parts = [r for r in group if separate_depreciation(r["tag"], r.get("cash_label", ""))]
+        if any(r["tag"] != "Depreciation" for r in parts):
+            result.extend(amort)  # A narrower note cannot replace the split statement total.
+        elif any(r["val"] for r in amort):
+            result.extend(r for r in group if r not in parts)
+        else:
+            result.extend(group)
+            continue
+        if len(parts) != 1 or len(amort) != 1:
+            continue
+        row, other = parts[0], amort[0]
+        keys = ("accession", "filed", "cash_flow", "column")
+        if not row.get("column") or "cash_flow" not in row or any(row[k] != other.get(k) for k in keys):
+            continue
+        if row["val"] < 0 or other["val"] < 0:
+            continue
+        total = dict(row, tag=DA_SUM, val=row["val"] + other["val"], row_id=row["row_id"] + ".total",
+                     derivation_rows=[row, other], formula=DA_SUM, decimals="", printed="")  # fmt: skip
+        total["value"], total["scale"] = value_text(total["val"], row["unit"])
+        total["line"] = _line(DA_SUM, DERIVED, total, f"{row['form']} filed {row['filed']} {row['accession']}")
+        result.append(total)
+    return result
 
 
 def _identify_rows(data: dict[str, Any], rows: list[dict[str, Any]]) -> None:
@@ -442,7 +478,7 @@ def _identify_rows(data: dict[str, Any], rows: list[dict[str, Any]]) -> None:
         r["row_id"] = "sec_data.fact_" + hashlib.sha256(repr(identity).encode()).hexdigest()[:20]
         r["value"], r["scale"] = value_text(r["val"], r["unit"])
         r["line"] = _line(
-            statement_concepts()[r["tag"]][1],
+            r.get("cash_label") or statement_concepts()[r["tag"]][1],
             r["tag"] if ":" in r["tag"] else "us-gaap:" + r["tag"],
             r,
             f"{r['form']} filed {r['filed']}"
@@ -453,8 +489,7 @@ def _identify_rows(data: dict[str, Any], rows: list[dict[str, Any]]) -> None:
             + (" (same-period scale needs review)" if r.get("scale_vintage_review") else "")
             + (" (Item 2.02)" if r["form"].removesuffix("/A") == "8-K" else ""),
         )
-        _share_derivation(r)
-        _segment_derivation(r)
+        _component_derivation(r)
 
 
 def _append_zero_preferred_equity(rows: list[dict[str, Any]], currency: str) -> None:
@@ -501,9 +536,10 @@ def extract(data: dict[str, Any], as_of: str, currency: str = "") -> dict[str, A
         return {"rows": [], "fiscal_years": [], "interim_end": None, "prior_interim_end": None}
     floor = (dt.date.fromisoformat(fy_ends[-1]) - dt.timedelta(days=400)).isoformat()
     rows = [r for r in rows if r["end"] > floor or (r["end"] in fy_ends and r["kind"] != "part_year")]
+    _identify_rows(data, [*rows, *revisions])
+    rows = _depreciation(rows)
     retained = {(r["tag"], fact_scope(r)) for r in rows}
     revisions = [r for r in revisions if (r["tag"], fact_scope(r)) in retained]
-    _identify_rows(data, [*rows, *revisions])
     _append_zero_preferred_equity(rows, currency)
     rows += _operating_income(rows)
     part = sorted(

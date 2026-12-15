@@ -26,16 +26,9 @@ REPORT_BASES: dict[str, str] = FILING_REFERENCE["report_bases"]
 SOURCE_FIELDS = ("url", "accession", "filed")
 LINEAGE_FIELDS = ("definition", "column", "signed", *SOURCE_FIELDS, "period_start", "period_end", "issuer", "unit", "row", "exponent")  # fmt: skip
 PRIMARY_FIELDS = (  # qualifiers carried from a primary statement cell onto its published figure
-    "scope",
-    "share_classes",
-    "common_listings",
-    "gross_sales",
-    "gross_sales_basis",
-    "unreconciled_excise",
-    "decimals",
-    "eps_equivalent",
-    "consolidated_treasury",
-)
+    "scope", "share_classes", "common_listings", "eps_equivalent", "consolidated_treasury",
+    "gross_sales", "gross_sales_basis", "unreconciled_excise", "decimals",
+)  # fmt: skip
 COMMON_INCOME = "us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic"
 COMMON_INCOME_LABEL = "net income available to common stockholders"
 TAGGED_INCOME = {
@@ -55,19 +48,11 @@ def _measure(rows: list[dict[str, Any]], metric: str, definition: str, *, period
     lineage = [{key: row[key] for key in LINEAGE_FIELDS} for row in rows]
     ids = ["filing:" + hashlib.sha256(repr(r).encode()).hexdigest()[:20] for r in lineage]
     return dict(
-        id=ids[0],
-        metric=metric,
-        issuer=leaf["issuer"].lstrip("0"),
-        unit=leaf["unit"],
-        currency=currency,
-        period_start=leaf["period_start"],
-        period_end=leaf["period_end"],
-        definition=definition,
-        value=sum(r["signed"] for r in rows),
-        inputs=ids,
-        lineage=lineage,
+        id=ids[0], metric=metric, issuer=leaf["issuer"].lstrip("0"), definition=definition,
+        period_start=leaf["period_start"], period_end=leaf["period_end"],
         period_type=period_type or ("fiscal_year" if leaf["period_start"] else "balance_sheet_date"),
-    )
+        value=sum(r["signed"] for r in rows), unit=leaf["unit"], currency=currency, inputs=ids, lineage=lineage,
+    )  # fmt: skip
 
 
 def _period(row: dict[str, Any], fiscal_ends: Iterable[str]) -> str:
@@ -206,6 +191,7 @@ INVESTING_SPEND = "capital spending in filed investing activities"
 PRIMARY_TAGS = {
     **dict.fromkeys(xbrl_facts.TAGS["revenue"], "revenue"),
     **dict.fromkeys((*scorecard_inputs.CAPEX_TAGS, "PaymentsToAcquirePropertyAndEquipment"), "capital_expenditures"),
+    "PaymentsForCapitalImprovements": "capital_expenditures",
     "OperatingIncomeLoss": "operating_income",
     "EarningsPerShareDiluted": "diluted_eps",
     "NetCashProvidedByUsedInOperatingActivities": "operating_cash_flow",
@@ -293,7 +279,7 @@ def _class_eps(
         """Measure one diluted EPS fact from its printed row, followed by its class qualifiers."""
         leaf = {**fact, **provenance, "row": row}
         observation = _measure([leaf], "diluted_eps", fact["definition"], period_type=_period(fact, fiscal_ends))
-        return dict(observation, **qualifiers, decimals=fact.get("decimals"))
+        return dict(observation, **qualifiers, common_listings=listings, decimals=fact.get("decimals"))
 
     for fact in facts.values():
         dimensions = fact["dimensions"]
@@ -324,7 +310,7 @@ def primary_observations(
     fiscal_ends: Iterable[str] = (),
     capex_only: bool = False,
 ) -> list[dict[str, Any]]:
-    """Recover the cover and primary annual statement cells from the cutoff-eligible original filing."""
+    """Recover the cover, annual statement cells and interim investing lines from the original filing."""
     cik = str(src.get("cik") or document.facts[0]["issuer"] if document.facts else "")
     provenance = _provenance(src)
     out = []
@@ -354,26 +340,17 @@ def primary_observations(
         tags = {n.get("name", "").split(":")[-1] for row in table for n in row.iterfind(".//{*}nonFraction")}
         recast = "IncomeLossFromDiscontinuedOperationsNetOfTax" in tags
         cash = {"NetCashProvidedByUsedInOperatingActivities", "NetCashProvidedByUsedInInvestingActivities"} <= tags
-        if capex_only and not cash:
-            continue
         income = bool({"EarningsPerShareBasic", "EarningsPerShareDiluted"} & tags) and not cash
         excise_statement = not capex_only and (income or {"GrossProfit", "OperatingIncomeLoss"} <= tags)
-        if not (annual or excise_statement):
+        spending = cash or "PaymentsToAcquireProductiveAssets" in tags
+        if not (spending or excise_statement or (annual and not capex_only)):
             continue
         captions = [_text(tr[0]).casefold() if len(tr) else "" for tr in table]
         groups = [list(meaning.row_facts(row, facts)) for row in table]
         adjusted, unproven = _net_sales(table, groups, captions) if excise_statement else ({}, set())
 
-        positions = {
-            tag: next((i for i, group in enumerate(groups) if any(r["definition"].endswith(":" + tag) for r in group)), len(groups))
-            for tag in ("NetCashProvidedByUsedInOperatingActivities", "NetCashProvidedByUsedInInvestingActivities")
-        }  # fmt: skip
-        stop = positions["NetCashProvidedByUsedInInvestingActivities"]
-        start = positions["NetCashProvidedByUsedInOperatingActivities"] + 1
-        if start > stop:
-            start = 0
+        positions = {(r["definition"], r["column"]): i for i, group in enumerate(groups) for r in group}
         for i, (tr, group) in enumerate(zip(table, groups, strict=True)):
-            investing = cash and start <= i < stop
             caption = captions[i]
             for r in group:
                 basis = r["definition"]
@@ -395,16 +372,34 @@ def primary_observations(
                                                excise_reconciliation=passage)  # fmt: skip
                         out.append(observation)
                     continue
-                if not annual:
-                    continue
-                if investing and metric is None and tag.startswith("PaymentsTo") and "capital expenditures" in caption:
+                start = positions.get(("us-gaap:NetCashProvidedByUsedInOperatingActivities", r["column"]))
+                stop = positions.get(("us-gaap:NetCashProvidedByUsedInInvestingActivities", r["column"]))
+                investing = start is not None and stop is not None and i < stop and (start < i or stop < start)
+                if not cash and basis == "us-gaap:PaymentsToAcquireProductiveAssets":
+                    investing = caption.rstrip(":") == "total capital expenditures"
+                elif tag == "PaymentsForCapitalImprovements":
+                    # The tag alone can describe a narrower purchase such as leasehold improvements.
+                    if caption.rstrip(":") != "capital expenditures" or basis != "us-gaap:" + tag:
+                        continue
+                elif (
+                    investing
+                    and metric is None
+                    and not basis.startswith("us-gaap:")
+                    and tag.startswith("PaymentsTo")
+                    and "capital expenditures" in caption
+                ):
                     basis, metric = INVESTING_SPEND, "capital_expenditures"
-                if investing and metric == "capital_expenditures" or not capex_only and (income and (metric == "revenue" or recast and metric == "operating_income") or cash and metric == "operating_cash_flow"):  # fmt: skip
+                primary_income = income and (metric == "revenue" or recast and metric == "operating_income")
+                primary_cash = cash and metric == "operating_cash_flow"
+                if (investing and metric == "capital_expenditures") or (
+                    annual and not capex_only and (primary_income or primary_cash)
+                ):
                     scope = "continuing operations" if income and recast else "consolidated"
-                    observation = _measure(
-                        [{**r, **provenance, "row": _text(tr)}], metric, basis, period_type="fiscal_year"
-                    )
-                    out.append(dict(observation, scope=scope))
+                    if metric and (period := _period(r, fiscal_ends)):
+                        observation = _measure(
+                            [{**r, **provenance, "row": _text(tr)}], metric, basis, period_type=period
+                        )
+                        out.append(dict(observation, scope=scope))
     return out
 
 

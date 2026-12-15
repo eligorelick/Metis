@@ -14,9 +14,10 @@ from .figures import _agrees, one_year_apart, preferred_at, same_value
 from .financial_factors import Facts, Unavailable
 from .financial_history import primary_revenue, revenue_pair
 from .input_confidence import CONFLICT, GROUPS, revenue_comparative
+from .reference_data import REPORT_LABELS
 from .scenario_records import DriverEvidence, DriverObservation, ObservationPeriod, ScenarioAssumption
 from .share_reconciliation import with_treasury_treatment
-from .xbrl_facts import OPERATING_CAPITAL_EFFECTS
+from .xbrl_facts import capital_direction
 
 Row = dict[str, Any]
 History = dict[str, list[DriverObservation]]
@@ -79,12 +80,13 @@ def eligible(
 def at(figures: list[Row], metric: str, end: str, kind: str = "balance_sheet_date") -> Row | None:
     """Return the reconciled metric for one issuer period and measurement type."""
     rows = [f for f in figures if f["metric"] == metric and f["period_end"] == end and f["period_type"] == kind]
-    filed = [f for f in rows if f["id"].startswith("sec_data.primary_")] if metric == "revenue" else []
-    return _same_period(primary_revenue(filed) if filed else rows)
+    return _same_period(rows)
 
 
 def _same_period(rows: list[Row]) -> Row | None:
     rows = [r for r in rows if not revenue_comparative(r)]
+    if filed := [r for r in rows if r["metric"] == "revenue" and r["id"].startswith("sec_data.primary_")]:
+        rows = primary_revenue(filed)
     if len({(f.get("authority") or {}).get("start", f.get("period_start", "")) for f in rows}) != 1:
         return None
     return same_value(rows)
@@ -162,8 +164,8 @@ def _compatible(flow: dict[str, list[Row]], *metrics: str) -> list[Row]:
 
 def _capital_effect(row: Row) -> float:
     """Return the cash effect of a filed operating-capital increase, or zero for a concept outside the catalog."""
-    tag = (row.get("authority") or {}).get("basis", "").split(":")[-1]
-    return OPERATING_CAPITAL_EFFECTS.get(tag, 0) * row["value"]
+    tag = (row.get("authority") or {}).get("basis", "")
+    return capital_direction(tag) * row["value"]
 
 
 def _operating_capital(flow: dict[str, list[Row]], start: str) -> list[Row]:
@@ -230,7 +232,7 @@ def _tax_and_reinvestment(
 def observations(figures: list[Row], anchor: str, bank: bool, company: Row | None = None) -> History:
     """Return comparable annual driver observations through the anchor date."""
     metric = "common_income" if bank else "revenue"
-    years = scorecard_inputs.period_metrics(figures)
+    years = scorecard_inputs.period_metrics(scorecard_inputs.with_spending_totals(figures))
     ends = sorted(end for end, year in years.items() if metric in year and end <= anchor)[-6:]
     out: History = {}
     investment_by_tax: History = {}
@@ -290,30 +292,9 @@ def observations(figures: list[Row], anchor: str, bank: bool, company: Row | Non
 
 
 # What a driver needs when no filed or market year supports it, which leaves the valuation unavailable.
-GAPS = {
-    "revenue_growth": "two consecutive years of comparable filed revenue",
-    "operating_margin": "a year of filed operating profit and revenue for the same period",
-    "tax_rate": "a year of filed income tax, paid or expensed, on positive pretax income",
-    REINVESTMENT: "a year of filed capital spending, depreciation and working-capital changes with positive after-tax "
-    "operating profit, and comparable revenue growth for the same year",
-    LONG_RUN: "the reinvestment record, operating margin, tax rate and discount rate",
-    "discount_rate": "a dated Treasury yield, the share's beta and a comparable closing price",
-    "cost_of_equity": "a dated Treasury yield, the share's beta and a comparable closing price",
-    "terminal_growth": "a dated Treasury yield and the company's revenue growth",
-    "long_term_growth": "a dated Treasury yield",
-    "return_on_equity": "a year of common earnings and reconciled opening common equity",
-    "payout_rate": "a year of filed common distributions and positive common earnings",
-}
+GAPS = REPORT_LABELS["driver_requirements"]
 # How the forecast uses each company driver, after the sentence that says which years set it.
-USES = {
-    "revenue_growth": "Growth beyond 20% either way is held at 20%, because such rates rarely last. Year-one growth "
-    "then moves in equal steps to the long-run growth rate by year ten",
-    "operating_margin": "The margin starts at the latest twelve months' and moves in equal steps to the case margin by year "
-    "five, so a single unusual year neither sets the base case nor is ignored",
-    "return_on_equity": "Return on equity starts at the latest year's and moves to the case value by year five, then "
-    "to the cost of equity by year ten, as competition erodes returns above it",
-    "payout_rate": "Payout is a policy rather than a result, so the cases differ by return on equity instead",
-}
+USES = REPORT_LABELS["driver_uses"]
 
 
 def _listed(ends: list[str]) -> str:

@@ -31,6 +31,15 @@ def test_panel_cash_prefers_filed_subtotal_and_retains_broad_liquidity():
     assert by_name["runway.liquidAssets"][0]["value"] == 15
 
 
+def test_panel_uses_confirmed_statement_preferred_and_withholds_conflicting_claims():
+    zero = balance_fact("statement_preferred", 0)
+    positive = balance_fact("preferred_equity", 25)
+    assert observations([zero], [])["fv.preferred"][0]["inputs"] == ["statement_preferred"]
+    assert observations([positive], [])["fv.preferred"][0]["value"] == 25
+    assert "fv.preferred" not in observations([zero, positive], [])
+    assert "fv.preferred" not in observations([{**zero, "authority": None}], [])
+
+
 def test_note_short_term_investments_are_added_once_to_normal_report_net_debt():
     from metis_lite.financial_history import history
 
@@ -131,6 +140,22 @@ def test_equity_method_component_does_not_establish_investment_total():
     assert "fv.nonOperatingInvestments" not in observations([partial], [])
     observed = observations([partial], [], [total])["fv.nonOperatingInvestments"]
     assert [(row["value"], row["inputs"]) for row in observed] == [(19, ["total"])]
+
+
+def test_panel_excludes_rejected_sales_components_from_annual_and_trailing_revenue():
+    total = dict(
+        balance_fact("revenue", 105, tag="us-gaap:Revenues", end="2025-12-31"),
+        period_start="2025-01-01",
+        period_type="fiscal_year",
+    )
+    sales = dict(total, id="sales", value=100, confidence_blocker="The filing reports a larger revenue total.")
+    prior = dict(total, id="prior", period_type="year_to_date", period_end="2025-06-30", value=50)
+    current = dict(prior, id="current", period_start="2026-01-01", period_end="2026-06-30", value=60)
+    by_name = observations([sales, total, prior, current], [])
+    assert by_name["revenue.fy"][0]["value"] == 105
+    trailing = next(r for r in by_name["fv.startRevenue"] if r["end"] == current["period_end"])
+    assert (trailing["value"], trailing["inputs"]) == (115, ["revenue", "current", "prior"])
+    assert "revenue.fy" not in observations([sales], [], [sales])
 
 
 def test_trailing_observations_keep_each_fiscal_year_and_interim():

@@ -71,7 +71,7 @@ def evidence(claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
         accession = (source.get("accession") or (filing[1] if filing else "")).replace("-", "")
         item["undated"] = not day and "atom" not in item
         item["late"] = day > cutoff or accession in excluded or item["undated"] and bool(known.get("cutoff"))
-        if passage_found(claim["passage"], source.get("content", "")):  # word for word, whoever published it
+        if passage_found(claim["passage"], source.get("content", ""), figure="atom" in item):
             item["quoted_passage"] = claim["passage"]
         ev[cid] = item
     for cid, calc in binding.calc_authorities(calcs, facts).items():
@@ -332,17 +332,18 @@ def _check_bound_numbers(remaining: str, evidence: list[dict[str, Any]]) -> str:
                 phrase = rf"{re.escape(m[1])}[- ]{m[2]}" if m[1] else re.escape(m[0]) + unit
                 rest = re.sub(rf"(?<![\w.,$]){phrase}", " ", rest, flags=re.I)
     # Only a bare four-digit token is a year: "2,025" and "$2025" are amounts.
-    bare_year = r"(?<![\w.,$])(?:19|20)\d\d(?![\w%]|[.,]\d)"
-    rest = re.sub(bare_year, lambda m: " " if m[0] in years else m[0], rest)
+    bare_year = re.compile(
+        rf"(?<![\w.,$£€])(?<![$£€] )(?<!USD )(?:19|20)\d\d{unit}(?!\s*(?:%|percent\b|dollars?\b))", re.I
+    )
+    filed = " ".join(i["quoted_passage"] + " " + i["text"] for i in evidence if i.get("quoted_passage")).lower()
+    years.update(bare_year.findall(filed))
+    rest = bare_year.sub(lambda m: " " if m[0] in years else m[0], rest)
     left, spelled = numbers_in(rest), [m[0].lower() for m in SPELLED_AMOUNT.finditer(rest)]
     if not left and not spelled:
         return ""
     # A number or spelled amount from a cited claim's passage, found word for word in its saved source, or from the
     # checked statement of it, passes. The independent checker still binds each one to its period, unit and subject.
-    filed = " ".join(i["quoted_passage"] + " " + i["text"] for i in evidence if i.get("quoted_passage")).lower()
-    # A bare year in the passage does not vouch for a grouped amount with its digits, such as "2,025".
-    grouped = {m[0].replace(",", "") for m in re.finditer(r"\d{1,3}(?:,\d{3})+", rest)}
-    amounts = numbers_in(filed) - (grouped - numbers_in(re.sub(bare_year, " ", filed)))
+    amounts = numbers_in(bare_year.sub(" ", filed))
     if not left & shown and filed and left <= amounts and all(word in filed for word in spelled):
         return ""
     return "numeric occurrence has no matching typed fact in its issuer, metric, period and unit scope"

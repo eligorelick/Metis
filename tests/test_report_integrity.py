@@ -1,12 +1,24 @@
 """Synthetic report integrity regressions. No provider calls or network fixtures."""
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from test_pipeline import make_run
 
 from metis_lite import binding, pipeline, verify, writer
+
+
+@pytest.mark.parametrize("record", [None, [], {"id": "web", "url": 3}, {"url": "https://example.org"}])
+def test_malformed_web_source_is_rejected_before_replay(tmp_path: Path, record) -> None:
+    web = tmp_path / "sources" / "web"
+    web.mkdir(parents=True)
+    (web.parent / "sec_index.json").write_text("[]", encoding="utf8")
+    (web / "source.json").write_text(json.dumps(record), encoding="utf8")
+    with pytest.raises(ValueError, match="web source"):
+        verify.load_sources(tmp_path)
 
 
 def test_structured_source_establishes_metric_and_units() -> None:
@@ -332,6 +344,51 @@ def test_reports_progress_from_partial_to_verified(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="has not read"):
         pipeline.layout(run)
     assert pipeline.publication(run) == ("verified", out)  # a refused layout keeps the report already published
+
+
+@pytest.mark.parametrize("mismatch", ["model", "scorecard"])
+def test_rebuild_keeps_published_analysis_when_checked_values_no_longer_reproduce(tmp_path, monkeypatch, mismatch):
+    run = saved_run(tmp_path)
+    out = run / "EXM-report.html"
+    out.write_bytes(b"published analysis")
+    checks = {
+        "saved model matches report evidence": True,
+        "saved scorecard matches report evidence": True,
+        "every section is present": mismatch == "model",
+    }
+    missing = [key for key, ok in checks.items() if not ok]
+    status = "partial" if missing else "verified"
+    marker = dict(version=6, file=out.name, size=out.stat().st_size, state=status, missing_checks=missing)
+    pipeline._write(run / "acceptance.json", checks)
+    pipeline._write(run / pipeline.PUBLICATION, marker)
+    assert pipeline.publication(run) == (status, out)
+    monkeypatch.setattr(pipeline.report_inputs.Inputs, "model_matches", lambda self, val: mismatch != "model")
+    score = {"status": "unbound" if mismatch == "scorecard" else "calculated"}
+    monkeypatch.setattr(pipeline.report_inputs.Inputs, "score", lambda self, val: score)
+    with pytest.raises(RuntimeError, match="published report"):
+        pipeline.layout(run)
+    assert pipeline.publication(run) == (status, out)
+    assert out.read_bytes() == b"published analysis"
+    assert pipeline._read(run / "acceptance.json") == checks
+    assert pipeline._read(run / pipeline.PUBLICATION) == marker
+    assert not (run / "writer_checked.json").exists()
+
+
+def test_layout_refuses_an_unknown_report_without_creating_a_run(tmp_path):
+    missing = tmp_path / "EXM-2025-01-01"
+    with pytest.raises(ValueError, match="saved report"):
+        pipeline.layout(missing)
+    assert not missing.exists()
+
+
+def test_layout_cli_explains_an_incompatible_method_without_a_traceback(tmp_path):
+    run = saved_run(tmp_path)
+    pipeline._write(run / "valuation.json", {"schema_version": "early"})
+    result = subprocess.run(
+        [sys.executable, "-m", "metis_lite", "layout", str(run)], capture_output=True, text=True, encoding="utf8"
+    )
+    assert result.returncode == 1
+    assert "earlier valuation method" in result.stderr and "Traceback" not in result.stderr
 
 
 def test_a_saved_model_that_no_longer_matches_lays_out_as_partial(tmp_path, monkeypatch):

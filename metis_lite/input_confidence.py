@@ -373,7 +373,7 @@ def assess(
 
 
 def _exclude_gross_sales(rows: list[Row]) -> None:
-    """Keep same-scope sales before excise taxes out of denominators and displayed revenue."""
+    """Keep sales before excise taxes and sales components out of consolidated revenue."""
     reconciled: dict[tuple[Any, ...], list[Row]] = defaultdict(list)
     unresolved: dict[tuple[Any, ...], str] = {}
     for row in rows:
@@ -387,6 +387,9 @@ def _exclude_gross_sales(rows: list[Row]) -> None:
     for key, peers in reconciled.items():
         gross = {(row["gross_sales"], row.get("gross_sales_basis", "").removeprefix("us-gaap:"))
                  for row in peers if row.get("gross_sales") is not None}  # fmt: skip
+        totals = {r["value"] for r in peers if r["id"].startswith("sec_data.primary_")
+                  and _authority(r).get("basis") == "us-gaap:Revenues"}  # fmt: skip
+        total = next(iter(totals)) if len(totals) == 1 and not gross else None
         for row in peers:
             a = _authority(row)
             basis = a.get("basis", "").removeprefix("us-gaap:")
@@ -395,6 +398,12 @@ def _exclude_gross_sales(rows: list[Row]) -> None:
                 reason = "The filed income statement shows an excise deduction that does not reconcile to net sales."
             elif row.get("gross_sales") is None and ((row["value"], basis) in gross or (row["value"], "") in gross):
                 reason = "The filed income statement deducts excise taxes from these sales."
+            elif (
+                total is not None
+                and basis == "RevenueFromContractWithCustomerExcludingAssessedTax"
+                and 0 <= row["value"] < total
+            ):
+                reason = "The income statement reports a larger consolidated revenue total for the same period."
             if reason:
                 row["confidence_blocker"] = row["confidence_reason"] = reason
 
@@ -512,15 +521,11 @@ def valuation_share_counts(figures: list[Row], anchor: str, *, bank: bool = Fals
         net = [dict(r, common_listings=r.get("common_listings") or listings.get(_authority(r).get("accession"), []))
                for r in figures if r["metric"] == "economic_common_shares" and r["period_end"] == anchor
                and r.get("consolidated_treasury")]  # fmt: skip
-        return _filed_share_counts(net, anchor, cover_only=False, ticker=ticker)
+        return _filed_share_counts(net, anchor, ticker)
     if multiple:
         eps = [r for r in figures if r["metric"] == "diluted_eps"]
-        covered = [r for r in cover if r in multiple] + eps
-        if not bank and (shares := _filed_share_counts(covered, anchor, cover_only=True, ticker=ticker)):
-            return shares
-        dated = [r for r in multiple if _authority(r).get("basis") != "dei:EntityCommonStockSharesOutstanding"]
-        return _filed_share_counts(dated + eps, anchor, cover_only=False, ticker=ticker)
-    if (shares := _filed_share_counts(figures if bank else cover, anchor, cover_only=not bank, ticker=ticker)) or bank:
+        return _filed_share_counts(multiple + eps, anchor, ticker)
+    if (shares := _filed_share_counts(figures if bank else cover, anchor, ticker)) or bank:
         return shares
     diluted = [r for r in figures if r["metric"] == "diluted_shares" and r["period_end"] <= anchor
                and not r.get("confidence_blocker") and r["value"] > 0 and _authority(r).get("unit") == "shares"
@@ -540,7 +545,7 @@ def valuation_share_counts(figures: list[Row], anchor: str, *, bank: bool = Fals
     latest = max(map(key, diluted))
     if selected := financial.same_value([r for r in diluted if key(r) == latest]):
         end = selected["period_end"]
-        known = _filed_share_counts(figures, anchor, cover_only=False)
+        known = _filed_share_counts(figures, anchor)
         comparisons = [known] if known and not _split_between(figures, known["period_end"], end) else []
 
         return dict(value=selected["value"], inputs=[selected["id"]], period_end=end, classes=["common"], confidence="Estimated",
@@ -557,7 +562,7 @@ def _share_class(member: str) -> str:
     return class_name(re.sub(r"(?:NoParValue|ParValue)(?=Member$)", "", member)) if member else ""
 
 
-def _filed_share_counts(figures: list[Row], anchor: str, *, cover_only: bool, ticker: str = "") -> Row | None:
+def _filed_share_counts(figures: list[Row], anchor: str, ticker: str = "") -> Row | None:
     """Choose the latest complete filed count and collect alternatives relevant to the model date."""
     filings: dict[tuple[str, str, str, str], list[Row]] = defaultdict(list)
     cover = {_authority(r).get("accession"): r["common_listings"] for r in figures if r.get("common_listings")}
@@ -575,7 +580,7 @@ def _filed_share_counts(figures: list[Row], anchor: str, *, cover_only: bool, ti
         listings = [dict(entry, security_class=entry["security_class"] if entry["security_class"] in classes
                          else _share_class(entry.get("class_member") or entry["security_class"]))
                     for entry in row.get("common_listings") or cover.get(a["accession"], [])]  # fmt: skip
-        if cover_only and member and security not in classes:
+        if a["basis"] == "dei:EntityCommonStockSharesOutstanding" and member and security not in classes:
             security = next((entry["security_class"] for entry in listings if entry.get("class_member") == member
                              and entry["security_class"] in classes), security)  # fmt: skip
         basis = a["basis"].split(":")[-1]
@@ -584,8 +589,10 @@ def _filed_share_counts(figures: list[Row], anchor: str, *, cover_only: bool, ti
         )
     counts = []
     eps = [r for r in figures if r["metric"] == "diluted_eps"]
+    history = [r for rows in filings.values() for r in rows if len(r["share_classes"]) > 1]
     for (end, *_), group in sorted(filings.items(), reverse=True):
-        if count := financial.common_shares(group + eps, end):
+        evidence = [r for r in history if r["period_end"] != end]
+        if count := financial.common_shares(group + eps + evidence, end):
             counts.append((count, group))
         elif not counts and any(len(r.get("share_classes", [])) > 1 for r in group):
             return None

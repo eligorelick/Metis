@@ -16,6 +16,7 @@ from metis_lite import (
     report_presentation,
     scorecard,
     scorecard_evidence,
+    scorecard_inputs,
     structured,
     verify,
     writer,
@@ -28,6 +29,86 @@ from tools.check_score_dispersion import ceiling_ok
 
 COMPANY = {"ticker": "TEST", "cik": 1, "as_of": "2026-02-20", "playbook": None, "sic": "5331"}
 YEARS = ["2022-12-31", "2023-12-31", "2024-12-31", "2025-12-31"]
+
+
+def check_findings(sources, claims, company=COMPANY, history=None):
+    scorecard_evidence.bind_claims(claims, company, sources, history or {})
+    for claim in claims:
+        claim.update(checker="fixture", check_reason="The source supports the classification.")
+        claim["scorecard_verdict"] = scorecard_evidence.verdict_digest(claim, sources[claim["source"]])
+
+
+@pytest.mark.parametrize("change", ["duplicate", "verdict", "text", "checker", "source"])
+def test_pricing_requires_distinct_findings_with_their_own_unchanged_verdict(change):
+    passages = ["Unit prices rose 5% without a drop in orders.", "Gross margin held through higher input costs."]
+    sid = "sources/web/prices.txt"
+    sources = {
+        sid: dict(
+            kind="web",
+            host="example.org",
+            published="2026-01-16",
+            url="https://example.org/prices",
+            content=" ".join(passages),
+            id=sid,
+        )
+    }
+    claims = [
+        dict(
+            id=str(i),
+            source=sid,
+            status="kept",
+            question="scorecard.pricing.favorable",
+            passage=p,
+            text=p,
+            score_event=str(i),
+        )
+        for i, p in enumerate(passages)
+    ]
+    check_findings(sources, claims)
+    assert qualitative(COMPANY, sources, claims, {})["pricing"]["score"] == 100
+    if change == "duplicate":
+        claims[1]["passage"] = claims[1]["text"] = passages[0]
+        check_findings(sources, claims)
+    elif change == "source":
+        sources[sid]["content"] += " Updated after the review."
+    else:
+        claims[1].update(
+            {"verdict": {"scorecard_verdict": "wrong"}, "text": {"text": "Changed."}, "checker": {"checker": "none"}}[
+                change
+            ]
+        )
+    assert qualitative(COMPANY, sources, claims, {})["pricing"]["score"] is None
+    assert qualitative(COMPANY, sources, claims, {}, {})["pricing"]["score"] is None
+
+
+def test_legacy_sec_verdict_still_binds_the_exact_filing_and_never_a_web_date():
+    # These pre-web verdicts hashed the accession and filing date, before "published" existed.
+    text = "Prices increased without a loss of sales volume."
+    source = dict(
+        kind="sec",
+        content=text,
+        accession="0000000001-26-000001",
+        filed="2026-01-30",
+        url="https://www.sec.gov/Archives/edgar/data/1/annual.htm",
+    )
+    claim = dict(
+        id="read",
+        question="scorecard.pricing.favorable",
+        source="file",
+        passage=text,
+        text="Prices held.",
+        checker="fixture",
+        check_reason="Matched.",
+        status="kept",
+        scorecard_verdict="3b9aab3d0e17797e4a81118e3df15bf5bcbc8bb7e4685ff2b64dbde81e3e82da",
+    )
+    checked = scorecard_evidence._checked_source
+    assert checked(claim, {"file": source}) == source
+    assert not checked({**claim, "text": "Changed."}, {"file": source})
+    assert not checked(claim, {"file": dict(source, filed="2026-01-31")})
+    web = dict(source, kind="web", url="https://example.com/article", published="2026-02-01")
+    claim["scorecard_verdict"] = "d4b9f1c4057001993ce48198f3bf852f4f6b525848f19574c354ecd35469997c"
+    assert not checked(claim, {"file": web})
 
 
 def test_checker_receives_proposed_scorecard_classification():
@@ -46,6 +127,9 @@ def test_checker_receives_proposed_scorecard_classification():
     assert "scorecard.controls_audit.adverse" in adverse
     assert "scorecard.controls_audit.favorable" in favorable
     assert "control failure" in favorable
+    pricing = verify.item_block(dict(finding, question="scorecard.pricing.mixed"), {"annual": source})
+    assert scorecard_evidence.GUIDES["pricing"] in pricing
+    assert "ASC 280" not in pricing and "10%" in pricing
 
 
 @pytest.mark.parametrize(
@@ -313,6 +397,7 @@ def test_dated_attributed_web_research_can_fill_a_slot_and_pull_it_down(page, co
     items = [{**found, "status": "passage ok"}]
     scorecard_evidence.bind_claims(items, COMPANY, sources, {})
     assert (items[0]["status"] == "passage ok") is counted
+    check_findings(sources, [filed, found])
     assert qualitative(COMPANY, sources, [filed], {})["retention"]["score"] is None  # one finding cannot decide
     slot = qualitative(COMPANY, sources, [filed, found], {})["retention"]
     assert slot["score"] == (50 if counted else None)  # the balance of a favorable and an adverse finding
@@ -843,6 +928,7 @@ def test_cash_margin_counts_total_or_disjoint_parts_and_requires_capex():
         fig("capital_expenditures", middle, 10, basis="us-gaap:PaymentsToAcquireOilAndGasProperty"),
         fig("capital_expenditures", middle, 5, basis="us-gaap:PaymentsToAcquireOtherPropertyPlantAndEquipment"),
         fig("capital_expenditures", middle, 3, basis="us-gaap:PaymentsToDevelopSoftware"),
+        fig("capital_expenditures", middle, 7, basis="us-gaap:PaymentsToAcquireIntangibleAssets"),
     ]
     assert factors(build(COMPANY, rows, []))["cash_generation"]["score"] is None
     scored = factors(build(COMPANY, rows + [fig("capital_expenditures", latest, 0)], []))["cash_generation"]
@@ -963,6 +1049,17 @@ def test_cash_generation_preserves_a_missing_year_and_requires_three_complete_ye
     ("ticker", "cik", "accession", "filed", "sales", "cfo", "spending", "margin", "letter"),
     [
         (
+            "GLW",
+            24741,
+            "0000024741-26-000124",
+            "2026-02-12",
+            (12588000, 13118000, 15629000),
+            (2005000, 1939000, 2695000),
+            (("Capital expenditures", "us-gaap:PaymentsForCapitalImprovements", (1390000, 965000, 1282000)),),
+            7.263,
+            "C",
+        ),
+        (
             "MTDR",
             1520006,
             "0001520006-26-000002",
@@ -1037,6 +1134,7 @@ def test_cash_generation_sums_separately_filed_investing_lines(
 
     cash = [row("Cash from operations", "us-gaap:NetCashProvidedByUsedInOperatingActivities", cfo)]
     cash.extend(row(*details) for details in spending)
+    cash.append(row("Leasehold improvements", "us-gaap:PaymentsForCapitalImprovements", (7, 7, 7)))
     cash.append(row("Net investing cash flow", "us-gaap:NetCashProvidedByUsedInInvestingActivities", (1, 1, 1)))
     # A noncash component after the investing subtotal must stay out of the sum.
     cash.append(row("Supplemental capital expenditures", "us-gaap:PaymentsToAcquireProductiveAssets", (7, 7, 7)))
@@ -1061,6 +1159,149 @@ def test_cash_generation_sums_separately_filed_investing_lines(
     assert sum(r["value"] for r in factor["inputs"] if r["metric"] == "capital_expenditures") == 1_000 * sum(
         sum(values) for _, _, values in spending
     )
+    # Annual history and reinvestment must use every distinct spending line, just as the grade does.
+    from metis_lite import scenario_drivers
+
+    rows.extend(
+        fig(m, years[-1], value * 1000)
+        for m, value in [
+            ("operating_income", 100),
+            ("depreciation_amortization", 5),
+            ("working_capital_investment", 3),
+            ("pretax_income", 90),
+            ("income_tax_expense", 20),
+        ]
+    )
+    capex = sum(values[-1] for _, _, values in spending) * 1_000
+    refs = {r["id"] for r in rows if r["metric"] == "capital_expenditures" and r["period_end"] == years[-1]}
+    fcf = next(c for c in financial_history.history(rows, False) if c.id == "free_cash_flow_" + years[-1])
+    assert fcf.value == cfo[-1] * 1000 - capex and refs <= set(fcf.inputs)
+    notes = []
+    assert pipeline.contexts.checked([fcf], rows, notes) == [fcf], notes
+    [investment] = scenario_drivers.observations(rows, years[-1], False)["reinvestment_rate"]
+    assert investment["amount"] == capex - 2000 and refs <= set(investment["inputs"])
+
+
+@pytest.mark.parametrize(
+    "caption, spending_tag, same_column, accepted",
+    [
+        ("Capital expenditures", "PaymentsForCapitalImprovements", True, True),
+        ("Leasehold improvements", "PaymentsForCapitalImprovements", True, False),
+        ("Capital expenditures", "PaymentsForCapitalImprovements", False, False),
+        ("Capital expenditures", "PaymentsToAcquireIntangibleAssets", True, False),
+        ("Equipment", "PaymentsToAcquirePropertyPlantAndEquipment", True, True),
+        ("Equipment", "PaymentsToAcquireEquipmentOnLease", True, True),
+        ("Software", "PaymentsToDevelopSoftware", True, True),
+        ("Software", "PaymentsToDevelopSoftware", False, False),
+    ],
+)
+def test_interim_capital_spending_requires_the_investing_statement_line(
+    tmp_path, caption, spending_tag, same_column, accepted
+):
+    xml = """<html><context id="other"><identifier>24741</identifier><startDate>2026-07-01</startDate>
+    <endDate>2026-09-30</endDate></context>
+    <context id="ytd"><identifier>24741</identifier><startDate>2026-01-01</startDate>
+    <endDate>2026-09-30</endDate></context><unit id="usd"><measure>USD</measure></unit><table>"""
+    for label, tag, value in (
+        ("Operating cash", "NetCashProvidedByUsedInOperatingActivities", 3140),
+        (caption, spending_tag, 1299),
+        ("Investing cash", "NetCashProvidedByUsedInInvestingActivities", 1251),
+        ("Capital expenditures", "PaymentsForCapitalImprovements", 7),
+    ):
+        context = "other" if not same_column and value == 1251 else "ytd"
+        xml += f'<tr><td>{label}</td><td><nonFraction name="us-gaap:{tag}" contextRef="{context}" unitRef="usd" scale="6">{value}</nonFraction></td></tr>'
+    doc = meaning.InlineFiling((xml + "</table></html>").encode(), 24741)
+    source = dict(
+        cik=24741,
+        accession="0000024741-26-000279",
+        form="10-Q",
+        filed="2026-10-29",
+        period="2026-09-30",
+        url="https://www.sec.gov/Archives/edgar/data/24741/quarter.htm",
+        kind="sec",
+    )
+    observations = filing_recovery.primary_observations(doc, source, "", "USD", fiscal_ends=["2025-12-31"])
+    (tmp_path / "sources/sec").mkdir(parents=True)
+    (tmp_path / "sources/sec_index.json").write_text("[]", encoding="utf8")
+    items = []
+    filing_recovery.save_report_rows(observations, source, tmp_path, items, primary=True)
+    bound = binding.authorities(items, verify.load_sources(tmp_path), dict(COMPANY, cik=24741, as_of="2026-11-01"))
+    spending = [r for r in bound.values() if r["metric"] == "capital_expenditures"]
+    assert [(r["period_type"], r["value"]) for r in spending] == ([("year_to_date", 1299e6)] if accepted else [])
+
+
+def test_consolidated_revenue_is_the_same_in_the_table_history_and_forecast():
+    from metis_lite import input_confidence, report, scenario_drivers
+
+    end = YEARS[-1]
+    sales = fig("revenue", end, 950e6, basis="us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax")
+    total = fig("revenue", end, 1000e6, basis="us-gaap:Revenues")
+    income = fig("operating_income", end, 200e6, basis="us-gaap:OperatingIncomeLoss")
+    for row in [sales, total, income]:
+        row.update(id="sec_data.primary_" + row["id"], issuer="1", definition=row["authority"]["basis"])
+        row["authority"].update(column="annual", accession="0000000001-26-000001")
+    for rows in ([sales, total, income], [total, sales, income]):
+        checked = input_confidence.assess(rows, COMPANY)
+        financials = financial_history.history(checked, False)
+        margin = next(k for k in financials if k.id == "operating_margin_" + end)
+        history = scenario_drivers.observations(scenario_drivers.eligible(checked, COMPANY), end, False)
+        assert margin.value == history["operating_margin"][0]["value"] == 20
+        assert total["id"] in margin.inputs
+        table = report.figures_table(checked, [])
+        assert total["id"] in table and sales["id"] not in table
+    # A later total cannot suppress an earlier filing's component for its own period comparison.
+    other = {**total, "authority": {**total["authority"], "accession": "other"}}
+    assert not input_confidence.assess([sales, other], COMPANY)[0].get("confidence_blocker")
+
+
+def test_spending_is_displayed_and_audited_with_all_its_filed_components():
+    from metis_lite import report
+    from tools.accuracy import observations
+
+    end = YEARS[-1]
+    items = [
+        fig("revenue", end, 100e6),
+        fig("operating_cash_flow", end, 50e6),
+        fig("capital_expenditures", end, 20e6, basis="us-gaap:PaymentsToAcquirePropertyPlantAndEquipment"),
+        fig("capital_expenditures", end, 3e6, basis="us-gaap:PaymentsToDevelopSoftware"),
+    ]
+    for r in items:
+        r.update(issuer="1", definition=r["authority"]["basis"])
+    equipment, software = [r["id"] for r in items[-2:]]
+    table = report.figures_table(items, [])
+    assert f'data-c="{equipment} {software}"' in table
+    assert "Calculated" in table and "$23 million" in table
+    amounts = observations(items, [])
+    for name in ("capex.fy", "capex.ttm"):
+        assert amounts[name][0]["value"] == 23e6
+        assert amounts[name][0]["inputs"] == [equipment, software]
+    for name in ("fcf.fy", "fcf.ttm"):
+        assert amounts[name][0]["value"] == 27e6
+        assert amounts[name][0]["inputs"] == [items[1]["id"], equipment, software]
+
+
+def test_checked_spending_requires_the_same_components_in_every_period():
+    from metis_lite.figures import Calc
+
+    rows = []
+    for end in YEARS[-2:]:
+        for index, tag in enumerate(("PaymentsToAcquireOtherPropertyPlantAndEquipment", "PaymentsToDevelopSoftware")):
+            row = fig("capital_expenditures", end, index + 1, basis="us-gaap:" + tag)
+            rows.append(dict(row, issuer="1", definition=tag))
+    for observations in (rows, rows[:-1]):
+        amounts = [Calc("sum", "Total capex", 6, "usd", "sum", [r["id"] for r in observations])]
+        checked = pipeline.contexts.checked(amounts, observations, [])
+        assert bool(checked) == (len(observations) == 4)
+
+
+def test_spending_never_combines_different_issuers_or_unsupported_alternatives():
+    first = fig("capital_expenditures", YEARS[-1], 20, basis="us-gaap:PaymentsToAcquireProductiveAssets")
+    second = fig("capital_expenditures", YEARS[-1], 10, basis="us-gaap:PaymentsToDevelopSoftware")
+    second["authority"]["cik"] = "2"
+    assert not scorecard_inputs.with_spending_totals([first, second])
+    for row in (first, second):
+        del row["authority"]
+    assert not scorecard_inputs.with_spending_totals([first, second])
 
 
 def test_balance_sheet_keeps_a_letter_when_unknown_leases_can_only_worsen_net_debt():
@@ -1549,6 +1790,7 @@ def test_a_withdrawn_adverse_finding_stays_in_the_balance_and_a_removed_source_l
     ]
     sources["_item-7.txt"] = source("_item-7.txt", "Management discussion.")
     _attach_candidate_ids(COMPANY, sources, claims, "retention")
+    check_findings(sources, claims)
     old = build(COMPANY, [], [], sources=sources, claims=claims)
     slot = factors(old)["moat"]["slots"][0]
     assert slot["score"] == 50 and not slot["conflict"]  # the balance of a favorable and an adverse event
@@ -1576,6 +1818,7 @@ def test_economic_event_cannot_score_in_two_families(ticker, cik):
         {**quote, "id": str(i), "question": f"scorecard.{key}.favorable"}
         for i, key in enumerate(("cost_distribution", "retention"))
     ]
+    check_findings(sources, claims, {**COMPANY, "cik": cik})
     out = qualitative({**COMPANY, "cik": cik, "ticker": ticker}, sources, claims, {})
     assert all(out[key]["score"] is None for key in ("cost_distribution", "retention"))
     assert "same economic evidence" in " ".join(out["cost_distribution"]["inventory_gaps"])
@@ -1890,6 +2133,12 @@ def test_bank_cet1_requires_a_same_approach_and_buffered_requirement():
         {"id": str(i), "source": sid, "question": f"scorecard.feature.{metric}", "status": "kept", "passage": text}
         for i, (metric, text) in enumerate(zip(("cet1_ratio", "cet1_minimum"), (actual, minimum), strict=True))
     ]
+    check_findings(sources, claims, company)
+    unchecked = [claims[0], {**claims[1], "scorecard_verdict": "changed"}]
+    assert (
+        factors(build(company, [], [], sources=sources, claims=unchecked, fiscal_years=YEARS))["balance_sheet"]["score"]
+        is None
+    )
     data = build(company, [], [], sources=sources, claims=claims, fiscal_years=YEARS)
     capital = factors(data)["balance_sheet"]
     assert capital["value"] == 3 and capital["score"] == 75
@@ -1897,15 +2146,16 @@ def test_bank_cet1_requires_a_same_approach_and_buffered_requirement():
     losses = "Unrealized losses on held-to-maturity securities were $20 billion at December 31, 2025."
     lossy = {sid: source(sid, "\n".join((actual, minimum, losses)))}
     flagged = {**claims[0], "id": "9", "question": "scorecard.feature.capital_loss", "passage": losses, "text": losses}
+    check_findings(lossy, [*claims, flagged], company)
     capped = factors(build(company, [], [], sources=lossy, claims=[*claims, flagged], fiscal_years=YEARS))[
         "balance_sheet"
     ]
     assert capped["score"] == capped["score_cap"] == 50, capped
     unbuffered = minimum.replace(" including all buffers", "")
     changed = {sid: source(sid, actual + "\n" + unbuffered)}
-    data = build(
-        company, [], [], sources=changed, claims=[claims[0], {**claims[1], "passage": unbuffered}], fiscal_years=YEARS
-    )
+    updates = [claims[0], {**claims[1], "passage": unbuffered}]
+    check_findings(changed, updates, company)
+    data = build(company, [], [], sources=changed, claims=updates, fiscal_years=YEARS)
     assert factors(data)["balance_sheet"]["score"] is None
 
 
@@ -2000,14 +2250,12 @@ def test_resolution_must_be_later_and_keeps_the_search_record():
     ]
     sources["_item-7.txt"] = source("_item-7.txt", "Management discussion.")
     _attach_candidate_ids(COMPANY, sources, claims, "retention")
+    check_findings(sources, claims)
     old = build({**COMPANY, "as_of": "2026-02-18"}, [], [], sources=sources, claims=claims)
     assert factors(old)["moat"]["slots"][0]["score"] == 50
     history = {"adverse": {"retention": factors(old)["moat"]["slots"][0]["adverse"]}}
     claims[-1]["score_candidate"] = history["adverse"]["retention"][0]["resolution_id"]
-    scorecard_evidence.bind_claims(claims, COMPANY, sources, history)
-    for claim in claims:
-        claim.update(checker="fixture", check_reason="The filing supports this disposition.")
-        claim["scorecard_verdict"] = scorecard_evidence.verdict_digest(claim, sources[claim["source"]])
+    check_findings(sources, claims, history=history)
     updated = build(COMPANY, [], [], sources=sources, claims=claims, previous=old, evidence_history=history)
     slot = factors(updated)["moat"]["slots"][0]
     assert slot["reason"] == scorecard_evidence.TOO_FEW  # the resolved adverse event leaves one finding
@@ -2099,6 +2347,7 @@ def test_filed_factor_modifier_requires_an_exact_second_issuer_passage(ticker, f
         "text": passage,
         "question": f"scorecard.feature.{feature}",
     }
+    check_findings({sid: filing}, [claim], company)
     [accepted] = scorecard_evidence.checked_features(company, {sid: filing}, [claim])[feature]
     assert accepted["passage"] == passage
     assert not scorecard_evidence.checked_features(company, {sid: filing}, [{**claim, "passage": "Different wording."}])
@@ -2126,7 +2375,9 @@ def test_an_acquisition_withholds_growth_only_when_its_filed_revenue_is_material
         "question": "scorecard.feature.acquisition",
     }
     rows = [fig("revenue", y, v * 1e6) for y, v in zip(YEARS, (100, 109, 118, 130), strict=True)]
-    growth = factors(build(COMPANY, rows, [], sources={sid: source(sid, passage)}, claims=[claim]))["growth"]
+    sources = {sid: source(sid, passage)}
+    check_findings(sources, [claim])
+    growth = factors(build(COMPANY, rows, [], sources=sources, claims=[claim]))["growth"]
     assert [record["passage"] for record in growth["evidence"]] == [passage]
     if share is None:
         assert growth["score"] is None
@@ -2191,6 +2442,7 @@ def test_checklist_requires_exact_checked_candidate_with_trigger_and_deduplicate
         "score_event": event,
         "score_candidate": candidate["id"],
     }
+    check_findings(sources, [claim])
     result = qualitative(COMPANY, sources, [claim], {})["controls_audit"]
     assert result["score"] == 0 and result["event_groups"] == {event: ["1"]}
     for changed, score in (
@@ -2199,6 +2451,7 @@ def test_checklist_requires_exact_checked_candidate_with_trigger_and_deduplicate
         ({**claim, "status": "dropped"}, None),
     ):
         # An unbound candidate stays open, but a checked adverse finding still sets the floor.
+        check_findings(sources, [changed])
         slot = qualitative(COMPANY, sources, [changed], {})["controls_audit"]
         assert slot["score"] == score and slot["unresolved_hits"] == [candidate["id"]]
 

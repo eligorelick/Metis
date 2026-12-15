@@ -1,12 +1,18 @@
 # Limits
 
+## Why a report can be Partial
+
+The report list and sidebar summarize the missing check. **Limits of this report** gives more detail. A report can keep hundreds of claims and still lack a required calculation. A withheld grade can also appear in a completed report when the method permits it. The app reopens an existing report for the same ticker and local date. Start a report on a new date to run the current method. Earlier published reports keep their original results.
+
+Métis checks the contents of newly published HTML against a SHA-256 digest when you reopen the report. Older files retain their original checks. The optional `layout` command uses the current code to rebuild a report from saved evidence. If the report uses an earlier publication format and Métis cannot reproduce the valuation or grades, it leaves the published report in place. When the current format is rebuilt with changed inputs, it withholds unverifiable results. A filing reader or valuation method from an earlier version can also prevent a rebuild.
+
 ## Why a grade can be blank
 
 The report names the missing or uncertain input and explains why it could not use it. These problems left grades blank in the blind test.
 
 | Problem | Why it matters |
 | --- | --- |
-| Borrowings could not be confirmed | The filing did not establish how much the company owed or show that it owed nothing. This can also leave the cost of borrowing unconfirmed. |
+| Borrowings could not be confirmed | The filing did not establish how much the company owed or show that it owed nothing. For example, the company may split a debt line across parties without reporting both parts or a confirmed total. This can also leave the cost of borrowing unconfirmed. |
 | A year of capital spending was missing | The report could not confirm how much the company spent on long-lived assets that year. It needs that figure to grade cash generation. |
 | Diluted share counts could not be compared | The reported share counts, including shares that could be issued, did not support a fair comparison over time. |
 | Revenue did not come from one consistent line | Sales figures covered different parts of the business or used definitions that could not be matched. That can block growth and cash generation grades. |
@@ -20,11 +26,11 @@ The report names the missing or uncertain input and explains why it could not us
 
 A blank can also result from an unconfirmed claim such as preferred stock or a guarantee. Missing or incompatible market data can block a grade too. That includes the share price, its currency, the price history or the Treasury yield. Yahoo Finance prices can be missing or incomplete. A missing SPY history, trading volume, dividend record or rival price leaves out only that measure. Yahoo Finance gives no separate signal for a dividend record it omitted, so a missing dividend reads as none paid. A historical comparison can use filings that became public after the price date. The report shows both dates.
 
-Reinvestment is measured against the sales a company added in the same years, so it needs both figures for a year. Fewer than three years of evidence give a narrower range of cases than a longer history would. Reinvestment is unobserved when the cash flow statement lists working-capital changes without a “Change in” or “Changes in” heading, when one of those lines carries a company-specific tag (SanDisk’s refund liability), or in a year with an operating or pretax loss. A company that has never reported a profit therefore has no valuation.
+Reinvestment is measured against the sales a company added in the same years, so it needs both figures for a year. Fewer than three years of evidence give a narrower range of cases than a longer history would. Without a filed working-capital subtotal, a missing heading, an untagged change, a mismatched sign or a line from a different column can block reinvestment. A capital-improvements figure that covers only some purchases cannot stand in for total spending. A company may quote a narrower capital spending figure that excludes equipment leased to others. Using that figure would produce higher free cash flow than the consolidated measure here. Ambiguous expense components, an operating loss or a pretax loss can also leave a year unusable. A company that has never reported a profit therefore has no valuation.
 
 The business grade averages only the parts that could be graded. A leadership evidence slot with no checked finding, a moat slot with fewer than two, and a moat or leadership factor with fewer than two graded slots are left out, so the letter can be higher or lower than it would be with that evidence. The sentence under the letter names each part left out. Evidence that a company delivered on a dated plan is the slot most often empty. Web research counts only from saved pages that show a publication date and come from a known host, so a page without a date cannot fill a slot. The host is not vetted, so a dated page from any site can count once an independent checker accepts the finding.
 
-Métis withholds a combined share count when the filing gives different diluted earnings per share for the classes or lacks a separate matching figure for each class. This can affect companies such as Meta, Nike, Brown-Forman and HEICO, as well as Alphabet’s Class C listing. Hormel’s price-to-earnings ratio is blank because the filing shows zero shares in a second class.
+For companies with multiple share classes, conflicting class-equivalent totals, inconsistent EPS ratios or an ambiguous listed class can prevent a per-share valuation. A ratio inferred from rounded EPS is less direct evidence than a filed conversion. A class-specific P/E also requires a unique match between the quoted ticker and the class on the filing cover. If the latest fiscal year lacks usable diluted earnings, P/E stays blank.
 
 Métis withholds the price-trend grade when Yahoo Finance’s exchange differs from the SEC listing and the app cannot verify a move. This check also protects the closing price and the market data used to measure how the share price moves with the market.
 

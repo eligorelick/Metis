@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, NotRequired, TypedDict, Unpack
 
 from .share_reconciliation import CommonListing
+from .share_reconciliation import rounding as _precision
 
 SCALES = {"units": 1.0, "thousands": 1e3, "millions": 1e6, "billions": 1e9}
 _LABELS: dict[str, dict[str, str]] = json.loads(Path(__file__).with_name("filing_metrics.json").read_bytes())
@@ -53,6 +54,7 @@ class FigureAuthority(_FiledObservation):
     dimensions: NotRequired[dict[str, str]]
     security_class: NotRequired[str]
     column: NotRequired[str]
+    decimals: NotRequired[str]
 
 
 FILING_FIELDS = _FiledObservation.__required_keys__ | {"currency"}
@@ -211,19 +213,20 @@ def _scope(f: dict[str, Any]) -> tuple[str, str]:
     return str(authority.get("cik", authority.get("issuer", ""))).lstrip("0"), authority.get("currency", "")
 
 
-def _precision(f: dict[str, Any]) -> float:
-    decimals = f.get("decimals", "")
-    return 0.5 * 10 ** -int(decimals) if str(decimals).lstrip("-").isdigit() else 0.0
-
-
 def _agrees(a: list[dict[str, Any]], b: list[dict[str, Any]]) -> bool:
     return abs(sum(f["value"] for f in a) - sum(f["value"] for f in b)) <= sum(map(_precision, a + b))
 
 
 def _bridge_rows(figs: list[dict[str, Any]], metrics: set[str]) -> tuple[str, list[dict[str, Any]]]:
+    from .binding import derived_authority
+
     relevant = [f for f in figs if f["metric"] in metrics and f["period_type"] == "balance_sheet_date"]
     end = max((f["period_end"] for f in relevant), default="")
-    at = [f for f in relevant if f["period_end"] == end and f.get("authority")]
+    at = [
+        {**f, "authority": a}
+        for f in relevant
+        if f["period_end"] == end and (a := f.get("authority") or derived_authority(f, None))
+    ]
     if len({_scope(f) for f in at}) != 1 or any(f["value"] < 0 for f in at):
         return end, []
     return end, at
@@ -461,10 +464,19 @@ def common_shares(figs: list[dict[str, Any]], end: str) -> dict[str, Any] | None
     return result
 
 
-def _class_eps_periods(
-    figures: list[dict[str, Any]], source: dict[str, Any], classes: set[str], latest_end: str, *, any_end: bool = False
-) -> dict[tuple[str, str, str], list[dict[str, Any]]]:
-    """Filed per-class diluted EPS in the count's own filing, by period (end, start, unit)."""
+EPS_CENT = 0.005  # half a cent per reported EPS
+EPS_RATIO_SLACK = 0.005  # also require agreement within half a percent for inferred ratios
+
+
+def _class_rights(
+    figures: list[dict[str, Any]], source: dict[str, Any], classes: set[str], end: str
+) -> tuple[dict[str, int], list[str], str] | None:
+    """Reconcile filed equivalents and same-filing EPS before combining classes."""
+    equivalent = _equivalent_ratios(figures, source["cik"], classes)
+    if equivalent is None:
+        return None
+    ratios, proof = equivalent
+    filed = bool(ratios)
     cover = source["basis"] == "dei:EntityCommonStockSharesOutstanding"
     periods: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for row in figures:
@@ -472,73 +484,51 @@ def _class_eps_periods(
         start, stop, unit = a.get("start", ""), a.get("end", ""), a.get("unit", "")
         if (row["metric"] == "diluted_eps" and not row.get("confidence_blocker") and a.get("security_class") in classes
             and a.get("basis") == "us-gaap:EarningsPerShareDiluted" and a.get("accession") == source["accession"]
-            and a.get("cik") == source["cik"] and start and unit.endswith("/shares")
-            and (stop <= latest_end if any_end else stop == row.get("filing_period", stop) <= latest_end if cover
-                 else stop == latest_end)):  # fmt: skip
+            and a.get("cik") == source["cik"] and start and start < stop <= end and unit.endswith("/shares")):  # fmt: skip
             periods.setdefault((stop, start, unit), []).append(row)
-    return periods
-
-
-def _share_eps(
-    figures: list[dict[str, Any]], source: dict[str, Any], classes: set[str], end: str
-) -> dict[str, dict[str, Any]]:
-    """Find equal, nonzero per-class diluted EPS in the count's own filing."""
-    periods = _class_eps_periods(figures, source, classes, end)
-    if not periods:
-        return {}
-    latest = max(p[:2] for p in periods)
-    matching = [rows for p, rows in periods.items() if p[:2] == latest]
-    if len(matching) == 1:
-        selected = reconciled_groups(matching[0], lambda r: r["authority"]["security_class"])
-        if selected and set(selected) == classes:
-            values = {f["value"] for f in selected.values()}
-            if len(values) == 1 and 0 not in values:
-                return selected
-    return {}
-
-
-EPS_CENT = 0.005  # half a cent: the rounding of a per-share amount printed to the cent
-EPS_RATIO_SLACK = 0.005  # a fixed ratio must also hold to half a percent, so cent-sized EPS can't fake one
-
-
-def _ratio_eps(
-    figures: list[dict[str, Any]], source: dict[str, Any], classes: set[str], end: str
-) -> tuple[dict[str, dict[str, Any]], dict[str, int]]:
-    """Classes whose filed diluted EPS keep one fixed whole-number ratio, such as Berkshire's Class A at 1,500
-    Class B. A conversion right fixes the ratio, so the filing must show the same ratio in every period it prints
-    for all the classes, at least two, within the rounding of amounts printed to the cent. Returns the latest
-    period's EPS by class and each class's ratio to the class with the smallest EPS (ratio 1)."""
-    periods = _class_eps_periods(figures, source, classes, end, any_end=True)
-    ratios: dict[str, int] = {}
-    latest: dict[str, dict[str, Any]] = {}
     seen = 0
-    for _, rows in sorted(periods.items(), reverse=True):
+    for (stop, _, _), rows in sorted(periods.items(), reverse=True):
         selected = reconciled_groups(rows, lambda r: r["authority"]["security_class"])
-        if not selected or set(selected) != classes:
+        if not selected:
+            return None
+        if set(selected) != classes:
             continue
+        if not filed and not seen and any(stop != (r.get("filing_period", stop) if cover else end) for r in rows):
+            return None
         values = {name: row["value"] for name, row in selected.items()}
         base = min(values.values(), key=abs)
         if not base or any((value > 0) != (base > 0) for value in values.values()):
-            return {}, {}
-        found = {name: round(value / base) for name, value in values.items()}
-        if any(
-            n < 1 or abs(values[name] - n * base) > min(EPS_CENT * (n + 1), EPS_RATIO_SLACK * abs(n * base))
-            for name, n in found.items()
-            if n != 1 or values[name] != base
-        ):
-            return {}, {}
-        if ratios and found != ratios:
-            return {}, {}
-        ratios, latest, seen = found, latest or selected, seen + 1
-    if seen < 2 or max(ratios.values(), default=1) < 2 or list(ratios.values()).count(1) != 1:
-        return {}, {}
-    return latest, ratios
+            return None
+        if not filed:
+            observed = {name: round(value / base) for name, value in values.items()}
+            if ratios and ratios != observed:
+                return None
+            ratios = observed
+        for name, n in ratios.items():
+            error = abs(values[name] - n * base)
+            if error > EPS_CENT * (n + 1) or (not filed and error > EPS_RATIO_SLACK * abs(n * base)):
+                return None
+            if n == 1 and values[name] != base:
+                return None
+        proof.extend(selected[name]["id"] for name in sorted(classes))
+        seen += 1
+    if filed:
+        return ratios, proof, "the company's filed share count in class equivalents reconciles to"
+    if len({p[2] for p in periods}) != 1:
+        return None
+    if seen and set(ratios.values()) == {1}:
+        return {}, proof, "equal"
+    if seen >= 2 and list(ratios.values()).count(1) == 1:
+        return ratios, proof, "the filed diluted EPS keeps"
+    return None
 
 
 EQUIVALENT_CLASS = re.compile(r"EquivalentClass([A-Z])Member$")
 
 
-def _equivalent_ratios(figs: list[dict[str, Any]], cik: str, active: set[str]) -> tuple[dict[str, int], list[str]]:
+def _equivalent_ratios(
+    figs: list[dict[str, Any]], cik: str, active: set[str]
+) -> tuple[dict[str, int], list[str]] | None:
     """The fixed conversion ratio between two common classes, from the company's own filed total in one class's
     equivalents, such as Berkshire's Class A equivalents: A + B / 1,500. Every filing date that gives the total must
     reconcile to the same whole-number ratio, within the rounding of the total to whole shares."""
@@ -554,39 +544,33 @@ def _equivalent_ratios(figs: list[dict[str, Any]], cik: str, active: set[str]) -
     found: set[tuple[str, int]] = set()
     proof: list[str] = []
     for rows in groups.values():
-        by = reconciled_groups(rows, lambda r: r["authority"].get("security_class", ""))
-        equivalent = [(name, m[1]) for name in by or {} if (m := EQUIVALENT_CLASS.search(name))]
-        if not by or len(equivalent) != 1 or equivalent[0][1] not in active or not active <= set(by):
+        names = {r["authority"].get("security_class", "") for r in rows}
+        equivalent = [(name, m[1]) for name in names if (m := EQUIVALENT_CLASS.search(name)) and m[1] in active]
+        if not equivalent or not active <= names:
             continue
+        by = reconciled_groups(rows, lambda r: r["authority"].get("security_class", ""))
+        if not by or len(equivalent) != 1:
+            return None
         name, letter = equivalent[0]
         other = next(iter(active - {letter}))
         own, rest, total = by[letter]["value"], by[other]["value"], by[name]["value"]
         if min(own, rest, total - own) <= 0:
-            return {}, []
-        if rest > total - own:  # each `other` share is a fixed fraction of a `letter` share
-            n = round(rest / (total - own))
-            if n < 2 or abs(rest / n - (total - own)) > 1:
-                return {}, []
-            found.add((letter, n))
-        else:  # each `other` share equals n `letter` shares
-            n = round((total - own) / rest)
-            if n < 2 or abs(rest * n - (total - own)) > 1:
-                return {}, []
-            found.add((other, n))
+            return None
+        balance = total - own
+        n = round(max(rest, balance) / min(rest, balance))
+        if n < 2 or abs((rest / n if rest > balance else rest * n) - balance) > 1:
+            return None
+        found.add((letter if rest > balance else other, n))
         proof += [by[k]["id"] for k in (letter, other, name)]
-    if len(found) != 1:
+    if len(found) > 1:
+        return None
+    if not found:
         return {}, []
     high, n = found.pop()
     return {name: n if name == high else 1 for name in active}, proof
 
 
 def _class_shares(dated: list[dict[str, Any]], end: str, figs: list[dict[str, Any]]) -> dict[str, Any] | None:
-    from .binding import derived_authority
-
-    dated = [
-        {**f, "authority": derived_authority(f, None)} if f.get("derivation") and not f.get("authority") else f
-        for f in dated
-    ]
     _, rows = _bridge_rows(dated, {"common_shares_outstanding"})
     if not rows or any(f["authority"]["unit"] != "shares" for f in rows):
         return None
@@ -610,20 +594,16 @@ def _class_shares(dated: list[dict[str, Any]], end: str, figs: list[dict[str, An
     if len(classes) > 1 and set(selected) != classes:
         return None
     active = {name for name, row in selected.items() if row["value"] > 0}
-    eps = _share_eps(figs, rows[0]["authority"], active, end) if len(active) > 1 else {}
     ratios: dict[str, int] = {}
+    basis = ""
     proof: list[str] = []
-    basis = "the company's filed share count in class equivalents reconciles to"
-    if len(active) > 1 and not eps:
-        ratios, proof = _equivalent_ratios(figs, rows[0]["authority"]["cik"], active)
-        if not ratios:
-            ratio_eps, ratios = _ratio_eps(figs, rows[0]["authority"], active, end)
-            proof, basis = [ratio_eps[name]["id"] for name in sorted(ratio_eps)], "the filed diluted EPS keeps"
-        if not ratios:
+    if len(active) > 1:
+        if not (rights := _class_rights(figs, rows[0]["authority"], active, end)):
             return None
+        ratios, proof, basis = rights
     if total and parts and not _agrees([total], parts):
         return None
-    used = [selected[name] for name in sorted(eps or ratios)] or ([total] if total else parts)
+    used = [selected[name] for name in sorted(active)] if proof else ([total] if total else parts)
     if ratios:  # count every class in shares of the class with the smallest economic interest
         used = [{**row, "value": row["value"] * ratios[name]} for name, row in zip(sorted(ratios), used, strict=True)]
     if not used or sum(f["value"] for f in used) <= 0:
@@ -631,17 +611,16 @@ def _class_shares(dated: list[dict[str, Any]], end: str, figs: list[dict[str, An
     result = _share_count(used, end, classes)
     if len(classes) > 1:
         result["class_counts"] = {name: r["value"] for name, r in selected.items()}
+    result["ids"] += list(dict.fromkeys(i for i in proof if i not in result["ids"]))
     if ratios:
         unit = next(name for name, n in ratios.items() if n == 1)
         result["class_ratios"], result["ratio_unit_class"] = ratios, unit
-        result["ids"] += list(dict.fromkeys(i for i in proof if i not in result["ids"]))
         terms = ", ".join(
             f"one class {name} share = {n:,} class {unit} shares" for name, n in sorted(ratios.items()) if n > 1
         )
         result["formula"] += f", in class {unit} equivalents: {basis} one fixed ratio on every date, {terms}"
-    elif eps:
-        result["equal_eps_classes"] = sorted(eps)
-        result["ids"] += [eps[name]["id"] for name in result["equal_eps_classes"]]
+    elif proof:
+        result["equal_eps_classes"] = sorted(active)
         result["formula"] += ". The filed diluted EPS is equal across the common classes"
     listings = [f["common_listings"] for f in rows if f.get("common_listings")]
     if listings and all(listing == listings[0] for listing in listings):
@@ -701,7 +680,7 @@ def trailing_parts(figs: list[dict[str, Any]], metric: str) -> list[dict[str, An
         or ytd[cur_end]["period_start"]
         != (dt.date.fromisoformat(last["period_end"]) + dt.timedelta(days=1)).isoformat()
         or any(
-            len({str(p.get(k, "")).split(":")[-1].lstrip("0") for p in parts}) != 1
+            len({str(p.get(k, "")).removeprefix("us-gaap:").lstrip("0") for p in parts}) != 1
             for k in ("issuer", "unit", "definition")
         )
     ):
@@ -714,7 +693,10 @@ def trailing(figs: list[dict[str, Any]], metric: str) -> TrailingTotal | None:
     if not (parts := trailing_parts(figs, metric)):
         return None
     a, b, c = (abs(p["value"]) if metric in MAGNITUDES else p["value"] for p in parts)
-    return {"value": a + b - c, "period_end": parts[1]["period_end"], "ids": [p["id"] for p in parts]}
+    ids = [p["id"] for p in parts]
+    if metric == "capital_expenditures":
+        ids = [i for p in parts for i in p.get("inputs", [p["id"]])]
+    return {"value": a + b - c, "period_end": parts[1]["period_end"], "ids": ids}
 
 
 TRAILING_FORMULA = "latest fiscal year + year to date since then - the same period a year earlier"

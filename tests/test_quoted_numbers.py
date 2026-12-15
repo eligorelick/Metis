@@ -42,6 +42,14 @@ def test_a_year_in_the_passage_does_not_vouch_for_an_amount_with_the_same_digits
     assert check_sentence({"text": "EOG repurchased 2,025 shares in 2025.", "cites": ["eog.c4"]}, evidence())
 
 
+@pytest.mark.parametrize("amount", ["$2025 million", "2025 shares", "2025%", "2025 percent", "$ 2025", "USD 2025"])
+def test_year_alone_cannot_substantiate_an_ungrouped_amount(amount):
+    assert check_sentence({"text": f"EOG repurchased {amount} in 2025.", "cites": ["eog.c4"]}, evidence())
+    passage = f"EOG repurchased {amount} in 2025."
+    cited = {"eog.c4": dict(evidence()["eog.c4"], quoted_passage=passage, text=passage)}
+    assert not check_sentence({"text": passage, "cites": ["eog.c4"]}, cited)
+
+
 def test_a_sentence_whose_only_number_is_a_year_needs_no_typed_fact():
     sentence = "An open question is how much of fiscal 2026 sales growth came from gasoline prices."
     assert check_sentence({"text": sentence, "cites": ["cost.c37"]}, evidence()) == ""

@@ -58,6 +58,7 @@ from .publication import (  # noqa: F401 - public compatibility imports
     rival_table,
     traces_to_evidence,
 )
+from .publication import VERSION as PUBLICATION_VERSION
 from .report_inputs import read as _read
 from .source_records import SourceIndex
 from .writer_review import REVIEW_VERSION as REVIEW_VERSION
@@ -621,6 +622,8 @@ REPAIRABLE = ("checker:", "the passage is not in the source word for word", "the
 
 def layout(run_dir: Path, *, locked: bool = False, publish: bool = True) -> Path:
     """Lay out saved inputs under the same lock as a normal run. No AI call."""
+    if not (run_dir / "company.json").is_file():
+        raise ValueError("Choose a saved report folder containing company.json.")
     if locked:
         return _layout_held(run_dir, publish=publish)
     lock = runlock.RunLock(run_dir)
@@ -645,11 +648,9 @@ def _layout_held(run_dir: Path, *, publish: bool) -> Path:
     item_by_id = {it["id"]: it for it in items}
     kept_ids = {k["id"] for k in kept}
     if len(kept_ids) != len(kept) or any(item_by_id.get(k["id"]) != k for k in kept):
-        _write(
-            run_dir / PUBLICATION,
-            {"state": "failed", "failed": ["the saved evidence differs from the reviewed evidence"]},
-        )
-        raise RuntimeError("The saved evidence differs from the reviewed evidence. Resume to check it again.")
+        reason = "The saved evidence differs from the reviewed evidence."
+        _write(run_dir / PUBLICATION, {"state": "failed", "failed": [reason]})
+        raise RuntimeError(reason + " Resume to check it again.")
     draft = _read(run_dir / "writer.json", {})  # the review read the saved model and scorecard, before any check
     review_inputs = review_context(company, kept, calcs + val.get("calcs", []), val, sources, rivals)
     review_inputs = _judgment_review_context(review_inputs, draft, writer.draft_judgments(draft, run_dir, company, val))
@@ -673,13 +674,16 @@ def _layout_held(run_dir: Path, *, publish: bool) -> Path:
     limitation = offered_method_limit(company)
     model_matches = not publish or bool(limitation) or inputs.model_matches(val)
     if not model_matches:
-        val = {
-            "calcs": [],
-            "assumptions": {},
-            "problems": ["the saved model could not be bound to this run's evidence"],
-        }
+        val = dict(calcs=[], assumptions={}, problems=["the saved model could not be bound to this run's evidence"])
     calcs, val = _bind_layout_evidence(company, calcs, val, facts, historical, limitation)
     saved_score: Mapping[str, Any] = inputs.score(val)
+    score_matches = saved_score["status"] != "unbound" and not any(
+        row.get("unbound") for row in saved_score.get("market", {}).values()
+    )
+    if publish and not (model_matches and score_matches):
+        _, existing = publication(run_dir)
+        if existing and _read(run_dir / PUBLICATION)["version"] < PUBLICATION_VERSION:
+            raise RuntimeError("Cannot reproduce the earlier valuation or grades. The published report is unchanged.")
     judgments = writer.draft_judgments(draft, run_dir, company, val, score=dict(saved_score))
     ev = writer.evidence(
         kept,
@@ -699,9 +703,6 @@ def _layout_held(run_dir: Path, *, publish: bool) -> Path:
     ev.update(scenario_model.bridge_authorities(val))
     table = rival_table(company, rivals, kept, calcs, figs)
     missing, has_key_metrics = _layout_coverage(run_dir, company, sources, figs, val, len(table))
-    score_matches = saved_score["status"] != "unbound" and not any(
-        row.get("unbound") for row in saved_score.get("market", {}).values()
-    )
     state = _read(run_dir / "state.json", {"wall_seconds": 0.0})
     report_data = {
         "company": company, "report": clean,

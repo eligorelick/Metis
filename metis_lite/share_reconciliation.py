@@ -17,6 +17,7 @@ class CommonListing(TypedDict):
     class_member: NotRequired[str]
 
 
+DECIMALS = re.compile(r"[+-]?[0-9]{1,2}")
 ISSUED = "CommonStockSharesIssued"
 TREASURY = "TreasuryStockCommonShares"
 OUTSTANDING = "CommonStockSharesOutstanding"
@@ -209,7 +210,7 @@ def instant_outstanding(dated: list[dict[str, Any]], text: str, *, multi_class: 
         return direct
     issued, treasury = parts
     decimals = [r.get("decimals", "") for r in parts]
-    precision = [int(d) for d in decimals if str(d).lstrip("-").isdigit()]
+    precision = [int(d) for d in decimals if DECIMALS.fullmatch(str(d))]
     return [
         {
             **issued,
@@ -224,4 +225,4 @@ def instant_outstanding(dated: list[dict[str, Any]], text: str, *, multi_class: 
 def rounding(row: dict[str, Any]) -> float:
     """Half a unit of the fact's last filed digit, or 0 when its precision is unknown."""
     decimals = str(row.get("decimals", ""))
-    return 0.5 * 10 ** -int(decimals) if decimals.lstrip("-").isdigit() else 0.0
+    return 0.5 * 10 ** -int(decimals) if DECIMALS.fullmatch(decimals) else 0.0

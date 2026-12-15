@@ -8,6 +8,30 @@ from metis_lite import pipeline, report, scorecard, sec, writer
 CHECK = "every written sentence was read by the checker against what it cites"
 
 
+@pytest.mark.parametrize(
+    "quoted,changed",
+    [
+        ("Sales reached $12", "Sales reached $12.5 million."),
+        ("The company reported a loss", "The company reported a lossless quarter."),
+    ],
+)
+def test_publication_rechecks_quoted_numbers_and_words_after_a_source_changes(quoted, changed):
+    source = {"kind": "sec", "content": quoted + "."}
+    run = {
+        "sources": {"filing": source},
+        "report": {"sections": []},
+        "valuation": {},
+        "calcs": [],
+        "review": None,
+        "rival_table": [],
+    }
+    claim = dict(type="claim", status="kept", checker="reviewer", source="filing", passage=quoted)
+    check = "every kept claim passed the passage check and the checker"
+    assert pipeline.acceptance(run, [claim], {}, "")[check]
+    source["content"] = changed
+    assert not pipeline.acceptance(run, [claim], {}, "")[check]
+
+
 def test_scorecard_history_rejects_a_foreign_report_under_the_local_cik(tmp_path):
     cost = {"ticker": "COST", "cik": "909832", "as_of": "2026-11-27"}
     bj = {**cost, "ticker": "BJ", "cik": "1531152"}
@@ -171,6 +195,12 @@ def test_final_uses_the_rendered_report(tmp_path, monkeypatch, case):
         assert not list(tmp_path.glob("*-report.html"))
         return
     out = pipeline._publish_report(*args)
+    published = out.read_bytes()
+    changed = published.replace(b"Costco fixture", b"C0stco fixture", 1)
+    assert changed != published and len(changed) == len(published)
+    out.write_bytes(changed)
+    assert pipeline.publication(tmp_path) == ("pending", None)
+    out.write_bytes(published)
     checks = pipeline._read(tmp_path / "acceptance.json")
     assert len(checks) == 13
     assert checks[CHECK]
@@ -181,7 +211,14 @@ def test_final_uses_the_rendered_report(tmp_path, monkeypatch, case):
         saved = pipeline._read(tmp_path / "publication.json")
         pipeline._write(tmp_path / "publication.json", {**saved, "reader_ids": ["gone"]})
         assert pipeline.publication(tmp_path) == ("pending", None)
-        pipeline._write(tmp_path / "publication.json", {**saved, "reader_ids": ["gone"], "version": 2})
+        legacy = {k: v for k, v in saved.items() if k != "sha256"}
+        pipeline._write(tmp_path / "publication.json", legacy)
+        assert pipeline.publication(tmp_path) == ("pending", None)
+        pipeline._write(tmp_path / "publication.json", {**legacy, "version": 6})
+        assert pipeline.publication(tmp_path) == ("verified", out)
+        pipeline._write(tmp_path / "publication.json", {**legacy, "reader_ids": ["gone"], "version": 6})
+        assert pipeline.publication(tmp_path) == ("pending", None)
+        pipeline._write(tmp_path / "publication.json", {**legacy, "reader_ids": ["gone"], "version": 2})
         assert pipeline.publication(tmp_path) == ("verified", out)
         pipeline._write(tmp_path / "publication.json", saved)
         page = out.read_text(encoding="utf8")

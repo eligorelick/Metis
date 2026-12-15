@@ -436,7 +436,14 @@ def _core(row: Row) -> Row:
 def replay_authority(claim: Row, sources: SourceIndex) -> Row | None:
     """Bind only observations replayed from the issuer's sealed paired read."""
     original = getattr(sources, "reader_claims", {}).get(claim["id"])
-    if original is None or _core(claim) != original or claim["source"] not in sources:
+    if original is None or claim.get("source") not in sources:
+        return None
+    core = _core(claim)
+    # Early v6 reports predate this display field. Only the sealed replay can supply it.
+    verified = core.get("reader_verification")
+    if isinstance(verified, dict) and "located_by" not in verified and "reader_verification" in original:
+        core["reader_verification"] = dict(verified, located_by=original["reader_verification"]["located_by"])
+    if core != original:
         return None
     return {**original["authority"], "period_type": original["period_type"]}
 

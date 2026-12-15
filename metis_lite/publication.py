@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
 from . import binding, market_metrics, reader, report, research, scenario_model, scorecard_evidence, verify, writer
 from . import figures as filing_figures
 from .filing_types import archive_cik
+from .reference_data import REPORT_LABELS
 from .report_inputs import read as _read
 from .source_records import SourceIndex
-from .text import company_name, normalize, word_count
+from .text import company_name, normalize, passage_found, word_count
 from .verify import write_json as _write
 
 KEY_METRICS = {"general": ["revenue", "operating_income", "net_income", "diluted_eps", "operating_cash_flow",
@@ -37,13 +39,10 @@ def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: lis
 
     bank = company.get("playbook") == "banks"  # a bank: revenue is net interest plus noninterest income
     margin = "net_margin" if bank else "operating_margin"
-    if bank:
-        rev = sorted(k["id"].rsplit("_", 1)[1] for k in calcs if k["id"].startswith("total_revenue_2"))
-    else:
-        rev = sorted(f["period_end"] for f in figs if f["metric"] == "revenue" and f["period_type"] == "fiscal_year")
-    last = rev[-1] if rev else ""
-    own_rev = next((f for f in figs if f["metric"] == "revenue" and f["period_type"] == "fiscal_year"
-                    and f["period_end"] == last), None)  # fmt: skip
+    annual = filing_figures._series(figs, "revenue", "fiscal_year")
+    periods = (k.rsplit("_", 1)[1] for k in by_calc if k.startswith("total_revenue_2")) if bank else annual
+    last = max(periods, default="")
+    own_rev = annual.get(last)
     rows = [{"name": company_name(company), "basis": {"text": "the company", "cites": []},
              "revenue": calc_cell(f"total_revenue_{last}") if bank
              else {"text": filing_figures.fmt(own_rev["value"], own_rev.get("currency") or "usd"), "cites": [own_rev["id"]]} if own_rev
@@ -72,11 +71,28 @@ def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: lis
 
 
 PUBLICATION = "publication.json"
-VERSION = 6  # raise when a change makes saved evidence replay differently: an earlier report then opens as saved
+VERSION = 7  # Version 6 added filing reader replay. Version 7 also checks the published HTML digest.
+COVERAGE = REPORT_LABELS["coverage_reasons"]
+_REASONS = REPORT_LABELS["replay_reasons"] | COVERAGE
 
 
-def publication(run_dir: Path) -> tuple[str, Path | None]:
-    """Return the publication state after checking the current output and its evidence."""
+def partial_reason(missing: object, valuation: dict[str, Any] | None = None) -> str:
+    """Summarize one failed check. Use only known input names from the saved model."""
+    checks = missing if isinstance(missing, list) else []
+    key = next((k for k in _REASONS if k in checks), "")
+    reason = _REASONS.get(key, "Some required evidence is missing.")
+    problems = (valuation or {}).get("problems")
+    if key == "valuation range computed in three scenarios" and isinstance(problems, list):
+        for driver in REPORT_LABELS["driver_requirements"]:
+            name = driver.replace("_", " ")
+            if any(isinstance(p, str) and p.startswith(f"No evidence supports the {name},") for p in problems):
+                label = name.replace("per added sales", "per dollar of added sales")
+                return f"{reason} Missing evidence for {label}."
+    return reason
+
+
+def publication(run_dir: Path, *, body: bytes | None = None) -> tuple[str, Path | None]:
+    """Verify the saved output and its evidence, checking the exact response bytes when supplied."""
     try:
         state = _read(run_dir / PUBLICATION, {})
         status = state["state"]
@@ -85,9 +101,11 @@ def publication(run_dir: Path) -> tuple[str, Path | None]:
         if status not in ("verified", "partial") or state.get("version") not in range(2, VERSION + 1):
             return "pending", None
         out = next((p for p in run_dir.glob("*-report.html") if p.name == state["file"]), None)
-        if out and _published_files_match(run_dir, out, state):
-            if state["version"] == VERSION and state.get("reader_ids"):
+        if out and _published_files_match(run_dir, out, state, body):
+            if state["version"] >= 6 and state.get("reader_ids"):
                 saved = _read(run_dir / "claims.json")
+                if not isinstance(saved, list) or not all(isinstance(row, dict) for row in saved):
+                    return "pending", None
                 if sorted(c["id"] for c in saved if c.get("reader_verification")) != state["reader_ids"]:
                     return "pending", None
                 reader.publication_sources(
@@ -99,12 +117,14 @@ def publication(run_dir: Path) -> tuple[str, Path | None]:
     return "pending", None
 
 
-def _published_files_match(run_dir: Path, html: Path, state: dict[str, Any]) -> bool:
+def _published_files_match(run_dir: Path, html: Path, state: dict[str, Any], body: bytes | None) -> bool:
     results = _read(run_dir / "acceptance.json")
     return bool(
-        html.stat().st_size == state["size"]
+        (html.stat().st_size if body is None else len(body)) == state["size"]
+        and (state["version"] < 7 or sha256(html.read_bytes() if body is None else body).hexdigest() == state["sha256"])
         and isinstance(results, dict)
         and results
+        and (state["state"] == "partial" or all(results.values()))
         and all(type(ok) is bool for ok in results.values())
         and sorted(k for k, ok in results.items() if not ok) == state["missing_checks"]
     )
@@ -218,29 +238,24 @@ def _publish_report(
     report_data["errata"] = _read(run_dir / "report_errata.json", [])
     html = report.build({**report_data, "integrity": "verified"})
     results = acceptance(report_data, items, ev, html)
-    coverage = {
-        "every section is present",
-        "the company and at least four verified named rivals",
-        "every section ends with a What this means paragraph",
-        "valuation range computed in three scenarios",
-    }
-    failed = [name for name, ok in results.items() if not ok and name not in coverage]
+    failed = [name for name, ok in results.items() if not ok and name not in COVERAGE]
     results["saved scorecard matches report evidence"] = score_matches and report.presentation.grades_present(
         report_data["scorecard"], html
     )
     results["saved model matches report evidence"] = model_matches
     results["every key metric has typed filing evidence"] = has_key_metrics
     _write(run_dir / "acceptance.json", results)
-    status = "verified" if all(results.values()) and not report_data["missing"] else "partial"
+    missing = sorted(k for k, ok in results.items() if not ok)
+    status = "partial" if missing or report_data["missing"] else "verified"
     if status == "partial":
-        html = report.build({**report_data, "integrity": status})
+        reason = partial_reason(missing, report_data.get("valuation"))
+        html = report.build({**report_data, "integrity": status, "partial_reason": reason})
     if not _issuer_matches(report_data, ev, html):
         failed.append("The report contains a name, fiscal year-end or evidence from another issuer.")
     if failed:
         _write(run_dir / PUBLICATION, {"state": "failed", "failed": failed})
         raise RuntimeError("Report integrity checks failed: " + "; ".join(failed))
-    company = report_data["company"]
-    out = run_dir / f"{company['ticker']}-report.html"
+    out = run_dir / f"{report_data['company']['ticker']}-report.html"
     payload = html.encode("utf8")
     staged = out.with_suffix(".html.tmp")
     reader_ids = sorted(item["id"] for item in items if item.get("reader_verification"))
@@ -253,7 +268,8 @@ def _publish_report(
             "state": status,
             "file": out.name,
             "size": len(payload),
-            "missing_checks": sorted(k for k, ok in results.items() if not ok),
+            "sha256": sha256(payload).hexdigest(),
+            "missing_checks": missing,
             "reader_ids": reader_ids,
         },
     )
@@ -298,8 +314,9 @@ def acceptance(run: dict[str, Any], items: list[dict[str, Any]], ev: dict[str, A
         "every calculation traces back to kept evidence": traces_to_evidence(ev, calcs),
         "every kept claim passed the passage check and the checker": all(
             it.get("checker") not in (None, "none")
-            and bool(normalize(it["passage"]))
-            and normalize(it["passage"]) in normalize(sources.get(it["source"], {}).get("content", ""))
+            and passage_found(
+                it["passage"], sources.get(it["source"], {}).get("content", ""), figure=it.get("type") == "figure"
+            )
             for it in kept
         ),  # fmt: skip
         "at most 40 words quoted from any web page outside SEC and U.S. government sites": all(

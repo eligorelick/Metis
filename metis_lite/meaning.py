@@ -78,37 +78,49 @@ def _filing_facts(root: ET.Element, namespaces: dict[str, str]) -> list[Fact]:
             units[e.attrib["id"]] = measure.split(":")[-1]
         elif len(numerator) == len(denominator) == 1:
             units[e.attrib["id"]] = "/".join((m.text or "").split(":")[-1] for m in numerator + denominator)
-    row_text = {}
-    eps_tables: dict[ET.Element, int] = {}
-    scale_headers: dict[ET.Element, tuple[str, int]] = {}
+    details: dict[ET.Element, Fact] = {}
     for i, parent in enumerate(root.iter()):
         rows = parent.findall("{*}tr")
-        labels = {" ".join("".join(row[0].itertext()).split()).casefold() for row in rows if len(row)}
-        eps_table = {"basic per share", "diluted per share"} <= labels or any(
-            label.startswith("earnings per share") and "available to common stockholders" in label for label in labels
+        if not rows:
+            continue
+        cells = {tr: tr.findall(".//{*}nonFraction") for tr in rows}
+        labels = {tr: " ".join("".join(tr[0].itertext()).split()).casefold() if len(tr) else "" for tr in rows}
+        captions = set(labels.values())
+        eps_table = {"basic per share", "diluted per share"} <= captions or any(
+            t.startswith("earnings per share") and "available to common stockholders" in t for t in captions
         )
+        tags = {f.get("name") for group in cells.values() for f in group}
+        cash = "us-gaap:NetCashProvidedByUsedInOperatingActivities"
+        operating = cash in tags and "us-gaap:NetCashProvidedByUsedInInvestingActivities" in tags
+        changes = False
         declaration = None
         previous = ""
-        for tr in rows:
-            heading = " ".join("".join(tr[0].itertext()).split()).casefold() if len(tr) else ""
+        for tr, heading in labels.items():
+            if operating and not cells[tr] and re.search(r"\bchanges? in\b", heading):
+                changes = True
             if "thousand" in heading or "million" in heading or "billion" in heading:
                 match = re.fullmatch(
                     r"\(?in (thousands|millions|billions)(, except per[ -]share (?:data|amounts))?\)?", heading
                 )
                 declaration = (heading, {"thousands": 3, "millions": 6, "billions": 9}[match[1]]) if match else None
             line = " ".join(" ".join(cell.itertext()).strip() for cell in tr).strip()
-            for fact in tr.iterfind(".//{*}nonFraction"):
+            for fact in cells[tr]:
+                extra = details.setdefault(fact, {})
+                name = fact.get("name")
+                if operating:
+                    extra["cash_flow"] = i
+                    split_expense = str(name).startswith("us-gaap:Depreciation") and "excluding" in heading
+                    if heading and name != cash and (changes or split_expense):
+                        extra["cash_label"] = heading
                 if declaration and not tr.findall(".//{*}table"):
-                    scale_headers[fact] = declaration
-                if eps_table and fact.get("name") in _EPS_TAGS:
-                    row_text[fact] = " ".join(line.split())
-                    eps_tables[fact] = i
-                if fact.get("name") in {
-                    "us-gaap:CommonStockSharesOutstanding",
-                    "us-gaap:CommonStockSharesIssued",
-                    "us-gaap:TreasuryStockCommonShares",
-                }:
-                    row_text[fact] = (previous + " " if line.lower().startswith("shares issued:") else "") + line
+                    extra["table_scale"] = declaration
+                if eps_table and name in _EPS_TAGS:
+                    extra.update(row_text=" ".join(line.split()), eps_table=i)
+                if name in {"us-gaap:CommonStockSharesOutstanding", "us-gaap:CommonStockSharesIssued",
+                            "us-gaap:TreasuryStockCommonShares"}:  # fmt: skip
+                    extra["row_text"] = (previous + " " if line.lower().startswith("shares issued:") else "") + line
+            if any(f.get("name") == cash for f in cells[tr]):
+                operating = False
             previous = line
     facts = []
     for e in root.iterfind(".//{*}nonFraction"):
@@ -122,24 +134,11 @@ def _filing_facts(root: ET.Element, namespaces: dict[str, str]) -> list[Fact]:
         ):
             continue
         exponent, _, value = number
-        facts.append(
-            dict(
-                dimensions=ctx[3],
-                column=e.attrib["contextRef"],
-                printed=printed,
-                row_text=row_text.get(e, ""),
-                exponent=exponent,
-                **({"table_scale": scale_headers[e]} if e in scale_headers else {}),
-                decimals=e.get("decimals", ""),
-                issuer=ctx[0],
-                period_start=ctx[1],
-                period_end=ctx[2],
-                unit=unit,
-                definition=e.attrib["name"],
-                signed=float(value),
-                **({"eps_table": eps_tables[e]} if e in eps_tables else {}),
-            )
-        )
+        facts.append(dict(
+            issuer=ctx[0], period_start=ctx[1], period_end=ctx[2], dimensions=ctx[3], column=e.attrib["contextRef"],
+            definition=e.attrib["name"], unit=unit, signed=float(value), printed=printed,
+            exponent=exponent, decimals=e.get("decimals", ""), row_text="",
+        ) | details.get(e, {}))  # fmt: skip
     return facts
 
 
@@ -181,46 +180,23 @@ def reported_returns(run: Path, items: list[dict[str, Any]], paths: list[Path] |
                     seen.add(year)
                     printed = cell.rstrip("%")
                     number = float(printed)
+                    basis = "reported return on average common equity"
                     authority = filed_authority(
-                        cik=str(base["issuer"]),
-                        metric="reported_roe",
-                        basis="reported return on average common equity",
-                        start=base["period_start"],
-                        end=base["period_end"],
-                        filed=meta.get("filed", ""),
-                        accession=meta.get("accession", ""),
-                        unit="percent",
-                        scale="units",
-                        value=number,
-                        source=source,
-                        passage=line,
-                    )
+                        cik=str(base["issuer"]), metric="reported_roe", basis=basis,
+                        start=base["period_start"], end=base["period_end"],
+                        filed=meta.get("filed", ""), accession=meta.get("accession", ""),
+                        unit="percent", scale="units", value=number, source=source, passage=line,
+                    )  # fmt: skip
                     if authority:
                         authority["column"] = year
-                    items.append(
-                        {
-                            **({"authority": authority} if authority else {}),
-                            **{k: base[k] for k in ("issuer", "period_start", "period_end", "period_type", "company")},
-                            "filing": p.name,
-                            "filed": p.name.split("_")[1],
-                            "unit": "percent",
-                            "currency": "",
-                            "definition": "reported return on average common equity",
-                            "sign_convention": "as printed",
-                            "id": "filing.roe_" + year,
-                            "agent": "filing",
-                            "type": "figure",
-                            "metric": "reported_roe",
-                            "question": "figures",
-                            "value": printed,
-                            "number": number,
-                            "scale": "units",
-                            "status": "kept",
-                            "source": source,
-                            "source_kind": "sec",
-                            "passage": line,
-                            "context": " | ".join(years),
-                            "checker": "code, filing row and year column",
-                            "text": f"Reported return on average common equity in {year} was {printed}%.",
-                        }
-                    )
+                    items.append({
+                        **({"authority": authority} if authority else {}),
+                        **{k: base[k] for k in ("issuer", "period_start", "period_end", "period_type", "company")},
+                        "id": "filing.roe_" + year, "agent": "filing", "type": "figure", "question": "figures",
+                        "metric": "reported_roe", "definition": basis, "sign_convention": "as printed",
+                        "value": printed, "number": number, "scale": "units", "unit": "percent", "currency": "",
+                        "filing": p.name, "filed": p.name.split("_")[1], "source": source, "source_kind": "sec",
+                        "passage": line, "context": " | ".join(years),
+                        "status": "kept", "checker": "code, filing row and year column",
+                        "text": f"Reported return on average common equity in {year} was {printed}%.",
+                    })  # fmt: skip
