@@ -349,7 +349,10 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
         assert grade["price_date"] == "2026-02-27"
         assert record["quote"]["date"] == "2025-12-30"
         html = pipeline.layout(run).read_text(encoding="utf-8")
-        assert "The closing price assumes year-one sales growth of" in html
+        assert "The closing price assumes" not in html
+        assert "What would match the share price?" in html
+        assert 'data-c="calc:grade_implied"' in html and 'data-c="calc:implied_revenue_growth"' in html
+        assert "2026-02-27</th><td>Valuation grade" in html and "2025-12-30</th><td>Model inputs" in html
         assert html.index("Price versus base") < html.index("The letter places the closing price against the case")
         for case in ("lower", "base", "upper"):
             assert f'data-c="calc:value_per_share_{case}"' in html
@@ -361,7 +364,7 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
             "Fixture weekly closes",
             "Market inputs and share basis",
             "Model value per share at other rates",
-            "Revenue growth the closing price implies",
+            "Initial annualized sales growth",
             "104 pairs",
             "Raw slope",
             "adjusted beta",
@@ -398,6 +401,7 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
             page = pipeline.layout(run).read_text(encoding="utf8")
             assert 'data-c="calc:value_per_share_base"' not in page
             assert "Saved market evidence differs from this run." in page
+            assert "What would match the share price?" not in page and "calc:grade_implied" not in page
             snapshot_file.write_bytes(original)
             val["scenarios"]["base"]["per_share"] = 999.0
             pipeline._write(run / "valuation.json", val)
@@ -417,7 +421,8 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
     assert bank_val["scenarios"]["base"]["drivers"]["cost_of_equity"] == round(ke, 1)
     assert bank_val["calcs"][-1]["id"] == "implied_return_on_equity"
     bank_html = pipeline.layout(bank_run).read_text(encoding="utf-8")
-    assert "Return on equity the closing price implies" in bank_html
+    assert "Target return on common equity" in bank_html
+    assert "Initial annualized sales growth" not in bank_html
     assert "share price alone cannot identify a standalone growth rate" in bank_html
 
     failed_run = tmp_path / "missing-interest"

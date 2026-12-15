@@ -147,6 +147,19 @@ def test_peer_multiples_need_a_price_positive_eps_one_figure_and_no_later_split(
     assert "price_to_earnings" not in old  # the closes do not reach back to that fiscal year's end
 
 
+def test_price_chart_retains_sub_dollar_closes_and_identifies_an_incomplete_month():
+    ev = {
+        "market:history": {
+            "points": [["2025-12-31", 0.43], ["2026-01-14", 0.48]],
+            "url": "https://example.org/tape",
+            "omitted": [],
+        },
+        "calc:price_close": {"label": "Latest close", "display": "$0.48"},
+    }
+    chart = report_presentation._price_block(ev)
+    assert ">0.43<" in chart and ">0.48<" in chart and "latest available" in chart
+
+
 def test_saved_closes_bind_the_calculations_and_render_the_block_and_rival_column():
     rows = list(calcs().values())
     facts = {f["id"]: {"cik": c, "currency": "USD", "end": "2025-12-31", "start": "2025-01-01", "period_type": "fiscal_year"}
@@ -202,3 +215,25 @@ def test_yahoo_volume_and_dividends_are_read_and_a_bad_dividend_is_ignored():
 def test_technical_signal_words_are_banned(text):
     assert BANNED.search(text)
     assert not BANNED.search("Customers support the membership model despite resistance from suppliers.")
+
+
+def test_drawdown_retains_the_earliest_peak_and_latest_tied_trough_in_one_pass():
+    reads = 0
+
+    class CountedClose(dict):
+        def __getitem__(self, key):
+            nonlocal reads
+            if key == "price":
+                reads += 1
+            return super().__getitem__(key)
+
+    # Both peaks and both troughs tie. The same peak/trough dates must survive a replay.
+    rows = [CountedClose(row(day, 90.0)) for day in DAYS]
+    for offset, price in ((-190, 100), (-170, 100), (-155, 50), (-120, 50)):
+        rows[offset]["price"] = price
+    values = calcs(snapshot(history=rows))
+    fall = values["price_drawdown"]
+    assert fall["value"] == 50
+    assert market_metrics.long_date(DAYS[-190]) in fall["label"]
+    assert market_metrics.long_date(DAYS[-120]) in fall["label"]
+    assert reads < len(rows) * 20

@@ -9,21 +9,15 @@ from typing import Any
 from . import binding, market_metrics, reader, report, research, scenario_model, scorecard_evidence, verify, writer
 from . import figures as filing_figures
 from .filing_types import archive_cik
-from .reference_data import REPORT_LABELS
+from .reference_data import FILING_REFERENCE, REPORT_LABELS
 from .report_inputs import read as _read
 from .source_records import SourceIndex
 from .text import company_name, normalize, passage_found, word_count
 from .verify import write_json as _write
 
-KEY_METRICS = {"general": ["revenue", "operating_income", "net_income", "diluted_eps", "operating_cash_flow",
-                           "cash_and_equivalents", "long_term_debt", "diluted_shares"],
-               # Loans are left out: banks file that line gross, net or part at fair value, so no one tag fills it.
-               "banks": ["net_interest_income", "noninterest_income", "noninterest_expense", "net_income",
-                         "total_deposits", "total_equity", "diluted_shares"],
-               # SEC Regulation S-X Article 7 sets an insurer's statements: no operating income subtotal and an
-               # unclassified balance sheet, so no long-term debt line. Equity and cash take their places.
-               "insurers": ["revenue", "net_income", "diluted_eps", "operating_cash_flow", "cash_and_equivalents",
-                            "total_equity", "diluted_shares"]}  # fmt: skip
+# Bank loan bases vary. Regulation S-X Article 7 insurers report equity and cash instead of operating
+# income and classified debt. The coverage test uses the primary statements for each filing type.
+KEY_METRICS: dict[str, list[str]] = FILING_REFERENCE["key_metrics"]
 
 
 def rival_table(company: dict[str, Any], rivals: list[dict[str, Any]], kept: list[dict[str, Any]],

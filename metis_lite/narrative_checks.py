@@ -14,15 +14,11 @@ from typing import Any
 
 from . import binding
 from .figures import fmt
+from .reference_data import REPORT_LABELS
 from .source_records import SourceIndex
 from .text import numbers_in, passage_found
 
-SECTIONS = [
-    ("summary", "Summary"), ("business", "Business"), ("sector", "Sector"),
-    ("competitors", "Competitors"), ("leadership", "Leadership and governance"),
-    ("financials", "Financial results"), ("outlook", "Outlook and valuation"),
-    ("risks", "Risks and upcoming events"),
-]  # fmt: skip
+SECTIONS: list[tuple[str, str]] = list(REPORT_LABELS["sections"].items())
 BANNED = re.compile(
     r"\b(buy|sell|hold|outperform|underperform|overweight|underweight)\s+(rating|recommendation)\b|price target|"
     r"\bundervalued\b|\bovervalued\b|\brecommend|\bshould\b|\binvestors (should|may want|could)\b|\bwe\b|\bour\b|"

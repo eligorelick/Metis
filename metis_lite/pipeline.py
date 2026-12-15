@@ -700,7 +700,8 @@ def _layout_held(run_dir: Path, *, publish: bool) -> Path:
     if not publish:
         return run_dir / "writer_checked.json"
     ev.update(market_metrics.market_authorities(val, company) | {i: leaf for k in calcs for i, leaf in k.get("market", {}).items()})  # fmt: skip
-    ev.update(scenario_model.bridge_authorities(val))
+    supplemental = inputs.grade_sources(saved_score) | scenario_model.bridge_authorities(val)
+    ev.update(supplemental)
     table = rival_table(company, rivals, kept, calcs, figs)
     missing, has_key_metrics = _layout_coverage(run_dir, company, sources, figs, val, len(table))
     state = _read(run_dir / "state.json", {"wall_seconds": 0.0})
@@ -710,7 +711,7 @@ def _layout_held(run_dir: Path, *, publish: bool) -> Path:
                    else {**i, "status": "dropped", "reason": "missing report evidence authority"} for i in items],
         "calcs": calcs, "valuation": val,
         "figures": figs, "sources": sources, "rival_table": table,
-        "scorecard": saved_score, "judgments": judgments,
+        "scorecard": saved_score, "supplemental_filings": supplemental, "judgments": judgments,
         "review": review_, "rivals": rivals,
         "usage": _read(run_dir / "usage.json", []), "wall_minutes": state["wall_seconds"] / 60,
         "data_checks": _read(run_dir / "data_checks.json", {}),

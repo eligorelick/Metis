@@ -1,6 +1,8 @@
+import json
+
 import pytest
 
-from metis_lite import filing_inputs, scorecard, scorecard_inputs
+from metis_lite import filing_inputs, report, report_inputs, scorecard, scorecard_inputs
 
 
 def test_filed_split_uses_distribution_date_and_filed_ratio():
@@ -71,6 +73,45 @@ CET1 capital | $ 304,146 | $ 288,469 | $ 304,146 | $ 288,469
 CET1 capital ratio | 14.0% | 14.6% | 11.5% | 14.0% | 14.1% | 11.5%
 Tier 1 capital ratio | 14.9 | 15.5 | 13.0 | 14.9 | 15.0 | 13.0
 (a)Represents minimum requirements and regulatory buffers applicable to the Firm."""
+
+
+def test_grade_only_passages_follow_the_exact_file_issuer_and_bound_measure(tmp_path):
+    source = {
+        "form": "10-Q",
+        "period": "2026-09-30",
+        "filed": "2026-11-03",
+        "url": "https://www.sec.gov/Archives/edgar/data/19617/000162828026069523/jpm-20260930.htm",
+        "accession": "0001628280-26-069523",
+    }
+    rows = filing_inputs.scorecard_disclosures(source, QUARTERLY_CAPITAL, 19617, facts=[])
+    lines = {row["line"] for row in rows}
+    (tmp_path / "structured.json").write_text(json.dumps({"rows": rows, "fiscal_years": []}))
+    archive = {"kind": "sec", "title": "Filed data", "content": "\n".join(lines)}
+    company = {"cik": "0000019617", "name": "Bank"}
+    sources = {scorecard_inputs.SOURCE: archive}
+    run = report_inputs.Inputs(tmp_path, company, [], [], [], sources)
+    ratio, minimum = scorecard_inputs.typed_rows(rows, lines)
+    score = {"status": "calculated", "factors": [{"inputs": [ratio]}]}
+    refs = run.grade_sources(score)
+    assert set(refs) == {ratio["id"]}
+    panel = report._panel_evidence([], sources, company, [], {}, refs)[ratio["id"]]
+    assert panel["passage"] == ratio["authority"]["passage"]
+    assert (
+        panel["url"]
+        == "https://www.sec.gov/Archives/edgar/data/19617/000162828026069523/0001628280-26-069523-index.htm"
+    )
+    assert panel["origin"] == "Filed" and source["accession"] in panel["context"]
+    assert source["period"] in panel["text"] and "14" in panel["text"]
+    assert "Code" in panel["checker"]
+    assert not run.grade_sources({**score, "status": "unbound"})
+    company["cik"] = "77"
+    assert not run.grade_sources(score)
+    company["cik"] = "19617"
+    ratio["authority"]["accession"] = "0001628280-26-000001"
+    assert not run.grade_sources(score)
+    ratio["authority"]["accession"] = source["accession"]
+    archive["content"] = minimum["authority"]["passage"]
+    assert not run.grade_sources(score)
 
 
 def test_quarterly_bank_buffer_binds_dated_parent_disclosures():

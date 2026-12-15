@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping, Sequence
 from html import escape
@@ -9,13 +10,15 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 from . import reader, scorecard_evidence
-from .assumptions import SCENARIOS
+from .assumptions import LONG_RUN, REVENUE_GROWTH_CAP, SCENARIOS
 from .figures import METRICS, fmt, rounded
+from .filing_types import filing_index
 from .input_confidence import weakest
-from .market_metrics import long_date
+from .market_metrics import long_date, price_gap
 from .narrative_checks import style_amounts
 from .reference_data import REPORT_LABELS as _LABELS
-from .scenario_model import comparable_model_quote
+from .scenario_drivers import competitive_capital, interim_sales, seasonal_sales
+from .scenario_model import case_price, comparable_model_quote
 from .scenario_records import ScenarioResult
 from .scorecard_types import CalculatedScorecard, Factor, Grade, MarketGrade, ScorecardView, UnboundMarketGrade
 from .text import company_name
@@ -227,15 +230,13 @@ def observation(factor: Mapping[str, Any]) -> str:
 
 def filing(record: Mapping[str, Any], sources: dict[str, Row]) -> str:
     """Render the filed source reference for an evidence record."""
-    accession, cik = record.get("accession"), str(record.get("cik", "")).lstrip("0")
+    accession = record.get("accession")
     source = sources.get(record.get("source", ""), {})
-    url = record.get("url") or source.get("url")
+    url = filing_index(record) or record.get("url") or source.get("url")
     form = record.get("form") or source.get("form")
     if form == "XBRL":
         form = next((s["form"] for s in sources.values() if s.get("accession") == accession and s.get("form")), "")
     title = "Form " + form if form else "SEC filing"
-    if cik.isdecimal() and accession and accession.replace("-", "").isdecimal():
-        url = f"https://www.sec.gov/Archives/edgar/data/{cik}/{accession.replace('-', '')}/{accession}-index.htm"
     return link(url, f"{title} filed {filed}" if (filed := record.get("filed")) else title)
 
 
@@ -282,10 +283,14 @@ def factor_block(factor: Factor, sources: dict[str, Row], ev: dict[str, Row]) ->
         f"<p>{_grade_label(details['id'], grade_text(grade))}"
         + (f" · {graded_on(details['slots'], 'evidence areas')}</p>" if "slots" in details else "</p>"),
     ]
-    audit = [grade_stats(grade), *(f"{k}: {details[k]}" for k in ("value", "unit", "score", "weight") if k in details)]
-    audit += dict.fromkeys([details["reason"], *details.get("unavailable", [])])
-    audit += [str(details[k]) for k in ("notes", "positive", "negative") if k in details]
-    audit += [f"{slot['id']}: {slot['score']} points; {slot['inventory_gaps']}" for slot in details.get("slots", [])]
+    headings = (("positive", "Supports the grade"), ("negative", "Weighs against the grade"), ("notes", "Reading the result"))  # fmt: skip
+    audit = [grade_stats(grade), *dict.fromkeys([details["reason"], *details.get("unavailable", [])])]
+    if value:
+        audit.append(f"Exact measure · {details['value']!r} {details['unit']}")
+    audit.extend(f"{title} · {note}" for key, title in headings for note in details.get(key, []))
+    for slot in details.get("slots", []):
+        points = "ungraded" if slot["score"] is None else f"{slot['score']} points"
+        audit.extend([f"{SLOT_NAMES[slot['id']]} · {points}", *slot["inventory_gaps"]])
     refs = [*details.get("calculation_ids", []), *(i["id"] for i in details.get("inputs", []))]
     details_link = detail(ev, "report:factor:" + details["id"], "Factor evidence", "\n".join(audit), refs)
     result.append(f"<p class='note'>{details_link}</p>")
@@ -315,7 +320,7 @@ def factor_block(factor: Factor, sources: dict[str, Row], ev: dict[str, Row]) ->
             if links := "".join(candidate_links):
                 result.append(f"<details><summary>Unresolved filing passages</summary><ul>{links}</ul></details>")
     else:
-        for key, title in (("positive", "Supports the grade"), ("negative", "Weighs against the grade"), ("notes", "Reading the result")):  # fmt: skip
+        for key, title in headings:
             notes = [n for n in details.get(key, []) if "points before weighting" not in n and "point anchors" not in n]
             result.append(items(notes, title))
         if evidence := details.get("evidence"):
@@ -401,6 +406,23 @@ def scorecard_block(score: ScorecardView, company: Row, sources: dict[str, Row],
     return "".join(out) + "</div>" + _market_grade_block(score["market"], ev) + "</section>"
 
 
+def _case_comparison(info: Row) -> str:
+    missing, close = info.get("missing_cases", []), info["price"]["price"]
+    cases = {"Bear": None if "lower" in missing else info["bear"], "base": info["per_share"],
+             "bull": None if "upper" in missing else info["bull"]}  # fmt: skip
+    counted = {"Bear": "unavailable, counted as $0", "bull": "unavailable, counted as the base value"}
+    values = " · ".join(f"{k} {counted[k] if v is None else amount(v, 'usd_per_share')}" for k, v in cases.items())
+    return f"{values}. {price_gap(close, cases)}"
+
+
+def valuation_close(quote: Row, ev: dict[str, Row]) -> str:
+    """Bind the grade and price comparison to the same as-traded close."""
+    ref, title = "market:valuation_close", f"Valuation close on {quote['date']}"
+    calculated_cell(ev, ref, title, quote["price"], "usd_per_share", quote["source"], [])
+    ev[ref]["url"] = source_url(quote.get("source_url") or quote["source"])
+    return ref
+
+
 def _market_grade_block(market: Mapping[str, MarketGrade | UnboundMarketGrade], ev: dict[str, Row]) -> str:
     out = [
         "<h2 id='market-grades'>Market grades</h2><p>Valuation and price trend are scored independently of business quality.</p>"
@@ -416,24 +438,19 @@ def _market_grade_block(market: Mapping[str, MarketGrade | UnboundMarketGrade], 
         else:
             info = row["inputs"][0]
             value = amount(raw, "multiple" if key == "valuation" else "percent")
-            evidence = detail(ev, f"report:market:{key}", "Grade evidence", str(row), [])
+            notes = _LABELS["grade_evidence"][key].format(**info)
+            refs = [valuation_close(info["price"], ev), *(f"calc:value_per_share_{c}" for c in SCENARIOS)] if key == "valuation" else ["calc:price_return"]  # fmt: skip
+            evidence = detail(ev, f"report:market:{key}", "Grade evidence", notes, [r for r in refs if r in ev])
             grade = f"<p>{_grade_label(key, str(row['letter']))} · {value} · {evidence}</p>"
             if key == "valuation":
                 quote = info["price"]
                 gap = 100 * (raw - 1)
                 spread = f"{amount(abs(gap), 'percent')} {'premium' if gap > 0 else 'discount'}" if gap else "at parity"
-                missing = {"bear": "lower", "bull": "upper"}  # a missing case is not an estimate: say how it counts
-                counted = {"bear": "counted as $0", "bull": "counted as the base value"}
-                values = " · ".join(
-                    f"{name} unavailable, {counted[key]}" if missing.get(key) in info.get("missing_cases", [])
-                    else f"{name} {amount(info[key], 'usd_per_share')}"
-                    for name, key in (("Bear", "bear"), ("base", "per_share"), ("bull", "bull"))
-                )  # fmt: skip
                 out.append(
                     f"<p>Price versus base · {spread}.</p>{grade}<p>{esc(row['reason'])}</p>"
                     f"<p>Closing price {amount(quote['price'], 'usd_per_share')} on {esc(row['price_date'])} · "
                     f"{link(quote.get('source_url') or quote['source'], 'Price source')}</p>"
-                    f"<p>Estimated values per share as of {esc(info['model_date'])}: {values}.</p>"
+                    f"<p>Estimated values per share as of {esc(info['model_date'])} · {_case_comparison(info)}</p>"
                 )
                 if info.get("bridge_comparability") == "Estimated":
                     timing = "before" if info["model_date"] < row["price_date"] else "after"
@@ -452,18 +469,22 @@ def _market_grade_block(market: Mapping[str, MarketGrade | UnboundMarketGrade], 
 def _price_block(ev: dict[str, Row]) -> str:
     from .report import _bars  # the report module imports this one
 
-    history = ev.get("market:history") or {"points": [], "omitted": []}
-    rows = [f"<tr><th scope='row'>{esc(k['label'])}</th><td class='n'>{cite([ref], esc(k['display']), ev)}</td></tr>"
+    if not (history := ev.get("market:history")):
+        return ""
+    rows = [analysis_row(k["label"], [cite([ref], esc(k["display"]), ev)])
             for ref, k in ev.items() if ref.startswith("calc:price_") and "to_earnings" not in ref]  # fmt: skip
-    points = [(long_date(d)[:3], v - 0.95 * min(p[1] for p in history["points"]), f"{v:,.0f}") for d, v in history["points"]]  # fmt: skip
+    floor = 0.95 * min((v for _, v in history["points"]), default=0)
+    points = [(long_date(d)[:3], v - floor, rounded(v, 0)) for d, v in history["points"]]
+    chart = _bars(points, "Month-end closes and latest available close, split-adjusted (US dollars)", line=True)
     notes = "".join(f"<p class='note'>{esc(reason)}</p>" for reason in history["omitted"])
-    return (_bars(points, "Month-end closes, split-adjusted (US dollars)", line=True) + f"<div class='wrap'><table><tbody>{''.join(rows)}</tbody></table></div>"
-            + notes + f"<p>{link(history['url'], 'Price source')}</p>") if rows else ""  # fmt: skip
+    table = analyst_table(["Price history", "Value"], rows)
+    return chart + table + notes + f"<p>{link(history['url'], 'Price source')}</p>" if rows else ""
 
 
-def _calculated_cell(
+def calculated_cell(
     ev: dict[str, Row], ref: str, title: str, value: float, unit: str, formula: str, inputs: list[str]
 ) -> str:
+    """Record an exact amount and its input references alongside the rounded display."""
     display = amount(value, unit)
     ev[ref] = dict(
         t="calc", label=title, value=value, display=display, exact=f"{value!r} {unit}", formula=formula, inputs=inputs
@@ -471,25 +492,28 @@ def _calculated_cell(
     return cite([ref], esc(display), ev)
 
 
-def _analyst_table(head: list[str], rows: list[str]) -> str:
+def analyst_table(head: list[str], rows: list[str]) -> str:
+    """Render a scrollable financial table with column headers."""
     columns = "".join(f"<th scope='col'>{esc(name)}</th>" for name in head)
     return f"<div class='wrap'><table class='analyst'><thead><tr>{columns}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
 
 
-def _forecast_row(end: str, basis: str, cells: list[str]) -> str:
+def analysis_row(title: str, cells: list[str], basis: str = "") -> str:
+    """Render a measure or date, its optional basis and the cited numeric cells."""
     values = "".join(f"<td class='n'>{cell}</td>" for cell in cells)
-    return f"<tr><th scope='row'>{esc(end)}</th><td>{basis}</td>{values}</tr>"
+    return f"<tr><th scope='row'>{esc(title)}</th>{f'<td>{esc(basis)}</td>' if basis else ''}{values}</tr>"
 
 
-def _annual_forecast(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[str, Row], ev: dict[str, Row]) -> str:
+def _annual_forecast(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[str, Row], ev: dict[str, Row],
+                     figures: list[Row] | None = None) -> str:  # fmt: skip
     heading = "<h3>Annual results and base-case forecast</h3>"
     currency = val.get("currency", "USD")
     model = val.get("scenarios", {}).get("base", {})
     fields = ("revenue", "operating_margin", "fcff")
-    names = ("Revenue", "Operating margin", "Free cash flow to the firm")
-    if bank := "residual" in val.get("method", ""):  # a bank's forecast is of its equity, not of sales and cash flow
+    if bank := "residual" in val.get("method", ""):
         fields = ("common_equity", "effective_annual_return_on_opening_equity", "residual_income")
-        names = ("Common equity", "Return on opening equity", "Residual income")
+    labels = _LABELS["forecast"]
+    names = [labels["headings"][field] for field in fields]
     projected = [r for r in model.get("rows", []) if r.get("end") and fields[0] in r]
     units = (currency, "percent", currency)
     dates = [] if bank else sorted(end for metric, end in annual if metric == "revenue")[-3:]
@@ -500,27 +524,38 @@ def _annual_forecast(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[s
         for field, unit in zip(fields[1:], units[1:], strict=True):
             calc = calcs.get(f"{field}_{end}")
             cells.append(cite(["calc:" + calc["id"]], esc(amount(calc["value"], unit)), ev) if calc else "Unavailable")
-        rows.append(_forecast_row(end, "Historical", cells))
+        rows.append(analysis_row(end, cells, "Historical"))
     model_inputs = ["calc:value_per_share_base"] if "calc:value_per_share_base" in ev else []
     for row in projected if model_inputs else []:
         end = row["end"]
         period = "Remainder of fiscal year (forecast)" if row["duration"] < 0.99 else "Base-case forecast"
         cells = [
-            _calculated_cell(ev, f"forecast:{key}:{end}", f"Base case {title.lower()} through {end}",
-                             row[key], unit, "Saved base-case projection", model_inputs)
+            calculated_cell(ev, f"forecast:{key}:{end}", f"Base case {title.lower()} through {end}",
+                             row[key], unit, labels["formulas"][key], model_inputs)
             for key, unit, title in zip(fields, units, names, strict=True)
         ]  # fmt: skip
-        rows.append(_forecast_row(end, period, cells))
-    start = val.get("starting_state", {}).get("end", val.get("valuation_date", ""))
+        rows.append(analysis_row(end, cells, period))
+    opening = val.get("starting_state", {})
     note = "An annual base-case forecast is unavailable for this report."
     if projected and model_inputs:
+        start = opening.get("end", val.get("valuation_date", ""))
         note = f"Forecast rows show base-case estimates using financials dated {esc(start)}."
+        first = projected[0]
+        if not bank and first["duration"] < 1 and (sales := interim_sales(opening, figures or [])):
+            end, ytd, ref = first["end"], sales[1]["value"], sales[1]["id"]
+            formula = f"Reported sales through {start} ({ytd!r}) + projected remaining sales ({first['revenue']!r})"
+            full = calculated_cell(ev, f"forecast:full_year_revenue:{end}", "Base-case full-year sales",
+                                   ytd + first["revenue"], currency, formula, [ref, f"forecast:revenue:{end}"])  # fmt: skip
+            heading += (f"<p>Base sales for the full fiscal year ending {esc(end)} are {full}, including "
+                        f"{cite([ref], esc(amount(ytd, currency)), ev)} already reported through {esc(start)}.</p>")  # fmt: skip
+            if test := seasonal_sales(sales, end):
+                result = calculated_cell(
+                    ev, "forecast:" + test.id, test.label, test.value, test.unit, test.formula, test.inputs
+                )
+                heading += f"<p>{esc(test.label)} · {result}. This check uses year-to-date growth capped at ±{REVENUE_GROWTH_CAP:g}%.</p>"
     if dates:
-        note = (
-            "For historical rows, revenue comes from filings. Operating margin and free cash flow "
-            f"to the firm are calculated. {note}"
-        )
-    table = _analyst_table(["Period ended", "Basis", *names], rows) if rows else ""
+        note = f"{labels['history']} {note}"
+    table = analyst_table(["Period ended", "Basis", *names], rows) if rows else ""
     return heading + table + f"<p class='note'>{note}</p>"
 
 
@@ -547,7 +582,7 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
     equity_id, enterprise_id = "calc:issuer_equity", "calc:issuer_enterprise"
     if equity is not None:
         formula = f"Closing share price ({close!r}) × {_share_caption(shares)} ({shares['value']!r})"
-        _calculated_cell(ev, equity_id, "Common equity market value", equity, currency, formula, [close_id, *share_ids])
+        calculated_cell(ev, equity_id, "Common equity market value", equity, currency, formula, [close_id, *share_ids])
     bridge_ids = bridge.get("inputs", [])
     # The bridge is built in the valuation's currency; one with problems has no value.
     bridge_bound = bridge.get("period_end") == anchor and bridge.get("value") is not None
@@ -557,7 +592,7 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
         formula = f"Common equity market value ({equity!r}) − signed common equity bridge ({bridge['value']!r}). "
         formula += bridge["formula"] + ". " + " ".join(bridge.get("treatments", {}).values())
         refs = [equity_id, *bridge_ids]
-        _calculated_cell(ev, enterprise_id, "Estimated enterprise value", enterprise, currency, formula, refs)
+        calculated_cell(ev, enterprise_id, "Estimated enterprise value", enterprise, currency, formula, refs)
     eps = annual.get(("diluted_eps", year), {}) if len(shares.get("classes", [])) <= 1 else {}
     revenue = annual.get(("revenue", year), {})
     ebitda, fcf = (calcs.get(f"{key}_{year}", {}) for key in ("ebitda", "free_cash_flow"))
@@ -573,7 +608,7 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
         book = {**val.get("starting_state", {}), "id": "issuer_book"}
         ratios[1:] = [("pb", f"Price to book at {anchor}", equity, equity_id, book, "Common equity", "Common equity market value ÷ common equity")]  # fmt: skip
         if book.get("inputs") and all(i in ev for i in book["inputs"]):
-            _calculated_cell(ev, "calc:issuer_book", "Common equity", book["value"], currency, book["formula"], book["inputs"])  # fmt: skip
+            calculated_cell(ev, "calc:issuer_book", "Common equity", book["value"], currency, book["formula"], book["inputs"])  # fmt: skip
     for key, title, top, top_id, bottom, measure, formula in ratios:
         is_yield = key == "fcf_yield"
         numeric = ""
@@ -592,7 +627,7 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
             numeric = " class='n'"
             value = 100 * bottom["value"] / top if is_yield else top / bottom["value"]
             unit = "percent" if is_yield else "multiple"
-            result = _calculated_cell(ev, "calc:issuer_" + key, title, value, unit, formula, [top_id, bottom_id])
+            result = calculated_cell(ev, "calc:issuer_" + key, title, value, unit, formula, [top_id, bottom_id])
             if key.startswith("ev_") or is_yield and shares.get("confidence") == "Estimated":
                 result += " estimated"
         rows.append(f"<tr><th scope='row'>{title}</th><td{numeric}>{result}</td></tr>")
@@ -601,7 +636,7 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
         heading += f"<p>Closing price {amount(close, 'usd_per_share')} on {esc(price['date'])}. "
         later = "Retrospective comparison. The annual figures were filed after the price date. " if filed_later else ""
         heading += f"Financials for the fiscal year ended {esc(year)}. {later}</p>"
-    return heading + _analyst_table(["Measure", "Value or reason withheld"], rows)
+    return heading + analyst_table(["Measure", "Value or reason withheld"], rows)
 
 
 def analyst_tables(val: Row, figures: list[Row], calcs: list[Row], ev: dict[str, Row]) -> str:
@@ -609,12 +644,12 @@ def analyst_tables(val: Row, figures: list[Row], calcs: list[Row], ev: dict[str,
     cutoff = val.get("fiscal_anchor", "9999")
     currency = val.get("currency") or next((f.get("currency") for f in figures if f.get("currency")), "USD")
     annual: dict[tuple[str, str], Row] = {}
-    for f in figures:
-        usable = f["id"] in ev and not f.get("confidence_blocker") and f["period_end"] <= cutoff
-        if usable and f["period_type"] == "fiscal_year" and f.get("currency") == currency:
+    bound = [f for f in figures if f["id"] in ev and not f.get("confidence_blocker") and f.get("currency") == currency]
+    for f in bound:
+        if f["period_type"] == "fiscal_year" and f["period_end"] <= cutoff:
             annual.setdefault((f["metric"], f["period_end"]), f)
     by_id = {k["id"]: k for k in calcs if "calc:" + k["id"] in ev}
-    forecast = _annual_forecast({**val, "currency": currency}, annual, by_id, ev)
+    forecast = _annual_forecast({**val, "currency": currency}, annual, by_id, ev, bound)
     return forecast + _issuer_multiples(val, annual, by_id, ev)
 
 
@@ -648,6 +683,37 @@ def _share_caption(shares: Mapping[str, Any]) -> str:
     return f"{basis} {shares['period_end']}{equivalents}"
 
 
+def _cash_flow_checks(val: ScenarioResult, case: str, ev: dict[str, Row]) -> str:
+    row = val["scenarios"][case]
+    ref = "calc:value_per_share_" + case
+    if ref not in ev or "pv_cash_flows" not in row:
+        return ""
+    enterprise, later, a = row["enterprise_value"], row["pv_terminal"], row["drivers"]
+    text = ""
+    if enterprise > 0:
+        formula = f"100 × terminal PV ({later!r}) ÷ operating value ({row['pv_cash_flows']!r} + {later!r})"
+        share = calculated_cell(ev, f"calc:terminal_share_{case}", "Terminal share of operating value",
+                                100 * (later / enterprise), "percent", formula, [ref])  # fmt: skip
+        text = f"<p>Cash flows after the forecast account for {share} of operating value.</p>"
+    if case == "lower" and a["revenue_growth"] == a["terminal_growth"] < 0:
+        key, driver, rate = "stable", "terminal_growth", 0.0
+    elif a["terminal_growth"] > 0:
+        key, driver = "competitive", LONG_RUN
+        rate = competitive_capital(a["operating_margin"], a["tax_rate"], a["discount_rate"])
+    else:
+        return text
+    if math.isclose(rate, a[driver]):
+        return text
+    try:
+        price = case_price(val, case, **{driver: rate})
+    except (ArithmeticError, ValueError):
+        return text
+    question = _LABELS["case_tests"][key].format(amount(abs(a["revenue_growth"]), "percent"))
+    formula = f"Reprice the {CASE_NAMES[case].lower()} case changing only {driver.replace('_', ' ')} to {rate!r}%."
+    value = calculated_cell(ev, f"calc:{key}_{case}", question, price, "usd_per_share", formula, [ref])
+    return text + f"<p>{question}, the value is {value} per share.</p>"
+
+
 def _modeled_cases(val: ScenarioResult, ev: dict[str, Row]) -> str:
     start, shares = val["starting_state"], val["shares"]
     baseline = (
@@ -675,7 +741,7 @@ def _modeled_cases(val: ScenarioResult, ev: dict[str, Row]) -> str:
                 f"<li>{label(row.get('confidence', 'Standard'))}{cite(row['inputs'], esc(component), ev)} as of {esc(row.get('period_end', bridge.get('period_end', '')))}.{basis}</li>"
             )
         out.append("</ul>" + items(list(bridge.get("treatments", {}).values())) + "</details>")
-    out.append("<div class='cards cases'>")
+    out.append(f"<p class='note'>{_LABELS['case_tests']['note']}</p><div class='cards cases'>")
     base = base_case["per_share"] if (base_case := val["scenarios"].get("base")) else 0
     for case in SCENARIOS:
         out.append(f"<article class='card'><h3>{CASE_NAMES[case]}</h3>")
@@ -690,20 +756,12 @@ def _modeled_cases(val: ScenarioResult, ev: dict[str, Row]) -> str:
         if case != "base" and (delta := row.get("delta_from_base")) is not None:
             diff = f" · {rounded(delta / base * 100, 1, signed=True, grouping=False)}%" if base > 0 else ""
             out.append(f"<p>{'+' if delta > 0 else ''}{amount(delta, 'usd_per_share')} vs. base{diff}</p>")
-        out.append(_projected_sales(row["rows"]))
         if (signed := row.get("enterprise_value", 0.0) + bridge.get("value", 0.0)) < 0 and row["per_share"] == 0:
             out.append(f"<p>Senior claims leave a {amount(-signed, 'USD')} shortfall. Common equity is $0.</p>")
+        out.append(_projected_sales(row["rows"]) + _cash_flow_checks(val, case, ev))
         if row["rows"] and "period_return_on_opening_equity" in (first := row["rows"][0]) and first["duration"] < 1:
             out.append(f"<p>Return on opening equity for the remainder of the year {amount(first['period_return_on_opening_equity'], 'percent')}. "
                        f"Annualized return {amount(first['effective_annual_return_on_opening_equity'], 'percent')}.</p>")  # fmt: skip
-        changes = [
-            f"{name.replace('_', ' ').capitalize()} {amount(row['drivers'][name], 'percent')} "
-            f"({rounded(delta, 1, signed=True, grouping=False)} percentage points)"
-            for name, delta in row.get("driver_delta_from_base", {}).items()
-            if delta
-        ]
-        if changes:
-            out.append("<p>Drivers differing from base</p>" + items(changes))
         out.append("</article>")
     return "".join(out) + "</div>" + _assumptions_table(val, ev)
 
@@ -718,8 +776,12 @@ def _assumptions_table(val: ScenarioResult, ev: dict[str, Row]) -> str:
             spec = assumption["cases"][case]
             market = spec["source_type"] == "market"
             kind = str(val.get("market_rate", {}).get("confidence", "Standard")) if market else "Estimated"
-            value = cite([f"assumption:{name}", *spec["inputs"]], amount(spec["value"], "percent"), ev)
+            value = cite([f"assumption:{name}"], amount(spec["value"], "percent"), ev)
             origin = "Market inputs" if market else "Filing evidence"
+            outcome = val["scenarios"].get(case)
+            if outcome and (delta := outcome.get("driver_delta_from_base", {}).get(name)):
+                change = rounded(delta, 1, signed=True, grouping=False)
+                value += f"<br><small>{change} percentage points vs. base</small>"
             out.append(f"<td class='n'>{label(kind)}{value}<br><small>{origin}</small></td>")
         out.append(f"</tr><tr><td colspan='4'>{esc(readable_text(assumption['reason']))}</td></tr></tbody>")
     out.append("</table></div>")

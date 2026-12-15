@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, TypedDict, cast
 
-from .figures import FigureAuthority, FiledFigure, filed_authority
+from .figures import FigureAuthority, FiledFigure, cik, filed_authority
 
 FILING_CONCEPTS = json.loads(Path(__file__).with_name("filing_concepts.json").read_bytes())
 
@@ -15,6 +15,16 @@ def archive_cik(url: str) -> str:
     """Return the registrant from an SEC archive URL."""
     match = re.match(r"https?://(?:www\.)?sec\.gov/archives/edgar/data/0*(\d+)/", url, re.I)
     return match[1] if match else ""
+
+
+def filing_index(record: Mapping[str, Any]) -> str:
+    """Link an SEC filing by registrant and full accession, with or without its two separators."""
+    issuer = cik(record.get("cik"))
+    match = re.fullmatch(r"([0-9]{10})-?([0-9]{2})-?([0-9]{6})", str(record.get("accession")))
+    if not issuer or not match:
+        return ""
+    accession = "-".join(match.groups())
+    return f"https://www.sec.gov/Archives/edgar/data/{issuer}/{''.join(match.groups())}/{accession}-index.htm"
 
 
 class FilingDetails(TypedDict, total=False):

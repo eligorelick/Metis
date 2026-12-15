@@ -13,11 +13,15 @@ CASE_NAMES = {"lower": "Bear", "base": "Base", "upper": "Bull"}
 MIN_SPREAD = 0.01 - 1e-12
 
 
-def solve(f: Callable[[float], float], lo: float, hi: float) -> float | None:
-    """Return the bracketed zero in either direction or None for an unusable interval."""
+def solve(f: Callable[[float], float], lo: float, hi: float, *, tolerance: float = 1e-9) -> float | None:
+    """Bisect a bracket in either direction and require a finite match within the residual tolerance."""
     try:
         a, b = f(lo), f(hi)
-        sign = 1 if a <= 0 else -1
+        if not math.isfinite(a) or not math.isfinite(b):
+            return None
+        if not a or not b:
+            return lo if not a else hi
+        sign = 1 if a < 0 else -1
         if sign * b < 0:
             return None
         for _ in range(60):
@@ -26,9 +30,10 @@ def solve(f: Callable[[float], float], lo: float, hi: float) -> float | None:
                 lo = mid
             else:
                 hi = mid
+        root = (lo + hi) / 2
+        return root if abs(f(root)) <= tolerance else None
     except (ValueError, ArithmeticError):
         return None
-    return (lo + hi) / 2
 
 
 def sensitivity(
@@ -115,20 +120,12 @@ def dcf_rows(
         if period_revenue <= 0:
             raise ValueError(f"Projected revenue in forecast period {year + 1} must be positive.")
         fcff = ebit - taxes - reinvestment
-        rows.append(
-            dict(
-                time=t,
-                duration=duration,
-                growth=year_growth * 100,
-                revenue=period_revenue,
-                operating_margin=100 * ebit / period_revenue,
-                operating_profit=ebit,
-                cash_tax=taxes,
-                reinvestment=reinvestment,
-                fcff=fcff,
-                present_value=fcff / (1 + r) ** (t - duration / 2),  # cash arrives through the period
-            )
-        )
+        rows.append(dict(
+            time=t, duration=duration, growth=year_growth * 100, revenue=period_revenue,
+            operating_margin=100 * ebit / period_revenue, operating_profit=ebit, cash_tax=taxes,
+            reinvestment=reinvestment, fcff=fcff,
+            present_value=fcff / (1 + r) ** (t - duration / 2),  # cash arrives through the period
+        ))  # fmt: skip
     if not all(math.isfinite(v) for row in rows for v in row.values()) or rows[-1]["fcff"] <= 0:
         raise ValueError("The forecast must have finite amounts and positive terminal cash flow.")
     return rows
@@ -162,22 +159,14 @@ def bank_rows(book: float, a: Mapping[str, float], fraction: float = 1) -> list[
         residual = earnings - capital_charge
         if closing <= 0:
             raise ValueError(f"Projected common equity becomes zero or negative after {t:g} years.")
-        rows.append(
-            dict(
-                time=t,
-                duration=duration,
-                opening_common_book=book,
-                common_equity=closing,
-                common_earnings=earnings,
-                common_distributions=distributions,
-                period_return_on_opening_equity=100 * period_roe,
-                effective_annual_return_on_opening_equity=100 * projected,
-                equity_growth=100 * (closing / book - 1),
-                capital_charge=capital_charge,
-                residual_income=residual,
-                present_value=residual / (1 + k) ** t,
-            )
-        )
+        rows.append(dict(
+            time=t, duration=duration, opening_common_book=book, common_equity=closing,
+            common_earnings=earnings, common_distributions=distributions,
+            period_return_on_opening_equity=100 * period_roe,
+            effective_annual_return_on_opening_equity=100 * projected,
+            equity_growth=100 * (closing / book - 1), capital_charge=capital_charge,
+            residual_income=residual, present_value=residual / (1 + k) ** t,
+        ))  # fmt: skip
         book = closing
     if not all(math.isfinite(v) for row in rows for v in row.values()):
         raise ValueError("The bank forecast produced an amount outside the model's numeric limits.")

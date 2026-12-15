@@ -92,6 +92,13 @@ def test_structured_filing_reference_shows_originating_form(form):
     assert f"Form {form} filed 2026-10-07" in html and "-index.htm" in html
 
 
+def test_the_filing_link_normalizes_an_unpunctuated_accession_and_rejects_an_incomplete_one():
+    record = {"accession": "000090983226000093", "cik": "0000909832"}
+    html = view.filing(record, {})
+    assert "/909832/000090983226000093/0000909832-26-000093-index.htm" in html
+    assert "href=" not in view.filing(dict(record, accession="1234"), {})
+
+
 @pytest.mark.parametrize("metric", ["cash_taxes", "operating_lease_total"])
 def test_empty_figure_cell_only_describes_what_the_table_shows(metric):
     figs = [
@@ -272,6 +279,7 @@ def test_annual_base_forecast_and_dated_multiples(ticker):
     html = view.analyst_tables(val, figs, calcs, ev)
     assert "Base-case forecast" in html and "Free cash flow to the firm" in html and ">Historical<" in html
     assert "For historical rows, revenue comes from filings." in html
+    assert "after-tax interest" in html and "stock-based pay" in html
     assert "Operating margin and free cash flow to the firm are calculated." in html
     assert "Forecast rows show base-case estimates" in html
     projected = val["scenarios"]["base"]["rows"]
@@ -347,6 +355,7 @@ def test_cover_shows_case_values_only_beside_a_valuation_grade_and_the_case_page
     # JPM, December 2026: with no valuation the cover showed no price at all, though the price trend had the close.
     trend = {"letter": "C", "inputs": [{"closing": 324.11, "end": "2026-12-01"}]}
     cover = report._cover_data({"status": "withheld", "market": {"technicals": trend}}, model)  # type: ignore[typeddict-item]
+    assert "The close is" not in cover
     assert "$250" not in cover and "$324.11<small> on 2026-12-01</small>" in cover and cover.count("<dd>—</dd>") == 3
     quote = {"price": 201.97, "date": "2026-11-27"}
     graded = {
@@ -354,6 +363,7 @@ def test_cover_shows_case_values_only_beside_a_valuation_grade_and_the_case_page
         "market": {"valuation": {"status": "graded", "value": 1.2, "inputs": [{"price": quote}]}},
     }
     cover = report._cover_data(graded, model)  # type: ignore[arg-type]
+    assert "The close is $48.03 below the base value." in cover
     assert "$250" in cover and "$201.97<small> on 2026-11-27</small>" in cover
     case = {"per_share": 10, "rows": []}
     model = {"method": "discounted cash flow", "valuation_date": "2026-09-30", "knowledge_cutoff": "2026-11-30",
@@ -374,6 +384,19 @@ def test_set_aside_figures_are_named_in_the_figure_checks(tmp_path):
     note = "Current finance lease liabilities, 2025-12-31, not comparable: typed filing authority is missing or inconsistent"
     assert checks["figure_checks"] == [note]
     assert note not in report._verification_strip({"claims": [], "data_checks": {"figure_checks": [note]}})
+
+
+@pytest.mark.parametrize("day", ["2025-02-28", ""])
+def test_web_citations_distinguish_publication_from_retrieval(day):
+    src = dict(title="Industry sales", kind="web", published=day, fetched="2025-03-12T02:05:56+00:00")
+    claim = {"id": "market", "source": "page", "passage": "Supported text"}
+    evidence = report._panel_evidence([claim], {"page": src}, {}, [], {})
+    title = report._source_title(src, "")
+    assert title == evidence["market"]["title"]
+    assert "Saved 2025-03-12 02:05:56 UTC" in title
+    assert ("Published 2025-02-28" if day else "Publication date unavailable") in title
+    assert "Published 2025-03-12" not in title
+    assert "Saved" not in report._source_title(dict(src, fetched=None), "")
 
 
 def test_untitled_web_source_is_listed_by_its_page_address():

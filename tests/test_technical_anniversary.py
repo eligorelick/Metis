@@ -51,7 +51,9 @@ def test_new_technicals_selects_the_anniversary_or_the_preceding_close(
     assert grade["value"] == pytest.approx(100 * (prices[end] / prices[opening] - 1))
     evidence = {}
     report_presentation._market_grade_block({"technicals": grade}, evidence)
-    assert repr(anniversary) in evidence["report:market:technicals"]["text"]
+    audit = evidence["report:market:technicals"]["text"]
+    assert anniversary in audit and opening in audit and end in audit
+    assert str(summary["observations"]) in audit and "adjustment_basis" not in audit
 
 
 def test_nearest_after_anniversary_and_over_tolerance_are_ineligible():

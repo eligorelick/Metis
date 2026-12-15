@@ -10,7 +10,7 @@ from typing import Any, cast
 from . import scorecard_inputs
 from .assumptions import DRIVERS, LONG_RUN, REINVESTMENT, REVENUE_GROWTH_CAP, SCENARIOS, parameter
 from .binding import derived_authority, filed_shape
-from .figures import _agrees, one_year_apart, preferred_at, same_value
+from .figures import Calc, _agrees, one_year_apart, preferred_at, rounded, same_value, trailing_parts
 from .financial_factors import Facts, Unavailable
 from .financial_history import primary_revenue, revenue_pair
 from .input_confidence import CONFLICT, GROUPS, revenue_comparative
@@ -295,6 +295,7 @@ def observations(figures: list[Row], anchor: str, bank: bool, company: Row | Non
 GAPS = REPORT_LABELS["driver_requirements"]
 # How the forecast uses each company driver, after the sentence that says which years set it.
 USES = REPORT_LABELS["driver_uses"]
+CAPITAL_RULES = REPORT_LABELS["capital_rules"]
 
 
 def _listed(ends: list[str]) -> str:
@@ -302,11 +303,45 @@ def _listed(ends: list[str]) -> str:
     return " and ".join(filter(None, [", ".join(ends[:-1]), ends[-1]]))
 
 
+def _capped_growth(rate: float) -> float:
+    return min(max(rate, -REVENUE_GROWTH_CAP), REVENUE_GROWTH_CAP)
+
+
+def interim_sales(start: Row, figures: list[Row]) -> list[Row]:
+    """Recover the matched filing rows for the sales series used to open the forecast."""
+    inputs = set(start.get("inputs") or [])
+    parts = trailing_parts([f for f in figures if f["id"] in inputs], "revenue")
+    if parts and (parts[1]["value"], parts[1]["period_end"]) == (start.get("revenue_ytd"), start.get("end")):
+        return parts
+    return []
+
+
+def seasonal_sales(parts: list[Row], end: str) -> Calc | None:
+    """Check the last quarter against last year's same quarter at bounded year-to-date sales growth."""
+    annual, current, prior = parts
+    ytd, before = current["value"], prior["value"]
+    remaining = annual["value"] - before
+    if min(remaining, ytd, before) <= 0 or not all(r.get("period_start") for r in parts):
+        return None
+    days = [scorecard_inputs.period_days(r["period_start"], r["period_end"]) for r in (current, prior)]
+    if min(days) < 273 or max(days) > 276 or abs(days[0] - days[1]) > 1:  # nine months, allowing a leap day
+        return None
+    for close, period in ((end, current), (annual["period_end"], prior)):
+        if (dt.date.fromisoformat(close) - dt.date.fromisoformat(period["period_end"])).days not in range(89, 93):
+            return None
+    growth = _capped_growth(100 * (ytd / before - 1))
+    formula = (f"Growth through {current['period_end']} vs {prior['period_end']} = {ytd!r} ÷ {before!r} − 1, "
+               f"limited to ±{REVENUE_GROWTH_CAP:g}%. Full-year sales = {ytd!r} + ({annual['value']!r} − {before!r}) × "
+               f"(1 + {growth!r} ÷ 100).")  # fmt: skip
+    return Calc("seasonal_sales", f"Full-year sales at {rounded(growth, 1)}% year-over-year growth in the final quarter",
+                ytd + remaining * (1 + growth / 100), annual["currency"], formula, [r["id"] for r in parts])  # fmt: skip
+
+
 def _company_cases(name: str, obs: list[DriverObservation]) -> tuple[tuple[float, float, float], str]:
     """Return the lowest, median and highest of the latest years, ordered from bear to bull, and the rule."""
     sample = sorted(o["value"] for o in obs)
     if name == "revenue_growth":
-        sample = [min(max(value, -REVENUE_GROWTH_CAP), REVENUE_GROWTH_CAP) for value in sample]
+        sample = [_capped_growth(value) for value in sample]
     low, middle, high = sample[0], median(sample), sample[-1]
     worse = name == "tax_rate"  # a higher rate lowers the value, so the bear case takes the highest
     span = f"{len(obs)} year{'s' if len(obs) > 1 else ''} (ended {_listed([o['end'] for o in obs])})"
@@ -357,8 +392,7 @@ def _long_run_growth(selected: dict[str, ScenarioAssumption], bank: bool, treasu
     """Grow with the economy's nominal rate, read from the dated Treasury yield, or slower when the company does."""
     rate = float(treasury["rate"])
     evidence = [DriverEvidence(inputs=["calc:risk_free_rate"], value=rate, end=treasury["date"])]
-    rule = (f"The ten-year Treasury yield of {rate:g}% on {treasury['date']}, the market's rate for a long-lived "
-            "nominal investment, is the most a company can grow forever")  # fmt: skip
+    rule = CAPITAL_RULES["rate_cap"].format(rate, treasury["date"])
     growth: Row = dict(selected.get("revenue_growth") or {})  # a bank has no sales growth: it grows at the yield
     values = cast(tuple[float, float, float], tuple(min(rate, growth.get(case, rate)) for case in SCENARIOS))
     if min(values) < rate:
@@ -369,13 +403,17 @@ def _long_run_growth(selected: dict[str, ScenarioAssumption], bank: bool, treasu
         selected[name] = parameter(name, values, "market", rule + ".", as_of, evidence)
 
 
+def competitive_capital(margin: float, tax: float, rate: float) -> float:
+    """Return capital per added sales, in percent, when its after-tax return equals the cost of capital."""
+    return margin * (100 - tax) / rate
+
+
 def _reinvestment(selected: dict[str, ScenarioAssumption], history: History, as_of: str) -> None:
     """Set the net new capital each added dollar of sales needs, from the latest years that show both."""
     growth = {o["end"]: o for o in history.get("revenue_growth", [])}
     pairs = [(growth[o["end"]], o) for o in history.get("reinvestment_rate", []) if o["end"] in growth][-3:]
     if not pairs:
         return
-    years = _listed([o["end"] for _, o in pairs])
     inputs = list(dict.fromkeys(i for pair in pairs for o in pair for i in o["inputs"]))
     # Only years in which sales grew measure the capital growth needs: a year of falling sales would shrink the
     # added sales toward zero and inflate the ratio, and shrinking sales release no capital in the forecast.
@@ -387,27 +425,20 @@ def _reinvestment(selected: dict[str, ScenarioAssumption], history: History, as_
         evidence = [DriverEvidence(inputs=used, value=value, end=grew[-1][1]["end"])]
         fell = [o["end"] for sales, o in pairs if sales.get("amount", 0.0) <= 0]
         skipped = f" (sales did not grow in the year{'s' * (len(fell) > 1)} ended {_listed(fell)})" if fell else ""
-        rule = (f"Net new capital (capital spending less depreciation plus the increase in working capital) per dollar "
-                f"of added sales over the years in which sales grew, ended {_listed([o['end'] for _, o in grew])}"
-                f"{skipped}: the company's own record, used through year ten.")  # fmt: skip
+        rule = CAPITAL_RULES["measured"].format(_listed([o["end"] for _, o in grew]), skipped)
         selected[REINVESTMENT] = parameter(REINVESTMENT, (value,) * 3, "company", rule, as_of, evidence)
     if not all(name in selected for name in ("operating_margin", "tax_rate", "discount_rate")):
         return
     margin, tax, rate = (selected[name] for name in ("operating_margin", "tax_rate", "discount_rate"))
-    # Capital per added dollar of sales on which the case's after-tax margin earns exactly the cost of capital.
-    fair = cast(tuple[float, float, float], tuple(margin[c] * (100 - tax[c]) / rate[c] for c in SCENARIOS))
+    fair = cast(tuple[float, float, float], tuple(competitive_capital(margin[c], tax[c], rate[c]) for c in SCENARIOS))
     market = [*inputs, *margin["evidence"], *tax["evidence"], *rate["evidence"]]
     if value is not None:
         long_run = (max(value, fair[0]), min(value, fair[1]), min(value, fair[2]))
-        rule = ("After year ten new capital earns no more than the cost of capital in the bear case, as if competition "
-                "removed the company's advantage, while the base and bull cases keep the company's own record, but "
-                "earn no less than the cost of capital.")  # fmt: skip
+        rule = CAPITAL_RULES["continuing"]
     else:
-        rule = (f"Sales did not grow over the years ended {years}, so the company's own capital per added dollar of "
-                "sales cannot be measured. New capital earns exactly the cost of capital: the case's after-tax margin "
-                "divided by the discount rate.")  # fmt: skip
-        selected[REINVESTMENT] = parameter(REINVESTMENT, fair, "market", rule, as_of,
-                                           [DriverEvidence(inputs=market, value=fair[1], end=pairs[-1][1]["end"])])  # fmt: skip
         long_run = fair
+        rule = CAPITAL_RULES["no_growth"].format(_listed([o["end"] for _, o in pairs]))
     evidence = [DriverEvidence(inputs=market, value=long_run[1], end=pairs[-1][1]["end"])]
+    if value is None:
+        selected[REINVESTMENT] = parameter(REINVESTMENT, fair, "market", rule, as_of, evidence)
     selected[LONG_RUN] = parameter(LONG_RUN, long_run, "market", rule, as_of, evidence)

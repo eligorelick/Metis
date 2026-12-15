@@ -129,6 +129,36 @@
     "eleven",
     "twelve"
   ],
+  "key_metrics": {
+    "general": [
+      "revenue",
+      "operating_income",
+      "net_income",
+      "diluted_eps",
+      "operating_cash_flow",
+      "cash_and_equivalents",
+      "long_term_debt",
+      "diluted_shares"
+    ],
+    "banks": [
+      "net_interest_income",
+      "noninterest_income",
+      "noninterest_expense",
+      "net_income",
+      "total_deposits",
+      "total_equity",
+      "diluted_shares"
+    ],
+    "insurers": [
+      "revenue",
+      "net_income",
+      "diluted_eps",
+      "operating_cash_flow",
+      "cash_and_equivalents",
+      "total_equity",
+      "diluted_shares"
+    ]
+  },
   "report_bases": {
     "capital_expenditures": "Purchases of property and equipment in investing cash flows",
     "net_interest_income": "us-gaap:InterestIncomeExpenseNet",

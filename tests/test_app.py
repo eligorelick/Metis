@@ -21,7 +21,7 @@ import pytest
 from playwright import sync_api
 
 from metis_lite import app as app_mod
-from metis_lite import pipeline, runlock, runner, verify, writer
+from metis_lite import pipeline, report, runlock, runner, verify, writer
 from metis_lite.publication import partial_reason
 from metis_lite.text import display_name
 
@@ -151,6 +151,39 @@ def local_page(browser: Any, **options: Any) -> Any:
     page.route("https://**", lambda route: route.abort())
     page.set_default_timeout(5000)
     return page
+
+
+def test_case_evidence_shows_a_shared_filing_once_and_keeps_distinct_sources(browser: Any) -> None:
+    from metis_lite.assumptions import parameter
+    from metis_lite.report_presentation import _assumptions_table
+
+    observations = [{"inputs": ["a", "b"], "end": "2025-12-31", "value": 5}]
+    growth = parameter("growth", (3.0, 5.0, 8.0), "company", "Filed growth", "2025-12-31", observations)
+    val = {"assumptions": {"growth": growth}, "scenarios": {}, "method": "discounted cash flow to the firm"}
+    claims = [
+        {"id": key, "source": "filed", "passage": passage, "text": passage, "checker": "Code"}
+        for key, passage in (("a", "Current filing"), ("b", "Comparative filing"))
+    ]
+    ev = report._panel_evidence(claims, {"filed": {"kind": "sec"}}, {}, [], val)
+    ev["summary"] = {"t": "judgment", "inputs": ["assumption:growth", "a"], "text": "Both", "label": "Model"}
+    table = _assumptions_table(val, ev)
+    page = local_page(browser)
+    try:
+        page.set_content(
+            f'{table}<button data-c="summary">Details</button><dialog id="panel"></dialog>'
+            f'<script type="application/json" id="ev">{report.script_json(ev)}</script><script>{report.JS}</script>'
+        )
+        panel = page.locator("#panel")
+        for control in (page.locator("td [data-c]").first, page.get_by_text("Details", exact=True)):
+            control.press("Enter")
+            assert "worked out by code" in panel.inner_text()
+            assert panel.locator("blockquote").all_text_contents() == [
+                "Filed Current filing",
+                "Filed Comparative filing",
+            ]
+            panel.get_by_role("button", name="Close").click()
+    finally:
+        page.close()
 
 
 @pytest.fixture

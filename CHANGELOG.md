@@ -4,6 +4,9 @@
 
 ### Changes
 
+- The cover dates the model values and shows how far the closing price is from the nearest available case. The report compares the price used for grading with the earlier model inputs when the dates differ.
+- Operating-company cases show the share of operating value from cash flows beyond the forecast. Where relevant, they also show the effect of a sales decline leveling out or new investment earning the cost of capital.
+- The annual forecast distinguishes reported sales from projected sales in an unfinished fiscal year and labels annualized bank returns. When comparable filings support it, a second full-year sales estimate uses the previous year's final quarter.
 - Insurers, real estate investment trusts and chip makers get their own research questions: underwriting, reserves and capital; leases, occupancy and funds from operations; process technology, capacity and the industry cycle.
 - Research agents are asked for one fact per claim, with every part of the statement in its own passage. Compound claims made the first check drop two thirds or more of the claims and cost a repair round.
 - Share classes with a fixed conversion ratio, such as Berkshire's Class A at 1,500 Class B, are counted together in the listed class's shares. The ratio must come from the company's own filed share count in class equivalents, reconciled on every date it is filed, or from per-class diluted EPS that keeps one whole-number ratio in every period. Per-share values and the share count were withheld for these companies.
@@ -15,6 +18,10 @@
 
 ### Fixes
 
+- A grade can draw on filings outside the narrative. The evidence panel now resolves those extra records, including bank capital, credit quality and payout figures, against the original filing data.
+- Source links open the specific SEC filing when the filing identifier is known. Web citations distinguish the publication date from the time the page was saved.
+- The report identifies assumptions calculated by the program, distinguishes ungraded evidence from a zero score, and avoids repeating the same filing under a calculation.
+- The price chart retains fractional prices for low-priced shares. The maximum drawdown calculation now tracks the running high in one pass.
 - Partial reports identify a missing check in the library and sidebar. A saved report with a failed check cannot appear as Completed. Malformed claim rows or web source records in a report with filing-reader evidence no longer prevent the library from loading. Métis also checks the contents of newly published HTML files when reopening them, including changes that leave the file size unchanged.
 - The `layout` command preserves a report from an earlier format when it cannot reproduce the valuation or scorecard. It explains incompatible saved evidence without a traceback.
 - Cash-flow history, business grades and valuation now use consistent capital spending. The reader recognizes qualifying capital-improvements lines, checks separately reported depreciation and amortization, and reconciles signed company-specific working-capital changes.

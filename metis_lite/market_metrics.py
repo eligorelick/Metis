@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 from dataclasses import asdict, dataclass
+from itertools import accumulate
 from typing import Any
 
 from .figures import Calc, _series, rounded, trailing
@@ -32,6 +33,14 @@ def long_date(day: str) -> str:
     except ValueError:
         return day
     return f"{d:%B} {d.day}, {d.year}"
+
+
+def price_gap(close: float, cases: dict[str, float | None]) -> str:
+    """Describe the distance to the closest available scenario using unrounded values."""
+    gap, name = min(((close - v, k) for k, v in cases.items() if v is not None), key=lambda pair: abs(pair[0]))
+    size = "less than $0.01" if round(abs(gap), 10) < 0.01 else "$" + rounded(abs(gap), 2)
+    relation = f"{size} {'above' if gap > 0 else 'below'}" if gap else "at"
+    return f"The close is {relation} the {name.lower()} value."
 
 
 def price_calc(price: dict[str, Any]) -> Calc:
@@ -135,7 +144,8 @@ def _year_measures(rows: list[dict[str, Any]], year: list[dict[str, Any]], snap:
                        "is left out.")  # fmt: skip
 
     # The largest fall from an earlier closing high: the trough and the highest close before it.
-    fall, trough = max((1 - r["price"] / max(x["price"] for x in year[: i + 1]), i) for i, r in enumerate(year))
+    peaks = accumulate((r["price"] for r in year), max)
+    fall, trough = max((1 - year[i]["price"] / peak, i) for i, peak in enumerate(peaks))
     peak = max(year[: trough + 1], key=lambda r: r["price"])["date"]
     out.append(_measure(rows[-1], "price_drawdown", f"Largest fall from an earlier closing high, {long_date(peak)} "
                         f"to {long_date(year[trough]['date'])}", 100 * fall, "percent",
@@ -364,13 +374,9 @@ def market_authorities(valuation: dict[str, Any], company: dict[str, Any]) -> di
     if record.get("status") != "derived" or record.get("model_date") != valuation.get("valuation_date"):
         return {}
     return {
-        f"market:model_{key}": {
-            "cik": company["cik"],
-            "end": row[field],
-            "start": "",
-            "currency": currency,
-            "period_type": "balance_sheet_date",
-        }
+        f"market:model_{key}": dict(
+            cik=company["cik"], end=row[field], start="", currency=currency, period_type="balance_sheet_date"
+        )
         for key, field, currency in (("treasury", "date", ""), ("beta", "end", ""), ("quote", "date", "USD"))
         if (row := record.get(key))
     }

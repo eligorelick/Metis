@@ -43,6 +43,15 @@ def test_valuation_letter_places_the_close_against_the_case_values(close: float,
     html = report_presentation._market_grade_block({"valuation": grade}, evidence)
     assert scorecard.VALUATION_RULE in html and "Bear $80.00 · base $100.00 · bull $130.00" in html
     assert ("premium" if close > 100 else "discount" if close < 100 else "at parity") in html
+    notes = evidence["report:market:valuation"]["text"]
+    assert "market:valuation_close" in evidence["report:market:valuation"]["inputs"]
+    assert evidence["market:valuation_close"]["value"] == close
+    assert "2026-09-30" in evidence["market:valuation_close"]["label"]
+    assert "share_basis" not in notes and "model_quote" not in notes and "2026-09-30" in notes
+    if close == 130.01:
+        assert "The close is $0.01 above the bull value" in html
+    if close == 130:
+        assert "at the bull value" in html
     # A bear case without a value counts as zero, and one without a bull case leaves no room above the base.
     del cases["lower"], cases["upper"]
     thin = scorecard._market_score(company, valuation, price, [], "general", {"filed"})["valuation"]
@@ -101,6 +110,18 @@ def test_qualitative_factors_explain_their_slots_without_internal_wording() -> N
     assert "missing or could not be verified" not in html and worst not in html
     assert "<h4>Customer retention and switching costs</h4><p>Scored on the weakest finding below.</p>" in html
     assert "</h4><p>The research found too little checked evidence for this grade.</p>" in html
+
+
+def test_factor_evidence_preserves_zero_and_explains_missing_areas_as_text() -> None:
+    slots = [_slot("retention", 0, "Checked"), _slot("pricing", None, "No substantiated economic finding.")]
+    slots[1]["inventory_gaps"] = ["Missing renewal data"]
+    factor = _factor("moat", "graded", slots, positive=["Existing contracts renewed."])
+    ev: dict = {}
+    report_presentation.factor_block(factor, {}, ev)
+    text = ev["report:factor:moat"]["text"]
+    assert "Customer retention and switching costs" in text and "0 points" in text
+    assert "ungraded" in text and "Missing renewal data" in text
+    assert "Existing contracts renewed." in text and "[" not in text and "None" not in text
 
 
 def test_business_note_says_in_plain_sentences_what_could_not_be_graded() -> None:
@@ -199,10 +220,12 @@ def test_cover_labels_the_three_model_values_and_puts_the_close_on_its_own_row()
     graded = {"status": "withheld", "market": {"valuation": {"status": "graded", "value": 2.4, "inputs": [
         {"price": {"price": 351.19, "date": "2026-12-01"}}]}}}  # fmt: skip
     model = {
-        "scenarios": {case: {"per_share": v} for case, v in (("lower", 100.05), ("base", 118.39), ("upper", 146.17))}
+        "valuation_date": "2026-09-30",
+        "scenarios": {case: {"per_share": v} for case, v in (("lower", 100.05), ("base", 118.39), ("upper", 146.17))},
     }
     cover = report._cover_data(graded, model)  # type: ignore[arg-type]
-    values = cover.split('<p class="cover-label">Model value per share</p><dl>', 1)[1].split("</dl>", 1)[0]
+    assert "The close is $205.02 above the bull value." in cover
+    values = cover.split('<p class="cover-label">Model value per share · 2026-09-30</p><dl>', 1)[1].split("</dl>", 1)[0]
     assert [n for n in ("$100.05", "$118.39", "$146.17", "$351.19") if n in values] == ["$100.05", "$118.39", "$146.17"]
     assert '<dl class="cover-price"><div><dt>Closing price</dt><dd>$351.19<small> on 2026-12-01</small>' in cover
 
@@ -268,19 +291,25 @@ def test_estimated_historical_balance_displays_sensitivity_beside_component() ->
 
 def test_case_changes_give_small_percentage_point_deltas_enough_precision() -> None:
     case = {"per_share": 10, "delta_from_base": 0, "rows": [], "drivers": {"growth": 2.5}}
+    deltas = {"lower": -0.1581, "base": 0, "upper": 0.2507}
     val = {
         "method": "discounted cash flow",
         "valuation_date": "2025-12-31",
         "knowledge_cutoff": "2026-02-01",
         "starting_state": {"value": 100, "inputs": [], "period": "2025-12-31"},
         "shares": {"value": 10, "inputs": [], "period_end": "2025-12-31"},
-        "scenarios": {
-            key: dict(case, driver_delta_from_base={"growth": delta})
-            for key, delta in (("lower", -0.1581), ("base", 0), ("upper", 0.2507))
+        "scenarios": {key: dict(case, driver_delta_from_base={"growth": delta}) for key, delta in deltas.items()},
+        "assumptions": {
+            "growth": {
+                "reason": "Based on annual sales.",
+                "cases": {
+                    k: {"value": 2.5 + delta, "inputs": [], "source_type": "company"} for k, delta in deltas.items()
+                },
+            }
         },
-        "assumptions": {},
     }
     rendered = report_presentation.case_block(val, {})
+    assert rendered.index("Assumptions and rates") < rendered.index("+0.25 percentage points")
     assert "+0.25 percentage points" in rendered
     assert "-0.16 percentage points" in rendered
 

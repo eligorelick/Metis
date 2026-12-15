@@ -14,6 +14,7 @@ from typing import Any, cast
 from .figures import METRICS
 from .figures import cik as normalize_cik
 from .filing_types import archive_cik
+from .reference_data import SCORECARD_RUBRIC
 from .scorecard_types import QualitativeSlot
 from .text import WRAP, normalize, normalized_source, parse_number, passage_found
 
@@ -605,13 +606,7 @@ def qualitative(
     }
 
 
-FACTOR_FEATURES = {
-    "growth": ("acquisition",),
-    "cash_generation": ("working_capital", "tax"),
-    "credit_quality": ("reserve_release",),
-    "balance_sheet": ("capital_needs", "capital_loss", "capital_stress"),
-    "capital_allocation": ("split",),
-}
+FACTOR_FEATURES: dict[str, list[str]] = SCORECARD_RUBRIC["factor_features"]
 
 
 def checked_features(

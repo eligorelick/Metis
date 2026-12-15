@@ -1,4 +1,132 @@
 {
+  "forecast": {
+    "headings": {
+      "revenue": "Revenue",
+      "operating_margin": "Operating margin",
+      "fcff": "Free cash flow to the firm",
+      "common_equity": "Closing common equity",
+      "effective_annual_return_on_opening_equity": "Return on opening equity (annualized)",
+      "residual_income": "Residual income"
+    },
+    "formulas": {
+      "revenue": "Opening annual sales × (1 + growth) raised to the length of the period in years. For a partial first year, subtract sales already reported for that year.",
+      "operating_margin": "Opening operating margin moves toward the base margin over five years. The period margin is operating profit divided by period revenue.",
+      "fcff": "Operating profit less modeled cash taxes and reinvestment in additional sales. A decline releases no capital.",
+      "common_equity": "Opening common equity plus earnings available to common shareholders less distributions to them.",
+      "effective_annual_return_on_opening_equity": "Annual rate on opening equity as it moves toward the base return and then the cost of equity. For a partial year the model compounds this rate over the fraction of the year.",
+      "residual_income": "Common earnings less the capital charge for the period. The charge applies the period cost of equity to opening common equity."
+    },
+    "history": "For historical rows, revenue comes from filings. Operating margin and free cash flow to the firm are calculated. Historical cash flow to the firm adds after-tax interest to operating cash flow less capital spending. Operating cash flow can add back noncash stock-based pay. The forecast treats that pay as an operating cost."
+  },
+  "case_tests": {
+    "stable": "If the initial {0} annualized sales decline eases to zero by the tenth period",
+    "competitive": "If new investment after the forecast earns exactly the cost of capital",
+    "note": "The cases carry no assigned probabilities. These sensitivity checks leave the grades unchanged.",
+    "floor": " A shortfall after senior claims gives common equity a value of $0."
+  },
+  "capital_rules": {
+    "rate_cap": "The ten-year Treasury yield of {0:g}% on {1}, the market's rate for a long-lived nominal investment, is the most a company can grow forever",
+    "measured": "Net new capital (capital spending less depreciation plus the increase in working capital) per dollar of added sales over the years in which sales grew, ended {0}{1}: the company's own record, used through year ten.",
+    "continuing": "After year ten new capital earns no more than the cost of capital in the bear case, as if competition removed the company's advantage, while the base and bull cases keep the company's own record, but earn no less than the cost of capital.",
+    "no_growth": "Sales did not grow over the years ended {0}, so the company's own capital per added dollar of sales cannot be measured. New capital earns exactly the cost of capital: the case's after-tax margin divided by the discount rate."
+  },
+  "m4_notes": {
+    "return_on_equity": "The bank model solves for near-term common ROE with payout and terminal assumptions held fixed. Earnings and book growth follow from ROE and retention, so the share price alone cannot identify a standalone growth rate.",
+    "revenue_growth": "The closing price assumes year-one sales growth of {0}%{1}, against {2}% in the base case, with every other base assumption unchanged.",
+    "above_cap": ", beyond the {0:g}% the forecast allows",
+    "unmatched": "No single {0} from {1:g}% to {2:g}% gives the closing price.",
+    "too_high": " The price assumes wider margins than the company has recorded, returns above the cost of capital beyond year ten, or a lower cost of capital."
+  },
+  "research_agents": {
+    "business": "Business",
+    "sector": "Sector",
+    "leadership": "Leadership",
+    "financials": "Financial results",
+    "risks": "Risks",
+    "peers": "Peers",
+    "rivals": "Rivals' filings"
+  },
+  "progress_steps": [
+    [
+      [
+        "Step 1"
+      ],
+      "Downloading the company's filings from the SEC"
+    ],
+    [
+      [
+        "Step 2:"
+      ],
+      "Researching the company"
+    ],
+    [
+      [
+        "Step 2b"
+      ],
+      "Reading rivals' annual reports"
+    ],
+    [
+      [
+        "Step 3"
+      ],
+      "Checking every claim against its source"
+    ],
+    [
+      [
+        "Step 4"
+      ],
+      "Calculating growth, margins and the value range"
+    ],
+    [
+      [
+        "Step 5:"
+      ],
+      "Writing the report"
+    ],
+    [
+      [
+        "Step 5b",
+        "Resuming the saved writer review."
+      ],
+      "Reading every sentence against its sources"
+    ],
+    [
+      [
+        "Step 6:",
+        "Total:"
+      ],
+      "Laying out the finished report"
+    ]
+  ],
+  "rate_labels": {
+    "model_market_equity": "Market value of common equity",
+    "risk_free_rate": "Ten-year Treasury yield",
+    "equity_beta": "",
+    "cost_of_equity": "Cost of equity",
+    "cost_of_debt": "Cost of debt",
+    "cost_of_capital": "Weighted cost of capital"
+  },
+  "report_limits": [
+    "The report relies on public documents and archived web pages. It includes no interviews.",
+    "The cited sources support the published figures and claims. They may omit more recent or more relevant evidence.",
+    "Results-call transcripts are outside the source set. Market observations carry separate dates."
+  ],
+  "valuation_limit": "Scenario values use dated common shares and assumptions measured from the company's filings and dated market data. The equity risk premium is a fixed convention.",
+  "filing_limits": {
+    "derived_operating_income": "The income statement prints no operating income line. The report works it out from gross profit and the filed operating lines, which reconcile to income before income taxes.",
+    "tax_signs_fixed": "Income tax shown in brackets was treated as an expense where it reconciles to filed net income."
+  },
+  "peer_comparison": "Pay peers are named in the proxy statement for pay comparison. P/E is the last close by the cutoff divided by the latest fiscal year's diluted earnings per share. A dash means the measure was unavailable. P/E requires a comparable closing price, positive US dollar earnings per share and no subsequent split. A rival without any verified measure appears only in the text.",
+  "sections": {
+    "summary": "Summary",
+    "business": "Business",
+    "sector": "Sector",
+    "competitors": "Competitors",
+    "leadership": "Leadership and governance",
+    "financials": "Financial results",
+    "outlook": "Outlook and valuation",
+    "risks": "Risks and upcoming events"
+  },
   "replay_reasons": {
     "saved model matches report evidence": "The valuation could not be reproduced.",
     "saved scorecard matches report evidence": "The grades could not be verified."
@@ -183,6 +311,14 @@
     "return_on_equity": "a year of common earnings and reconciled opening common equity",
     "payout_rate": "a year of filed common distributions and positive common earnings",
     "long_run_reinvestment_per_added_sales": "the reinvestment record, operating margin, tax rate and discount rate"
+  },
+  "grade_evidence": {
+    "valuation": "The grade compares the {price[date]} close of ${price[price]} with the unrounded case values on {model_date}. The price divided by the base value is ${price[price]} ÷ ${per_share}. The price came from {price[source]}.",
+    "technicals": "The calculation uses {observations} split-adjusted closes from {source}. The calendar anniversary is {anniversary}. The return uses the close of {opening} on {start} and {closing} on {end}, in {currency}. Divide the ending price by the opening price, subtract one and multiply by 100. Dividends are excluded."
+  },
+  "price_test": {
+    "revenue_growth": "The model compounds the annual rate over the first forecast period. Growth then moves to the base long-run rate by period ten. Rates beyond the forecast cap are shown only for comparison.",
+    "return_on_equity": "The model varies the target around year five, then moves returns to the cost of equity by period ten. The share price alone cannot identify a standalone growth rate."
   },
   "driver_uses": {
     "revenue_growth": "Growth beyond 20% either way is held at 20%, because such rates rarely last. Year-one growth then moves in equal steps to the long-run growth rate by year ten",

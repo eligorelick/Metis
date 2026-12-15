@@ -20,6 +20,8 @@ from typing import Any
 from . import agents, brand, codex_auth, pipeline, reader, run_settings, runlock, runner, sec
 from .publication import partial_reason
 from .reader_provider import validate_policy
+from .reference_data import REPORT_LABELS
+from .report import research_claims
 from .text import company_name, display_name
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -33,23 +35,8 @@ STATIC = {"index.html": "text/html; charset=utf-8", "app.css": "text/css; charse
           "app.js": "text/javascript; charset=utf-8", "icon.svg": "image/svg+xml"}  # fmt: skip
 STATIC.update({"fonts.css": "text/css", **{p.name: "font/woff2" for p in WEB.glob("*.woff2")}})
 
-AGENTS = [("business", "Business"), ("sector", "Sector"), ("leadership", "Leadership"),
-          ("financials", "Financial results"), ("risks", "Risks"), ("peers", "Peers"),
-          ("rivals", "Rivals' filings")]  # fmt: skip
-STEPS = [  # (markers in the progress log, plain words)
-    (("Step 1",), "Downloading the company's filings from the SEC"),
-    (("Step 2:",), "Researching the company"),
-    (("Step 2b",), "Reading rivals' annual reports"),
-    (("Step 3",), "Checking every claim against its source"),
-    (("Step 4",), "Calculating growth, margins and the value range"),
-    (("Step 5:",), "Writing the report"),
-    (("Step 5b", "Resuming the saved writer review."), "Reading every sentence against its sources"),
-    (("Step 6:", "Total:"), "Laying out the finished report"),
-]
-
-
-def _research_claim(row: dict[str, Any]) -> bool:
-    return row.get("type") != "figure" and row.get("agent") not in ("sec_data", "filing_reader", "code", "filing")
+AGENTS: list[tuple[str, str]] = list(REPORT_LABELS["research_agents"].items())
+STEPS = [(tuple(markers), text) for markers, text in REPORT_LABELS["progress_steps"]]
 
 
 def _permanent_reader_stop(d: Path) -> bool:
@@ -376,7 +363,7 @@ class App:
         date, ticker = d.name[-10:], d.name[:-11]
         raw_claims = _json(d / "claims.json", list)
         checked = raw_claims is not None
-        claims = [c for c in raw_claims or [] if _research_claim(c)]
+        claims = research_claims(raw_claims or [])
         kept = sum(c.get("status") == "kept" for c in claims)
         identity_error = _issuer_error(d)
         if identity_error:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 from typing import Literal
 
@@ -32,41 +33,26 @@ def parameter(
 ) -> ScenarioAssumption:
     """Build a three-case assumption from rates, provenance and dated observations."""
     inputs = list(dict.fromkeys(ref for row in observations for ref in row["inputs"]))
+    lower, base, upper = values
     cases = {
-        case: CaseAssumption(
-            value=value,
-            source_type=source_type,
-            unit="percent",
-            as_of=as_of,
-            formula=formula,
-            inputs=inputs,
-        )
+        case: CaseAssumption(value=value, source_type=source_type, unit="percent",
+                             as_of=as_of, formula=formula, inputs=inputs)
         for case, value in zip(SCENARIOS, values, strict=True)
-    }
-    return ScenarioAssumption(
-        name=name,
-        lower=cases["lower"]["value"],
-        base=cases["base"]["value"],
-        upper=cases["upper"]["value"],
-        cases=cases,
-        evidence=inputs,
-        reason=formula,
-        observations=observations,
-    )
+    }  # fmt: skip
+    return ScenarioAssumption(name=name, lower=lower, base=base, upper=upper, cases=cases,
+                              evidence=inputs, reason=formula, observations=observations)  # fmt: skip
 
 
 def coverage(assumptions: dict[str, ScenarioAssumption]) -> AssumptionCoverage:
     """Summarize the case-level provenance of the supplied assumptions by driver and source type."""
-    counts: dict[str, int] = {}
-    by_driver = {}
-    for name, entry in assumptions.items():
-        fields = {case: spec["source_type"] for case, spec in entry["cases"].items()}
-        by_driver[name] = fields
-        for source_type in fields.values():
-            counts[source_type] = counts.get(source_type, 0) + 1
+    by_driver = {
+        name: {case: spec["source_type"] for case, spec in entry["cases"].items()}
+        for name, entry in assumptions.items()
+    }
+    counts = Counter(source for fields in by_driver.values() for source in fields.values())
     return AssumptionCoverage(
         universe="three case fields per versioned driver, including shared market rates",
-        fields=sum(counts.values()),
-        counts=counts,
+        fields=counts.total(),
+        counts=dict(counts),
         by_driver=by_driver,
     )

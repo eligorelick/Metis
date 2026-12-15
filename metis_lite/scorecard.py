@@ -87,10 +87,7 @@ def _band(score: float) -> str:
     return next(letter for minimum, letter in BANDS if score >= minimum)
 
 
-VALUATION_RULE = (
-    "The letter places the closing price against the case values: A at or below the bear value, B up to the base "
-    "value, C up to the bull value, D up to twice the bull value, and F above that or when the base value is zero."
-)
+VALUATION_RULE: str = SCORECARD_RUBRIC["valuation_rule"]
 
 
 def price_position(close: float, bear: float, base: float, bull: float) -> str:
@@ -106,15 +103,10 @@ def _summary(slots: Sequence[WeightedScore], *, allowed: bool = True) -> Grade:
     score = sum(cast(float, slot["score"]) * slot["weight"] for slot in observed) / covered if covered else None
     graded = allowed and score is not None
     confidence = input_confidence.weakest(s.get("confidence") or "Standard" for s in observed) if covered else None
-    return {
-        "weight": weight,
-        "confidence": confidence,
-        "observed_weight": covered,
-        "coverage": 100 * covered / weight,
-        "score": score,
-        "letter": _band(cast(float, score)) if graded else None,
-        "status": "graded" if graded else "withheld",
-    }
+    return Grade(
+        weight=weight, confidence=confidence, observed_weight=covered, coverage=100 * covered / weight,
+        score=score, letter=_band(cast(float, score)) if graded else None, status="graded" if graded else "withheld",
+    )  # fmt: skip
 
 
 def _raw(row: dict[str, Any]) -> dict[str, Any]:
@@ -123,17 +115,6 @@ def _raw(row: dict[str, Any]) -> dict[str, Any]:
         "confidence_reason", "period_start", "period_end", "cross_checks",
     )  # fmt: skip
     return {key: row[key] for key in fields if key in row}
-
-
-def _grade_market(
-    grade: MarketMeasure, result: float, day: str, basis: str, inputs: list[dict[str, Any]], reason: str
-) -> None:
-    score = interpolate(result, tuple(x for x, _ in grade["knots"]))
-    grade.update({
-        "score": score, "status": "graded", "letter": _band(score), "coverage": 100, "value": result,
-        "price_date": day, "market_basis": basis, "inputs": inputs, "reason": reason, "unavailable": [],
-        "positive": [reason] if score > 50 else [], "negative": [reason] if score < 50 else [],
-    })  # fmt: skip
 
 
 def _technical_grade(ticker: str | None, cutoff: date, history: list[dict[str, Any]], grade: MarketMeasure) -> None:
@@ -160,8 +141,7 @@ def _technical_grade(ticker: str | None, cutoff: date, history: list[dict[str, A
     dates = sorted(closes)
     end = dates[-1]
     if (
-        len(dates) < 40
-        or (cutoff - end).days > TECHNICAL_CLOSE_TOLERANCE_DAYS
+        (cutoff - end).days > TECHNICAL_CLOSE_TOLERANCE_DAYS
         or any((b - a).days > 14 for a, b in zip(dates, dates[1:], strict=False))
         or any(len(values) != 1 for values in closes.values())
     ):
@@ -180,7 +160,13 @@ def _technical_grade(ticker: str | None, cutoff: date, history: list[dict[str, A
         start=start.isoformat(), end=end.isoformat(), opening=opening, closing=closing, observations=len(dates),
         source=source, adjustment_basis=adjustment, currency=currency, anniversary=anniversary.isoformat(),
     )  # fmt: skip
-    _grade_market(grade, 100 * (closing / opening - 1), end.isoformat(), "split_adjusted_close", [summary], reason)
+    result = 100 * (closing / opening - 1)
+    score = interpolate(result, tuple(x for x, _ in grade["knots"]))
+    grade.update({
+        "score": score, "status": "graded", "letter": _band(score), "coverage": 100, "value": result,
+        "price_date": end.isoformat(), "market_basis": "split_adjusted_close", "inputs": [summary], "reason": reason,
+        "unavailable": [], "positive": [reason] if score > 50 else [], "negative": [reason] if score < 50 else [],
+    })  # fmt: skip
 
 
 def _market_measures(price: dict[str, Any]) -> dict[str, MarketMeasure]:
@@ -369,28 +355,15 @@ def _financial_factor(
         for entry in shown_inputs:
             entry["label"] = BANK_ALLOCATION_INPUTS[entry["metric"]]
     ids = set(facts.used)
-    factor: FinancialMeasure = {
-        "id": key,
-        "label": label,
-        "unit": "percentage_points" if bank and key == "balance_sheet" else "percent",
-        "score": score,
-        "value": value,
-        "score_cap": cap,
-        "confidence": confidence if score is not None else None,
-        "conflict": conflict,
-        "weight": weight,
-        "knots": list(zip(knots, anchors, strict=True)) if knots else [],
-        "reason": reason,
-        "notes": facts.notes,
-        "positive": facts.positives,
-        "negative": facts.negatives,
-        "unavailable": [reason] if score is None else [],
-        "inputs": shown_inputs,
-        "evidence": evidence,
-        "calculation_ids": [
-            "calc:" + c["id"] for c in calcs if c.get("figure_inputs") and set(c["figure_inputs"]) <= ids
-        ],
-    }
+    calculations = ["calc:" + c["id"] for c in calcs if c.get("figure_inputs") and set(c["figure_inputs"]) <= ids]
+    factor = FinancialMeasure(
+        id=key, label=label, unit="percentage_points" if bank and key == "balance_sheet" else "percent",
+        score=score, value=value, score_cap=cap, confidence=confidence if score is not None else None,
+        conflict=conflict, weight=weight, knots=list(zip(knots, anchors, strict=True)) if knots else [],
+        reason=reason, notes=facts.notes, positive=facts.positives, negative=facts.negatives,
+        unavailable=[reason] if score is None else [], inputs=shown_inputs, evidence=evidence,
+        calculation_ids=calculations,
+    )  # fmt: skip
     if measurement:
         factor["measurement"] = measurement
     return FinancialFactor(
@@ -410,20 +383,14 @@ def _qualitative_families(qual: dict[str, QualitativeSlot]) -> list[QualitativeF
         grade = _summary(slots, allowed=enough)
         if not enough:
             grade["score"] = None
-        factors.append(
-            {
-                "id": family,
-                "label": "Leadership and governance" if family == "leadership" else "Moat",
-                "weight": 15,
-                "score": grade["score"],
-                "grade": grade,
-                "slots": slots,
-                "reason": "Three five-point evidence slots." if enough else FAMILY_TOO_FEW,
-                "positive": [f["reason"] for s in slots for f in s["findings"] if f["stance"] == "favorable"],
-                "negative": [f["reason"] for s in slots for f in s["adverse"]],
-                "unavailable": [s["reason"] for s in slots if s["score"] is None],
-            }
-        )
+        factors.append(QualitativeFamily(
+            id=family, label="Leadership and governance" if family == "leadership" else "Moat",
+            weight=15, score=grade["score"], grade=grade, slots=slots,
+            reason="Three five-point evidence slots." if enough else FAMILY_TOO_FEW,
+            positive=[f["reason"] for s in slots for f in s["findings"] if f["stance"] == "favorable"],
+            negative=[f["reason"] for s in slots for f in s["adverse"]],
+            unavailable=[s["reason"] for s in slots if s["score"] is None],
+        ))  # fmt: skip
     return factors
 
 
@@ -469,12 +436,15 @@ def build(
                            confidence=s.get("confidence")) for f in families for s in f["slots"]]  # fmt: skip
     all_slots: list[WeightedScore] = [*financial, *slots]
     observed_fundamentals = sum(f["score"] is not None for f in financial)
-    aggregate = _summary(all_slots, allowed=route_name != "research_only" and observed_fundamentals >= 4)
+    method = SCORECARD_RUBRIC["method"]
+    required = method["minimum_observed_fundamentals"]
+    sufficient = observed_fundamentals >= required
+    aggregate = _summary(all_slots, allowed=route_name != "research_only" and sufficient)
     reason = "Scored on the factors and evidence areas that could be graded, over the weight they cover."
     if route_name == "research_only":
         reason = "This type of company needs a different grading method."
-    elif observed_fundamentals < 4:
-        reason = f"Only {observed_fundamentals} of the 5 financial factors could be measured, and a business grade needs at least 4."
+    elif not sufficient:
+        reason = f"Only {observed_fundamentals} of the {len(financial)} financial factors could be measured, and a business grade needs at least {required}."
     business = BusinessGrade(**aggregate, reason=reason)
     annual = facts.annual[-1] if facts.annual else None
     starts = {
@@ -488,36 +458,16 @@ def build(
         for r in facts.rows
         if r.get("confidence") in ("Verified", "Standard") and not r.get("confidence_blocker")
     } | scenario_model.bridge_authorities(valuation or {}).keys()
-    return {
-        "schema_version": 1,
-        "rubric_version": VERSION,
-        "status": "calculated",
-        "cik": facts.cik,
-        "ticker": company.get("ticker"),
-        "as_of": company["as_of"],
-        "cutoff": company.get("cutoff", company["as_of"]),
-        "route": route_name,
-        "currency": facts.currency,
-        "fiscal_year_end": annual,
-        "fiscal_year_days": days,
-        "fiscal_year_weeks": days // 7 if days in (364, 371) else None,
-        "business": business,
-        "qualitative_history": (evidence_history or {}).get("coverage", {}),
-        "fundamentals": _summary(financial, allowed=observed_fundamentals >= 4),
-        "factors": factors,
-        "market": _market_score(company, valuation or {}, price or {}, market_history or [], route_name, fact_ids),
-        "rubric": {
-            "bands": BANDS,
-            "business_basis": "Observed points over observed weight, given at least four financial factors.",
-            "minimum_observed_fundamentals": 4,
-            "reuse": {
-                "revenue": "Sales denominator for margins; independent endpoint changes for growth.",
-                "net_interest_income": "Earnings component for profitability; endpoint changes for growth.",
-                "common_income": "Denominator for bank common payouts.",
-                "cash_flow": "Free cash flow margin; payout funding can lift the share-reduction cap.",
-            },
-        },
-    }
+    return Scorecard(
+        schema_version=1, rubric_version=VERSION, status="calculated",
+        cik=facts.cik, ticker=company.get("ticker"), as_of=company["as_of"], cutoff=company.get("cutoff", company["as_of"]),
+        route=route_name, currency=facts.currency, fiscal_year_end=annual, fiscal_year_days=days,
+        fiscal_year_weeks=days // 7 if days in (364, 371) else None,
+        business=business, qualitative_history=(evidence_history or {}).get("coverage", {}),
+        fundamentals=_summary(financial, allowed=sufficient), factors=factors,
+        market=_market_score(company, valuation or {}, price or {}, market_history or [], route_name, fact_ids),
+        rubric={"bands": BANDS, **method, "reuse": method["reuse"].copy()},
+    )  # fmt: skip
 
 
 def load(run_dir: Path) -> Scorecard:

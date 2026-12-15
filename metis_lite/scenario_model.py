@@ -6,6 +6,7 @@ import calendar
 import datetime as dt
 import math
 import re
+from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import asdict, dataclass
 from functools import cache
@@ -18,6 +19,7 @@ from .figures import Calc, rounded, trailing_parts
 from .financial_history import BRIDGE_BALANCES, dated_balance
 from .input_confidence import GROUPS, valuation_share_counts, valuation_share_restriction, weakest
 from .market_metrics import price_calc
+from .reference_data import REPORT_LABELS
 from .research import bank_method
 from .scenario_records import DriverObservation, ScenarioOutcome, ScenarioResult
 from .scorecard_inputs import finite_number
@@ -268,21 +270,12 @@ def _run_case(model: OpeningModel, vals: dict[str, float]) -> ScenarioOutcome:
     rows, explicit, terminal, common = _project(start, vals, model.fraction, bank, bridge["value"])
     for row, (first, end) in zip(rows[:-1], model.periods, strict=True):
         row.update(start=first.isoformat(), end=end.isoformat())
-    outcome: ScenarioOutcome = {
-        "pv_terminal": terminal,
-        "equity_value": common,
-        "per_share": common / shares["value"],
-        "rows": rows,
-        "drivers": vals,
-    }
+    outcome = ScenarioOutcome(pv_terminal=terminal, equity_value=common, per_share=common / shares["value"],
+                              rows=rows, drivers=vals)  # fmt: skip
     if bank:
-        outcome["common_equity"] = start["value"]
-        outcome["pv_residual_income"] = explicit
-    else:
-        outcome["enterprise_value"] = explicit + terminal
-        outcome["pv_cash_flows"] = explicit
-        outcome["revenue_final"] = rows[-2]["revenue"]
-    return outcome
+        return {**outcome, "common_equity": start["value"], "pv_residual_income": explicit}
+    sales = rows[-2]["revenue"]
+    return {**outcome, "enterprise_value": explicit + terminal, "pv_cash_flows": explicit, "revenue_final": sales}
 
 
 def _publish_cases(
@@ -437,6 +430,41 @@ def comparable_model_quote(val: Row, price: Row) -> bool:
     )
 
 
+def case_price(val: Mapping[str, Any], case: str, **changes: float) -> float:
+    """Reprice a verified case, preserving the opening stub, recorded claims and common-share basis."""
+    row = val["scenarios"][case]
+    bank = "common_equity" in row
+    bridge = 0.0 if bank else val["equity_bridge"]["value"]
+    equity = _project(val["starting_state"], row["drivers"] | changes, row["rows"][0]["duration"], bank, bridge)[3]
+    return equity / val["shares"]["value"]
+
+
+def price_driver(base: Row) -> tuple[str, float, float]:
+    """Select the tested input and search bounds for this base case."""
+    return ("return_on_equity", -20.0, 40.0) if "common_equity" in base else ("revenue_growth", -30.0, 60.0)
+
+
+def implied_driver(val: Row, close: float) -> float | None:
+    """Find a single price-matching initial growth rate or target return on common equity within the search grid."""
+    if not finite_number(close) or close <= 0:
+        return None
+    target, low, high = price_driver(val["scenarios"]["base"])
+
+    @cache
+    def gap(driver: float) -> float:
+        """Reprice the base case with just the tested driver changed."""
+        return case_price(val, "base", **{target: driver}) - close
+
+    points = (low + (high - low) * step / 180 for step in range(181))
+    match = None
+    for left, right in pairwise(points):
+        if (root := solve(gap, left, right, tolerance=close * 1e-9)) is not None:
+            if match is not None and abs(root - match) > 1e-6:
+                return None
+            match = root
+    return match
+
+
 def add_market_cross_checks(val: Row, price: Row, capital: list[Row] | None = None) -> None:
     """Add price comparisons and implied drivers to a valuation using a compatible quote."""
     price = price.get("model_quote", price)
@@ -448,63 +476,25 @@ def add_market_cross_checks(val: Row, price: Row, capital: list[Row] | None = No
         val["calcs"][:0] = [asdict(quote), *capital]
     if not (base := val.get("scenarios", {}).get("base")):
         return
-    shares = val["shares"]["value"]
-    start = val["starting_state"]
-    bank = "common_equity" in base
-    fraction = base["rows"][0]["duration"]
-    target = "return_on_equity" if bank else "revenue_growth"
-    vals = base["drivers"]
-
-    bridge = 0.0 if bank else val["equity_bridge"]["value"]
-
-    @cache
-    def gap(driver: float) -> float:
-        """Return the per-share pricing gap for the proposed implied driver."""
-        return _project(start, {**vals, target: driver}, fraction, bank, bridge)[3] / shares - quote.value
-
-    low, high = (-20.0, 40.0) if bank else (-30.0, 60.0)
-    points = (low + (high - low) * step / 180 for step in range(181))
-    roots: list[float] = []
-    for left, right in pairwise(points):
-        root = solve(gap, left, right)
-        if root is not None and all(abs(root - old) > 1e-6 for old in roots):
-            roots.append(root)
     val["market_status"] = "dated close available"
-    val["market_relative"] = dict(
-        close=quote.value,
-        date=price["date"],
-        valuation_date=val["valuation_date"],
-        base_to_price=base["per_share"] / quote.value - 1,
-        observation=price,
-    )
+    val["market_relative"] = dict(close=quote.value, date=price["date"], valuation_date=val["valuation_date"],
+                                  base_to_price=base["per_share"] / quote.value - 1, observation=price)  # fmt: skip
     if not capital:
         val["calcs"].append(asdict(quote))
-    if len(roots) == 1:
-        implied = Calc(
-            "implied_" + target,
-            f"Price-implied {target.replace('_', ' ')} (judgment)",
-            roots[0],
-            "percent",
-            "Reprice the base cash flows until common value per share equals the dated close",
-            ["calc:value_per_share_base", "calc:fiscal_close_price"],
-        )
+    # Keep m4 metadata reproducible. The report explains both closes separately, using the numeric inputs.
+    notes = REPORT_LABELS["m4_notes"]
+    target, low, high = price_driver(base)
+    if (root := implied_driver(val, quote.value)) is not None:
+        implied = Calc("implied_" + target, f"Price-implied {target.replace('_', ' ')} (judgment)", root, "percent",
+                       "Reprice the base cash flows until common value per share equals the dated close",
+                       ["calc:value_per_share_base", "calc:fiscal_close_price"])  # fmt: skip
         val["calcs"].append(asdict(implied))
-        if bank:
-            val["implied_note"] = (
-                "The bank model solves for near-term common ROE with payout and terminal assumptions held fixed. "
-                "Earnings and book growth follow from ROE and retention, so the share price alone cannot identify "
-                "a standalone growth rate."
-            )
-        else:
-            limit = f", beyond the {REVENUE_GROWTH_CAP:g}% the forecast allows" if roots[0] > REVENUE_GROWTH_CAP else ""
-            val["implied_note"] = (
-                f"The closing price assumes year-one sales growth of {rounded(roots[0], 1)}%{limit}, against "
-                f"{rounded(vals[target], 1)}% in the base case, with every other base assumption unchanged."
-            )
+        cap = notes["above_cap"].format(REVENUE_GROWTH_CAP) if root > REVENUE_GROWTH_CAP else ""
+        val["implied_note"] = notes[target].format(rounded(root, 1), cap, rounded(base["drivers"][target], 1))
     else:
-        driver = "return on equity" if bank else "year-one sales growth"
-        val["implied_note"] = f"No single {driver} from {low:g}% to {high:g}% gives the closing price."
+        val["implied_note"] = notes["unmatched"].format(
+            "year-one sales growth" if target == "revenue_growth" else "return on equity", low, high
+        )
         with suppress(ValueError, ArithmeticError):
-            if not bank and gap(high) < 0:  # even the fastest growth leaves the value below the price
-                val["implied_note"] += (" The price assumes wider margins than the company has recorded, returns "
-                                        "above the cost of capital beyond year ten, or a lower cost of capital.")  # fmt: skip
+            if target == "revenue_growth" and case_price(val, "base", revenue_growth=high) < quote.value:
+                val["implied_note"] += notes["too_high"]

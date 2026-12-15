@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from . import figures as filing_figures
-from . import market, scorecard, treasury
+from . import market, scorecard, scorecard_inputs, treasury
 from .scorecard_types import DisplayScorecard, MarketGrade, Scorecard, ScorecardView, UnboundMarketGrade
 from .source_records import EvidenceSource
 
@@ -53,14 +53,9 @@ class Inputs:
                 filing_figures.Calc(**{k: row[k] for k in ("id", "label", "value", "unit", "formula", "inputs")})
                 for row in self.calcs
             ]
+            calcs = [row.copy() for row in self.calcs]
             expected = pipeline.estimate(
-                self.run,
-                self.company,
-                self.figures.copy(),
-                hist,
-                [r.copy() for r in self.calcs],
-                self.sources,
-                materialize=False,
+                self.run, self.company, self.figures.copy(), hist, calcs, self.sources, materialize=False
             )
             actual = dict(saved)
             # A failed market capture saves no response, so this rebuild cannot repeat the failure's own wording.
@@ -71,33 +66,38 @@ class Inputs:
         except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError):
             return False
 
+    def grade_sources(self, score: Mapping[str, Any]) -> dict[str, Row]:
+        """Resolve supplemental grade inputs against the exact filing rows used in the scorecard."""
+        if score["status"] != "calculated":
+            return {}
+        known = {row["id"] for row in self.claims}
+        needed = {
+            r["id"]: r["authority"]
+            for f in score["factors"]
+            for r in f.get("inputs", [])
+            if r.get("authority") and r["id"] not in known
+        }
+        if not needed:
+            return {}
+        rows = scorecard_inputs.saved_inputs(self.run, self.sources)
+        rows.extend(scorecard_inputs.regulatory_inputs(self.company, self.sources, self.claims))
+        cik = filing_figures.cik(self.company["cik"])
+        return {row["id"]: a for row in rows if (a := row["authority"]) == needed.get(row["id"]) and a["cik"] == cik}
+
     def score(self, valuation: Row) -> ScorecardView:
         """Compare to eligible evidence, then return the saved grades verbatim."""
         try:
             saved = scorecard.load(self.run)
             c = self.company
-            if (saved["cik"], saved["ticker"], saved["as_of"], saved["cutoff"]) != (
-                str(c["cik"]).lstrip("0"),
-                c["ticker"],
-                c["as_of"],
-                c.get("cutoff", c["as_of"]),
-            ):
+            identity = str(c["cik"]).lstrip("0"), c["ticker"], c["as_of"], c.get("cutoff", c["as_of"])
+            if (saved["cik"], saved["ticker"], saved["as_of"], saved["cutoff"]) != identity:
                 raise ValueError("Scorecard identity differs from run.")
-            price, history = market.snapshot(self.run, self.company, valuation)
+            price, history = market.snapshot(self.run, c, valuation)
             journal = scorecard.prior_evidence(self.run, c, self.run.parent, replay=saved)
             expected = scorecard.from_run(
-                self.run,
-                c,
-                self.figures,
-                self.calcs,
-                self.claims,
-                self.sources,
-                valuation,
-                price,
-                journal,
-                scorecard.previous_inventory(saved),
-                market_history=history,
-            )
+                self.run, c, self.figures, self.calcs, self.claims, self.sources, valuation, price,
+                journal, scorecard.previous_inventory(saved), market_history=history,
+            )  # fmt: skip
             business = {k: v for k, v in expected.items() if k not in ("market", "qualitative_history")}
             saved_business: Mapping[str, Any] = saved
             market_rows = _matched_market_rows(saved, expected)
@@ -118,12 +118,11 @@ def _matched_market_rows(saved: Scorecard, expected: Scorecard) -> dict[str, Mar
     rows: dict[str, MarketGrade | UnboundMarketGrade] = {}
     for key, row in expected["market"].items():
         old = saved["market"][key]
-        if canonical(row) == canonical(old):
-            rows[key] = old
-        else:
-            rows[key] = {
-                "status": "unavailable",
-                "reason": "Saved market evidence differs from this run.",
-                "unbound": True,
-            }
+        rows[key] = (
+            old
+            if canonical(row) == canonical(old)
+            else UnboundMarketGrade(
+                status="unavailable", reason="Saved market evidence differs from this run.", unbound=True
+            )
+        )
     return rows
