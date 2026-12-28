@@ -353,11 +353,8 @@ def _filled_figure(
         it["id"] += "_" + suffix
     authority = row_authority(row, metric, source)
     derivation_rows = row.get("derivation_rows", [])
-    if (
-        authority
-        and not derivation_rows
-        and not any(row.get(k) for k in ("formula", "derived", "segment_components", "share_components"))
-    ):
+    worked_out = ("derivation_rows", "formula", "derived", "segment_components", "share_components")
+    if authority and not any(row.get(key) for key in worked_out):
         it["authority"] = authority
     inputs: list[DerivationInput] = []
     for leaf in derivation_rows:

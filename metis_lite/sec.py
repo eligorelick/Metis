@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from .filing_types import FilingDetails, FilingSource
-from .reference_data import FILING_REFERENCE
+from .reference_data import FILING_REFERENCE, SOURCE_REFERENCE
 from .source_records import response_body
 from .storage import write, write_bytes, write_evidence
 from .text import display_name, html_to_text
@@ -61,9 +61,7 @@ def edgar_contact() -> str:
     return value
 
 
-HEADER_SAFE = (
-    "The SEC contact is sent as a web header, so write it in Latin letters, such as Lukasz rather than Łukasz."
-)
+HEADER_SAFE: str = SOURCE_REFERENCE["contact_characters"]
 
 
 def header_safe(contact: str) -> bool:
@@ -230,12 +228,9 @@ def lookup_cik(client: SecClient, ticker: str) -> int:
 def recent_filings(subs: dict[str, Any]) -> list[Filing]:
     """Return filing records from an issuer submissions response or one archived column block."""
     r = subs["filings"]["recent"] if "filings" in subs else subs
-    items = r.get("items", [""] * len(r["form"]))
-    return [
-        Filing(r["form"][i], r["accessionNumber"][i], r["filingDate"][i], r["reportDate"][i],
-               r["primaryDocument"][i], items[i])
-        for i in range(len(r["form"]))
-    ]  # fmt: skip
+    r = {"items": [""] * len(r["form"]), **r}
+    columns = ("form", "accessionNumber", "filingDate", "reportDate", "primaryDocument", "items")
+    return [Filing(*(r[name][i] for name in columns)) for i in range(len(r["form"]))]
 
 
 def archived_blocks(client: SecClient, subs: dict[str, Any], end: str,
@@ -368,25 +363,23 @@ def _filing_order_heads(heads: list[tuple[int, str]], length: int, order: list[s
             run = (total[i][0] + weight[j][0], total[i][1] + size[j])
             if rank[heads[i][1]] < rank[key] and run > total[j]:
                 total[j], back[j] = run, i
-    chosen, j = [], max(range(len(heads)), key=total.__getitem__)
+    out, j = [], max(range(len(heads)), key=total.__getitem__)
     while j >= 0:
-        chosen.append(j)
+        first = j
+        while first and heads[first - 1][1] == heads[j][1]:
+            first -= 1
+        out.append(heads[first])
         j = back[j]
-    out = []
-    for j in reversed(chosen):
-        while j and heads[j - 1][1] == heads[j][1]:
-            j -= 1
-        out.append(heads[j])
-    return out
+    return out[::-1]
 
 
-def _longest_per_item(heads: list[tuple[int, str]], length: int) -> list[tuple[int, str]]:
-    """Each Item at its longest stretch: the fallback for a filing that doesn't print its Items in form order."""
+def _longest_per_item(heads: list[tuple[int, str]], length: int) -> dict[str, tuple[int, int]]:
+    """Where each Item's longest stretch starts and its size, for a filing not printed in the form's Item order."""
     best: dict[str, tuple[int, int]] = {}
     for (start, key), (end, _) in pairwise([*heads, (length, "")]):
         if key not in best or end - start > best[key][1]:
             best[key] = (start, end - start)
-    return sorted((start, key) for key, (start, _) in best.items())
+    return best
 
 
 def split_sections(text: str, form: str) -> list[tuple[str, str, str]]:
@@ -413,13 +406,12 @@ def split_sections(text: str, form: str) -> list[tuple[str, str, str]]:
     if not heads:
         return [("full", "Full document", text)]
     starts = _filing_order_heads(heads, len(text), list(names))
-    sizes = [end - start for (start, _), (end, _) in pairwise([*heads, (len(text), "")])]
-    substantial = {key for (_, key), size in zip(heads, sizes, strict=True) if size >= SUBSTANTIAL_ITEM}
-    if missing := substantial - {key for _, key in starts}:  # printed out of form order, as in a cross-reference
-        # 10-K: add each such Item at its longest stretch, keeping the form-order run for the rest
-        starts = sorted(
-            [*starts, *((start, key) for start, key in _longest_per_item(heads, len(text)) if key in missing)]
-        )
+    kept = {key for _, key in starts}
+    for key, (start, size) in _longest_per_item(heads, len(text)).items():
+        # printed out of form order, as in a cross-reference 10-K: add it, keeping the form-order run for the rest
+        if size >= SUBSTANTIAL_ITEM and key not in kept:
+            starts.append((start, key))
+    starts.sort()
     out: list[tuple[str, str, str]] = []
     if starts[0][0]:
         out.append(("cover", "Cover page and contents", text[: starts[0][0]]))
@@ -437,14 +429,12 @@ def _save_filing(client: SecClient, f: Filing, cik: int, run_dir: Path, index: l
     """Save one filing as text: a 10-K or 10-Q split into Items (only `items` when given), others whole, and an
     8-K with its press-release exhibits."""
     base = f.directory(cik)
-    acc = f.accession.replace("-", "")
     title = FORM_TITLES.get(f.form, f.form)
     stem = f"{prefix}{f.form.replace(' ', '').replace('/', '')}_{f.filed}"
     if f.form in (*FORM_8K, *FORM_PROXY, "6-K", "6-K/A"):
-        stem += f"_{acc[-4:]}"
-    meta: FilingDetails = {"form": f.form, "filed": f.filed, "period": f.report_date, "accession": f.accession}
-    if extra:
-        meta.update(extra)
+        stem += f"_{f.accession[-4:]}"
+    meta: FilingDetails = {"form": f.form, "filed": f.filed, "period": f.report_date, "accession": f.accession,
+                           **(extra or {})}  # fmt: skip
 
     def save(suffix: str, body: str, url: str, title: str) -> None:
         """Write one filing part to the run and index it."""
@@ -454,7 +444,7 @@ def _save_filing(client: SecClient, f: Filing, cik: int, run_dir: Path, index: l
 
     url = base + f.primary
     text = html_to_text(client.get(url).decode("utf-8", errors="replace"))
-    who = f"{extra['filer']}: " if extra and extra.get("filer") else ""
+    who = f"{meta['filer']}: " if meta.get("filer") else ""
     if f.form in FORM_10K + FORM_10Q:
         parts = split_sections(text, f.form)
         found = {k for k, _, _ in parts}

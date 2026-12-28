@@ -601,9 +601,8 @@ async function report(id) {
     let hold = 0;
     const spy = () => {
       if (Date.now() < hold) return;
-      let cur = heads[0] && heads[0].id;
-      for (const h of heads) if (h.getBoundingClientRect().top < frame.clientHeight * 0.4) cur = h.id;  // the section being read
-      mark(cur);
+      const read = heads.findLast((h) => h.getBoundingClientRect().top < frame.clientHeight * 0.4);  // the section being read
+      mark((read || heads[0])?.id);
     };
     frame.contentWindow.addEventListener("scroll", spy, { passive: true });
     spy();

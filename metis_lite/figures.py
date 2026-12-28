@@ -18,9 +18,7 @@ from .share_reconciliation import rounding as _precision
 Row = dict[str, Any]
 SCALES = {"units": 1.0, "thousands": 1e3, "millions": 1e6, "billions": 1e9}
 _LABELS: dict[str, dict[str, str]] = json.loads(Path(__file__).with_name("filing_metrics.json").read_bytes())
-GENERAL_METRICS = _LABELS["general"]
-BANK_METRICS = _LABELS["bank"]
-AGENT_METRICS = {**GENERAL_METRICS, **BANK_METRICS}  # quoted from filings by research agents
+AGENT_METRICS = {**_LABELS["general"], **_LABELS["bank"]}  # quoted from filings by research agents
 EXTRA_METRICS = _LABELS["extra"]  # read by code from the SEC's structured data only
 METRICS = {**AGENT_METRICS, **EXTRA_METRICS, **_LABELS["derived"]}
 CASH_METRICS = {"cash_and_equivalents", "short_term_investments", "cash_investments_total"}
@@ -631,8 +629,7 @@ def _class_shares(dated: list[Row], end: str, figs: list[Row]) -> Row | None:
     classes.update(selected)
     equivalents = {name for name in classes if EQUIVALENT_CLASS.search(name)}  # a total, not a class of its own
     classes -= equivalents
-    for name in equivalents:
-        selected.pop(name, None)
+    selected = {name: row for name, row in selected.items() if name in classes}
     if equivalents and len(classes) < 2:  # an equivalents total with one class counted leaves the other out
         return None
     if any(re.search(r"preferred|depositary|treasury|warrant|^ADS$|^ADR$", name, re.I) for name in classes):

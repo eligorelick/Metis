@@ -170,17 +170,16 @@ def drop_repeats(sec: dict[str, Any], dropped: list[dict[str, str]]) -> None:
     outcomes = [{c for c in x["cites"] if c.startswith(("grade:", "scenario:"))} for x in body]
     gone: set[int] = set()
     for i, x in enumerate(body):
-        for j, y in enumerate(body):
-            if (
-                i != j
-                and outcomes[i] == outcomes[j]
-                and repeats(x["text"], y["text"])
-                and not (i < j and repeats(y["text"], x["text"]))
-            ):
-                gone.add(id(x))
-                reason = "repeats another sentence in this section"
-                dropped.append({"kind": "sentence", "section": sec["key"], "text": x["text"], "reason": reason})
-                break
+        if any(
+            i != j
+            and outcomes[i] == outcomes[j]
+            and repeats(x["text"], y["text"])
+            and not (i < j and repeats(y["text"], x["text"]))
+            for j, y in enumerate(body)
+        ):
+            gone.add(id(x))
+            reason = "repeats another sentence in this section"
+            dropped.append({"kind": "sentence", "section": sec["key"], "text": x["text"], "reason": reason})
     for para in sec["paragraphs"]:
         para["sentences"] = [x for x in para["sentences"] if id(x) not in gone]
 
@@ -282,11 +281,9 @@ def check_sentence(s: dict[str, Any], ev: dict[str, dict[str, Any]], allow_empty
         if is_label and numbers_in(text):
             return "numeric row label needs a checked figure in its row"
         return "" if allow_empty and (text.lower() == MISSING or is_label) else "cites nothing"
-    unknown = [c for c in s["cites"] if c not in ev]
-    if unknown:
+    if unknown := [c for c in s["cites"] if c not in ev]:
         return f"cites unknown items {unknown[:3]}"
-    m = BANNED.search(text)
-    if m:
+    if m := BANNED.search(text):
         return f"uses banned wording '{m.group()}'"
     cited = [ev[c] for c in s["cites"]]
     if any(item.get("late") for item in cited):

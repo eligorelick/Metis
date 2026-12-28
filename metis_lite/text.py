@@ -95,12 +95,10 @@ class FilingDocument(HTMLParser):
 
     def _cell(self, table: _Table) -> None:
         value = squash("".join(self.parts))
-        if not self.physical_rows:
-            if value:
-                table.row.append(value)
-            self.parts.clear()
-            return
-        table.place(value, self._facts())
+        if self.physical_rows:
+            table.place(value, self._facts())
+        elif value:
+            table.row.append(value)
         self.parts.clear()
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -310,9 +308,5 @@ def company_name(company: Mapping[str, object]) -> str:
 
 def numbers_in(s: str) -> set[str]:
     """Digit strings in a text, without commas or signs, for the writer's number check."""
-    out: set[str] = set()
-    for m in re.finditer(r"\d[\d,]*(?:\.\d+)?", s):
-        v = m.group().replace(",", "").rstrip(".")
-        out.add(v)
-        out.add(v.rstrip("0").rstrip(".") if "." in v else v)
-    return out
+    printed = {number.replace(",", "") for number in re.findall(r"\d[\d,]*(?:\.\d+)?", s)}
+    return printed | {number.rstrip("0").rstrip(".") for number in printed if "." in number}

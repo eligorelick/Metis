@@ -531,10 +531,8 @@ def _reader_figures(
     if policy is None:
         return figs, hist, sources
     reader.prepare(run_dir, company, figs, ROOT / "cache/sec", policy)
-    from .reader_provider import report_environment
-
     with (
-        report_environment(),
+        reader_provider.report_environment(),
         provider_auth.report_account(lambda identity: run_settings.pin_account(run_dir, identity)),
     ):
         additions, sources = reader.read_inputs(run_dir, company, figs, sources)

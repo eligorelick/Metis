@@ -105,8 +105,7 @@ def archive_document(run_dir: Path, source_id: str, url: str, raw: bytes) -> tup
     else:
         document.feed(decoded)
         content = document.finish()
-    data = content.encode()
-    hashes = {"sha256": _save(run_dir / source_id, data)}
+    hashes = {"sha256": _save(run_dir / source_id, content.encode())}
     if has_inline:
         cells = reader_ixbrl.resolve(raw, document.coordinates)
         hashes["raw_sha256"] = _save(run_dir / (source_id + ".html"), raw)

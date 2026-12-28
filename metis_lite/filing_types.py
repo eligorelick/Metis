@@ -72,8 +72,7 @@ class FilingSource(FilingDetails):
 
 def row_authority(row: Mapping[str, Any], metric: str, source: str, *, basis: str = "") -> FigureAuthority | None:
     """Bind one extracted statement row to its filed source, unit and measurement basis."""
-    if not basis:
-        basis = row["tag"] if ":" in row["tag"] else "us-gaap:" + row["tag"]
+    basis = basis or (row["tag"] if ":" in row["tag"] else "us-gaap:" + row["tag"])
     authority = filed_authority(
         cik=row.get("issuer", ""), metric=metric, basis=basis, start=row["start"], end=row["end"],
         filed=row["filed"], accession=row.get("accession", ""), unit=row["unit"], scale=row["scale"],

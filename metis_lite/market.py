@@ -222,7 +222,7 @@ def _matches(captured: Row, company: Row) -> bool:
     return type(version) is int and version in (1, SNAPSHOT_VERSION) and _identity(company).items() <= captured.items()
 
 
-def _yahoo_snapshot(company: Row, valuation: Row, peers: Mapping[str, str] | None = None) -> Row:
+def _yahoo_snapshot(company: Row, valuation: Row, peers: Mapping[str, str]) -> Row:
     ticker = company["ticker"]
     shares = valuation.get("shares") or {}
     anchor = valuation.get("valuation_date") or shares.get("period_end")
@@ -259,7 +259,6 @@ def _yahoo_snapshot(company: Row, valuation: Row, peers: Mapping[str, str] | Non
     if chart.dividends_complete:
         result["dividends"] = [{"date": day.isoformat(), "amount": chart.on_basis(amount, limit)}
                                for day, amount in sorted(chart.dividends.items()) if start <= day <= limit.date()]  # fmt: skip
-    peers = peers or {}
     for key in ("SPY", *(peer for peer in peers if not peer.startswith("CIK"))):  # a failure leaves out one measure
         # A rival's closes reach back before its fiscal year end, so a later stock split can be ruled out.
         try:
@@ -287,9 +286,8 @@ def snapshot(run_dir: Path, company: Row, valuation: Row, *, materialize: bool =
     history_path = run_dir / "market_history.json"
     failed_path = path.with_suffix(".failure.json")
     captured = run_settings.read(path if path.exists() else failed_path)
-    matches = _matches(captured, company)
     anchor = valuation.get("valuation_date") or (valuation.get("shares") or {}).get("period_end")
-    retry = matches and market_yahoo.transient_failure(captured.get("history_error", ""))
+    retry = _matches(captured, company) and market_yahoo.transient_failure(captured.get("history_error", ""))
     if materialize and (not path.exists() or retry):
         peer_file = run_dir / "rivals.json"
         rivals = json.loads(peer_file.read_bytes()) if peer_file.exists() else []
@@ -298,7 +296,7 @@ def snapshot(run_dir: Path, company: Row, valuation: Row, *, materialize: bool =
         transient = market_yahoo.transient_failure(captured.get("history_error", ""))
         run_settings.write(failed_path if transient else path, captured)
         write_json(history_path, captured["history"])
-        matches = _matches(captured, company)
+    matches = _matches(captured, company)
     if materialize and matches and "history" in captured and not history_path.exists():
         write_json(history_path, captured["history"])
     try:

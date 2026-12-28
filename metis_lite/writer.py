@@ -259,11 +259,10 @@ def apply_repairs(draft: Row, baseline: Row, targets: list[Row], repairs: Row) -
             if not sentences:
                 continue
             seen.update(normalize(style_amounts(x["text"])) for x in sentences)
-            fragment = {**fragment, "sentences": sentences}
-        value = fragment
-        if target["kind"] in ("sentence", "cell"):
-            if len(fragment["sentences"]) != 1:
-                continue
+            value = fragment = {**fragment, "sentences": sentences}
+        elif len(fragment["sentences"]) != 1:
+            continue
+        else:
             value = fragment["sentences"][0]
         if target["kind"] == "cell" and (not value["cites"] or BLANK_CELL.fullmatch(value["text"].strip())):
             continue

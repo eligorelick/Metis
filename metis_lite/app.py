@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 import webbrowser
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -446,9 +447,7 @@ class App:
             try:
                 agents.require_history(d, resume=True)
                 initial = run_settings.pin(d, self.settings_file, ROOT)
-            except RuntimeError as error:
-                return {"error": str(error)}
-            except ValueError as error:
+            except (RuntimeError, ValueError) as error:
                 return {"error": str(error)}
             except OSError:
                 return {"error": "The report settings could not be loaded or saved."}
@@ -661,8 +660,6 @@ def make_server(app: App, port: int = PORT) -> ThreadingHTTPServer:
 
 def already_running(port: int) -> bool:
     """Return whether the local port already answers as this app."""
-    import urllib.request
-
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(f"http://127.0.0.1:{port}/api/ping", timeout=2) as r:

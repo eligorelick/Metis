@@ -102,9 +102,7 @@ def price_calcs(snap: Row, price: Row, val: Row, figs: list[Row], company: Row, 
     if window:
         out.extend(_year_measures(rows, year, snap, company, window[1], omitted))
     else:
-        omitted.append(
-            "Less than a year of comparable closes, stale prices or a trading gap prevents a full-year return."
-        )
+        omitted.append(REPORT_LABELS["short_price_history"])
     shares = val.get("shares") or {}
     if price.get("date") == end and _positive(shares.get("value")) and _positive(price.get("price")):
         label = "Estimated market value" if shares.get("diluted") else "Market value"
@@ -311,12 +309,10 @@ def cost_of_capital(figs: list[Row], tax: Calc | None, equity: float, rates: Row
 
 def derived_rate(calcs: list[Calc], bank: bool) -> Row | None:
     """Return a bounded three-case rate assumption from financing costs, or None if unavailable."""
-    name, cid = ("cost_of_equity", "cost_of_equity") if bank else ("discount_rate", "cost_of_capital")
+    name, cid, low = ("cost_of_equity", "cost_of_equity", 5) if bank else ("discount_rate", "cost_of_capital", 4)
     k = next((c for c in calcs if c.id == cid), None)
-    lo, hi = (5, 20) if bank else (4, 20)
-    if k is None or not lo <= round(k.value, 1) <= hi:
+    if k is None or not low <= (value := round(k.value, 1)) <= 20:
         return None
-    value = round(k.value, 1)
     ids = ["calc:" + c.id for c in calcs]
     result = {"name": name, "lower": value, "base": value, "upper": value, "evidence": ids, "derived": True,
             "reason": "Worked out by code from market data, not chosen: " + k.formula + ". The same rate is used in "

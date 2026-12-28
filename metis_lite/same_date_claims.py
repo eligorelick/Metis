@@ -10,7 +10,6 @@ from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import date
-from functools import partial
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -247,12 +246,7 @@ _FINANCE_LEASE = re.compile(r"FinanceLease|CapitalLease", re.I)
 _OPERATING_LEASE = {"OperatingLeaseLiability", "OperatingLeaseLiabilityCurrent", "OperatingLeaseLiabilityNoncurrent"}
 _DEBT, _MINORITY = "statement_debt", "minority_interest"
 _PREFERRED = "statement_preferred"
-_ZERO_TAGS = {
-    _DEBT: re.compile(r"LongTermDebt|ShortTermDebt|DebtInstrument|DebtCurrent|DebtNoncurrent|SecuredDebt|Borrowing|"
-                      r"Notes(?:AndLoans)?Payable|BankLoan|CommercialPaper|Lines?OfCredit|CreditFacility|Revolv|TermLoan", re.I),
-    _MINORITY: re.compile(r"^(?:(?:Non)?Redeemable)?(?:MinorityInterest|NoncontrollingInterest)s?$|^EquityAttributableToNoncontrollingInterests?$", re.I),
-    "preferred": re.compile(r"^(?:(?:Non)?Redeemable|Convertible)?(?:Preferred(?:Stock|Shares|Equity)|PreferenceShares)", re.I),
-}  # fmt: skip
+_ZERO_TAGS = {key: re.compile("|".join(tags), re.I) for key, tags in FILING_CONCEPTS["zero_claim_tags"].items()}
 _ZERO_LINES = {
     _DEBT: re.compile(r"\b(?:debt(?! securities)|borrowings?|notes? payable|commercial paper|lines? of credit|"
                       r"credit facilit\w+|revolv\w*|loans?(?! receivable)|credit agreement)\b", re.I),
@@ -299,9 +293,6 @@ def claim_bound(rows: list[Row], name: str) -> float | None:
         float(match[1]) for r in rows
         if not r.get("confidence_blocker") and (match := re.search(rf"\[{label} ([\d.e+\-]+) USD:", r.get("context", "")))
     ), default=None)  # fmt: skip
-
-
-finance_lease_bound = partial(claim_bound, name="Finance leases")
 
 
 def _equity_column(
@@ -454,11 +445,8 @@ def _presentation_claims(
         claims["preferred"] = presentation_zero
     if not liabilities:
         return claims
-    lease_tags = {
-        f.tag
-        for f in liabilities
-        if "lease liability" in f.row.lower() and not classify(f.row.partition(" | ")[0], f.tag)
-    }
+    roles = [(f, classify(f.row.partition(" | ")[0], f.tag)) for f in liabilities]
+    lease_tags = {f.tag for f, role in roles if "lease liability" in f.row.lower() and not role}
     tagged = [f for f in index.values() if f.date == end and _borrowing_tag(f.tag) and f.tag not in lease_tags
               and not any("LettersOfCredit" in member for _, member in f.dimensions)]  # fmt: skip
     notes = [clause for clause in re.split(r"(?<=[.!?])\s+|[;\n]", saved) if _ZERO_LINES[_DEBT].search(clause)]
@@ -472,12 +460,8 @@ def _presentation_claims(
     if (last_funding != end or lease_tags) and not any(f.value for f in tagged) and (repaid or absent and (undrawn_history or lease_tags)):  # fmt: skip
         borrowing_proof = " / ".join(filter(None, (proof, undrawn, *(f.row for f in tagged))))
         claims[_DEBT] = replace(presentation_zero, row=borrowing_proof)
-    borrowings = [
-        f
-        for f in liabilities
-        if f.tag not in _SEPARATE and classify(f.row.partition(" | ")[0], f.tag) != "redeemable_minority"
-    ]
-    leases = [f for f in borrowings if not classify(f.row.partition(" | ")[0], f.tag)]
+    possible = [(f, role) for f, role in roles if f.tag not in _SEPARATE and role != "redeemable_minority"]
+    leases = [f for f, role in possible if not role]
     current = {f.tag: f for f in index.values() if f.date == end and not f.dimensions}
     split = [current[t] for t in ("ContractWithCustomerLiabilityCurrent", "OperatingLeaseLiabilityCurrent",
              "StandardProductWarrantyAccrualCurrent", "OtherLiabilitiesCurrent") if t in current]  # fmt: skip
@@ -486,7 +470,7 @@ def _presentation_claims(
         other = split[-1]
         claims["Current finance lease upper bound"] = replace(other, value=other.value + other.rounding,
             row="Reconciled other current liabilities after deferred revenue, operating leases and warranty")  # fmt: skip
-    borrowings = [f for f in borrowings if not f.tag.startswith("FinanceAndOperatingLeaseLiability")]
+    borrowings = [f for f, _ in possible if not f.tag.startswith("FinanceAndOperatingLeaseLiability")]
     preferred = [f for f in operands[2:] if _PREFERRED_LINE.match(f.row) or f.tag in _TEMPORARY]
     if not preferred:
         preferred = [f for f in operands[2:] if f.tag.startswith("AdditionalPaidInCapital")]

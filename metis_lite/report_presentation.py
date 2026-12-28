@@ -17,7 +17,7 @@ from .input_confidence import weakest
 from .market_metrics import long_date, price_gap, share_caption
 from .narrative_checks import style_amounts
 from .reference_data import REPORT_LABELS as _LABELS
-from .scenario_drivers import competitive_capital, interim_sales, seasonal_sales
+from .scenario_drivers import _listed, competitive_capital, interim_sales, seasonal_sales
 from .scenario_model import case_price, comparable_model_quote
 from .scenario_records import ScenarioResult
 from .scorecard import letter_near, letter_range
@@ -32,8 +32,6 @@ BODY_NUMBER = re.compile(
     r"(?P<unit>%| (?:USD(?:/shares?)?|shares)(?![\w/])|(?(dollar)(?![.,]?\d)|(?!)))",
 )
 MONEY_RANGE = re.compile(r"\$([\d,.]+)(\s*(?:[-–—]|\bto\b)\s*)\$?([\d,.]+)\s*([mb])(?:illion)?\b", re.I)
-# Match stable parts of saved reasons, including reasons from older reports.
-_PLAIN_REASONS = tuple((pattern, reason) for pattern, reason in _LABELS["plain_reasons"])
 WITHHELD_MARK = '<span class="withheld-mark" aria-hidden="true"></span>'
 
 
@@ -122,13 +120,12 @@ def detail(ev: dict[str, Row], ref: str, title: str, text: str, inputs: list[str
 def _plain_reason(reasons: Sequence[str], *, grade: bool = True) -> str:
     if failed := [r for r in reasons if re.match(r"(?:Bear|Base|Bull) case unavailable\.|No evidence supports ", r)]:
         return " ".join(failed) + (" The grade is withheld." if grade else "")
-    if reasons and reasons[0].startswith(("Common shares on the ", "Filed shares times the ", "Uncertainty in borrowing cost ",
-        "The company has a large finance arm", "The forecast starts with the full fiscal year after ",
-        "Leaving out the options, awards and convertibles ", "The valuation letter would be ", "The filing treats shares held by consolidated entities as treasury stock", "The filings lack a complete dated share count ")):  # fmt: skip
+    if reasons and reasons[0].startswith(tuple(_LABELS["readable_reasons"])):
         return reasons[0]
     groups: dict[str, list[str]] = {}
     for reason in reasons:
-        template = next((text for pattern, text in _PLAIN_REASONS if re.search(pattern, reason, re.I)), "")
+        # Match stable parts of saved reasons, including reasons from older reports.
+        template = next((text for pattern, text in _LABELS["plain_reasons"] if re.search(pattern, reason, re.I)), "")
         if template:
             groups.setdefault(template, []).extend(re.findall(r"\b\d{4}-\d\d-\d\d\b", reason))
     template, dates = next(iter(groups.items()), ("The information needed to make a reliable assessment is missing or could not be verified", []))  # fmt: skip
@@ -174,8 +171,7 @@ def business_note(score: CalculatedScorecard) -> str:
 
     def said(within: str, reason: str, names: list[str]) -> str:
         """One plain sentence naming the parts left out for one reason."""
-        listed = ", ".join(names[:-1]) + (" and " if len(names) > 1 else "") + names[-1]
-        text = f"{within}{listed} {'was' if len(names) == 1 else 'were'} not graded: {reason}."
+        text = f"{within}{_listed(names)} {'was' if len(names) == 1 else 'were'} not graded: {reason}."
         return text[:1].upper() + text[1:]
 
     factors = cast(list[Mapping[str, Any]], score["factors"])

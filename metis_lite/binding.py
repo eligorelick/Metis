@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import math
 import re
 from collections import Counter
@@ -442,16 +441,13 @@ def _filed_observation(f: Row, sources: SourceIndex, company: Row | None, texts:
     passage = normalize(a["passage"])
     if not passage or passage not in texts[a["source"]]:
         return None
-    end = dt.date.fromisoformat(a["end"])
-    start = dt.date.fromisoformat(a["start"]) if a["start"] else None
     value = abs(a["value"]) if metric in MAGNITUDES else a["value"]
     period_type = f["period_type"]
-    if (start is None) != (period_type == "balance_sheet_date"):
+    if bool(a["start"]) == (period_type == "balance_sheet_date"):
         return None
-    if start:
-        days = (end - start).days + 1
+    if a["start"]:
         lower, upper = PERIOD_LENGTHS[period_type]
-        if not lower <= days <= upper:
+        if not lower <= xbrl.period_days(a["start"], a["end"]) + 1 <= upper:
             return None
     if not math.isfinite(value) or value != f.get("number") or a.get("inputs") or a.get("formula") or f.get("derived"):
         return None

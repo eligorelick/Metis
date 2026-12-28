@@ -135,7 +135,6 @@ class Stream:
     code: int = -1
     error: str = ""
     policy: str = ""
-    blocked_items: list[dict[str, str | None]] = field(default_factory=list)
 
 
 def _redactor(env: dict[str, str]) -> Callable[[bytes], bytes]:

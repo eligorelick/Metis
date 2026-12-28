@@ -75,34 +75,29 @@ def assess(
     retained = {key(f): f for f in [*current, *missing, *(() if balance else carried)] if key(f) not in retired}
     adverse = [f for f in retained.values() if f["stance"] == "adverse"]
     # Opposite readings of one economic event conflict; each event counts once, at its lowest reading.
-    events = {s: {f.get("event", key(f)) for f in [*current, *adverse] if f["stance"] == s} for s in ANCHORS}
-    readings: dict[str, int] = {}
+    events: dict[str, set[str]] = {}
     for f in [*current, *adverse]:
-        event = f.get("event", key(f))
-        readings[event] = min(ANCHORS[f["stance"]], readings.get(event, 100))
+        events.setdefault(f.get("event", key(f)), set()).add(f["stance"])
+    readings = [min(ANCHORS[stance] for stance in stances) for stances in events.values()]
     missing_reason = "Previously checked findings are missing or revised without dated resolution."
-    conflict = bool(events["adverse"] & events["favorable"])
-    if conflict and not balance:
-        reason = CONFLICT
-    elif adverse and not balance and any(key(f) in retained for f in carried):
-        reason = ACTIVE_ADVERSE
-    elif balance:  # a withdrawn adverse finding still counts; other missing or unreviewed evidence could move it
+    conflict = any({"adverse", "favorable"} <= stances for stances in events.values())
+    if balance:  # a withdrawn adverse finding still counts; other missing or unreviewed evidence could move it
         withdrawn = any(f["stance"] != "adverse" for f in missing)
         reason = missing_reason if withdrawn else incomplete or (BALANCE if len(readings) >= 2 else TOO_FEW)
+    elif conflict:
+        reason = CONFLICT
+    elif adverse and any(key(f) in retained for f in carried):
+        reason = ACTIVE_ADVERSE
     # An adverse finding is the lowest anchor, so missing or unreviewed evidence cannot lower the slot further.
-    elif adverse:
+    elif adverse or (current and not missing and not incomplete):
         reason = WORST_ANCHOR
     elif missing:
         reason = missing_reason
-    elif incomplete:
-        reason = incomplete
-    elif not current:
-        reason = "No substantiated economic finding."
     else:
-        reason = WORST_ANCHOR
-    score = sum(readings.values()) / len(readings) if reason == BALANCE else None
+        reason = incomplete or "No substantiated economic finding."
+    score = sum(readings) / len(readings) if reason == BALANCE else None
     return {
-        "score": min(readings.values()) if reason in (CONFLICT, ACTIVE_ADVERSE, WORST_ANCHOR) else score,
+        "score": min(readings) if reason in (CONFLICT, ACTIVE_ADVERSE, WORST_ANCHOR) else score,
         "adverse": adverse,
         "conflict": conflict,
         "reason": reason,
@@ -199,10 +194,8 @@ def _excerpt(text: str, start: int, stop: int) -> str:
 
 def checklist(company: dict[str, Any], sources: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Build the adverse filing search used by both research and grading, with all sightings retained."""
-    return _checklist(company, own_sources(company, sources))
+    filed = own_sources(company, sources)
 
-
-def _checklist(company: dict[str, Any], filed: dict[str, Any]) -> dict[str, dict[str, Any]]:
     @cache
     def sentences(sid: str) -> tuple[int, list[tuple[int, str]]]:
         """Return the excluded-heading count and numbered sentences of a saved filing."""
@@ -302,11 +295,10 @@ def confirms_end(finding: dict[str, Any], company: dict[str, Any]) -> bool:
     return bool(finding.get("official")) and finding["filed"] <= _cutoff(company) or eligible_filing(finding, company)
 
 
-def _ends(r: dict[str, Any], target: dict[str, Any] | None, carried: list[Any], findings: list[Any]) -> bool:
+def _ends(r: dict[str, Any], target: dict[str, Any] | None, known: list[dict[str, Any]]) -> bool:
     """Check that a finding the resolution was judged against is still on record and older than the resolution."""
     if not target or r["stance"] != "resolution":
         return False
-    known = [*carried, *(f for f in findings if f["stance"] == "adverse")]
     return any(
         t["filed"] < r["filed"] and any(t == {key: f.get(key) for key in t} for f in known)
         for t in (target, *r.get("also", []))
@@ -340,7 +332,7 @@ def bind_claims(
             continue
         sightings: list[dict[str, Any]] = []
         if claim.get("score_candidate"):
-            inventory = inventory or _checklist(company, filed)
+            inventory = inventory or checklist(company, sources)
             _, sightings = _matched_candidate(claim, inventory[slot]["candidates"])
         if sightings:
             claim["scorecard_binding"] = {"sightings": sightings}
@@ -354,7 +346,7 @@ def bind_claims(
         named = [f for f in history.get("adverse", {}).get(slot, []) if f["resolution_id"] == candidate_id]
         keys = dict.fromkeys([candidate_id, event, *(f.get("event", "") for f in named)])
         matter = [f for f in [*named, *(f for key in keys for f in opened.get((slot, key), []))] if f["filed"] < day]
-        inventory = inventory or _checklist(company, filed)
+        inventory = inventory or checklist(company, sources)
         last = {c["id"]: max(s["filed"] for s in c["sightings"]) for c in inventory[slot]["candidates"]}
         if any(last.get(f["resolution_id"], "") > day for f in matter):
             continue  # a filing after the end still states the weakness, whether or not the agent quoted it
@@ -570,9 +562,9 @@ def _assess_slot(
     unresolved = [key for key, claims in state["candidate_dispositions"].items() if not claims]
     findings = {f["fingerprint"]: f for f in candidates if f["stance"] not in ("resolution", "screened")}
     prior = old.get("retained_findings", [])
-    own = list(findings.values())
-    resolutions = [r for r in candidates if _ends(r, r["resolution_target"], carried, own)]
-    reported = [r for r in candidates if _ends(r, r.get("reported_end"), carried, own)]
+    known = [*carried, *(f for f in findings.values() if f["stance"] == "adverse")]
+    resolutions = [r for r in candidates if _ends(r, r["resolution_target"], known)]
+    reported = [r for r in candidates if _ends(r, r.get("reported_end"), known)]
     retired = retirement_dates((history or {}).get("retired", {}).get(slot, {}), resolutions)
     resolved = {
         f["fingerprint"]

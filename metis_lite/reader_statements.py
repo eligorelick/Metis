@@ -49,8 +49,7 @@ _BANK = re.compile(
     r"\b(?:regulatory capital|capital adequacy|capital ratios?|credit quality|loans?|charge.offs)\b", re.I
 )
 _STOP = re.compile(r"^(?:part (?:ii|iii|iv)\b|item [27]\.? management|signatures)", re.I)
-_PERIOD_TAGS = {"Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet",
-                "NetIncomeLoss", "ProfitLoss", "EarningsPerShareDiluted", "NetCashProvidedByUsedInOperatingActivities"}  # fmt: skip
+_PERIOD_TAGS = set(FILING_CONCEPTS["reader_period_tags"])
 
 
 def sections(content: str, bank: bool) -> list[str]:

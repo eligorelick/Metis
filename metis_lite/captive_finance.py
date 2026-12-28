@@ -29,16 +29,16 @@ def _material(segment: float, total: float) -> bool:
 
 def _external_debt(
     primary: str, supplemental: str, industrial: str, finance: str, columns: str
-) -> tuple[int, int, list[str]] | None:
+) -> tuple[int, int, list[str]]:
     industrial_debt = finance_debt = 0
     debt_passages = []
     for label in ("Short-term borrowings", "Long-term debt due within one year", "Long-term debt due after one year"):
         block = re.search(rf"^{label}:\n((?:(?:{columns}) \| [^\n]+\n)+)", primary, re.M)
         if not block:
-            return None
+            raise ValueError(label)
         external = [_cells(block[1], name, 1)[0] if name + " | " in block[1] else 0 for name in (industrial, finance)]
         if min(external) < 0 or sum(external) != _cells(supplemental, label, 1)[0]:
-            return None
+            raise ValueError(label)
         industrial_debt += external[0]
         finance_debt += external[1]
         debt_passages.append(block[0])
@@ -121,12 +121,11 @@ def disclosures(text: str, end: str) -> dict[str, tuple[float, str]]:
         if cash[3] != 0 or min(cash[:3]) < 0 or min(assets[:3]) <= 0 or not 0 < assets[0] - assets[2] <= assets[1]:
             return result
 
-        debt = _external_debt(primary[1], supplemental[1], industrial, finance, f"{i}|{f}")
+        industrial_debt, finance_debt, debt_passages = _external_debt(
+            primary[1], supplemental[1], industrial, finance, f"{i}|{f}"
+        )
     except ValueError:
         return result
-    if debt is None:
-        return result
-    industrial_debt, finance_debt, debt_passages = debt
 
     material = _material(assets[2], assets[0]) or _material(finance_debt, industrial_debt + finance_debt)
     asset_passage = next(line for line in supplemental[1].splitlines() if line.startswith("Total assets | "))

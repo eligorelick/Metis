@@ -43,10 +43,6 @@ OPERATING_CAPITAL_EFFECTS = {**OPERATING_CAPITAL_COMPONENTS, **OPERATING_CAPITAL
 CHANGE_EXTENSION = re.compile(r"(?!(?:us-gaap|ifrs-full|dei):)[\w.-]+:IncreaseDecreaseIn[A-Z]\w*")
 TAGS["cash_taxes_paid"] = ["IncomeTaxesPaid"]
 
-IFRS_TAGS: dict[str, list[str]] = _CATALOG["ifrs"]
-for _metric, _tags in IFRS_TAGS.items():
-    TAGS[_metric].extend("ifrs-full:" + tag for tag in _tags)
-
 ANNUAL_TAX_TAGS = {
     tag for metric in ("cash_taxes", "cash_taxes_paid", "pretax_income", "income_tax_expense") for tag in TAGS[metric]
 }
@@ -131,9 +127,7 @@ def filed_statement(
         form = fields[5].partition(" filed ")[0] if len(fields) == 6 else ""
     policy: dict[str, Any] = {"foreign_research": foreign}
     if form.removesuffix("/A") == "8-K" and not foreign:
-        policy["earnings_index"] = [
-            s for s in (index or [source]) if not s.get("rival") and earnings_filing(s, str(authority["cik"]))
-        ]
+        policy = statement_policy(index or [source], str(authority["cik"])) | policy
     return statement_source(policy, {**authority, "form": form})
 
 
@@ -348,8 +342,7 @@ def statement_concepts() -> dict[str, tuple[str, str]]:
 @cache
 def paired_statement_tags() -> dict[str, tuple[str, ...]]:
     """Give the reader exact concepts for the same measure, with total lines first."""
-    groups = {metric: tuple(tags) for metric, tags in TAGS.items()}
-    groups.update({metric: tuple(tags) for metric, tags in _CATALOG["paired_statement_overrides"].items()})
+    groups: dict[str, list[str]] = TAGS | _CATALOG["paired_statement_overrides"]
     return {
         metric: tuple(dict.fromkeys(tag if ":" in tag else f"us-gaap:{tag}" for tag in tags))
         for metric, tags in groups.items()
@@ -494,12 +487,7 @@ def _identify_rows(data: dict[str, Any], rows: list[dict[str, Any]]) -> None:
 
 def _append_zero_preferred_equity(rows: list[dict[str, Any]], currency: str) -> None:
     for r in list(rows):
-        if (
-            r["tag"] == "PreferredStockSharesOutstanding"
-            and r["unit"] == "shares"
-            and r["val"] == 0
-            and r["kind"] == "instant"
-        ):
+        if r["tag"] == "PreferredStockSharesOutstanding" and r["val"] == 0 and r["kind"] == "instant":
             zero = {
                 **r,
                 "tag": "NoPreferredSharesOutstanding",
@@ -542,12 +530,9 @@ def extract(data: dict[str, Any], as_of: str, currency: str = "") -> dict[str, A
     revisions = [r for r in revisions if (r["tag"], fact_scope(r)) in retained]
     _append_zero_preferred_equity(rows, currency)
     rows += _operating_income(rows)
-    part = sorted(
-        {r["end"] for r in rows if r["kind"] == "part_year" and r["tag"] in anchors and r["end"] > fy_ends[-1]}
-    )
-    interim = part[-1] if part else None
-    prior = next((r["end"] for r in rows if interim and r["kind"] == "part_year" and r["tag"] in anchors
-                  and r["end"] < fy_ends[-1] and one_year_apart(r["end"], interim)), None)  # fmt: skip
+    part = [r["end"] for r in rows if r["kind"] == "part_year" and r["tag"] in anchors]
+    interim = max((end for end in part if end > fy_ends[-1]), default=None)
+    prior = next((end for end in part if interim and end < fy_ends[-1] and one_year_apart(end, interim)), None)
     order = {tag: i for i, tag in enumerate(statement_concepts())}
     rows.sort(key=lambda r: (order.get(r["tag"], len(order)), r["end"], r["days"]))
     return {

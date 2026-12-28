@@ -88,10 +88,8 @@ def spending_groups(rows: list[Row]) -> list[list[Row]]:
     if primary:
         return list(tags.values())
     groups = [tags[t] for group in CAPEX_COMPONENTS if (t := next((k for k in group if k in tags), ""))]
-    fallback = tags.get("capital_expenditures") or tags.get(
-        "Purchases of property and equipment in investing cash flows"
-    )
-    return groups or ([fallback] if fallback else [])
+    fallbacks = ("capital_expenditures", "Purchases of property and equipment in investing cash flows")
+    return groups or [tags[t] for t in fallbacks if t in tags][:1]
 
 
 def with_spending_totals(figures: list[Row]) -> list[Row]:
@@ -126,10 +124,8 @@ def consolidated(row: dict[str, Any]) -> bool:
 def filing_form(row: Row, sources: dict[str, Any]) -> str:
     """Read the statement form from its saved source or structured citation."""
     a = row.get("authority") or {}
-    citation = a.get("passage", "").rsplit(" | ", 1)[-1].split(" filed ", 1)
-    form = a.get("form") or (
-        citation[0] if len(citation) == 2 else sources.get(a.get("source", ""), {}).get("form", "")
-    )
+    cited, filed, _ = a.get("passage", "").rsplit(" | ", 1)[-1].partition(" filed ")
+    form = a.get("form") or (cited if filed else sources.get(a.get("source", ""), {}).get("form", ""))
     return form.removesuffix("/A")
 
 
@@ -205,10 +201,7 @@ def regulatory_inputs(
         metric = claim.get("question", "").removeprefix("scorecard.feature.")
         if metric not in CET1_LABELS or not (source := _checked_source(claim, filed)):
             continue
-        source_id = claim.get("source", "")
-        passage = " ".join(claim.get("passage", "").split())
-        if not source.get("period"):
-            continue
+        passage = " ".join(claim["passage"].split())
         approach = re.findall(r"\b(standardized|advanced) approach\b", passage, re.I)
         amounts = re.findall(r"(?<![\d.])(\d+(?:\.\d+)?)\s*%", passage)
         if len(set(a.lower() for a in approach)) != 1 or len(amounts) != 1:
@@ -216,7 +209,7 @@ def regulatory_inputs(
         if not all(re.search(pattern, passage, re.I) for pattern in CET1_LABELS[metric]):
             continue
         value = float(amounts[0])
-        end = source["period"]
+        end = source.get("period") or ""
         try:
             period = date.fromisoformat(end)
         except ValueError:
@@ -228,7 +221,7 @@ def regulatory_inputs(
         authority = filed_authority(
             cik=str(company["cik"]), metric=metric, basis=basis, start="", end=end,
             filed=source["filed"], accession=source["accession"], unit="percent", scale="units",
-            value=value, source=source_id, passage=claim["passage"],
+            value=value, source=claim["source"], passage=claim["passage"],
         )  # fmt: skip
         if authority and 0 <= value <= 100:
             immutable = hashlib.sha256(repr(authority).encode()).hexdigest()[:20]

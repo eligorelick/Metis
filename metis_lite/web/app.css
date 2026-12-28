@@ -1,6 +1,4 @@
 :root {
-  --sans: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --radius: 4px;
   --gutter: clamp(20px, 4vw, 56px);
 }
 * { box-sizing: border-box; }
@@ -48,8 +46,7 @@ svg:not(.lockup) { flex: none; }
 .home-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(345px, .82fr); align-items: end; gap: 28px 8%; }
 .lede { max-width: 43ch; margin-top: 11px; font-size: 16px; }
 #ask { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
-.field label { display: grid; gap: 6px; font-size: 14px; font-weight: 550; }
-.field label { margin-bottom: 6px; }
+.field label { display: grid; gap: 6px; margin-bottom: 6px; font-size: 14px; font-weight: 550; }
 #ask .hint { grid-column: 1/-1; }
 .setup, .note-box { margin-top: 24px; padding: 18px 20px; border-left: 3px solid var(--border); background: var(--surface); }
 .setup > p, .setup li p, .note-box p { margin: 4px 0; color: var(--muted); font-size: 14px; }
@@ -111,7 +108,7 @@ summary::-webkit-details-marker { display: none; }
 .steps [data-state="stopped"] .station { border-color: var(--stop); color: var(--stop); }
 .note-box { border-color: var(--stop); }
 .run-body { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: clamp(24px, 4vw, 58px); margin-top: 28px; }
-.run-body h3, .setting-section h2 { font-size: 18px; line-height: 1.35; letter-spacing: -.02em; }
+.run-body h3 { font-size: 18px; line-height: 1.35; letter-spacing: -.02em; }
 .run-evidence { padding-right: clamp(22px, 4vw, 55px); border-right: 1px solid var(--line); }
 .latest { margin: 8px 0 21px; font-size: clamp(17px, 1.8vw, 23px); font-weight: 550; line-height: 1.35; overflow-wrap: anywhere; }
 .run-evidence details { border-top: 1px solid var(--line); }
@@ -125,8 +122,6 @@ summary::-webkit-details-marker { display: none; }
 .stats div { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding-block: 8px; border-bottom: 1px solid var(--line); }
 .stats dt, .stats small, .stats dd.unavailable { color: var(--muted); font-size: 14px; font-weight: 400; }
 .stats dd { font-size: 17px; font-weight: 600; }
-.settings-form { margin-top: 25px; border-top: 1px solid var(--ink); }
-.settings-actions { padding-top: 20px; }
 .reader { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: calc(100vh - 64px); }
 .rail { position: sticky; top: 64px; align-self: start; height: calc(100vh - 64px); overflow: auto; padding: 26px 20px; border-right: 1px solid var(--line); }
 .rail h1 { font-size: 23px; }
@@ -165,20 +160,15 @@ summary::-webkit-details-marker { display: none; }
   .steps { flex-direction: column; margin-top: 20px; padding-bottom: 20px; }
   .steps li { flex-direction: row; gap: 12px; min-height: 32px; text-align: left; }
   .steps li:not(:last-child)::after { top: 50%; left: 12px; width: 2px; height: 100%; }
-  .run-body { grid-template-columns: 1fr; gap: 15px; }
+  .run-body { grid-template-columns: 1fr; gap: 24px; }
   .run-evidence { padding: 0; border: 0; }
-  .run-body { gap: 24px; }
 }
 @media print { .top, .rail { display: none; } .reader { display: block; } }
 
-.settings-form { max-width: 760px; }
+.settings-form { max-width: 760px; margin-top: 25px; border-top: 1px solid var(--ink); }
 .settings-form h2 { margin-top: 28px; }
-.stage-settings { display: flex; flex-wrap: wrap; gap: 12px; padding: 12px; margin: 12px 0; border: 1px solid var(--line); border-radius: var(--radius); }
+.stage-settings { display: flex; flex-wrap: wrap; gap: 12px; min-width: 0; padding: 12px; margin: 12px 0; border: 1px solid var(--line); border-radius: 4px; }
 .stage-settings label:not([hidden]) { display: grid; gap: 4px; flex: 1 1 155px; }
 .stage-settings select, .stage-settings input { min-width: 0; padding: 8px; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
-.settings-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-.stage-settings[hidden], .settings-actions [hidden] { display: none; }
-
+.settings-actions { gap: 10px; padding-top: 20px; }
 .settings-form p { margin: 8px 0; }
-.settings-form select { max-width: 100%; }
-.stage-settings { min-width: 0; }

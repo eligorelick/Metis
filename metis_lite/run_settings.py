@@ -8,10 +8,11 @@ import json
 import os
 import re
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from . import codex_auth, codex_transport, market_yahoo, provider_auth
+from . import codex_auth, codex_transport, market_yahoo, provider_auth, sec
 from .storage import read as read
 from .storage import write as write
 
@@ -35,13 +36,16 @@ def _provider(model: str) -> str:
     return "claude" if model in REPORT_MODELS["claude"] else "codex"
 
 
+def _filing_pair(models: Iterable[str]) -> dict[str, Any]:
+    return {role: {"model": model, "effort": "low"} for role, model in zip(("reader", "checker"), models, strict=True)}
+
+
 def reader_default(case: str = "claude") -> dict[str, Any] | None:
     """Return the calibrated independent pair for the current sign-ins."""
     if models := FILING_MODELS.get(case):
         first, second = map(_provider, models)
-        return {"provider": first, **({"checker_provider": second} if first != second else {}),
-                **{role: {"model": model, "effort": "low"}
-                   for role, model in zip(("reader", "checker"), models, strict=True)}}  # fmt: skip
+        checker = {"checker_provider": second} if first != second else {}
+        return {"provider": first, **checker, **_filing_pair(models)}
     return None
 
 
@@ -250,12 +254,10 @@ def read_defaults(path: Path) -> dict[str, Any]:
 
 def contact(data: dict[str, Any]) -> str:
     """Return the SEC contact in the supplied settings or from the local SEC configuration."""
-    from .sec import edgar_contact
-
     if data.get("edgar_contact"):
         return str(data["edgar_contact"])
     with contextlib.suppress(RuntimeError):
-        return edgar_contact()
+        return sec.edgar_contact()
     return ""
 
 
@@ -266,10 +268,7 @@ def _claude_reader_pair(report: dict[str, dict[str, str]]) -> dict[str, Any] | N
     if default is None or not chosen or FABLE in chosen:
         return default
     pair = [model for model in dict.fromkeys((*chosen, OPUS, SONNET)) if model in MODELS and model != FABLE][:2]
-    return {
-        "provider": "claude",
-        **{role: {"model": model, "effort": "low"} for role, model in zip(("reader", "checker"), pair, strict=True)},
-    }
+    return {"provider": "claude", **_filing_pair(pair)}
 
 
 def initial(data: dict[str, Any], catalog: dict[str, list[str]] | str | None = None) -> dict[str, Any]:
@@ -286,8 +285,7 @@ def initial(data: dict[str, Any], catalog: dict[str, list[str]] | str | None = N
         eligible = [model for model, efforts in (catalog or {}).items() if "low" in efforts]
         if len(eligible) < 2:
             raise ValueError("Automatic Codex filing checks need two models supporting low effort.")
-        policy = {"provider": "codex", **{role: {"model": model, "effort": "low"} for role, model in
-                  zip(("reader", "checker"), eligible[:2], strict=True)}}  # fmt: skip
+        policy = {"provider": "codex", **_filing_pair(eligible[:2])}
     if policy is None:
         policy = _claude_reader_pair(report) if case == "claude" else reader_default(case)
     if policy is not None:

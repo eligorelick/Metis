@@ -33,6 +33,7 @@ class Spec:
     name: str
     title: str
     groups: list[str]
+    filing_items: str
     focus: str
     tool_calls: int
     budget: float
@@ -160,10 +161,7 @@ def task_prompt(spec: Spec, company: dict[str, Any], playbook: str | None, sourc
         for slot, findings in (scorecard_history or {}).get("adverse", {}).items():
             if scorecard_evidence.SLOTS[slot] != family or not findings:
                 continue
-            lines.append(
-                f"Prior adverse findings for {slot}. To propose a resolution, use the listed ID as score_candidate "
-                "and quote a later filing, government document or dated page that explicitly ends the specific finding."
-            )
+            lines.append(stage_instructions("research-prior-findings").format(slot=slot))
             for finding in findings:
                 lines.append(
                     f"- {finding['resolution_id']} | {finding['filed']} | {finding['url']} | {finding['passage']}"
@@ -171,9 +169,7 @@ def task_prompt(spec: Spec, company: dict[str, Any], playbook: str | None, sourc
     if spec.name == "financials":
         lines.append(stage_instructions("research-financial-features"))
     if company.get("annual_form") == "20-F":
-        lines.append(
-            "Use the 20-F consolidated statements and subsequent 6-Ks. Quote amounts in the reporting currency; distinguish convenience translations, ADRs and ordinary shares."
-        )
+        lines.append(stage_instructions("research-foreign-filer"))
     return "\n".join(lines) + "\n"
 
 
@@ -187,12 +183,6 @@ def system_prompt(spec: Spec, *, codex: bool = False) -> str:
 
 
 TOOLS = ["Read", "Grep", "Glob", "WebSearch", web.MCP_TOOL]
-ITEMS = {
-    "business": "1 1A 2 7 8 15 I-1 I-2 II-1A", "sector": "1 1A 7 I-2",
-    "leadership": "1 1A 3 5 7 8 9 9A 10 11 12 13 15 I-1 I-2 I-4 II-1 II-1A II-2 II-3",
-    "financials": "5 7 7A 8 9A I-1 I-2 I-3 I-4", "risks": "1A 3 7 7A 8 9B I-2 II-1 II-1A",
-    "peers": "1 1A II-1A", "rivals": "1 1A 7 I-2",
-}  # fmt: skip
 CODEX_SOURCES = stage_instructions("codex-sources")
 
 
@@ -202,7 +192,7 @@ def _codex_research(run_dir: Path) -> bool:
 
 
 def _selected_filings(spec: Spec, sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    items = ITEMS.get(spec.name, "").split()
+    items = spec.filing_items.split()
     return [
         src
         for src in sources
@@ -336,8 +326,5 @@ def repair(run_dir: Path, company: dict[str, Any], agent: str, failed: list[dict
 
 def repair_pending(run_dir: Path, agent: str, failed: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Return the failed claims for this run and agent that have no saved repair attempt."""
-    path = run_dir / "agents" / "repairs" / f"{agent}.json"
-    if not path.exists():
-        return failed
-    asked = set(json.loads(path.read_text(encoding="utf-8"))["asked"])
+    asked = read(run_dir / "agents" / "repairs" / f"{agent}.json", {"asked": []})["asked"]
     return [it for it in failed if it["id"].split(".", 1)[1] not in asked]

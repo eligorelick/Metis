@@ -68,9 +68,7 @@ def url_problem(url: str) -> str:
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return "Only http and https links can be fetched."
     if second_hand(parsed.hostname):
-        return ("This site repackages share-price data, stock opinion or press releases and is not used as "
-                "a source. Find the original: the company's filing, the official body, or the publisher "
-                "that reported the fact.")  # fmt: skip
+        return str(SOURCE_REFERENCE["second_hand_refusal"])
     if len(url) > 400 or len(parsed.query) > 200:
         return "Very long links are not fetched."
     if not public_host(parsed.hostname):
@@ -113,7 +111,6 @@ def fetch_page(url: str, run_dir: Path, cache_dir: Path) -> dict[str, Any]:
     is_filing = is_sec and sec_filing(parsed.path)  # only a filed document counts as an SEC filing
     sid = hashlib.sha256(url.encode()).hexdigest()[:12]
     folder = run_dir / "sources" / "web"
-    folder.mkdir(parents=True, exist_ok=True)
     meta_path = folder / f"{sid}.json"
     if meta_path.exists():
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -178,11 +175,7 @@ def _call(args: dict[str, Any], run_dir: Path, cache_dir: Path) -> tuple[str, bo
     if "error" in result:
         return result["error"], True
     text = result.pop("text")
-    head = (
-        f"source id: {result['id']}\nurl: {result['url']}\ntitle: {result['title']}\n"
-        f"publication date in the page's metadata: {result.get('published') or 'none'} (the checker sees only "
-        "this date; name no other date unless the passage states it)\n"
-    )
+    head = SOURCE_REFERENCE["page_header"].format(day=result.get("published") or "none", **result)
     cut = len(text) > RETURN_CHARS
     body = text[:RETURN_CHARS] + (f"\n[cut at {RETURN_CHARS} characters; Read {result['id']} for more]" if cut else "")
     return head + NOTICE + body, False

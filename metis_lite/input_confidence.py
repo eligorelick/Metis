@@ -80,10 +80,6 @@ def _note(rows: Iterable[Row], name: str, status: str, detail: str, refs: list[s
         row["cross_checks"].append(check)
 
 
-def _untested(rows: Iterable[Row], name: str, detail: str) -> None:
-    _note(rows, name, "untested", detail, [])
-
-
 def authority_error(row: Row, company: Row) -> str:
     """Validate the issuer, numeric observation, filing and cutoff before comparing amounts."""
     a = row.get("authority") or {}
@@ -286,7 +282,7 @@ def _period_checks(rows: list[Row], structured: Row) -> None:
             rounding = precision(e) * s["value"] + precision(s) * abs(e["value"]) + precision(i)
             _accounting_identity([e, s, i], eps_check, e["value"] * s["value"], i["value"], rounding)
         elif eps:
-            _untested(eps, eps_check, "Matching diluted common income and weighted shares are required.")
+            _note(eps, eps_check, "untested", "Matching diluted common income and weighted shares are required.", [])
     _balance_identity(rows, structured)
 
 
@@ -318,7 +314,7 @@ def _balance_identity(rows: list[Row], structured: Row) -> None:
             ):
                 _accounting_identity([row], name, assets, liabilities + equity, financial._precision(row))
                 continue
-        _untested([row], name, "Complete, same-accession consolidated operands unavailable.")
+        _note([row], name, "untested", "Complete, same-accession consolidated operands unavailable.", [])
 
 
 def assess(
@@ -431,7 +427,7 @@ def _scale_checks(rows: list[Row], structured: Row, splits: list[str], currency:
         """Record a magnitude comparison with its operands."""
         amounts = {p["value"] for p in peers}
         if value is None or value == 0 or len(amounts) != 1 or 0 in amounts:
-            _untested([r], name, "A nonzero, dimensionally comparable reference is unavailable.")
+            _note([r], name, "untested", "A nonzero, dimensionally comparable reference is unavailable.", [])
             return False
         ratio = abs(value / amounts.pop())
         flag = ratio >= (10 if r.get("period_start") else limit) or ratio <= 1 / limit

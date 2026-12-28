@@ -8,6 +8,7 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from contextlib import closing
 from datetime import date
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -186,15 +187,12 @@ def _technical_grade(ticker: str | None, cutoff: date, history: list[Row], grade
 
 def _market_measures(price: Row) -> dict[str, MarketMeasure]:
     market: dict[str, MarketMeasure] = {}
-    valuation = "A reconciled positive base value and comparable dated price are required."
-    technicals = "A full year of comparable split-adjusted prices is required. Dividends are excluded."
-    for key, knots, reason in (("valuation", (), valuation), ("technicals", (-40, -15, 0, 20, 50), technicals)):
+    for key, row in SCORECARD_RUBRIC["market"].items():
         error = price.get("error" if key == "valuation" else "history_error")
-        if isinstance(error, str) and error:
-            reason = error
+        reason = error if isinstance(error, str) and error else row["requirement"]
         market[key] = MarketMeasure(
             score=None, status="unavailable", value=None, letter=None, coverage=0, reason=reason,
-            knots=list(zip(knots, POINTS, strict=True)) if knots else [], inputs=[], price_date=None,
+            knots=list(zip(row["knots"], POINTS, strict=True)) if row["knots"] else [], inputs=[], price_date=None,
             market_basis=None, positive=[], negative=[], unavailable=[reason],
         )  # fmt: skip
     return market
@@ -326,7 +324,7 @@ def _financial_factor(
     facts.used, facts.notes, facts.positives, facts.negatives, facts.alternate_label = {}, [], [], [], ""
     score, value, cap = None, None, None
     measurement: Row = {}
-    conflict = False
+    refusal = ""
     anchors = PAYOUT_POINTS if bank and key == "capital_allocation" else POINTS
     try:
         if route_name == "research_only" and key not in ROUTE_NEUTRAL:
@@ -345,7 +343,6 @@ def _financial_factor(
                 first, *_, last = facts.dates(4)
                 label = label.replace("Three-year ", "").replace("three-year ", "")
                 label = f"{label[:1].upper() + label[1:]} ({first} to {last}, annualized)"
-        reason = label + "."
         if not _number(value):
             raise Unavailable("Arithmetic falls outside the supported range.")
         if not bank and key == "balance_sheet" and facts.balance_estimated and len({
@@ -359,16 +356,14 @@ def _financial_factor(
         if cap is not None:
             score = min(cap, score)
     except Unavailable as exc:
-        reason = str(exc)
-        conflict = reason.startswith("Conflicting ")
+        refusal = str(exc)
     if (
         key == "balance_sheet"
         and not bank
         and any(r["metric"] == captive_finance.SCOPE and r["value"] == 1 for r in facts.used.values())
     ):
         label = INDUSTRIAL_BALANCE
-        if score is not None:
-            reason = label + "."
+    reason = refusal or label + "."
     evidence = _factor_evidence(key, features, facts, label, value, score)
     shown_inputs = [_raw(r) for r in facts.used.values()]
     confidence = input_confidence.weakest(r["confidence"] for r in shown_inputs)
@@ -382,10 +377,10 @@ def _financial_factor(
     factor = FinancialMeasure(
         id=key, label=label, unit="percentage_points" if bank and key == "balance_sheet" else "percent",
         score=score, value=value, score_cap=cap, confidence=confidence if score is not None else None,
-        conflict=conflict, weight=weight, knots=list(zip(knots, anchors, strict=True)) if knots else [],
-        reason=reason, notes=facts.notes, positive=facts.positives, negative=facts.negatives,
-        unavailable=[reason] if score is None else [], inputs=shown_inputs, evidence=evidence,
-        calculation_ids=calculations,
+        conflict=refusal.startswith("Conflicting "), weight=weight,
+        knots=list(zip(knots, anchors, strict=True)) if knots else [], reason=reason, notes=facts.notes,
+        positive=facts.positives, negative=facts.negatives, unavailable=[reason] if score is None else [],
+        inputs=shown_inputs, evidence=evidence, calculation_ids=calculations,
     )  # fmt: skip
     if measurement:
         factor["measurement"] = measurement
@@ -453,16 +448,14 @@ def build(
         for (key, (label, knots)), weight in zip(rubric.items(), FINANCIAL_WEIGHTS, strict=True)
     ]
     families = _qualitative_families(qual)
-    factors: list[FinancialFactor | QualitativeFamily] = [*financial, *families]
     # An ungraded family's areas count as missing parts of the business grade.
     slots = [WeightedScore(score=s["score"] if f["score"] is not None else None, weight=s["weight"],
                            confidence=s.get("confidence")) for f in families for s in f["slots"]]  # fmt: skip
-    all_slots: list[WeightedScore] = [*financial, *slots]
     observed_fundamentals = sum(f["score"] is not None for f in financial)
     method = SCORECARD_RUBRIC["method"]
     required = method["minimum_observed_fundamentals"]
     sufficient = observed_fundamentals >= required
-    aggregate = _summary(all_slots, allowed=route_name != "research_only" and sufficient)
+    aggregate = _summary([*financial, *slots], allowed=route_name != "research_only" and sufficient)
     reason = "Scored on the factors and evidence areas that could be graded, over the weight they cover."
     if route_name == "research_only":
         reason = "This type of company needs a different grading method."
@@ -487,7 +480,7 @@ def build(
         route=route_name, currency=facts.currency, fiscal_year_end=annual, fiscal_year_days=days,
         fiscal_year_weeks=days // 7 if days in (364, 371) else None,
         business=business, qualitative_history=(evidence_history or {}).get("coverage", {}),
-        fundamentals=_summary(financial, allowed=sufficient), factors=factors,
+        fundamentals=_summary(financial, allowed=sufficient), factors=[*financial, *families],
         market=_market_score(company, valuation or {}, price or {}, market_history or [], route_name, fact_ids),
         rubric={"bands": BANDS, **method, "reuse": method["reuse"].copy()},
     )  # fmt: skip
@@ -668,14 +661,10 @@ def save(
     stored = json.loads((run_dir / FILENAME).read_bytes()) if (run_dir / FILENAME).exists() else {}
     saved = load(run_dir) if stored.get("rubric_version", VERSION) == VERSION and stored else None
     previous: Mapping[str, Any] | None = saved
-
-    def calculate(history: Row) -> Scorecard:
-        """Return the scorecard built from the saved findings and the supplied prior history."""
-        return from_run(run_dir, company, rows, calcs, claims, sources, valuation, price, history, previous)
-
+    calculate = partial(from_run, run_dir, company, rows, calcs, claims, sources, valuation, price)
     path = _history_path(run_dir, company, history_root)
     if path is None:
-        result = calculate({"coverage": {"status": "disabled", "reports": {}}})
+        result = calculate({"coverage": {"status": "disabled", "reports": {}}}, previous)
     else:
         # New connections see either the last completed snapshot or the fully committed new one.
         with closing(sqlite3.connect(path, timeout=30)) as db, db:
@@ -687,7 +676,7 @@ def save(
             history = _history(db, company, run_dir)
             if saved and saved["qualitative_history"].get("status") in ("no_prior_report", "prior_report"):
                 previous = previous_inventory(saved)
-            result = calculate(history)
+            result = calculate(history, previous)
             db.execute(
                 "INSERT OR IGNORE INTO reports VALUES (?, ?, ?, ?)",
                 (result["cik"], result["as_of"], run_dir.name, json.dumps(_journal_entry(result), sort_keys=True)),

@@ -8,13 +8,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from functools import lru_cache
-from typing import Any
 
-from .figures import DEBT_METRICS, MAGNITUDES
+from .figures import DEBT_METRICS, MAGNITUDES, Row
 from .same_date_claims import _ZERO_LINES
 from .text import normalize
 
-Row = dict[str, Any]
 Amount = tuple[Decimal, Decimal]
 Column = list[tuple[str, str, str]]
 SCALE = {"units": 0, "thousands": 3, "millions": 6, "billions": 9}
@@ -154,10 +152,8 @@ def balance_zero(request: Row, sections: list[str], tags: Sequence[Amount]) -> R
     disclosure = re.sub(rf"\b(?:{gloss})", "", "\n".join(sections), flags=re.I)
     if not tags and re.search(embedded, disclosure, re.I):
         return Reading(reason=UNRESOLVED_CAPTION)
-    for table in _columns(request["end"], tuple(sections)):
-        if result := _balance_column(metric, table):
-            return result
-    return Reading(reason=NO_VOTES)
+    results = (_balance_column(metric, table) for table in _columns(request["end"], tuple(sections)))
+    return next(filter(None, results), Reading(reason=NO_VOTES))
 
 
 def _balance_column(metric: str, table: Column) -> Reading | None:

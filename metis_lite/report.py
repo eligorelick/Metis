@@ -158,8 +158,8 @@ def figures_table(figs: list[Row], calcs: list[Row], *, ticker: str = "") -> str
         """One row per figure with a cell per (period type, period end) column, labelling missing cells."""
         annual = columns[0][0] == "fiscal_year"
 
-        def _row(title: str, cells: dict[tuple[str, str], str], missing: str) -> str:
-            values = "".join(cells.get(col, f"<td class='n note'>{missing}</td>") for col in columns)
+        def _row(title: str, cells: dict[tuple[str, str], str]) -> str:
+            values = "".join(cells.get(col, "<td class='n note'>—</td>") for col in columns)
             return f"<tr><th>{title}</th>{values}</tr>" if cells else ""
 
         rows = []
@@ -189,14 +189,14 @@ def figures_table(figs: list[Row], calcs: list[Row], *, ticker: str = "") -> str
             if point and cells:  # a balance has no year-to-date value
                 cells |= {col: "<td class='n note'>—</td>" for col in columns if col[0] == "year_to_date"}
             basis = f" <span class='small'>({'as of date shown' if point else 'year ended'})</span>"
-            rows.append(_row(esc(METRICS[metric]) + (basis if annual or point else ""), cells, "—"))
+            rows.append(_row(esc(METRICS[metric]) + (basis if annual or point else ""), cells))
         for prefix, label in (HISTORICAL_CALCS if annual else {}).items():
             cells = {}
             for col in columns:
                 if k := by_calc.get(f"{prefix}_{col[1]}"):
                     amount = presentation.amount(k["value"], k["unit"])
                     cells[col] = _cell("calc:" + k["id"], _level(k.get("figure_inputs", [])), amount)
-            rows.append(_row(label, cells, "—"))
+            rows.append(_row(label, cells))
         heads = (end if annual else f"{binding.PERIODS[kind].capitalize()} {end}" for kind, end in columns)
         head = "".join(f"<th class='n'>{esc(heading)}</th>" for heading in heads)
         return f"<div class='wrap'><table><thead><tr><th>Figure</th>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
@@ -364,11 +364,7 @@ def rival_block(rows: list[Row]) -> str:
         named.setdefault(r["basis"]["text"], []).append(r["name"])
     how = "; ".join(f"{', '.join(names)}: {basis}" for basis, names in named.items() if not numbers_in(basis))
     basis = f"How each rival was identified: {esc(how)}. " if how else ""
-    bank = (
-        "For a bank, revenue is net interest income plus noninterest income. The margin uses net income. "
-        if cols[2][1] == "Net margin"
-        else ""
-    )
+    bank = REPORT_LABELS["bank_comparison"] if cols[2][1] == "Net margin" else ""
     return (f"<h3>The company and its named rivals</h3><div class='wrap'><table><thead><tr><th>Company</th>{head}</tr>"
             f"</thead><tbody>{body}</tbody></table></div><p class='note'>{basis}Revenue, growth and margin come from "
             f"each company's own annual report. {bank}{REPORT_LABELS['peer_comparison']}</p>")  # fmt: skip

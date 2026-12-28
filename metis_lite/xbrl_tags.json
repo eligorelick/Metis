@@ -5,30 +5,40 @@
       "RegulatedAndUnregulatedOperatingRevenue",
       "RevenueFromContractWithCustomerExcludingAssessedTax",
       "RevenueFromContractWithCustomerIncludingAssessedTax",
-      "SalesRevenueNet"
+      "SalesRevenueNet",
+      "ifrs-full:Revenue",
+      "ifrs-full:RevenueFromContractsWithCustomers"
     ],
     "gross_profit": [
-      "GrossProfit"
+      "GrossProfit",
+      "ifrs-full:GrossProfit"
     ],
     "operating_income": [
-      "OperatingIncomeLoss"
+      "OperatingIncomeLoss",
+      "ifrs-full:ProfitLossFromOperatingActivities"
     ],
     "pretax_income": [
       "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
-      "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"
+      "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
+      "ifrs-full:ProfitLossBeforeTax"
     ],
     "income_tax_expense": [
-      "IncomeTaxExpenseBenefit"
+      "IncomeTaxExpenseBenefit",
+      "ifrs-full:IncomeTaxExpenseContinuingOperations"
     ],
     "net_income": [
       "NetIncomeLoss",
-      "ProfitLoss"
+      "ProfitLoss",
+      "ifrs-full:ProfitLossAttributableToOwnersOfParent",
+      "ifrs-full:ProfitLoss"
     ],
     "diluted_eps": [
-      "EarningsPerShareDiluted"
+      "EarningsPerShareDiluted",
+      "ifrs-full:DilutedEarningsLossPerShare"
     ],
     "diluted_shares": [
-      "WeightedAverageNumberOfDilutedSharesOutstanding"
+      "WeightedAverageNumberOfDilutedSharesOutstanding",
+      "ifrs-full:AdjustedWeightedAverageShares"
     ],
     "basic_shares": [
       "WeightedAverageNumberOfSharesOutstandingBasic"
@@ -37,18 +47,22 @@
       "DepreciationDepletionAndAmortization",
       "DepreciationAndAmortization",
       "DepreciationAmortizationAndAccretionNet",
-      "Depreciation"
+      "Depreciation",
+      "ifrs-full:DepreciationAndAmortisationExpense"
     ],
     "operating_cash_flow": [
       "NetCashProvidedByUsedInOperatingActivities",
-      "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"
+      "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
+      "ifrs-full:CashFlowsFromUsedInOperatingActivities"
     ],
     "capital_expenditures": [
       "PaymentsToAcquirePropertyPlantAndEquipment",
-      "PaymentsToAcquireProductiveAssets"
+      "PaymentsToAcquireProductiveAssets",
+      "ifrs-full:PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"
     ],
     "cash_and_equivalents": [
-      "CashAndCashEquivalentsAtCarryingValue"
+      "CashAndCashEquivalentsAtCarryingValue",
+      "ifrs-full:CashAndCashEquivalents"
     ],
     "short_term_investments": [
       "ShortTermInvestments",
@@ -74,7 +88,8 @@
       "LongTermDebtCurrent"
     ],
     "total_equity": [
-      "StockholdersEquity"
+      "StockholdersEquity",
+      "ifrs-full:EquityAttributableToOwnersOfParent"
     ],
     "preferred_equity": [
       "PreferredStockIncludingAdditionalPaidInCapitalNetOfDiscount",
@@ -189,49 +204,6 @@
     ],
     "operating_lease_noncurrent": [
       "OperatingLeaseLiabilityNoncurrent"
-    ]
-  },
-  "ifrs": {
-    "revenue": [
-      "Revenue",
-      "RevenueFromContractsWithCustomers"
-    ],
-    "net_income": [
-      "ProfitLossAttributableToOwnersOfParent",
-      "ProfitLoss"
-    ],
-    "gross_profit": [
-      "GrossProfit"
-    ],
-    "operating_income": [
-      "ProfitLossFromOperatingActivities"
-    ],
-    "pretax_income": [
-      "ProfitLossBeforeTax"
-    ],
-    "income_tax_expense": [
-      "IncomeTaxExpenseContinuingOperations"
-    ],
-    "diluted_eps": [
-      "DilutedEarningsLossPerShare"
-    ],
-    "diluted_shares": [
-      "AdjustedWeightedAverageShares"
-    ],
-    "operating_cash_flow": [
-      "CashFlowsFromUsedInOperatingActivities"
-    ],
-    "capital_expenditures": [
-      "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"
-    ],
-    "cash_and_equivalents": [
-      "CashAndCashEquivalents"
-    ],
-    "total_equity": [
-      "EquityAttributableToOwnersOfParent"
-    ],
-    "depreciation_amortization": [
-      "DepreciationAndAmortisationExpense"
     ]
   },
   "helpers": {

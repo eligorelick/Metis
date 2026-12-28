@@ -10,10 +10,11 @@ from . import figures, scorecard_inputs
 from .figures import METRICS, TRAILING_FORMULA, BridgeTotal, Calc, Row, _scope, _series, one_year_apart, trailing
 from .input_confidence import SUPERSEDED, standard_balance
 from .reference_data import FILING_REFERENCE, REPORT_LABELS
-from .same_date_claims import claim_bound, finance_lease_bound, finance_lease_scope, presentation_evidence
+from .same_date_claims import claim_bound, finance_lease_scope, presentation_evidence
 from .xbrl_facts import fiscal_year_to_date
 
 AnnualSeries = dict[str, dict[str, Row]]
+CHECKS: dict[str, str] = REPORT_LABELS["figure_checks"]
 
 
 def _annual(key: str, end: str, value: float, *inputs: str) -> Calc:
@@ -106,9 +107,7 @@ def figure_checks(figs: list[Row], bank: bool) -> list[str]:
              and len(r.get("share_classes", [])) > 1 and r["period_end"] in fy["revenue"]}  # fmt: skip
     for end in sorted(dates):
         if not figures.common_shares(figs, end):
-            notes.append(
-                f"The combined common share count at {end} is withheld. The filing needs dated counts and, for each outstanding class, diluted EPS that is equal or keeps one fixed whole-number ratio in every period it prints."
-            )
+            notes.append(CHECKS["share_classes"].format(end=end))
     for end, ni in sorted((fy["net_income"] | fy["diluted_common_income"]).items()):
         numerator_label = METRICS["diluted_common_income"] if end in fy["diluted_common_income"] else "Net income"
         sh, eps = fy["diluted_shares"].get(end), fy["diluted_eps"].get(end)
@@ -123,30 +122,24 @@ def figure_checks(figs: list[Row], bank: bool) -> list[str]:
             if abs(implied - eps["value"]) > max(0.06 * abs(eps["value"]), 0.02):
                 eps_unit = eps.get("unit", "usd_per_share")
                 eps_unit = "usd_per_share" if eps_unit == "USD/shares" else eps_unit
-                notes.append(f"{numerator_label} divided by diluted shares for the year to {end} is "
-                             f"{figures.fmt(implied, eps_unit)}, but the diluted earnings per share figure is "
-                             f"{figures.fmt(eps['value'], eps_unit)}; one of the three figures may be in the wrong "
-                             "units or belong to another line.")  # fmt: skip
+                shown, filed = figures.fmt(implied, eps_unit), figures.fmt(eps["value"], eps_unit)
+                notes.append(CHECKS["per_share"].format(income=numerator_label, end=end, implied=shown, filed=filed))
     for end, pre in sorted(fy["pretax_income"].items()):
         tax = fy["income_tax_expense"].get(end)
         if tax and pre["value"] > 0 and not -5 <= tax["value"] / pre["value"] * 100 <= 60:
-            notes.append(f"The effective tax rate for the year to {end} works out at "
-                         f"{figures.rounded(tax['value'] / pre['value'] * 100, 1, grouping=False)}%, outside the usual range; the tax line may be "
-                         "a benefit, or may be printed with the opposite sign.")  # fmt: skip
+            rate = figures.rounded(tax["value"] / pre["value"] * 100, 1, grouping=False)
+            notes.append(CHECKS["tax_rate"].format(end=end, rate=rate))
     for metric in ("revenue", "diluted_shares", "net_interest_income"):
         ends = sorted(fy[metric])
         for prev, cur in zip(ends, ends[1:], strict=False):
             a, b = fy[metric][prev]["value"], fy[metric][cur]["value"]
             if a > 0 and b > 0 and one_year_apart(prev, cur) and not 0.2 <= b / a <= 5:
-                notes.append(f"{METRICS[metric]} changes more than fivefold between the years to {prev} and {cur}; "
-                             "the two figures may be in different units"
-                             + (", or the shares may have been split." if metric == "diluted_shares" else "."))  # fmt: skip
+                split = ", or the shares may have been split" if metric == "diluted_shares" else ""
+                notes.append(CHECKS["fivefold"].format(measure=METRICS[metric], first=prev, last=cur, split=split))
     if not bank:
         for end, interest in sorted(fy["interest_expense"].items()):
             if interest["value"] < 0:
-                notes.append(
-                    f"The company had net interest income for the year to {end}, so interest cover is not meaningful."
-                )
+                notes.append(CHECKS["net_interest_income"].format(end=end))
         for end, rev in sorted(fy["revenue"].items()):
             gross, op = fy["gross_profit"].get(end), fy["operating_income"].get(end)
             if gross and gross["value"] > rev["value"] > 0:
@@ -196,7 +189,7 @@ def debt_and_leases(
                 "filed total" if len(rows) == 1 else "current plus noncurrent lease liabilities",
                 [r["id"] for r in rows],
             )
-        if kind == "finance" and adjusted and (candidates or finance_lease_bound(at)):
+        if kind == "finance" and adjusted and (candidates or claim_bound(at, "Finance leases")):
             selected = [f for f in at if f["id"] in adjusted["ids"]]
             if not candidates and finance_lease_scope(selected, {}, filing)[0] == "within debt":
                 continue
@@ -517,31 +510,25 @@ def rival_calcs(figs: list[Row]) -> list[Calc]:
     for t in sorted({f["company"] for f in figs if f.get("company")}):
         mine = [f for f in figs if f.get("company") == t]
         fy = _annual_series(mine)
-        rev, op = fy["revenue"], fy["operating_income"]
-        margin, kind = "operating_margin", "operating"
+        rev, op, kind = fy["revenue"], fy["operating_income"], "operating"
         nii, non = fy["net_interest_income"], fy["noninterest_income"]
         if nii and non:  # a bank: revenue is built per year from its two parts
             rev = {e: {"currency":nii[e].get("currency","USD"),"value": nii[e]["value"] + non[e]["value"], "id": "", "ids": [nii[e]["id"], non[e]["id"]]}
                    for e in nii if e in non and nii[e].get("currency")==non[e].get("currency")}  # fmt: skip
-            op, margin, kind = fy["net_income"], "net_margin", "net"
+            op, kind = fy["net_income"], "net"
         if not rev:
             continue
-
-        def ids(e: str, rev: dict[str, Row] = rev) -> list[str]:
-            """Return the figure IDs behind the rival revenue for the supplied date."""
-            return list(rev[e].get("ids") or [rev[e]["id"]])
-
+        ids = {end: row.get("ids") or [row["id"]] for end, row in rev.items()}
         cur = max(rev)
         out.append(Calc(f"rival_{t}_revenue_{cur}", f"{t} revenue, year to {cur}", rev[cur]["value"], "usd" if rev[cur].get("currency","USD") in ("","USD") else rev[cur]["currency"],
-                        "net interest income + noninterest income" if kind == "net" else "as reported", ids(cur)))  # fmt: skip
+                        "net interest income + noninterest income" if kind == "net" else "as reported", ids[cur]))  # fmt: skip
         prev = max((e for e in rev if e < cur), default=None)
         if prev and rev[prev]["value"] and one_year_apart(prev, cur) and _scope(rev[prev]) == _scope(rev[cur]):
             out.append(Calc(f"rival_{t}_revenue_growth_{cur}", f"{t} revenue growth, year to {cur}",
                             (rev[cur]["value"] / rev[prev]["value"] - 1) * 100, "percent",
-                            "revenue this year / revenue prior year - 1", ids(cur) + ids(prev)))  # fmt: skip
+                            "revenue this year / revenue prior year - 1", ids[cur] + ids[prev]))  # fmt: skip
         if cur in op and rev[cur]["value"] and op[cur].get("currency", "USD") == rev[cur].get("currency", "USD"):
-            what = "net income" if kind == "net" else "operating income"
-            out.append(Calc(f"rival_{t}_{margin}_{cur}", f"{t} {kind} margin, year to {cur}",
-                            op[cur]["value"] / rev[cur]["value"] * 100, "percent", f"{what} / revenue",
-                            [op[cur]["id"], *ids(cur)]))  # fmt: skip
+            out.append(Calc(f"rival_{t}_{kind}_margin_{cur}", f"{t} {kind} margin, year to {cur}",
+                            op[cur]["value"] / rev[cur]["value"] * 100, "percent", f"{kind} income / revenue",
+                            [op[cur]["id"], *ids[cur]]))  # fmt: skip
     return out

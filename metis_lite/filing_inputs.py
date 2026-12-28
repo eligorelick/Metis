@@ -32,25 +32,20 @@ SHARE_FIELDS = {
 }
 
 CURRENCY_NAMES: dict[str, str] = FILING_REFERENCE["currency_names"]
-_CURRENCY_NAME = re.compile(r"\b(?:" + "|".join(CURRENCY_NAMES) + r"|(?:u\.?s\.?|united states) dollars)\b", re.I)
-
-
-def normalize_currency_names(declaration: str) -> str:
-    """Normalize spelled currency names in a filed units declaration to ISO codes."""
-    return _CURRENCY_NAME.sub(lambda m: CURRENCY_NAMES.get(m[0].casefold(), "USD"), declaration)
+_CURRENCY_NAME = r"\b(?:" + "|".join(CURRENCY_NAMES) + r"|(?:u\.?s\.?|united states) dollars)\b"
 
 
 def declared_currency(text: str) -> str:
-    """Return the currency declared in the filing text, or an empty string."""
+    """Return the ISO code of the currency declared in the filing text, or an empty string."""
     words = " ".join(text.split())
     m = re.search(
         r"(?:presentation currency (?:of (?:the |these )?consolidated financial statements )?(?:are both|is)|consolidated financial statements (?:are (?:presented|expressed) )?in)\s+("
-        + _CURRENCY_NAME.pattern
+        + _CURRENCY_NAME
         + r")",
         words,
         re.I,
     )
-    return normalize_currency_names(m[1]) if m else ""
+    return CURRENCY_NAMES.get(m[1].casefold(), "USD") if m else ""
 
 
 def _share_contexts(
@@ -292,6 +287,7 @@ def _recheck_vintages(raw: dict[str, Any], cache: Path, cik: int, as_of: str, so
     """Reopen cached statements when the same period and concept differ by an exact reporting scale."""
     requests: dict[str, dict[tuple[Any, ...], tuple[list[dict[str, Any]], set[float]]]] = defaultdict(dict)
     floor = (date.fromisoformat(as_of) - timedelta(days=366 * (xbrl_facts.YEARS_KEPT + 1))).isoformat()
+    qualifiers = ("security_class", "dimensions", "share_components", "segment_components")
     for tag in {tag for tags in xbrl_facts.TAGS.values() for tag in tags}:
         ns, _, name = tag.rpartition(":")
         for unit, values in xbrl_facts.fact_units(raw, tag).items():
@@ -299,12 +295,7 @@ def _recheck_vintages(raw: dict[str, Any], cache: Path, cik: int, as_of: str, so
             for r in values:
                 if (
                     r.get("accn")
-                    and not (
-                        r.get("security_class")
-                        or r.get("dimensions")
-                        or r.get("share_components")
-                        or r.get("segment_components")
-                    )
+                    and not any(r.get(key) for key in qualifiers)
                     and floor <= r.get("end", "")
                     and xbrl_facts.dated_fact(r, as_of)
                     and xbrl_facts.statement_source(raw, r)
@@ -326,18 +317,15 @@ def _recheck_vintages(raw: dict[str, Any], cache: Path, cik: int, as_of: str, so
         for url, s in sources.items()
         if s["accession"] in requests and xbrl_facts.statement_source(raw, s)
     }
-    subs = cache_path(cache, f"https://data.sec.gov/submissions/CIK{cik:010d}.json")
+    subs = cache_path(cache, f"{sec.SUBMISSIONS}CIK{cik:010d}.json")
     if subs.is_file() and str((index := json.loads(subs.read_bytes())).get("cik", "")).lstrip("0") == str(cik):
         for filing in sec.recent_filings(index):
             if filing.accession in requests and filing.filed <= as_of:
-                url = f"https://www.sec.gov/Archives/edgar/data/{cik}/{filing.accession.replace('-', '')}/{filing.primary}"
-                documents.add((filing.accession, filing.form, filing.filed, url))
+                documents.add((filing.accession, filing.form, filing.filed, filing.directory(cik) + filing.primary))
     evidence: dict[tuple[Any, ...], list[dict[str, Any]]] = defaultdict(list)
     for accession, form, filed, url in sorted(documents):
-        path = cache_path(cache, url)
-        if not (filing_doc := read_inline(path, cik)):
-            continue
-        for f in filing_doc.facts:
+        filing_doc = read_inline(cache_path(cache, url), cik)
+        for f in filing_doc.facts if filing_doc else ():
             key = f["definition"], f["unit"], f["period_start"], f["period_end"]
             if key in requests[accession] and not f["dimensions"] and f.get("table_scale"):
                 evidence[accession, form, filed, key].append({**f, "document": url.rsplit("/", 1)[-1]})
@@ -355,10 +343,9 @@ def _recheck_vintages(raw: dict[str, Any], cache: Path, cik: int, as_of: str, so
         if len(printed) != 1 or (value := next(iter(printed))) not in amounts:
             continue
         f, header, exponent = printed[value]
+        filed_amounts = {value, *(cell["signed"] for cell in cells)}
         for r in peers:
-            if (r["accn"], r["form"], r["filed"]) == (accession, form, filed) and (
-                r["val"] == value or any(r["val"] == cell["signed"] for cell in cells)
-            ):
+            if (r["accn"], r["form"], r["filed"]) == (accession, form, filed) and r["val"] in filed_amounts:
                 r.update(
                     val=value,
                     column=f["column"],
