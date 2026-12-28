@@ -26,6 +26,7 @@ from .narrative_checks import (
     style_amounts,
     typed_statement,
     unit_key,
+    values_withheld,
 )
 from .narrative_checks import MISSING as MISSING
 from .narrative_checks import check_report as check_report
@@ -95,6 +96,8 @@ def judgment_context(
     ):
         for name, label, record in _grade_records(saved):
             result["grade:" + name] = {"kind": "grade", "label": label, "record": record}
+    letter = (saved.get("market") or {}).get("valuation") or {}
+    shown = letter.get("status") == "graded"  # the report hides the values when it withholds the letter
     expected = {"ticker": ticker, "report_date": as_of, "knowledge_cutoff": cutoff}
     if any(val.get(key, value) != value for key, value in expected.items()):
         return result
@@ -116,7 +119,7 @@ def judgment_context(
             "case": case,
             "label": f"{case.title()} scenario",
             "record": {
-                "per_share": fmt(outcome["per_share"], "usd_per_share"),
+                **({"per_share": fmt(outcome["per_share"], "usd_per_share")} if shown else {}),
                 **_selected(outcome, "driver_delta_from_base"),
                 "assumptions": parameters,
                 "limitations": _selected(val, "method", "problems", "assumption_coverage", "market_status"),
@@ -359,8 +362,8 @@ def task(company: Row, claims: list[Row], calcs: list[Row],
             "Research-only report. Discuss verified operating evidence without a per-share valuation. "
             + val["research_only"]
         )
-    if val.get("problems"):
-        lines.append("Valuation not available, so state no value per share: " + "; ".join(val["problems"]))
+    if reasons := val.get("problems") or values_withheld(judgments) and ["the valuation letter is withheld."]:
+        lines.append("Valuation not available, so state no value per share: " + "; ".join(reasons))
     return "\n".join(lines) + "\n"
 
 

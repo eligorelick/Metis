@@ -235,7 +235,8 @@
     "restricted_shares": "{restriction}. No filed economic common share count for the valuation was established at {anchor}.",
     "diluted_shares": "Value per share uses filed diluted weighted-average common shares for the period ended {day}.",
     "unchecked_shares": "Shares issued after {opened} could not be checked: only one comparable share count was filed.",
-    "omitted_investments": "These values leave out filed long-term investments of {held} at {day}, carried at {each} a share before tax.",
+    "omitted_investments": "These values leave out filed long-term investments of {held} at {day}{less}, carried at {each} a share before tax.",
+    "counted_securities": ", after {0} of securities counted with cash",
     "unsettled_investments": "These values leave out long-term investments filed at {day}. Their amount could not be settled."
   },
   "research_agents": {
@@ -319,11 +320,12 @@
   "open_questions": {
     "rival_labels": {"sells:": "G08.03", "strategy:": "G08.04"},
     "count": "{open} of {total} research questions are unanswered: no claim about them passed its checks.",
+    "closed": "Research questions that an agent closed as not applicable to this company, without a second check: {closed}.",
     "named": "Open question: {topic} ({reason}).",
     "reasons": {
       "silent": "no answer was given",
       "not_found": "no source was found",
-      "not_disclosed": "the company does not disclose it",
+      "not_disclosed": "the research found no disclosure of it",
       "not_applicable": "said not to apply, without a reason",
       "not_opened": "a source was found but could not be read",
       "failed": "an answer did not pass its check"

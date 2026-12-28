@@ -45,7 +45,7 @@ def test_open_questions_are_counted_and_the_important_ones_are_named(tmp_path, p
 def test_a_question_that_does_not_apply_is_open_only_without_a_reason(tmp_path):
     skipped = ("G04.07",)
     kept = answers(tmp_path, None, skip=skipped, unanswered=[said("G04.07", "not_applicable", "No matter is pending.")])
-    assert research.open_questions(tmp_path, None, kept) == []
+    assert not any("unanswered" in line or "pending" in line for line in research.open_questions(tmp_path, None, kept))
     kept = answers(tmp_path, None, skip=skipped, unanswered=[said("G04.07", "not_applicable", " ")])
     assert len(research.open_questions(tmp_path, None, kept)) == 2
 
@@ -146,3 +146,17 @@ def test_a_cell_that_failed_its_check_does_not_look_like_missing_data():
     blank = report._text_cell(dict(text="not found in the sources", cites=[]))
     failed = report._text_cell(dict(text="not found in the sources", cites=[], failed=True))
     assert "—" in blank and "—" not in failed and "check" in failed
+
+
+def test_a_question_closed_as_not_applicable_is_counted_in_the_report(tmp_path):
+    kept = answers(
+        tmp_path, None, skip=("G08.10",), unanswered=[said("G08.10", "not_applicable", "No rivals sell this.")]
+    )
+    (line,) = research.open_questions(tmp_path, None, kept)
+    assert "not applicable" in line and line.endswith(": 1.") and "unanswered" not in line
+
+
+def test_a_search_that_found_nothing_is_not_a_statement_about_the_company(tmp_path):
+    kept = answers(tmp_path, None, skip=("G05.04",), unanswered=[said("G05.04", "not_disclosed")])
+    line = research.open_questions(tmp_path, None, kept)[1]
+    assert "does not disclose" not in line and "found no disclosure" in line

@@ -309,9 +309,9 @@ def bind_claims(
     items: list[dict[str, Any]], company: dict[str, Any], sources: dict[str, Any], history: dict[str, Any]
 ) -> None:
     """Attach code-derived evidence to the exact classification the checker will judge."""
-    filed, eligible = own_sources(company, sources), evidence_sources(company, sources)
+    eligible = evidence_sources(company, sources)
     inventory: dict[str, dict[str, Any]] = {}
-    opened: dict[tuple[str, str], list[dict[str, Any]]] = {}  # this report's filed weaknesses, by event and by ID
+    opened: dict[tuple[str, str], list[dict[str, Any]]] = {}  # this report's weaknesses, by event and by ID
     endings = []
     for claim in items:
         claim.pop("scorecard_binding", None)
@@ -328,7 +328,7 @@ def bind_claims(
         event = claim.get("score_event", "").strip().lower()
         if stance == "resolution" and sid in eligible:
             endings.append((claim, slot, event))
-        if stance == "resolution" or sid not in filed:
+        if stance == "resolution" or sid not in eligible:
             continue
         sightings: list[dict[str, Any]] = []
         if claim.get("score_candidate"):
@@ -337,7 +337,7 @@ def bind_claims(
         if sightings:
             claim["scorecard_binding"] = {"sightings": sightings}
         if stance == "adverse" and claim.get("status") != "dropped":
-            finding = _open_finding(claim, filed[sid], slot, sightings)
+            finding = _open_finding(claim, eligible[sid], slot, sightings)
             for key in {event, finding["resolution_id"]} - {""}:
                 opened.setdefault((slot, key), []).append(finding)
     for claim, slot, event in endings:
@@ -351,7 +351,7 @@ def bind_claims(
         if any(last.get(f["resolution_id"], "") > day for f in matter):
             continue  # a filing after the end still states the weakness, whether or not the agent quoted it
         # An end counts only against the statements of the matter that the checker is shown with it, newest first.
-        unique = {(f["id"], f["filed"]): f for f in matter}.values()
+        unique = {(f["id"], f["filed"], f["resolution_id"]): f for f in matter}.values()  # reports reuse claim IDs
         if ordered := sorted(unique, key=lambda f: f["filed"], reverse=True):
             claim["scorecard_binding"] = {"target": ordered[0]} | ({"also": ordered[1:]} if ordered[1:] else {})
 

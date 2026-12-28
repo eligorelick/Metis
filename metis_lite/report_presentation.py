@@ -722,9 +722,11 @@ def _modeled_cases(val: ScenarioResult, ev: dict[str, Row]) -> str:
         f"<p>{label(str(shares.get('confidence', 'Standard')))}{cite(shares['inputs'], esc(amount(shares['value'], 'shares').removesuffix(' shares')), ev)} "
         f"{esc(share_caption(shares))}.</p>",
     ]
-    for note in dict.fromkeys(cast(list[str], val.get("estimates", []))):
-        out.append(f"<p>{label('Estimated')}{esc(note)}</p>")
     bridge = val.get("equity_bridge", {})
+    omitted = bridge.get("omitted", {})
+    for note in dict.fromkeys(cast(list[str], val.get("estimates", []))):
+        filed = omitted["inputs"] if note == omitted.get("note") else []
+        out.append(f"<p>{label('Estimated')}{cite(filed, esc(note), ev)}</p>")
     if components := bridge.get("components", []):
         out.append("<details><summary>Common equity bridge</summary><ul>")
         for row in components:

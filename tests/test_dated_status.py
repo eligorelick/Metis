@@ -226,3 +226,45 @@ def test_a_filing_that_repeats_the_weakness_after_its_end_keeps_it_open(filed, o
     _, slot = judged(sources, claims, history=history)
     assert bool(slot["adverse"]) == open_still
     assert bool(slot["resolved_findings"]) != open_still
+
+
+NEWS = "Regulators imposed a consent order on the bank over its trade surveillance in 2024."
+
+
+def reported(sources, claims, published="2026-01-10"):
+    """A news report of the same matter, quoted beside the filing."""
+    sources["sources/web/news.txt"] = dict(id="sources/web/news.txt", kind="web", host="news.example.com", content=NEWS,
+                                           published=published, url="https://news.example.com/a")  # fmt: skip
+    row = {key: value for key, value in claims[0].items() if key != "score_candidate"}
+    claims.insert(1, dict(row, id="news", source="sources/web/news.txt", passage=NEWS, text=NEWS))
+
+
+@pytest.mark.parametrize("host", ["www.occ.gov", "news.example.com"], ids=["regulator", "news"])
+def test_an_end_covers_a_news_report_of_the_same_matter(host):
+    sources, claims = evidence(host=host)
+    reported(sources, claims)
+    _, slot = judged(sources, claims, kept=("open", "news", "end"))
+    assert NEWS in verify.item_block(claims[2], sources, "Example")  # the checker judges the end against it too
+    ended = host.endswith(".gov")
+    assert {f["id"] for f in slot["adverse"]} == (set() if ended else {"open", "news"})
+    assert len(slot["resolved_findings"]) == (2 if ended else 0)
+
+
+def test_a_news_report_dated_after_the_end_keeps_the_matter_open():
+    sources, claims = evidence(host="www.occ.gov")
+    reported(sources, claims, published="2026-02-20")
+    _, slot = judged(sources, claims, kept=("open", "news", "end"))
+    assert [f["id"] for f in slot["adverse"]] == ["news"]
+
+
+def test_an_end_covers_two_findings_that_share_a_claim_id():
+    sources, claims = evidence(host="www.occ.gov")
+    also = "A consent order issued by the OCC in 2024 requires the bank to improve trade surveillance."
+    sources[FILING] = source(FILING, ACTIVE + "\n\n" + also)
+    row = {key: value for key, value in claims[0].items() if key != "score_candidate"}
+    old = scorecard_evidence._open_finding(row, sources[FILING], "delivery", [])  # an earlier report used this ID too
+    old |= {"stance": "adverse", "fingerprint": "old", "event": "occ surveillance order"}
+    claims = [dict(row, passage=also, text=also), dict(claims[1], score_candidate=old["resolution_id"])]
+    history = {"adverse": {"delivery": [old]}, "retired": {}}
+    _, slot = judged(sources, claims, history=history)
+    assert len(_targets(claims[1])) == 2 and not slot["adverse"]

@@ -23,7 +23,7 @@ def saved_run(path):
 def test_each_question_is_counted_once_by_what_became_of_it(tmp_path):
     saved_run(tmp_path)
     row = question_coverage.measure(tmp_path)
-    assert row["ticker"] == "TEST" and row["assigned"] == row["answered"] + 2
+    assert row["ticker"] == "TEST" and row["assigned"] == row["answered"] + 3 and row["closed"] == 1
     assert row["open"] == {"G04.07": "not_found", "G05.04": "failed"}
     assert row["dropped_claims"] == 1 and row["kept_claims"] == row["assigned"] - 3
     assert sorted(row["important_open"]) == ["G04.07", "G05.04"]
@@ -35,7 +35,7 @@ def test_the_tool_prints_each_run_and_skips_one_without_research(tmp_path, capsy
     saved_run(tmp_path / "done")
     assert question_coverage.main([tmp_path / "done", tmp_path / "empty"]) == 1
     shown = capsys.readouterr().out
-    assert "TEST" in shown and "2 open" in shown and "empty: no saved research" in shown
+    assert "TEST" in shown and "1 closed as not applicable, 2 open" in shown and "empty: no saved research" in shown
 
 
 def test_the_report_says_one_model_can_find_and_check_a_claim():

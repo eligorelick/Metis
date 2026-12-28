@@ -97,7 +97,7 @@ def questions_for(spec: Spec, playbook: str | None) -> list[list[str]]:
 
 
 def question_outcomes(run_dir: Path, playbook: str | None, kept: list[dict[str, Any]]) -> dict[str, str]:
-    """Each assigned question with "answered" or why it is open. A reason why one does not apply closes it."""
+    """Each assigned question with "answered", "closed" by a reason why it does not apply, or why it is open."""
     files = [read(run_dir / "agents" / f"{spec.name}.json", {}) for spec in SPECS]
     if not any(files):
         return {}
@@ -111,7 +111,7 @@ def question_outcomes(run_dir: Path, playbook: str | None, kept: list[dict[str, 
         for qid in map(str.casefold, QUESTION_ID.findall(row["question"])):
             said.setdefault(qid, row["reason"])  # an answer that was dropped is not a missing answer
             if row["reason"] == "not_applicable" and row["detail"].strip():
-                answered.add(qid)
+                said[qid] = "closed"
     return {qid: "answered" if qid.casefold() in answered else said.get(qid.casefold(), "silent")
             for spec in SPECS for qid, _ in questions_for(spec, playbook)}  # fmt: skip
 
@@ -119,10 +119,12 @@ def question_outcomes(run_dir: Path, playbook: str | None, kept: list[dict[str, 
 def open_questions(run_dir: Path, playbook: str | None, kept: list[dict[str, Any]]) -> list[str]:
     """Describe the assigned questions that no kept claim answers."""
     outcomes = question_outcomes(run_dir, playbook, kept)
-    still = {qid: why for qid, why in outcomes.items() if why != "answered"}
+    still = {qid: why for qid, why in outcomes.items() if why not in ("answered", "closed")}
     named = [OPEN["named"].format(topic=topic, reason=OPEN["reasons"][still[qid]])
              for qid, topic in OPEN["important"].items() if qid in still]  # fmt: skip
-    return [OPEN["count"].format(open=len(still), total=len(outcomes)), *named] if still else []
+    count = [OPEN["count"].format(open=len(still), total=len(outcomes))] if still else []
+    closed = list(outcomes.values()).count("closed")
+    return [*count, *named, *([OPEN["closed"].format(closed=closed)] if closed else [])]
 
 
 def task_prompt(spec: Spec, company: dict[str, Any], playbook: str | None, sources: list[dict[str, Any]],

@@ -27,11 +27,12 @@ def measure(run_dir: Path) -> dict[str, Any] | None:
     outcomes = research.question_outcomes(run_dir, company_playbook(company), kept)
     if not outcomes:
         return None
-    still = {qid: why for qid, why in outcomes.items() if why != "answered"}
+    still = {qid: why for qid, why in outcomes.items() if why not in ("answered", "closed")}
     return {
         "ticker": company.get("ticker", run_dir.name),
         "assigned": len(outcomes),
-        "answered": len(outcomes) - len(still),
+        "answered": list(outcomes.values()).count("answered"),
+        "closed": list(outcomes.values()).count("closed"),
         "open": still,
         "important_open": [qid for qid in outcomes if qid in still and qid in research.OPEN["important"]],
         "kept_claims": len(kept),
@@ -50,7 +51,8 @@ def main(run_dirs: list[Path]) -> int:
             continue
         reasons = ", ".join(f"{count} {why}" for why, count in Counter(row["open"].values()).most_common())
         print(
-            f"{row['ticker']}: {row['assigned']} questions, {row['answered']} answered, {len(row['open'])} open"
+            f"{row['ticker']}: {row['assigned']} questions, {row['answered']} answered, {row['closed']} closed as not applicable, "
+            f"{len(row['open'])} open"
             f" ({reasons or 'none'}); claims {row['kept_claims']} kept, {row['dropped_claims']} dropped"
         )
         for qid in row["important_open"]:

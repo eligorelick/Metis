@@ -12,6 +12,7 @@ from metis_lite import (
     scenario_drivers,
     scenario_model,
     scorecard,
+    writer,
 )
 
 COMPANY = {"ticker": "EX", "cik": 1, "as_of": "2026-12-02", "sic": "3990", "reporting_currency": "USD",
@@ -309,3 +310,78 @@ def test_the_price_note_knows_which_prices_leave_the_letter_blank(times_base, sa
     assert scorecard.letter_near(card(result, price)["inputs"][0]) == said
     if said:  # and the app does withhold the letter there
         assert card(result, price * (1.05 if "higher" in said else 0.95))["letter"] is None
+
+
+def late_cover(*extra):
+    """A March quarter valued from the December close, whose cover count is dated a few weeks later."""
+    rows = issuer(*extra, quarter="2026-03-31", interim=False)
+    old = [r for r in rows if r["metric"] == "common_shares_outstanding" and r["period_end"] == "2026-03-31"]
+    return [*(r for r in rows if r not in old), share_count("2026-04-25", 100)]
+
+
+def test_a_split_after_the_balance_date_is_not_read_as_new_shares():
+    rows = late_cover(share_count("2025-10-31", 50))
+    assert base(value(rows, "2026-03-31", {"splits": [{"date": "2026-04-10"}]})) > 0
+    assert value(rows, "2026-03-31")["problems"]  # without the split the count really doubled
+
+
+def test_last_years_diluted_average_is_not_taken_for_a_share_count():
+    # The dilution check already covers options. Comparing the average with the cover would count them twice.
+    result = value(issuer(*share_years(102, 106), quarter="2026-03-31", interim=False), "2026-03-31")
+    assert base(result) > 0
+    assert any("after 2025-12-31 could not be checked" in n for n in result["estimates"])
+
+
+def securities(amount, end=QUARTER):
+    """A filed balance of noncurrent marketable debt securities, which the bridge counts."""
+    return fig("statement_marketable_debt", end, amount, "balance_sheet_date")
+
+
+@pytest.mark.parametrize("now", [0, 600], ids=["sold-since", "bought-since"])
+def test_investments_left_out_are_net_of_securities_held_on_the_same_day(now):
+    result = value(issuer(investments(700, "2025-12-31"), securities(300, "2025-12-31"), securities(now)))
+    (note,) = [n for n in result["estimates"] if "long-term investments" in n]
+    assert "$400 at 2025-12-31" in note and "after $300 of securities" in note and "$4.00 a share" in note
+
+
+def test_the_amount_left_out_is_not_guessed_when_that_days_securities_are_unknown():
+    result = value(issuer(investments(700, "2025-12-31"), securities(600)))
+    (note,) = [n for n in result["estimates"] if "long-term investments" in n]
+    assert "could not be settled" in note and "$" not in note
+
+
+def test_the_amount_left_out_opens_its_filed_figures():
+    result = value(issuer(investments(700), securities(300)))
+    held = [f"{metric}.{QUARTER}.balance_sheet_date.{n}" for metric, n in
+            (("long_term_investments", 700), ("statement_marketable_debt", 300))]  # fmt: skip
+    page = report_presentation._modeled_cases(result, {i: {} for i in held})
+    note = page[page.index("These values leave out") - 200 :][:200]
+    assert all(i in note for i in held)
+
+
+def _context(result, grade):
+    """What the writer is given for a report with this valuation and valuation letter."""
+    company = {**COMPANY, "as_of": "2026-10-02", "name": "Example Co"}
+    dated = {**result, "report_date": "2026-10-02", "knowledge_cutoff": "2026-10-02"}
+    judgments = writer.judgment_context(None, company, dated, score=dict(market=dict(valuation=grade)))
+    return company, dated, judgments
+
+
+@pytest.mark.parametrize("withheld", [True, False])
+def test_the_writer_never_receives_values_that_the_report_withholds(withheld):
+    rows = issuer(investments(700))
+    result = value(rows)
+    grade = card(result, result["scenarios"]["upper"]["per_share"] * (1.05 if withheld else 1.7))
+    assert (grade["letter"] is None) == withheld
+    company, dated, judgments = _context(result, grade)
+    prompt = writer.task(company, [], dated["calcs"], dated, {}, judgments=judgments)
+    shown = [figures.fmt(row["per_share"], "usd_per_share") for row in result["scenarios"].values()]
+    assert [amount in prompt for amount in shown] == [not withheld] * 3
+    assert ("state no value per share" in prompt) == withheld
+    facts = {row["id"]: {**row["authority"], "period_type": row["period_type"]} for row in rows}
+    facts |= dict.fromkeys(("calc:k", "calc:risk_free_rate"), facts[rows[0]["id"]])  # the market inputs of each value
+    ev = writer.evidence([], dated["calcs"], {}, None, company=company, judgments=judgments, facts=facts)
+    assert ("calc:value_per_share_base" in ev) != withheld
+    text = f"In the base scenario a share is worth {shown[1]}."
+    assert bool(writer.check_sentence({"text": text, "cites": ["scenario:base"]}, ev)) == withheld
+    assert (shown[1] in str(report._judgment_panel(judgments))) != withheld

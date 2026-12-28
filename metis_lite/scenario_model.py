@@ -108,7 +108,7 @@ def _bridge(figures: list[Row], end: str, sources: Row | None = None) -> Row:
         problems.append(NOTES["finance_arm"].format(end=end))
     if assumptions:
         treatments["unreported_adjustments"] = "Estimated: no separate adjustment for " + ", ".join(assumptions) + "."
-    omitted = _omitted_investments(figures, year, end, claims.get("noncurrent marketable debt securities", {}))
+    omitted = _omitted_investments(figures, year, end, claims, sources)
     return dict(
         **({"omitted": omitted} if omitted else {}),
         value=None if problems else sum(c["value"] for c in components),
@@ -120,7 +120,7 @@ def _bridge(figures: list[Row], end: str, sources: Row | None = None) -> Row:
     )  # fmt: skip
 
 
-def _omitted_investments(figures: list[Row], year: str, end: str, securities: Row) -> Row | None:
+def _omitted_investments(figures: list[Row], year: str, end: str, claims: Row, sources: Row | None) -> Row | None:
     """Return the latest filed long-term investments that the bridge leaves out, less securities it already counts."""
     metric = "long_term_investments"
     days = [f["period_end"] for f in figures if f["metric"] == metric and year <= f["period_end"] <= end]
@@ -128,10 +128,14 @@ def _omitted_investments(figures: list[Row], year: str, end: str, securities: Ro
         return None
     if not (held := standard_balance(figures, metric, end := max(days))):
         return dict(value=None, period_end=end)
-    total = held["value"]
-    if any(f["id"] in held["inputs"] and f["authority"]["basis"].endswith(":LongTermInvestments") for f in figures):
-        total -= securities.get("value") or 0  # this tag is the total of every long-term investment
-    return dict(value=total, inputs=held["inputs"], period_end=end) if total > 0 else None
+    total, inputs, counted = held["value"], held["inputs"], 0
+    if any(f["id"] in inputs and f["authority"]["basis"].endswith(":LongTermInvestments") for f in figures):
+        securities, name, _ = BRIDGE_BALANCES[-1]  # this tag is the total, so it includes securities of the same day
+        same_day = dated_balance(figures, securities, name, end, sources)
+        if same_day["value"] is None and claims.get(name, {}).get("value"):
+            return dict(value=None, period_end=end)
+        counted, inputs = same_day["value"] or 0, [*inputs, *same_day["inputs"]]
+    return dict(value=total - counted, counted=counted, inputs=inputs, period_end=end) if total > counted else None
 
 
 def bridge_authorities(valuation: Row) -> dict[str, Row]:
@@ -223,8 +227,10 @@ def model_basis(figs: list[Row], company: Row, ends: list[dt.date], reported_qua
             days = sorted({f["period_end"] for f in figs if f["metric"] in GROUPS["shares"]})
             counts = (valuation_share_counts([f for f in figs if f["period_end"] <= day], day, ticker=company["ticker"])
                       for day in (opened, *(day for day in days if day > opened)))  # fmt: skip
-            then = next(filter(None, counts), shares)  # the first count after that date stands in for a missing one
-            if then["period_end"] < shares["period_end"] and not split_between(figs, then["period_end"], anchor):
+            # The first count after that date stands in for a missing one. A diluted average is no share count.
+            then = next((c for c in counts if c and c.get("diluted") == shares.get("diluted")), shares)
+            first, last = then["period_end"], shares["period_end"]
+            if first < last and not split_between(figs, first, last):
                 known = {key: then[key] for key in ("period_end", "value", "inputs")}
                 shares["comparisons"] = [*shares.get("comparisons", []), known]
             else:
@@ -355,7 +361,10 @@ def _publish_cases(
         omitted["cases"] = {case: _project(start, row["drivers"], model.fraction, bank, added)[3] / shares["value"]
                             for case, row in resolved.items()}  # fmt: skip
         held, each = fmt(omitted["value"], "usd"), fmt(omitted["per_share"], "usd_per_share")
-        estimates.append(NOTES["omitted_investments"].format(held=held, day=omitted["period_end"], each=each))
+        less = NOTES["counted_securities"].format(fmt(omitted["counted"], "usd")) if omitted["counted"] else ""
+        note = NOTES["omitted_investments"].format(held=held, day=omitted["period_end"], less=less, each=each)
+        omitted["note"] = note
+        estimates.append(note)
     if estimates and not (bank and problems):
         cast(Row, result)["estimates"] = estimates
     if problems:

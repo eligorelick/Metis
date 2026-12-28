@@ -28,6 +28,14 @@ BANNED = re.compile(
 )
 
 
+VALUE_CALCS = ("calc:value_per_share_", "calc:implied_")
+
+
+def values_withheld(judgments: dict[str, dict[str, Any]] | None) -> bool:
+    """Return whether the report hides its case values, so that its text may not state them either."""
+    return any(j["kind"] == "scenario" and "per_share" not in j["record"] for j in (judgments or {}).values())
+
+
 def evidence(claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
              sources: SourceIndex | None = None,
              assumptions: dict[str, dict[str, Any]] | None = None, *, company: dict[str, Any] | None = None,
@@ -80,7 +88,10 @@ def evidence(claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
     for cid, item in ev.items():
         if origin[cid].get("kind") == "web" and (amounts := _large_amounts(item["text"])):
             item["filed_as"] = " ".join(text for text, own in filed.items() if own & amounts)
+    hidden = VALUE_CALCS if values_withheld(judgments) else ()
     for cid, calc in binding.calc_authorities(calcs, facts).items():
+        if cid.startswith(hidden):
+            continue
         ev[cid] = {
             "kind": "calc",
             "atom": calc,
@@ -313,7 +324,8 @@ def _displays(item: dict[str, Any]) -> list[str]:
         return list(item.get("shown", {}).values())
     if item["kind"] == "scenario":
         record = item["record"]
-        return [record["per_share"] + " per share", *(a["value"] for a in record["assumptions"].values())]
+        value = [record["per_share"] + " per share"] if "per_share" in record else []
+        return value + [a["value"] for a in record.get("assumptions", {}).values()]
     return []
 
 

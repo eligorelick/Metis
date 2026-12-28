@@ -92,6 +92,7 @@ def test_draft_and_independent_review_receive_saved_judgment_evidence(tmp_path, 
         },
     ]
     derived = scorecard.build(company, [], [])
+    derived["market"]["valuation"]["status"] = "graded"  # the writer receives case values only with a graded letter
     archive = tmp_path / scorecard.FILENAME
     archive.write_text(json.dumps(derived), encoding="utf8")
     original = archive.read_bytes()
