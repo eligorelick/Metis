@@ -13,9 +13,13 @@ const icon = {
   pdf: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4v-7h16v7h-2M7 14h10v7H7z"/></svg>',
 };
 
+let build;  // the version of the app this page came from
 async function api(path, body) {
   const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Metis": "1" }, body: JSON.stringify(body) };
   const r = await fetch(path, { ...opts, cache: "no-store", signal: AbortSignal.timeout(20000) });
+  const answered = r.headers.get("X-Metis-Build");
+  if (build && answered !== build) location.reload();  // a newer version took over, and it needs its own page
+  build ??= answered;
   const data = await r.json();
   if (!r.ok && !data.error) throw new Error("Request failed");
   return data;
