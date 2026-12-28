@@ -656,9 +656,9 @@ def test_all_codex_settings_offer_a_pair_only_with_two_eligible_models(tmp_path,
     for behavior, paired in (("single-model", False), ("standard", True)):
         route(behavior)
         view = settings.settings_view()
-        assert view["codex"]["state"] == "connected"
-        policy = view["filing_reader"]["policy"]
+        assert "codex" not in view and view["filing_reader"]["policy"] is None and not view["warning"]
         if paired:
+            policy = run_settings.configured(settings.settings())["filing_reader"]
             assert policy["provider"] == "codex"
             assert {policy[role]["model"] for role in ("reader", "checker")} == {
                 codex_transport.SOL,
@@ -668,5 +668,5 @@ def test_all_codex_settings_offer_a_pair_only_with_two_eligible_models(tmp_path,
             assert run_settings.pin(run, settings.settings_file, tmp_path)["filing_reader"] == policy
             assert (run / ".report-codex-account.json").is_file()
         else:
-            assert policy is None
-            assert "two models" in view["warning"]
+            with pytest.raises(ValueError, match="two models"):
+                run_settings.configured(settings.settings())

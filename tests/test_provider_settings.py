@@ -6,6 +6,7 @@ import json
 import pytest
 
 from metis_lite import agents, provider_auth, run_settings
+from metis_lite.claude_transport import models as claude_models
 
 
 def test_a_save_waits_while_another_program_reads_the_file(tmp_path, monkeypatch):
@@ -421,3 +422,37 @@ def test_a_started_report_can_move_one_stage_to_another_model_of_the_same_subscr
         run_settings.write(tmp_path / run_settings.SWITCHES, bad if isinstance(bad, list) else [*saved, bad])
         with pytest.raises(ValueError, match="invalid"):
             run_settings.snapshot(tmp_path)
+
+
+def test_claude_models_come_from_the_installed_cli(fake_clis, monkeypatch):
+    efforts = ["low", "medium", "high", "max"]
+    rows = [{"value": "default", "resolvedModel": "claude-opus-9-1", "supportedEffortLevels": efforts},
+            {"value": "opus", "resolvedModel": "claude-opus-9-1", "supportedEffortLevels": efforts},
+            {"value": "claude-sonnet-9", "supportedEffortLevels": efforts},
+            {"value": "sonnet", "supportedEffortLevels": efforts},
+            {"value": "claude-haiku-4-5", "resolvedModel": "claude-haiku-4-5"}]  # fmt: skip
+    reply = {"type": "control_response", "response": {"subtype": "success", "response": {"models": rows}}}
+    monkeypatch.setenv("METIS_FAKE_MODELS", json.dumps(reply))
+    assert claude_models() == ["claude-opus-9-1", "claude-sonnet-9"]  # an alias or a model without efforts is left out
+    for broken in (
+        "",
+        "not json",
+        "[]",
+        "{}",
+        '{"type": "control_response", "response": {"response": {"models": [1]}}}',
+    ):
+        monkeypatch.setenv("METIS_FAKE_MODELS", broken)
+        assert claude_models() == []
+    monkeypatch.setattr(provider_auth, "command", lambda _: [])
+    assert claude_models() == []
+
+
+def test_a_started_report_can_move_to_a_model_released_after_this_version(tmp_path, monkeypatch):
+    run_settings.write(tmp_path / run_settings.SNAPSHOT, {
+        "report": run_settings.defaults(), "billing": {"claude": "claude-subscription"},
+        "edgar_contact": "Example test@example.com"}, immutable=True)  # fmt: skip
+    monkeypatch.setattr(run_settings.claude_transport, "models", lambda: ["claude-opus-9-1"])
+    with pytest.raises(ValueError, match=r"Choose one of: claude-opus-9-1\."):
+        run_settings.switch_model(tmp_path, "research", "claude-opus-9-2")
+    moved = run_settings.switch_model(tmp_path, "research", "claude-opus-9-1")
+    assert moved["report"]["research"]["model"] == "claude-opus-9-1"

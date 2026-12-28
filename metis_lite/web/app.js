@@ -5,6 +5,7 @@
 const main = document.getElementById("main");
 let visit = 0;         // counts screen changes, so a late answer for a screen already left is thrown away
 let cleanup = null;    // what the current screen must undo when leaving
+const live = {codex: {state: "checking", models: {}}};  // the last model lists, shown while Settings checks again
 
 const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const icon = {
@@ -159,7 +160,7 @@ async function settings() {
     <h1>Settings</h1>
     <section class="settings-form" aria-labelledby="connections-title">
       <h2 id="connections-title">Connections</h2>
-      <p><strong>Claude Code Max</strong> · ${esc(config.sign_in.claude)}. Uses your local Claude Code sign-in with extra usage off.</p>
+      <p><strong>Claude Code Max</strong> · ${esc(config.sign_in)}. Uses your local Claude Code sign-in with extra usage off.</p>
       <p><strong>OpenAI Codex</strong> · <span id="codex-state" role="status"></span></p>
       <p>Signing in checks your ChatGPT connection with one short model request using included usage.</p>
       <div class="settings-actions">
@@ -201,8 +202,7 @@ async function settings() {
   const field = (name) => form.elements.namedItem(name);
   const mode = field("filing-reader-mode");
   const details = document.getElementById("filing-reader-policy");
-  const filing = config.filing_reader.custom || config.filing_reader.policy ||
-    {provider: "claude", reader: {model: config.models.claude[0], effort: "low"}, checker: {model: config.models.claude[1], effort: "low"}};
+  const filing = config.filing_reader.custom || config.filing_reader.policy || config.filing_reader.default;
   const selection = (role) => ({
     provider: field(`${role}-provider`).value,
     model: field(`${role}-model`).value === "custom" ? field(`${role}-custom`).value : field(`${role}-model`).value,
@@ -213,27 +213,28 @@ async function settings() {
     const effort = field(`${role}-effort`), custom = field(`${role}-custom`);
     const isFiling = roles.includes(role);
     provider.value = selected.provider;
-    const catalog = config.codex.models;
+    const catalog = live.codex.models, claude = live.claude?.length ? live.claude : config.models;
+    const checking = provider.value === "codex" ? live.codex.state === "checking" : !live.claude;
+    const missing = checking ? "" : " (unavailable)";
     const ids = provider.value === "codex"
       ? Object.keys(catalog).filter((id) => !isFiling || catalog[id].includes("low"))
-      : isFiling ? config.filing_reader.models : [...config.models.claude, "custom"];
+      : isFiling ? claude : [...claude, "custom"];
     const value = selected.model === "custom" ? "custom" : ids.includes(selected.model) ? selected.model
-      : provider.value === "claude" && selected.model && !isFiling ? "custom" : selected.model || ids[0];
+      : provider.value === "claude" && selected.model && !isFiling && !checking ? "custom" : selected.model || ids[0];
     const modelLabel = (id) => {
       if (id === "custom") return "Custom model ID";
-      if (!ids.includes(id)) return `${id} (unavailable)`;
-      if (provider.value !== "claude") return id;
-      const [, family, major, minor] = id.split("-");
-      return `Claude ${titleCase(family)} ${major}.${minor}`;
+      if (provider.value !== "claude" || (missing && !ids.includes(id))) return ids.includes(id) ? id : id + missing;
+      const [, family, ...version] = id.split("-");
+      return `Claude ${titleCase(family)} ${version.join(".")}`;
     };
     model.innerHTML = options(ids.includes(value) || !value ? ids : [value, ...ids], value, modelLabel);
-    if (!ids.length && !value) model.innerHTML = '<option value="">No models available</option>';
+    if (!ids.length && !value) model.innerHTML = `<option value="">${checking ? "Checking models…" : "No models available"}</option>`;
     custom.parentElement.hidden = custom.disabled = value !== "custom";
     custom.value = value === "custom" && selected.model !== "custom" ? selected.model : "";
     const efforts = isFiling ? ["low"] : provider.value === "codex" ? catalog[value] || [] : config.efforts;
     const stale = preserveEffort && selected.effort && !efforts.includes(selected.effort);
     effort.innerHTML = options(stale ? [selected.effort, ...efforts] : efforts, selected.effort,
-      (level) => efforts.includes(level) ? titleCase(level) : titleCase(level) + " (unavailable)");
+      (level) => efforts.includes(level) ? titleCase(level) : titleCase(level) + missing);
   }
   for (const role of [...stages, ...roles]) {
     update(role, config.report[role] || {...filing[role], provider: (role === "checker" && filing.checker_provider) || filing.provider});
@@ -257,16 +258,17 @@ async function settings() {
     }
     const allCodex = stages.every((role) => selection(role).provider === "codex");
     // Mirrors run_settings._claude_reader_pair: two distinct non-Fable report models unless Fable is chosen.
-    const preset = config.filing_reader.default, models = config.filing_reader.models;
-    const fallback = preset ? [preset.reader.model, preset.checker.model] : [];
+    const preset = config.filing_reader.default, fallback = [preset.reader.model, preset.checker.model];
     const claude = stages.map(selection).filter((s) => s.provider === "claude").map((s) => s.model);
     const pair = allCodex
-      ? Object.keys(config.codex.models).filter((id) => config.codex.models[id].includes("low")).slice(0, 2)
-      : !preset || !claude.length || claude.includes(fallback[1]) ? fallback
-      : [...new Set([...claude, fallback[0], ...models])].filter((id) => models.includes(id) && id !== fallback[1]).slice(0, 2);
+      ? Object.keys(live.codex.models).filter((id) => live.codex.models[id].includes("low")).slice(0, 2)
+      : !claude.length || claude.includes(fallback[1]) ? fallback
+      : [...new Set([...claude, fallback[0], ...config.models])].filter((id) => config.models.includes(id) && id !== fallback[1]).slice(0, 2);
     details.textContent = pair.length === 2
       ? `${pair[0]} reads and ${pair[1]} checks. Both use low effort.`
+      : live.codex.state === "checking" ? "Checking connected Codex models…"
       : "Automatic filing checks require two connected Codex models that support low effort.";
+    if (allCodex) pair.forEach((id, i) => update(roles[i], {provider: "codex", model: id, effort: "low"}));
   }
   mode.onchange = updateFiling;
   updateFiling();
@@ -277,27 +279,42 @@ async function settings() {
     updateFiling();
     say(status, "Report defaults restored. Save to apply.");
   };
-  let poll;
+  let poll, reads = 0;
   cleanup = () => clearTimeout(poll);
   function showConnection(data) {
+    live.codex = data;
     if (!form.isConnected) return;
-    const connected = data.state === "connected", pending = data.state === "pending";
-    say(connection, data.error || (connected ? "Connected" : pending ? "Waiting for ChatGPT sign-in…" : "Disconnected"));
-    connect.disabled = pending;
+    const connected = data.state === "connected", pending = data.state === "pending", checking = data.state === "checking";
+    say(connection, data.error || (connected ? "Connected" : pending ? "Waiting for ChatGPT sign-in…" : checking ? "Checking connection…" : "Disconnected"));
+    connect.disabled = pending || checking;
     connect.textContent = connected ? "Reconnect with ChatGPT" : "Continue with ChatGPT";
     refresh.hidden = disconnect.hidden = !connected;
     if (!pending) loginLink.hidden = true;
-    config.codex = data;
-    for (const role of [...stages, ...roles]) if (selection(role).provider === "codex") update(role);
-    updateFiling();
+    refreshModels("codex");
+    clearTimeout(poll);
     if (pending) poll = setTimeout(readConnection, 1500);
   }
+  function refreshModels(provider) {
+    for (const role of [...stages, ...roles]) {
+      const selected = selection(role);  // an empty custom field stays custom
+      if (selected.provider === provider) update(role, {...selected, model: selected.model || (provider === "claude" ? "custom" : "")});
+    }
+    updateFiling();
+  }
+  async function readClaude() {
+    const result = await api("/api/connections/claude").catch(() => null);
+    if (result?.models?.length || !live.claude) live.claude = result?.models || [];
+    if (form.isConnected) refreshModels("claude");
+  }
   async function readConnection() {
+    const read = ++reads;  // a later read or change makes this answer stale
     const result = await api("/api/connections/codex").catch(() => null);
+    if (read !== reads) return;
     if (result) showConnection(result);
-    else if (form.isConnected) say(connection, "The connection status is unavailable.");
+    else if (form.isConnected) { connect.disabled = false; say(connection, "The connection status is unavailable."); }
   }
   async function changeConnection(action) {
+    reads++;
     connect.disabled = refresh.disabled = disconnect.disabled = true;
     const result = await api(`/api/connections/codex/${action}`, {}).catch(() => ({error: "The connection request failed."}));
     refresh.disabled = disconnect.disabled = false;
@@ -313,7 +330,9 @@ async function settings() {
   connect.onclick = () => changeConnection("connect");
   refresh.onclick = () => changeConnection("refresh");
   disconnect.onclick = () => changeConnection("disconnect");
-  showConnection(config.codex);
+  showConnection(live.codex);
+  readConnection();
+  readClaude();
   saveSettings(form, () => {
     const {provider, ...reader} = selection("reader"), {provider: checker_provider, ...checker} = selection("checker");
     return {

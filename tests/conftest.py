@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from metis_lite import provider_auth, run_settings
+from metis_lite import claude_transport, provider_auth, run_settings
 
 
 @pytest.fixture(autouse=True)
@@ -23,6 +23,7 @@ def offline_tests(monkeypatch):
         return resolve(host, *args, **kwargs)
 
     monkeypatch.setattr(socket, "getaddrinfo", local_address)
+    monkeypatch.setattr(claude_transport, "models", lambda: [])  # never ask the installed Claude Code
 
 
 CLI = """\
@@ -53,6 +54,9 @@ if args[:2] == ["auth", "status"]:
     sys.exit(signed_out)
 elif args == ["--version"]:
     print("synthetic version")
+elif "--input-format" in args:
+    assert json.loads(sys.stdin.read())["request"] == {"subtype": "initialize"}
+    print(os.environ["METIS_FAKE_MODELS"])
 else:
     prompt = sys.stdin.read()
     if token:

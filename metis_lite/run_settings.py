@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from . import codex_auth, codex_transport, market_yahoo, provider_auth, sec
+from . import claude_transport, codex_auth, codex_transport, market_yahoo, provider_auth, sec
 from .storage import read as read
 from .storage import write as write
 
@@ -75,23 +75,13 @@ def defaults(case: str = "claude") -> dict[str, dict[str, str]]:
             zip(STAGES, (research, writing, pair[1] if pair and pair[1] != FABLE else research), ("high", "medium", "high"), strict=True)}  # fmt: skip  # Fable never checks sentences at volume
 
 
-def sign_in(cwd: Path, codex_state: str | None = None) -> dict[str, str]:
-    """Read subscription availability without making an inference request."""
+def sign_in(cwd: Path) -> str:
+    """Describe the Claude sign-in without making an inference request."""
     try:
         provider_auth.validation_auth(provider_auth.command("claude"), provider_auth.environment(), cwd)
-        claude = "Signed in"
+        return "Signed in"
     except provider_auth.IncludedUsageError:
-        claude = "Sign-in required"
-    return {
-        "claude": claude,
-        "codex": "Signed in" if (codex_state or codex_auth.status()["state"]) == "connected" else "Sign-in required",
-    }
-
-
-def sign_in_case(auth: dict[str, str]) -> str:
-    """Select the calibration case for the verified sign-ins."""
-    signed = [provider for provider, status in auth.items() if status == "Signed in"]
-    return "both" if len(signed) == 2 else next(iter(signed), "none")
+        return "Sign-in required"
 
 
 def validate(data: Any, *, partial: bool = False) -> dict[str, dict[str, str]]:
@@ -223,8 +213,11 @@ def switch_model(directory: Path, role: str, model: str, reason: str = "") -> di
     provider = choice.get("provider", "claude")
     if model == choice["model"]:
         raise ValueError(f"The {role} role already uses {model}.")
-    if model not in REPORT_MODELS.get(provider, ()):
-        raise ValueError(f"Choose one of: {', '.join(REPORT_MODELS.get(provider, ()))}.")
+    known: Iterable[str] = REPORT_MODELS[provider]
+    if model not in known:  # a model released after this version
+        known = (claude_transport.models() if provider == "claude" else codex_auth.status()["models"]) or known
+        if model not in known:
+            raise ValueError(f"Choose one of: {', '.join(known)}.")
     switch = {"role": role, "from": choice["model"], "to": model, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
               "reason": reason[:300]}  # fmt: skip
     switches = [*settings.get("switches", []), switch]
