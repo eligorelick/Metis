@@ -35,12 +35,20 @@ RUN_RE = re.compile(r"^[A-Z0-9.\-]{1,10}-\d{4}-\d{2}-\d{2}$")
 STATIC = {"index.html": "text/html; charset=utf-8", "app.css": "text/css; charset=utf-8",
           "app.js": "text/javascript; charset=utf-8", "icon.svg": "image/svg+xml"}  # fmt: skip
 STATIC.update({"fonts.css": "text/css", **{p.name: "font/woff2" for p in WEB.glob("*.woff2")}})
+
+
+def _build() -> str:
+    kinds = (".py", ".js", ".css", ".html", ".json", ".md", ".svg", ".woff2")  # not a stray desktop.ini or .pyc
+    files = sorted(p for p in WEB.parent.rglob("*.*") if p.suffix in kinds)
+    return hashlib.sha256(b"".join(p.read_bytes() for p in files)).hexdigest()[:16]
+
+
 # Read once at the start. An update on disk must not give this process a page written for newer code.
+BUILD = _build()
 PAGES = {name: (WEB / name).read_bytes() for name in STATIC}
-PAGES["index.html"] = PAGES["index.html"].replace(b"<!-- brand lockup -->", brand.lockup_svg().encode())
-PAGES["index.html"] = PAGES["index.html"].replace(b"/* shared palette */", brand.PALETTE.encode())
-_FILES = sorted(p for p in WEB.parent.rglob("*.*") if p.is_file() and p.suffix != ".pyc")
-BUILD = hashlib.sha256(b"".join(p.read_bytes() for p in _FILES)).hexdigest()[:16]
+for mark, text in {"<!-- brand lockup -->": brand.lockup_svg(), "/* shared palette */": brand.PALETTE,
+                   'data-build=""': f'data-build="{BUILD}"'}.items():  # fmt: skip
+    PAGES["index.html"] = PAGES["index.html"].replace(mark.encode(), text.encode())
 
 AGENTS: list[tuple[str, str]] = list(REPORT_LABELS["research_agents"].items())
 STEPS = [(tuple(markers), text) for markers, text in REPORT_LABELS["progress_steps"]]
@@ -202,8 +210,7 @@ class App:
 
     def resolve(self, query: str) -> dict[str, Any]:
         """Return SEC-listed companies matching the input ticker or name."""
-        up = query.strip().upper()
-        if not up:
+        if not (up := query.strip().upper()):
             return {"matches": []}
         try:
             client = sec.SecClient(
@@ -217,15 +224,10 @@ class App:
         scored = []
         for t, (_, title) in rows.items():
             name = title.upper()
-            if t == up.replace(".", "-"):
-                score = 0
-            elif name.startswith(up):
-                score = 1
-            elif words and all(w.search(name) for w in words):
-                score = 2
-            else:
-                continue
-            scored.append((score, len(title), t, title))
+            all_words = bool(words) and all(w.search(name) for w in words)
+            fits = (t == up.replace(".", "-"), name.startswith(up), all_words)
+            if any(fits):  # the best kind of match first
+                scored.append((fits.index(True), len(title), t, title))
         scored.sort()
         return {"matches": [{"ticker": t, "name": display_name(title)} for _, _, t, title in scored[:6]]}
 
@@ -248,9 +250,8 @@ class App:
         local_reservation = starting and reservation == status.get("started") and proc is not None
         local_pid = proc.pid if proc and proc.poll() is None else None
         if own_lock or not runlock.held(directory):
-            if not starting or time.time() - (_seconds(status.get("started")) or 0) >= runner.STARTING_SECONDS:
-                return None
-            if local_reservation and local_pid is None:
+            age = time.time() - (_seconds(status.get("started")) or 0)
+            if not starting or age >= runner.STARTING_SECONDS or (local_reservation and local_pid is None):
                 return None
         same_run = status.get("state") == "running" and status.get("pid") == local_pid
         if local_pid is not None and (local_reservation or same_run):
@@ -353,12 +354,8 @@ class App:
         reached = [i for i, (markers, _) in enumerate(STEPS) if any(line.startswith(markers) for line in log)]
         first_missing = next((i for i in range(len(STEPS)) if not _step_done(d, i)), len(STEPS) - 1)
         current = len(STEPS) if base["state"] == "finished" else max(reached, default=first_missing)
-        steps = []
-        for i, (_, label) in enumerate(STEPS):
-            state_name = "done" if i < current else "waiting"
-            if i == current:
-                state_name = "active" if running else "stopped"
-            steps.append({"label": label, "state": state_name})
+        states = ["done"] * current + ["active" if running else "stopped"] + ["waiting"] * len(STEPS)
+        steps = [{"label": label, "state": state} for (_, label), state in zip(STEPS, states, strict=False)]
         attempts = {entry["name"]: entry for entry in usage or [] if isinstance(entry.get("name"), str)}
         latest_usage = _modified(d / "usage.json")
         rivals_list = _json(d / "rivals.json", list)
@@ -415,6 +412,8 @@ class App:
             running = self._running_pid(d, runner.read_status(d)) is not None
             if running or d.exists() and (run_name is None or pipeline.publication(d)[1]):
                 return {"id": name}  # show a live run or existing work; only Resume starts a new attempt
+            if _build() != BUILD:  # the report would run the new code under this old app
+                return {"error": "Metis Lite was updated. Open it again before starting a report."}
             try:
                 agents.require_history(d, resume=True)
                 initial = run_settings.pin(d, self.settings_file, ROOT)
@@ -564,8 +563,9 @@ class Handler(BaseHTTPRequestHandler):
             case False, ["api", "ping"]:
                 return self._json_out({"app": "metis-lite", "build": BUILD})
             case True, ["api", "quit"] if body.get("build") == BUILD:  # a running report is its own process
-                self._json_out({})
-                return self.server.shutdown()
+                with app._start_lock:  # a report that is being started or settings being saved come first
+                    self._json_out({})
+                    return self.server.shutdown()
             case False, ["api", "runs", name, "viewer"] if directory := app.run_dir(name):
                 return self._json_out(app.viewer(directory))
             case False, ["api", "settings"]:

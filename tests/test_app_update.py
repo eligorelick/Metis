@@ -174,20 +174,150 @@ def test_only_a_launch_that_saw_this_version_can_ask_it_to_quit(tmp_path):
         assert build(port) == app_mod.BUILD
 
 
-def test_an_open_page_reloads_when_a_newer_app_answers(tmp_path, monkeypatch):
-    with (
-        serving(app_mod.make_server(app_mod.App(tmp_path, tmp_path / "settings.json"), 0)) as port,
-        sync_api.sync_playwright() as p,
-    ):
-        page = p.chromium.launch().new_page()
+@pytest.fixture
+def app(tmp_path) -> app_mod.App:
+    return app_mod.App(tmp_path / "runs", tmp_path / "settings.json")
+
+
+@pytest.fixture
+def page() -> Iterator[Any]:
+    with sync_api.sync_playwright() as p:
+        tab = p.chromium.launch().new_page()
+        tab.set_default_timeout(10_000)
+        tab.errors = []
+        tab.on("pageerror", lambda error: tab.errors.append(str(error)))
+        yield tab
+
+
+def update(monkeypatch) -> None:
+    """Make the server answer as another version, page included."""
+    index = app_mod.PAGES["index.html"].replace(app_mod.BUILD.encode(), b"newer")
+    monkeypatch.setitem(app_mod.PAGES, "index.html", index)
+    monkeypatch.setattr(app_mod, "BUILD", "newer")
+
+
+def test_an_open_page_reloads_when_a_newer_app_answers(app, page, monkeypatch):
+    with serving(app_mod.make_server(app, 0)) as port:
         page.goto(f"http://127.0.0.1:{port}/")
         page.wait_for_load_state("networkidle")
         page.evaluate("window.opened = 'before'")
-        monkeypatch.setattr(app_mod, "BUILD", "newer")
+        update(monkeypatch)
         page.evaluate("location.hash = '#/settings'")
-        page.wait_for_function("window.opened === undefined", timeout=10_000)
+        page.wait_for_function("window.opened === undefined")
         page.wait_for_load_state("networkidle")
         page.evaluate("window.opened = 'after'")
         page.evaluate("location.hash = '#/'")
         page.wait_for_load_state("networkidle")
         assert page.evaluate("window.opened") == "after"  # the reloaded page belongs to the newer app
+
+
+def test_a_page_whose_first_answer_is_from_a_newer_app_reloads(app, page, monkeypatch):
+    pages = []
+    page.on("request", lambda request: request.is_navigation_request() and pages.append(request.url))
+    with serving(app_mod.make_server(app, 0)) as port:
+        replace = lambda route: (update(monkeypatch) if app_mod.BUILD != "newer" else None, route.continue_())  # noqa: E731
+        page.route("**/api/**", replace)  # the app is replaced after the page arrives and before it asks anything
+        page.goto(f"http://127.0.0.1:{port}/")
+        page.wait_for_function("document.documentElement.dataset.build === 'newer'")
+        page.wait_for_load_state("networkidle")
+        assert len(pages) == 2  # the page as first opened, then once more from the newer app
+
+
+def test_a_rejected_save_after_an_update_keeps_the_edits_and_says_why(app, page, monkeypatch):
+    monkeypatch.setattr(app_mod.codex_auth, "status", lambda: {"state": "disconnected", "models": {}})
+    monkeypatch.setattr(app_mod.claude_transport, "models", lambda: ["claude-opus-9-1", "claude-opus-5-5"])
+    monkeypatch.setattr(app_mod.run_settings, "sign_in", lambda _: "Signed in")
+    with serving(app_mod.make_server(app, 0)) as port:
+        page.goto(f"http://127.0.0.1:{port}/#/settings")
+        page.wait_for_function("document.querySelector('[name=writing-model] option[value=claude-opus-9-1]')")
+        page.wait_for_load_state("networkidle")
+        update(monkeypatch)
+        page.select_option("[name=writing-model]", "claude-opus-9-1")
+        page.fill("[name=email]", "someone@example.com")  # without a name
+        page.get_by_role("button", name="Save settings").click()
+        sync_api.expect(page.get_by_text("Type your name and a full email address")).to_be_visible()
+        assert page.input_value("[name=writing-model]") == "claude-opus-9-1"
+        page.fill("[name=name]", "Someone")
+        page.get_by_role("button", name="Save settings").click()
+        page.wait_for_function("document.documentElement.dataset.build === 'newer'")
+        page.wait_for_function("document.querySelector('[name=writing-model]')?.value === 'claude-opus-9-1'")
+    assert app.settings()["report"]["writing"]["model"] == "claude-opus-9-1"
+
+
+def test_settings_on_an_app_too_old_for_its_page_says_what_to_do(app, page, monkeypatch):
+    before = (app_mod.WEB / "index.html").read_bytes()  # an old server reads the new files and adds nothing to them
+    monkeypatch.setitem(app_mod.PAGES, "index.html", before)
+    send = app_mod.Handler.send_header
+    monkeypatch.setattr(app_mod.Handler, "send_header", lambda h, k, v: k == "X-Metis-Build" or send(h, k, v))
+    view = {"report": {}, "models": {"claude": [], "codex": []}, "sign_in": {"claude": "Signed in"}}
+    monkeypatch.setattr(app, "settings_view", lambda: view)
+    with serving(app_mod.make_server(app, 0)) as port:
+        page.goto(f"http://127.0.0.1:{port}/#/settings")
+        sync_api.expect(page.get_by_text("An older version of Metis Lite is still running")).to_be_visible()
+    assert page.errors == []
+
+
+def test_replacing_the_app_waits_for_a_report_that_is_being_started(app):
+    server = app_mod.make_server(app, 0)
+    with serving(server) as port, app._start_lock:  # held while a start checks the sign-in
+        body = json.dumps({"build": app_mod.BUILD}).encode()
+        asking = threading.Thread(target=app_mod.ask, args=(port, "quit", body))
+        asking.start()
+        time.sleep(1)
+        assert build(port) == app_mod.BUILD
+
+
+def test_an_updated_app_must_be_opened_again_before_it_starts_a_report(app, monkeypatch):
+    monkeypatch.setattr(app_mod.run_settings, "pin", lambda *_: pytest.fail("The report was started."))
+    monkeypatch.setattr(app_mod, "BUILD", "before the update")
+    assert "Open it again" in app.start("EXM")["error"]
+    assert not app.runs_root.exists()
+
+
+def test_only_the_files_of_the_app_make_a_version(tmp_path, monkeypatch):
+    (tmp_path / "web").mkdir()
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "app.py").write_text("1", encoding="utf-8")
+    monkeypatch.setattr(app_mod, "WEB", tmp_path / "web")
+    seen = {app_mod._build()}
+    for stray in ("web/desktop.ini", "web/Thumbs.db", ".DS_Store", "app.cpython-312.pyc", "app.pyc.140", "app.py~"):
+        (tmp_path / stray).write_text("stray", encoding="utf-8")
+        assert app_mod._build() in seen
+    for changed in ("app.py", "web/app.js", "report_labels.json", "prompts/write-report.md", "web/index.html"):
+        (tmp_path / changed).write_text("changed", encoding="utf-8")
+        assert app_mod._build() not in seen
+        seen.add(app_mod._build())
+
+
+def test_a_sign_in_in_progress_survives_a_failed_check(app, page, monkeypatch):
+    states = iter(["pending", None, "connected"])
+    monkeypatch.setattr(app_mod.claude_transport, "models", list)
+    monkeypatch.setattr(app_mod.run_settings, "sign_in", lambda _: "Signed in")
+
+    def answer(route: Any) -> None:
+        state = next(states, "connected")
+        headers = {"X-Metis-Build": app_mod.BUILD}
+        route.fulfill(json={"state": state, "models": {}}, headers=headers) if state else route.abort()
+
+    page.route("**/api/connections/codex", answer)
+    with serving(app_mod.make_server(app, 0)) as port:
+        page.goto(f"http://127.0.0.1:{port}/#/settings")
+        for text in ("Waiting for ChatGPT sign-in…", "The connection status is unavailable.", "Connected"):
+            sync_api.expect(page.locator("#codex-state")).to_have_text(text)
+
+
+def test_a_failed_connection_check_does_not_stay_at_checking(app, page, monkeypatch):
+    plan = {
+        role: {"provider": "codex", "model": "gpt-6.3-astra", "effort": "high"}
+        for role in ("research", "writing", "checking")
+    }
+    app.settings_file.write_text(json.dumps({"report": plan}), encoding="utf-8")
+    monkeypatch.setattr(app_mod.claude_transport, "models", list)
+    monkeypatch.setattr(app_mod.run_settings, "sign_in", lambda _: "Signed in")
+    page.route("**/api/connections/codex", lambda route: route.abort())
+    with serving(app_mod.make_server(app, 0)) as port:
+        page.goto(f"http://127.0.0.1:{port}/#/settings")
+        sync_api.expect(page.locator("#codex-state")).to_have_text("The connection status is unavailable.")
+        sync_api.expect(page.get_by_text("Checking connected Codex models")).to_have_count(0)
+        assert page.input_value("[name=research-model]") == "gpt-6.3-astra"
+        sync_api.expect(page.get_by_role("button", name="Continue with ChatGPT")).to_be_enabled()
