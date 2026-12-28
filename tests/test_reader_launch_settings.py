@@ -23,7 +23,7 @@ def test_settings_and_cli_pin_reader_for_new_runs(tmp_path, monkeypatch):
     }
     assert settings.save_settings({"report": report, "name": "Example", "email": "test@example.test"}) == ""
     modes = {"claude": "claude-subscription"}
-    monkeypatch.setattr(run_settings, "sign_in", lambda *_, **__: {"claude": "Signed in", "codex": "Signed in"})
+    monkeypatch.setattr(run_settings, "sign_in", lambda _: "Signed in")
     monkeypatch.setattr(run_settings, "readiness", lambda *_: ([], {"claude": "fixture-account"}))
     monkeypatch.setattr(pipeline, "print_acceptance", lambda _: 0)
     monkeypatch.setattr(pipeline, "publication", lambda _: ("partial", None))
@@ -100,7 +100,7 @@ def test_launchers_reach_real_overlay_with_mocked_transport(tmp_path, monkeypatc
     monkeypatch.setenv("METIS_MARKET_SOURCE", "filing-only")
     monkeypatch.setattr(reader_provider.provider_auth, "command", lambda _: ["fake-executable"])
     monkeypatch.setattr(reader_provider.provider_auth, "validation_auth", lambda *_: "fixture-max")
-    monkeypatch.setattr(run_settings, "sign_in", lambda *_, **__: {"claude": "Signed in", "codex": "Signed in"})
+    monkeypatch.setattr(run_settings, "sign_in", lambda _: "Signed in")
     seen = []
     directories = []
     launch_args = []

@@ -57,10 +57,7 @@ def local_codex(monkeypatch):
     monkeypatch.setattr(
         app_mod.run_settings,
         "sign_in",
-        lambda _cwd, codex_state=None: {
-            "claude": "Signed in",
-            "codex": "Signed in" if codex_state == "connected" else "Sign-in required",
-        },
+        lambda _cwd: "Signed in",
     )
 
 
@@ -503,7 +500,7 @@ def test_start_with_lost_reply_opens_one_run(
 
 
 def test_one_run_per_folder_however_it_was_started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(app_mod.run_settings, "sign_in", lambda _: {"claude": "Signed in"})
+    monkeypatch.setattr(app_mod.run_settings, "sign_in", lambda _: "Signed in")
     a = app_mod.App(tmp_path, tmp_path / "settings.json")
     monkeypatch.setattr(app_mod.run_settings, "readiness", lambda *_: ([], {"claude": "fixture-account"}))
     started: list[list[str]] = []
@@ -822,6 +819,58 @@ def test_settings_saves_claude_presets_and_custom_ids(tmp_path, browser):
             page.close()
 
 
+def test_settings_opens_before_the_model_checks_and_offers_new_models(tmp_path, browser, monkeypatch):
+    # The page waited for the Codex app-server, and a new Claude model needed a release of Metis Lite.
+    answer = threading.Event()
+    new, catalog = "claude-opus-9-1", {"gpt-new": ["low", "high"], "gpt-next": ["low"]}
+
+    def after(result):
+        assert answer.wait(20)
+        return result
+
+    monkeypatch.setattr(app_mod.codex_auth, "status", lambda: after({"state": "connected", "models": catalog}))
+    monkeypatch.setattr(app_mod.claude_transport, "models", lambda: after([new, app_mod.run_settings.FABLE]))
+    instance = app_mod.App(tmp_path, tmp_path / "settings.json")
+    plan = app_mod.run_settings.defaults()
+    plan["research"] = {"provider": "codex", "model": "gpt-new", "effort": "high"}
+    plan["checking"]["model"] = "claude-sonnet-9"
+    app_mod.run_settings.write(instance.settings_file, {"report": plan})
+    with serve(instance) as base:
+        page = local_page(browser)
+        try:
+            page.goto(base + "/#/settings")
+            expect = sync_api.expect
+            research, writing = page.locator('[name="research-model"]'), page.locator('[name="writing-model"]')
+            checking = page.locator('[name="checking-model"]')
+            expect(page.locator("#codex-state")).to_have_text("Checking connection…")
+            expect(research.locator(":checked")).to_have_text("gpt-new")  # not called unavailable before the answer
+            expect(checking.locator(":checked")).to_have_text("Claude Sonnet 9")
+            page.locator('[name="name"]').fill("Jane Example")
+            answer.set()
+            expect(page.locator("#codex-state")).to_have_text("Connected")
+            expect(writing.locator("option")).to_have_text(["Claude Opus 9.1", "Claude Fable 5.2", "Custom model ID"])
+            expect(page.get_by_role("textbox", name="Claude model ID", exact=True)).to_have_value("claude-sonnet-9")
+            expect(page.locator('[name="name"]')).to_have_value("Jane Example")  # typing survives the update
+            page.locator('[name="email"]').fill("jane@example.com")
+            for box in (writing, checking):
+                box.select_option(new)
+            page.get_by_label("SEC filing gap checks").select_option("custom")
+            page.locator('[name="reader-model"]').select_option(new)
+            page.locator('[name="checker-model"]').select_option(app_mod.run_settings.FABLE)
+            page.get_by_role("button", name="Save settings").click()
+            expect(page.locator("#settings-status")).to_have_text("Settings saved.")
+            assert [row["model"] for row in instance.settings()["report"].values()] == ["gpt-new", new, new]
+            assert instance.settings()["filing_reader"]["reader"]["model"] == new
+            answer.clear()  # coming back shows the last answers while it checks again
+            page.get_by_role("link", name="Reports").click()
+            page.get_by_role("link", name="Settings").click()
+            expect(page.locator("#codex-state")).to_have_text("Connected")
+            expect(writing.locator(":checked")).to_have_text("Claude Opus 9.1")
+        finally:
+            answer.set()
+            page.close()
+
+
 def test_settings_screen_recovers_an_invalid_saved_reader_choice(tmp_path, browser):
     settings = tmp_path / "settings.json"
     report = app_mod.run_settings.defaults()
@@ -855,8 +904,8 @@ def test_changing_writing_preserves_research_when_effort_becomes_unavailable(app
         try:
             page.goto(base + "/#/settings")
             effort = page.locator('[name="research-effort"]')
+            sync_api.expect(effort.locator(":checked")).to_have_text("High (unavailable)")
             assert effort.input_value() == "high"
-            assert "unavailable" in effort.locator(":checked").inner_text()
             page.locator('[name="writing-effort"]').select_option("low")
             save = page.get_by_role("button", name="Save settings")
             save.click()
@@ -1115,12 +1164,8 @@ def test_settings_persists_mixed_stage_and_filing_routes(app, browser, monkeypat
     with serve(app) as base:
         page = local_page(browser)
         try:
-            config = page.request.get(base + "/api/settings").json()
-            assert config["models"]["codex"] == list(catalog)
-            assert config["sign_in_case"] == "both"
-            assert config["filing_reader"]["alternatives"]["both"]["policy"] is None
-            assert config["filing_reader"]["alternatives"]["claude"]["policy"] == config["filing_reader"]["default"]
             page.goto(base + "/#/settings")
+            sync_api.expect(page.locator("#codex-state")).to_have_text("Connected")
             page.locator('[name="writing-provider"]').select_option("codex")
             page.locator('[name="writing-model"]').select_option("high-only")
             page.get_by_label("SEC filing gap checks").select_option("custom")

@@ -52,8 +52,6 @@ def validate_policy(policy: Any) -> dict[str, Any]:
         if not isinstance(choice, dict) or choice.keys() != {"model", "effort"} or choice["effort"] != "low":
             raise ValueError("Filing roles require a model at low effort.")
         run_settings.validate_choice(role, {**choice, "provider": provider})
-        if provider == "claude" and choice["model"] not in run_settings.MODELS:
-            raise ValueError("Choose a supported Claude filing model.")
     if policy["reader"]["model"] == policy["checker"]["model"]:
         raise ValueError("Reader and checker require distinct models.")
     return policy

@@ -4,6 +4,7 @@
 
 ### Changes
 
+- Settings lists the models that the installed Claude Code and Codex CLIs offer, so new ones such as Claude Opus 5.6 appear without a Métis update. Report stages, the filing reader and `switch-model` accept them. The defaults and the automatic filing pair stay as they were.
 - **Limits of this report** counts the research questions that ended without a supported answer and names the important ones, such as pending legal decisions, debt maturities and current guidance. It also counts the questions that a research agent closed as not applicable. Research agents now say why they could not answer a question. `python tools/question_coverage.py RUN_DIR` prints the same counts for saved runs.
 - A page on a U.S. government site can show that a filed weakness ended, as a later company filing can. A news report that it ended appears beside the finding and leaves the grade unchanged.
 - Beside the business letter, the report gives the letters that no points and full points for the missing parts would lead to. Beside the valuation letter, it says when a price 5% lower or higher would change it or leave it blank.
@@ -28,6 +29,7 @@
 
 ### Fixes
 
+- Settings opens without waiting for the Codex connection check. The connection status and model lists fill in when the checks finish.
 - A valuation uses one date for its forecast, discounting and net cash. When only an earlier fiscal close has comparable sales and operating profit, the net cash of that close is used. The values are withheld when the gap, or shares issued or bought back since then, could move the middle value by more than 5%. The test counts debt, and the report says when the filings do not allow that comparison.
 - Values are withheld when options, awards and convertibles would lower the value per share by more than 5%, or when the company has a large finance arm, which the model cannot value separately.
 - Filed long-term investments left out of the values are stated per share, after the securities of the same date that the values count, with a link to the filed amounts. The valuation letter and values are withheld when adding them would change the letter. When the filed amounts conflict, the report says the investments are left out.

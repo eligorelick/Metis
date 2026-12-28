@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import agents, brand, codex_auth, pipeline, reader, run_settings, runlock, runner, sec
+from . import agents, brand, claude_transport, codex_auth, pipeline, reader, run_settings, runlock, runner, sec
 from .publication import partial_reason
 from .reader_provider import validate_policy
 from .reference_data import REPORT_LABELS
@@ -164,7 +164,7 @@ class App:
         return ""
 
     def settings_view(self) -> dict[str, Any]:
-        """Return the saved contact, selected stage settings and available choices for the settings form."""
+        """Return the saved settings form. The page asks for the slower live model lists after it opens."""
         try:
             data = self.settings()
             run_settings.market_source()
@@ -181,33 +181,16 @@ class App:
                     warnings.append(str(error))
                     data.pop(key)
         name, _, email = str(data.get("edgar_contact", "")).rpartition(" ")
-        codex = codex_auth.status()
         try:
-            settings = run_settings.initial(data, codex["models"])
-        except ValueError as error:
-            warnings.append(str(error))
+            settings = run_settings.initial(data)
+        except ValueError:  # an all-Codex report picks its filing pair from the live model list
             settings = run_settings.initial({**data, "filing_reader_mode": "disabled"})
-        auth = run_settings.sign_in(ROOT, codex_state=codex["state"])
-        alternatives = {}
-        for case in run_settings.FILING_MODELS:
-            policy = run_settings.reader_default(case)
-            for choice in run_settings.choices({"report": {}, "filing_reader": policy}):
-                provider, efforts = choice["provider"], codex["models"].get(choice["model"], ())
-                if auth[provider] != "Signed in" or (provider == "codex" and choice["effort"] not in efforts):
-                    policy = None
-                    break
-            plan = run_settings.defaults(case) if policy else settings["report"]
-            alternatives[case] = {"policy": policy, "checker": plan["checking"]["model"]}
-        return {"report": settings["report"], "defaults": run_settings.defaults(),
-                "models": {"claude": run_settings.MODELS, "codex": list(codex["models"])},
-                "sign_in": auth, "sign_in_case": run_settings.sign_in_case(auth),
-                "efforts": run_settings.EFFORTS, "contact": {"name": name, "email": email},
-                "contact_configured": bool(settings["edgar_contact"]), "market_source": settings["market_source"],
-                "warning": " ".join(warnings), "codex": codex,
+        return {"report": settings["report"], "defaults": run_settings.defaults(), "models": run_settings.MODELS,
+                "sign_in": run_settings.sign_in(ROOT), "efforts": run_settings.EFFORTS, "contact": {"name": name, "email": email},
+                "contact_configured": bool(settings["edgar_contact"]), "market_source": settings["market_source"], "warning": " ".join(warnings),
                 "filing_reader": {"mode": data.get("filing_reader_mode", "automatic"),
                                   "custom": data.get("filing_reader"), "policy": settings.get("filing_reader"),
-                                  "default": run_settings.reader_default("claude"), "alternatives": alternatives,
-                                  "models": run_settings.MODELS}}  # fmt: skip
+                                  "default": run_settings.reader_default("claude")}}  # fmt: skip
 
     def setup(self) -> list[dict[str, str]]:
         """Return the missing prerequisites for the currently selected report defaults."""
@@ -498,9 +481,8 @@ class App:
                 return {"error": "The run changed. Review its current status and try again."}
             problem = kill_tree(pid)
             if not self._settle(d, cancelled, _attempt(status), wait=15):
-                return {
-                    "error": "The report could not be stopped" + (f" ({problem})" if problem else "") + ". Try again."
-                }
+                detail = f" ({problem})" if problem else ""
+                return {"error": f"The report could not be stopped{detail}. Try again."}
         return {"id": d.name}
 
     def run_action(self, d: Path, action: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -590,9 +572,8 @@ class Handler(BaseHTTPRequestHandler):
         match post, url.path.split("/")[1:]:
             case False, ["" | "index.html"] | ["static", "index.html"]:
                 page = (WEB / "index.html").read_bytes().replace(b"<!-- brand lockup -->", brand.lockup_svg().encode())
-                return self._send(
-                    200, page.replace(b"/* shared palette */", brand.PALETTE.encode()), STATIC["index.html"]
-                )
+                page = page.replace(b"/* shared palette */", brand.PALETTE.encode())
+                return self._send(200, page, STATIC["index.html"])
             case False, ["static", name] if name in STATIC:
                 return self._send(200, (WEB / name).read_bytes(), STATIC[name])
             case False, ["api", "ping"]:
@@ -601,6 +582,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json_out(app.viewer(directory))
             case False, ["api", "settings"]:
                 return self._json_out(app.settings_view())
+            case False, ["api", "connections", "claude"]:
+                return self._json_out({"models": claude_transport.models()})
             case False, ["api", "connections", "codex"]:
                 return self._json_out(codex_auth.status())
             case True, ["api", "connections", "codex", action]:
@@ -628,20 +611,10 @@ class Handler(BaseHTTPRequestHandler):
                         payload = report.read_bytes()
                         if pipeline.publication(directory, body=payload)[1] == report:
                             if url.query == "viewer":
-                                head, end, body = payload.partition(b"</head>")
-                                head = re.sub(
-                                    rb'<link [^>]*href="https://fonts\.(?:googleapis|gstatic)\.com[^"]*"[^>]*>',
-                                    b"",
-                                    head,
-                                )
-                                payload = (
-                                    head
-                                    + b'<link rel="stylesheet" href="/static/fonts.css"><style>'
-                                    + brand.PALETTE.encode()
-                                    + b"</style>"
-                                    + end
-                                    + body
-                                )
+                                fonts = rb'<link [^>]*href="https://fonts\.(?:googleapis|gstatic)\.com[^"]*"[^>]*>'
+                                css = f'<link rel="stylesheet" href="/static/fonts.css"><style>{brand.PALETTE}</style>'
+                                head, end, rest = payload.partition(b"</head>")
+                                payload = re.sub(fonts, b"", head) + css.encode() + end + rest
                             return self._send(200, payload, "text/html; charset=utf-8")
         self._send(404, b"Not found", "text/plain")
 

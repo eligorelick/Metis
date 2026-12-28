@@ -175,6 +175,23 @@ def stop_process(proc: subprocess.Popen[Any]) -> None:
             proc.kill()
 
 
+def models() -> list[str]:
+    """List the full model IDs Claude Code offers this account, without a model request. Empty if it can't say."""
+    request = {"type": "control_request", "request_id": "models", "request": {"subtype": "initialize"}}
+    args = [*provider_auth.command("claude"), "--print", "--restricted", "--strict-mcp-config", "--setting-sources=",
+            "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]  # fmt: skip
+    unreadable = (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError)
+    with contextlib.suppress(*unreadable), tempfile.TemporaryDirectory() as cwd:
+        reply = subprocess.run(args, input=json.dumps(request).encode() + b"\n", cwd=cwd, env=provider_auth.environment(),
+                               capture_output=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # fmt: skip
+        events = map(unique_json, reply.stdout.splitlines())
+        answer: dict[str, Any] = next((ev for ev in events if ev["type"] == "control_response"), {})
+        rows = answer["response"]["response"]["models"]
+        ids = [r.get("resolvedModel") or r["value"] for r in rows if "high" in r.get("supportedEffortLevels", ())]
+        return [model for model in dict.fromkeys(ids) if re.fullmatch(r"claude-[a-z0-9-]+", model)]
+    return []
+
+
 def execute(
     args: list[str],
     prompt: str,
