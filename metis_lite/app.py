@@ -331,11 +331,7 @@ class App:
             with self._start_lock:  # not while a start or a cancel is half way
                 status = runner.read_status(d)
                 if self._running_pid(d, status) is None:
-                    self._settle(
-                        d,
-                        "The program was closed while this report was being made. Press Resume to carry on.",
-                        _attempt(status),
-                    )
+                    self._settle(d, REPORT_LABELS["closed_program"], _attempt(status))
                 status = runner.read_status(d)
                 pid = self._running_pid(d, status)
         alive = pid is not None

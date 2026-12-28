@@ -749,11 +749,7 @@ def build(run: Row) -> str:
     name = company_name(c)
     exch = ", ".join(dict.fromkeys(x for x in c.get("exchanges") or [] if x))  # once each, as SEC records list it
     fy = fiscal_year_label(c, sources, run["figures"])
-    narrative_notice = (
-        "It was researched and written by AI agents, and no person reviewed it. Statements can be wrong."
-        if sections
-        else "This report contains filing figures and results calculated from them."
-    )
+    narrative_notice = REPORT_LABELS["origin_notice"]["agents" if sections else "filings"]
     return f"""<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from metis_lite import narrative_checks, pipeline, verify, writer
+from metis_lite import narrative_checks, pipeline, publication, verify, writer
 
 FILING = (
     "Item 8. Financial Statements\n(In millions, except per share data) | 2025 | 2024\n"
@@ -181,8 +181,8 @@ def test_assumption_reasons_are_not_a_source_of_numbers() -> None:
 def test_calculations_must_trace_to_kept_evidence() -> None:
     ev = {"f.1": {}, "f.2": {}, "calc:total": {}, "calc:growth": {}}
     calcs = [{"id": "total", "inputs": ["f.1", "f.2"]}, {"id": "growth", "inputs": ["calc:total", "f.1"]}]
-    assert pipeline.traces_to_evidence(ev, calcs)
-    assert not pipeline.traces_to_evidence(ev, [*calcs, {"id": "bad", "inputs": ["total"]}])  # no "calc:" prefix
+    assert publication.traces_to_evidence(ev, calcs)
+    assert not publication.traces_to_evidence(ev, [*calcs, {"id": "bad", "inputs": ["total"]}])  # no "calc:" prefix
 
 
 def test_same_page_at_two_addresses_shares_one_quote_allowance() -> None:

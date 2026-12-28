@@ -20,16 +20,7 @@ from .text import WRAP, normalize, normalized_source, parse_number, passage_foun
 
 _FACTORS = json.loads(Path(__file__).with_name("qualitative_factors.json").read_bytes())
 SLOTS = {key: row["family"] for key, row in _FACTORS.items()}
-_BUSINESS_SCOPE = (
-    " For a finding about just one business, name it and cite evidence that it accounts for at least 10% of"
-    " company revenue or operating profit. Exclude moves below 1% in a single quarter."
-)
-GUIDES = {
-    key: row["evidence"]
-    + (_BUSINESS_SCOPE if row["family"] == "moat" else "")
-    + " Give at least two findings covering the strongest evidence for and against."
-    for key, row in _FACTORS.items()
-}
+GUIDES = {key: row["evidence"] + SCORECARD_RUBRIC["finding_rules"][row["family"]] for key, row in _FACTORS.items()}
 
 
 # Each trigger combines an exposure with an observed event or an active structural restriction.

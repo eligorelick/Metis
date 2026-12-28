@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from test_pipeline import make_run
 
-from metis_lite import binding, pipeline, verify, writer
+from metis_lite import binding, pipeline, publication, verify, writer
 
 
 @pytest.mark.parametrize("record", [None, [], {"id": "web", "url": 3}, {"url": "https://example.org"}])
@@ -243,7 +243,7 @@ def test_reports_progress_from_partial_to_verified(tmp_path: Path) -> None:
     run = saved_run(tmp_path)
     source = "sources/sec/10-K_item-8.txt"
     figs = []
-    for metric in pipeline.KEY_METRICS["general"]:
+    for metric in publication.KEY_METRICS["general"]:
         point = metric in ("cash_and_equivalents", "long_term_debt")
         shares = metric == "diluted_shares"
         passage = f"{metric} | 200"

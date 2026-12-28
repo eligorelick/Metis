@@ -16,7 +16,6 @@ from . import captive_finance, input_confidence, run_settings, scenario_model, s
 from .binding import authorities
 from .figures import Row, cik
 from .financial_factors import Facts, Unavailable, _date, _measure, _number, _operating_profitability
-from .financial_factors import _ratio as _ratio
 from .market import TECHNICAL_HISTORY_DAYS, accepted_snapshot, annual_window, report_day
 from .market_yahoo import MarketError
 from .reader import primary_rows

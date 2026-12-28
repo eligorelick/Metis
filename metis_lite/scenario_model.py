@@ -82,9 +82,7 @@ def fiscal_periods(anchor: str, fiscal_end: str, ends: list[dt.date]) -> tuple[l
 def _bridge(figures: list[Row], end: str, sources: Row | None = None) -> Row:
     """Return the equity bridge and the filed state of each required senior claim."""
     components, assumptions, claims, problems = [], [], {}, []
-    treatments = {
-        "carrying_basis": "Cash and securities outside operations add to enterprise value. Borrowings and senior equity claims reduce it. Operating leases remain in operating profit."
-    }
+    treatments = {"carrying_basis": NOTES["carrying_basis"]}
     for metric, name, sign in BRIDGE_BALANCES:
         claim = dated_balance(figures, metric, name, end, sources)
         state = claim["state"]
@@ -362,9 +360,10 @@ def _publish_cases(
                             for case, row in resolved.items()}  # fmt: skip
         held, each = fmt(omitted["value"], "usd"), fmt(omitted["per_share"], "usd_per_share")
         less = NOTES["counted_securities"].format(fmt(omitted["counted"], "usd")) if omitted["counted"] else ""
-        note = NOTES["omitted_investments"].format(held=held, day=omitted["period_end"], less=less, each=each)
-        omitted["note"] = note
-        estimates.append(note)
+        omitted["note"] = NOTES["omitted_investments"].format(
+            held=held, day=omitted["period_end"], less=less, each=each
+        )
+        estimates.append(omitted["note"])
     if estimates and not (bank and problems):
         cast(Row, result)["estimates"] = estimates
     if problems:

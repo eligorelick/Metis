@@ -151,9 +151,7 @@ def _year_measures(
         _cite(comparison, latest, end, spy["source_url"], company["cik"], "SPY daily closes")
         out.append(comparison)
     else:
-        omitted.append(
-            spy.get("error") or "SPY closes on the same dates were not saved, so the market comparison is left out."
-        )
+        omitted.append(spy.get("error") or REPORT_LABELS["missing_spy_closes"])
     peaks = accumulate((r["price"] for r in year), max)
     fall, trough = max((1 - year[i]["price"] / peak, i) for i, peak in enumerate(peaks))
     peak_date = long_date(max(year[: trough + 1], key=itemgetter("price"))["date"])
@@ -371,12 +369,8 @@ def model_capital(
     capital = cost_of_capital(known, tax, cap.value, rates, beta, bank, model_date=date)
     rate = derived_rate(capital, bank)
     if not rate:
-        reason = (
-            "A comparable recent interest expense and carrying borrowing balance are required to derive the cost of capital."
-            if not bank and not any(row.id == "cost_of_capital" for row in capital)
-            else "The derived discount rate falls outside the valuation model's supported range."
-        )
-        return {**record, "reason": reason}
+        found = bank or any(row.id == "cost_of_capital" for row in capital)
+        return {**record, "reason": REPORT_LABELS["no_model_rate"]["out_of_range" if found else "no_borrowing_cost"]}
     rate["model_date"] = date
     record["confidence"] = "Estimated" if rate.get("estimate") else "Standard"
     return {**record, "status": "derived", "rate": rate, "calculations": [asdict(row) for row in [cap, *capital]]}

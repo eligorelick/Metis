@@ -222,7 +222,18 @@
     "continuing": "After year ten new capital earns no more than the cost of capital in the bear case, as if competition removed the company's advantage, while the base and bull cases keep the company's own record, but earn no less than the cost of capital.",
     "no_growth": "Sales did not grow over the years ended {0}, so the company's own capital per added dollar of sales cannot be measured. New capital earns exactly the cost of capital: the case's after-tax margin divided by the discount rate."
   },
+  "origin_notice": {
+    "agents": "It was researched and written by AI agents, and no person reviewed it. Statements can be wrong.",
+    "filings": "This report contains filing figures and results calculated from them."
+  },
+  "missing_spy_closes": "SPY closes on the same dates were not saved, so the market comparison is left out.",
+  "no_model_rate": {
+    "no_borrowing_cost": "A comparable recent interest expense and carrying borrowing balance are required to derive the cost of capital.",
+    "out_of_range": "The derived discount rate falls outside the valuation model's supported range."
+  },
+  "closed_program": "The program was closed while this report was being made. Press Resume to carry on.",
   "m4_notes": {
+    "carrying_basis": "Cash and securities outside operations add to enterprise value. Borrowings and senior equity claims reduce it. Operating leases remain in operating profit.",
     "return_on_equity": "The bank model solves for near-term common ROE with payout and terminal assumptions held fixed. Earnings and book growth follow from ROE and retention, so the share price alone cannot identify a standalone growth rate.",
     "revenue_growth": "The closing price assumes year-one sales growth of {0}%{1}, against {2}% in the base case, with every other base assumption unchanged.",
     "above_cap": ", beyond the {0:g}% the forecast allows",

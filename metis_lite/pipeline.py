@@ -50,7 +50,6 @@ from . import valuation as valuations
 from .agents import RunResult
 from .figures import Calc, Row
 from .publication import (  # noqa: F401 - public compatibility imports
-    KEY_METRICS,
     PUBLICATION,
     _bind_layout_evidence,
     _layout_coverage,
@@ -60,7 +59,6 @@ from .publication import (  # noqa: F401 - public compatibility imports
     print_acceptance,
     publication,
     rival_table,
-    traces_to_evidence,
 )
 from .publication import VERSION as PUBLICATION_VERSION
 from .reference_data import FILING_REFERENCE, REPORT_LABELS, company_playbook

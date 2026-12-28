@@ -9,6 +9,10 @@
       "cash_flow": "Free cash flow margin; payout funding can lift the share-reduction cap."
     }
   },
+  "finding_rules": {
+    "moat": " For a finding about just one business, name it and cite evidence that it accounts for at least 10% of company revenue or operating profit. Exclude moves below 1% in a single quarter. Give at least two findings covering the strongest evidence for and against.",
+    "leadership": " Give at least two findings covering the strongest evidence for and against."
+  },
   "valuation_rule": "The letter places the closing price against the case values: A at or below the bear value, B up to the base value, C up to the bull value, D up to twice the bull value, and F above that or when the base value is zero.",
   "factor_features": {
     "growth": [
