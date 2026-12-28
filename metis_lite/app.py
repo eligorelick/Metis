@@ -38,8 +38,8 @@ STATIC.update({"fonts.css": "text/css", **{p.name: "font/woff2" for p in WEB.glo
 
 
 def _build() -> str:
-    kinds = (".py", ".js", ".css", ".html", ".json", ".md", ".svg", ".woff2")  # not a stray desktop.ini or .pyc
-    files = sorted(p for p in WEB.parent.rglob("*.*") if p.suffix in kinds)
+    kinds = ("*.py", "*.json", "prompts/*.md", "web/*.js", "web/*.css", "web/*.html", "web/*.svg", "web/*.woff2")
+    files = sorted(path for kind in kinds for path in WEB.parent.glob(kind))  # a stray note or desktop.ini is no update
     return hashlib.sha256(b"".join(p.read_bytes() for p in files)).hexdigest()[:16]
 
 

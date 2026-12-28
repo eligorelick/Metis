@@ -18,7 +18,7 @@ async function api(path, body) {
   const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Metis": "1" }, body: JSON.stringify(body) };
   const r = await fetch(path, { ...opts, cache: "no-store", signal: AbortSignal.timeout(20000) });
   const data = await r.json().catch(() => null);
-  if (build && r.headers.get("X-Metis-Build") !== build && !(body && data?.error)) location.reload();  // another version took over, and a refused form keeps its error
+  if ((r.headers.get("X-Metis-Build") || "") !== build && !(body && data?.error)) location.reload();  // another version took over, and a refused form keeps its error
   if (!data || (!r.ok && !data.error)) throw new Error("Request failed");
   return data;
 }

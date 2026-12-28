@@ -245,15 +245,21 @@ def test_a_rejected_save_after_an_update_keeps_the_edits_and_says_why(app, page,
 
 
 def test_settings_on_an_app_too_old_for_its_page_says_what_to_do(app, page, monkeypatch):
+    monkeypatch.setattr(app_mod.codex_auth, "status", lambda: {"state": "disconnected", "models": {}})
+    monkeypatch.setattr(app_mod.claude_transport, "models", lambda: ["claude-opus-9-1"])
+    monkeypatch.setattr(app_mod.run_settings, "sign_in", lambda _: "Signed in")
     before = (app_mod.WEB / "index.html").read_bytes()  # an old server reads the new files and adds nothing to them
-    monkeypatch.setitem(app_mod.PAGES, "index.html", before)
     send = app_mod.Handler.send_header
-    monkeypatch.setattr(app_mod.Handler, "send_header", lambda h, k, v: k == "X-Metis-Build" or send(h, k, v))
     view = {"report": {}, "models": {"claude": [], "codex": []}, "sign_in": {"claude": "Signed in"}}
-    monkeypatch.setattr(app, "settings_view", lambda: view)
     with serving(app_mod.make_server(app, 0)) as port:
-        page.goto(f"http://127.0.0.1:{port}/#/settings")
-        sync_api.expect(page.get_by_text("An older version of Metis Lite is still running")).to_be_visible()
+        with monkeypatch.context() as old:
+            old.setitem(app_mod.PAGES, "index.html", before)
+            old.setattr(app_mod.Handler, "send_header", lambda h, k, v: k == "X-Metis-Build" or send(h, k, v))
+            old.setattr(app, "settings_view", lambda: view)
+            page.goto(f"http://127.0.0.1:{port}/#/settings")
+            sync_api.expect(page.get_by_text("An older version of Metis Lite is still running")).to_be_visible()
+        page.get_by_role("button", name="Try again").click()  # by now the new app has taken the address
+        page.wait_for_function("document.querySelector('[name=writing-model] option[value=claude-opus-9-1]')")
     assert page.errors == []
 
 
@@ -280,7 +286,16 @@ def test_only_the_files_of_the_app_make_a_version(tmp_path, monkeypatch):
     (tmp_path / "app.py").write_text("1", encoding="utf-8")
     monkeypatch.setattr(app_mod, "WEB", tmp_path / "web")
     seen = {app_mod._build()}
-    for stray in ("web/desktop.ini", "web/Thumbs.db", ".DS_Store", "app.cpython-312.pyc", "app.pyc.140", "app.py~"):
+    for stray in (
+        "web/desktop.ini",
+        "web/Thumbs.db",
+        ".DS_Store",
+        "app.cpython-312.pyc",
+        "app.pyc.140",
+        "app.py~",
+        "CLAUDE.md",
+        "web/a.json",
+    ):
         (tmp_path / stray).write_text("stray", encoding="utf-8")
         assert app_mod._build() in seen
     for changed in ("app.py", "web/app.js", "report_labels.json", "prompts/write-report.md", "web/index.html"):
