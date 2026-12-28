@@ -13,7 +13,7 @@ from .report_inputs import read as _read
 from .source_records import SourceIndex
 from .verify import write_json as _write
 
-REVIEW_VERSION = 5
+REVIEW_VERSION = 6
 
 
 def _names(company: dict[str, Any]) -> tuple[str, ...]:
@@ -100,7 +100,9 @@ def review(run_dir: Path, company: dict[str, Any], kept: list[dict[str, Any]], c
         """Fill missing verdicts for this draft and return whether all requested checks finished."""
         clean, _ = writer.check_report(candidate, ev, names)
         jobs = writer.bound_review_jobs(clean, ev, sources, f"{digest}:{tag}", rules)
-        wanted = [j for j in jobs if proposed is None or j["unit"] in proposed]
+        # A repaired paragraph gives its heading other evidence, so that heading needs its own answer.
+        wanted = [j for j in jobs if proposed is None or j["unit"] in proposed
+                  or "\nParagraph heading: " in j["block"] and j["unit"] not in verdicts]  # fmt: skip
         pending = [j for j in wanted if verdicts.get(j["unit"], {}).get("verdict") != "supported"]
         if missing := [j for j in pending if j["key"] not in cache]:
             verify.judge(run_dir / "check", missing, rules, header, cache, cache_file, log, record, tag=tag)

@@ -67,6 +67,10 @@ def url_problem(url: str) -> str:
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return "Only http and https links can be fetched."
+    if second_hand(parsed.hostname):
+        return ("This site repackages share-price data, stock opinion or press releases and is not used as "
+                "a source. Find the original: the company's filing, the official body, or the publisher "
+                "that reported the fact.")  # fmt: skip
     if len(url) > 400 or len(parsed.query) > 200:
         return "Very long links are not fetched."
     if not public_host(parsed.hostname):
@@ -102,10 +106,6 @@ def fetch_page(url: str, run_dir: Path, cache_dir: Path) -> dict[str, Any]:
     """Fetch a URL into the run's source cache and return its source metadata or an error."""
     parsed = urllib.parse.urlparse(url)
     host = (parsed.hostname or "").lower()
-    if second_hand(host):
-        return {"error": "This site repackages share-price data, stock opinion or press releases and is not used as "
-                         "a source. Find the original: the company's filing, the official body, or the publisher "
-                         "that reported the fact."}  # fmt: skip
     problem = url_problem(url)
     if problem:
         return {"error": problem}
@@ -150,7 +150,8 @@ def fetch_page(url: str, run_dir: Path, cache_dir: Path) -> dict[str, Any]:
     write_bytes(folder / f"{sid}.raw", raw)
     meta = {
         "id": rel, "kind": "sec" if is_filing else "web", "url": url, "final_url": final, "title": title,
-        "host": host, "published": published, "fetched": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+        "host": (urllib.parse.urlparse(final).hostname or host).lower(),  # the page's own site, after any redirect
+        "published": published, "fetched": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "sha256": hashlib.sha256(raw).hexdigest(), "chars": len(text),
     }  # fmt: skip
     write(meta_path, meta, indent=1)

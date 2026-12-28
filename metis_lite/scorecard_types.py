@@ -78,6 +78,7 @@ class QualitativeSlot(WeightedScore):
     dispositions: list[dict[str, Any]]
     resolved_findings: list[str]
     checked_resolutions: list[dict[str, Any]]
+    reported_ends: NotRequired[list[dict[str, Any]]]
     checked_adverse: list[dict[str, Any]]
 
 

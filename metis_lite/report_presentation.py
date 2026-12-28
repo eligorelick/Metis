@@ -10,7 +10,7 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 from . import reader, scorecard_evidence
-from .assumptions import LONG_RUN, REVENUE_GROWTH_CAP, SCENARIOS
+from .assumptions import FEDERAL_TAX_RATE, LONG_RUN, REVENUE_GROWTH_CAP, SCENARIOS
 from .figures import METRICS, Row, fmt, rounded
 from .filing_types import filing_index
 from .input_confidence import weakest
@@ -20,6 +20,7 @@ from .reference_data import REPORT_LABELS as _LABELS
 from .scenario_drivers import competitive_capital, interim_sales, seasonal_sales
 from .scenario_model import case_price, comparable_model_quote
 from .scenario_records import ScenarioResult
+from .scorecard import letter_near, letter_range
 from .scorecard_types import CalculatedScorecard, Factor, Grade, MarketGrade, ScorecardView, UnboundMarketGrade
 from .text import company_name
 from .valuation import CASE_NAMES
@@ -122,7 +123,8 @@ def _plain_reason(reasons: Sequence[str], *, grade: bool = True) -> str:
     if failed := [r for r in reasons if re.match(r"(?:Bear|Base|Bull) case unavailable\.|No evidence supports ", r)]:
         return " ".join(failed) + (" The grade is withheld." if grade else "")
     if reasons and reasons[0].startswith(("Common shares on the ", "Filed shares times the ", "Uncertainty in borrowing cost ",
-        "The filing treats shares held by consolidated entities as treasury stock", "The filings lack a complete dated share count ")):  # fmt: skip
+        "The company has a large finance arm", "The forecast starts with the full fiscal year after ",
+        "Leaving out the options, awards and convertibles ", "The valuation letter would be ", "The filing treats shares held by consolidated entities as treasury stock", "The filings lack a complete dated share count ")):  # fmt: skip
         return reasons[0]
     groups: dict[str, list[str]] = {}
     for reason in reasons:
@@ -306,7 +308,8 @@ def factor_block(factor: Factor, sources: dict[str, Row], ev: dict[str, Row]) ->
             reason = reason.replace(scorecard_evidence.BALANCE, "Scored on the balance of the findings below.")
             reason = readable_text(reason) if slot["score"] is not None else _plain_reason([reason], grade=False)
             result.append(f"<p>{esc(reason)}</p>")
-            findings = _distinct([*slot["findings"], *slot["adverse"], *slot.get("checked_resolutions", [])])
+            reported = [{**f, "stance": _LABELS["reported_end"]} for f in slot.get("reported_ends", [])]
+            findings = _distinct([*slot["findings"], *slot["adverse"], *slot.get("checked_resolutions", []), *reported])
             if findings:
                 result.append("<ul>" + "".join(finding(f, sources, ev) for f in findings) + "</ul>")
             result.append(items(slot["inventory_gaps"], "Evidence problems"))
@@ -391,7 +394,7 @@ def scorecard_block(score: ScorecardView, company: Row, sources: dict[str, Row],
             out.append(_market_grade_block(score["market"], ev))
         return "".join(out) + "</section>"
     out.append(f"<div class='grade'><span>{_grade_label('business', grade_text(score['business']))}</span></div>")
-    out.append(f"<p class='coverage'>{esc(business_note(score))}</p>")
+    out.append(f"<p class='coverage'>{esc(business_note(score))} {letter_range(score['business'])}</p>")
     out.append(explain(score, company, sources, ev))
     g = score["fundamentals"]
     out.append(
@@ -449,7 +452,7 @@ def _market_grade_block(market: Mapping[str, MarketGrade | UnboundMarketGrade], 
                     f"<p>Price versus base · {spread}.</p>{grade}<p>{esc(row['reason'])}</p>"
                     f"<p>Closing price {amount(quote['price'], 'usd_per_share')} on {esc(row['price_date'])} · "
                     f"{link(quote.get('source_url') or quote['source'], 'Price source')}</p>"
-                    f"<p>Estimated values per share as of {esc(info['model_date'])} · {_case_comparison(info)}</p>"
+                    f"<p>Estimated values per share as of {esc(info['model_date'])} · {_case_comparison(info)} {letter_near(info)}</p>"
                 )
                 if info.get("bridge_comparability") == "Estimated":
                     timing = "before" if info["model_date"] < row["price_date"] else "after"
@@ -686,23 +689,26 @@ def _cash_flow_checks(val: ScenarioResult, case: str, ev: dict[str, Row]) -> str
         share = calculated_cell(ev, f"calc:terminal_share_{case}", "Terminal share of operating value",
                                 100 * (later / enterprise), "percent", formula, [ref])  # fmt: skip
         text = f"<p>Cash flows after the forecast account for {share} of operating value.</p>"
+    checks = []
     if case == "lower" and a["revenue_growth"] == a["terminal_growth"] < 0:
-        key, driver, rate = "stable", "terminal_growth", 0.0
+        checks.append(("stable", "terminal_growth", 0.0))
     elif a["terminal_growth"] > 0:
-        key, driver = "competitive", LONG_RUN
         rate = competitive_capital(a["operating_margin"], a["tax_rate"], a["discount_rate"])
-    else:
-        return text
-    if math.isclose(rate, a[driver]):
-        return text
-    try:
-        price = case_price(val, case, **{driver: rate})
-    except (ArithmeticError, ValueError):
-        return text
-    question = _LABELS["case_tests"][key].format(amount(abs(a["revenue_growth"]), "percent"))
-    formula = f"Reprice the {CASE_NAMES[case].lower()} case changing only {driver.replace('_', ' ')} to {rate!r}%."
-    value = calculated_cell(ev, f"calc:{key}_{case}", question, price, "usd_per_share", formula, [ref])
-    return text + f"<p>{question}, the value is {value} per share.</p>"
+        checks.append(("competitive", LONG_RUN, rate))
+    if case == "base" and a["tax_rate"] < FEDERAL_TAX_RATE:  # past losses or credits hold a rate down only for a time
+        checks.append(("taxed", "tax_rate", FEDERAL_TAX_RATE))
+    for key, driver, rate in checks:
+        if math.isclose(rate, a[driver]):
+            continue
+        try:
+            price = case_price(val, case, **{driver: rate})
+        except (ArithmeticError, ValueError):
+            continue
+        question = _LABELS["case_tests"][key].format(amount(abs(a["revenue_growth"]), "percent"))
+        formula = f"Reprice the {CASE_NAMES[case].lower()} case changing only {driver.replace('_', ' ')} to {rate!r}%."
+        value = calculated_cell(ev, f"calc:{key}_{case}", question, price, "usd_per_share", formula, [ref])
+        text += f"<p>{question}, the value is {value} per share.</p>"
+    return text
 
 
 def _modeled_cases(val: ScenarioResult, ev: dict[str, Row]) -> str:
@@ -713,7 +719,7 @@ def _modeled_cases(val: ScenarioResult, ev: dict[str, Row]) -> str:
     )  # fmt: skip
     start_level = weakest(ev.get(i, {}).get("confidence", "Standard") for i in start["inputs"])
     out = [
-        f"<p>{esc(val['method']).capitalize()} · {esc(val['valuation_date'])} measurement · "
+        f"<p>{esc(val['method']).capitalize()} · {esc(val.get('discount_anchor') or val['valuation_date'])} measurement · "
         f"Filing cutoff {esc(val['knowledge_cutoff'][:10])}</p>",
         "<h3>Shared starting financials</h3>",
         f"<p>{label(start_level)}{cite(start['inputs'], esc(baseline), ev)} · {esc(start['period'])}.</p>",

@@ -205,7 +205,7 @@ def stage_models(settings: dict[str, Any], stage: str) -> set[str]:
 
 def switch_model(directory: Path, role: str, model: str, reason: str = "") -> dict[str, Any]:
     """Move one stage of a started report to another supported model of the same subscription, such as when the
-    first model reaches its own usage limit. The switch is recorded with the settings; nothing else changes. The
+    first model reaches its own usage limit. The switch is recorded with the settings, and finished work stays. The
     filing reader's two models stay: each sealed answer is keyed to the pair, and a saved answer doesn't say which
     model wrote it, so a switch would either redo every answer or misattribute the earlier ones."""
     settings = snapshot(directory)
@@ -229,6 +229,9 @@ def switch_model(directory: Path, role: str, model: str, reason: str = "") -> di
     except ValueError as error:
         raise ValueError(f"Switching the {role} stage to {model} isn't supported for this report.") from error
     write(directory / SWITCHES, switches)
+    if role == "research":  # the next run gives the new model its own tries at the areas left out after two failures
+        state = {"wall_seconds": 0.0, **read(directory / "state.json"), "failures": {}}
+        write(directory / "state.json", state)
     return result
 
 

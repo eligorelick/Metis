@@ -94,6 +94,32 @@ def price_position(close: float, bear: float, base: float, bull: float) -> str:
     return next((letter for letter, top in zip("ABCD", (bear, base, bull, 2 * bull), strict=True) if close <= top), "F")
 
 
+def _case_range(cases: Mapping[str, float | None]) -> tuple[float, float, float]:
+    """The bear, base and bull values. A missing bear case counts as worthless, a missing bull case as the base value."""
+    bear, base, bull = (cases.get(case) for case in ("lower", "base", "upper"))
+    return bear or 0.0, base or 0.0, (base or 0.0) if bull is None else bull
+
+
+def letter_near(info: Row) -> str:
+    """Say which other letter a price 5% lower or 5% higher would give, or that it would leave the letter blank."""
+    ranges = [(info["bear"], info["per_share"], info["bull"]), info.get("raised")]
+    letter, lower, higher = ({price_position(info["price"]["price"] * move, *values) for values in ranges if values}
+                             for move in (1, 0.95, 1.05))  # fmt: skip
+    near = (("lower", lower), ("higher", higher))
+    return " ".join(f"A price 5% {way} would " + ("leave the letter blank." if len(other) > 1 else f"give {min(other)}.")
+                    for way, other in near if other != letter)  # fmt: skip
+
+
+def letter_range(grade: Grade) -> str:
+    """Say which letters the parts left out could have led to, from no points to full points."""
+    if grade["letter"] is None or grade["score"] is None:
+        return ""
+    low = grade["score"] * grade["coverage"] / 100
+    worst, best = _band(low), _band(low + 100 - grade["coverage"])
+    said = f"With no points for the parts left out the letter would be {worst}, and with full points {best}."
+    return said if worst != best else ""
+
+
 def _summary(slots: Sequence[WeightedScore], *, allowed: bool = True) -> Grade:
     """Score the observed evidence over the weight it covers; unobserved parts are left out, not guessed."""
     weight = sum(slot["weight"] for slot in slots)
@@ -184,7 +210,7 @@ def _market_score(
     ticker = company.get("ticker")
     quote_date = price.get("date", "")
     base = valuation.get("scenarios", {}).get("base", {})
-    anchor = valuation.get("valuation_date", "")
+    anchor = valuation.get("discount_anchor") or valuation.get("valuation_date", "")  # the day the values apply to
     ref: Row = next((row for row in valuation.get("calcs", []) if row["id"] == "value_per_share_base"), {})
     refs = ref.get("figure_inputs") or ref.get("inputs", [])
     rate = valuation.get("market_rate", {})
@@ -210,24 +236,30 @@ def _market_score(
         and bool(anchor)
         and _date(anchor) <= cutoff
     )
+    cases = {case: row.get("per_share") for case, row in valuation.get("scenarios", {}).items()}
+    bear, middle, bull = _case_range(cases)
+    omitted = bridge.get("omitted", {})  # filed investments that the values leave out
+    raised = _case_range(omitted.get("cases", cases))
+    letter, other = (("F" if values[1] <= 0 else price_position(price["price"], *values)) if comparable else ""
+                     for values in ((bear, middle, bull), raised))  # fmt: skip
+    measured_base = (
+        usable_base and comparable and rate.get("status") == "derived" and rate_usable and cap_check != "fail"
+    )
     if route_name == "research_only" or valuation.get("research_only"):
         reason = valuation.get("research_only") or "Research-only valuation route."
         card.update({"reason": reason, "unavailable": [reason]})
-    elif usable_base and base["per_share"] <= 0:
+    elif usable_base and middle <= 0 and (raised[1] <= 0 or other == "F"):
         reason = "The base-case common equity value is zero or less, which earns an F."
         card.update({"status": "graded", "letter": "F", "reason": reason, "negative": [reason], "unavailable": []})
-    elif usable_base and comparable and rate.get("status") == "derived" and rate_usable and cap_check != "fail":
+    elif measured_base and letter != other:
+        reason = f"The valuation letter would be {other} instead of {letter} if filed long-term investments that the model leaves out, carried at ${omitted['per_share']:,.2f} a share before tax, were added."
+        card.update({"reason": reason, "unavailable": [reason]})
+    elif measured_base:
         days = abs((_date(quote_date) - _date(anchor)).days)
-        # A missing bear case counts as worthless; a missing bull case gives no room above the base. The model
-        # publishes no cases out of bear-to-bull order, so the letter reads them as a range.
-        cases = {c: valuation["scenarios"].get(c, {}).get("per_share") for c in ("lower", "upper")}
-        bear = 0.0 if cases["lower"] is None else cases["lower"]
-        bull = base["per_share"] if cases["upper"] is None else cases["upper"]
         reason = VALUATION_RULE
-        letter = price_position(price["price"], bear, base["per_share"], bull)
         stale_bridge = days > 120 or historical_shares.get("confidence") == "Estimated"
-        inputs = dict(price=price, per_share=base["per_share"], bear=bear, bull=bull, model_date=anchor,
-                      missing_cases=[case for case, value in cases.items() if value is None],
+        inputs = dict(price=price, per_share=base["per_share"], bear=bear, bull=bull, model_date=anchor, raised=[*raised],
+                      missing_cases=[case for case in ("lower", "upper") if cases.get(case) is None],
                       figure_inputs=refs, capitalization_check=cap_check, balance_to_close_days=days,
                       bridge_comparability="Estimated" if stale_bridge else "Standard",
                       measurement_confidence="Estimated" if valuation.get("estimates") else confidence)  # fmt: skip
@@ -506,7 +538,7 @@ def _history(db: sqlite3.Connection, company: Row, run_dir: Path, before: int | 
                 if scorecard_evidence.eligible_filing(finding, company):
                     adverse[slot][finding["fingerprint"]] = finding
         for slot, resolutions in report["resolutions"].items():
-            eligible = (r for r in resolutions if scorecard_evidence.eligible_filing(r, company))
+            eligible = (r for r in resolutions if scorecard_evidence.confirms_end(r, company))
             retired[slot] = scorecard_evidence.retirement_dates(retired[slot], eligible)
     return {
         "coverage": {"status": "prior_report" if coverage else "no_prior_report", "reports": coverage},

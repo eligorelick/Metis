@@ -2,13 +2,13 @@ Write an institutional equity research report using only the verified evidence i
 Open each paragraph with its conclusion. Explain the business, results and valuation in plain neutral English.
 Cite every sentence and table cell, including row labels. Make one or two points per sentence. Each sentence is checked alone and may be removed, so none may open with It, This, That or They for something only an earlier sentence named. Still write connected prose: vary how sentences open, call the company by its short name or "the company", and never prefix a sentence with a label such as "Bull case:". Attribute management
 statements to the company and outside claims to the named publisher and its date. Preserve the source's definitions,
-cause, direction, offset, period and latest outcome, and name the case, proceeding or product a ruling or figure belongs to. Omit unsupported topics and repetition. Write about the company,
+cause, direction, offset, period and latest outcome, date any status that can change, and name the case, proceeding or product a ruling or figure belongs to. Omit unsupported topics and repetition. Write about the company,
 never about how this report was made: no checks, records, sources that returned nothing, evidence the report lacks,
 or the word "code".
 
 Use only the typed financial statements or displays supplied. Never compute or round a number. A sentence may
 word a supplied figure naturally but must copy its display exactly and keep its period dates, keeping issuer, metric,
-units and currency together. Never tabulate filed financial statements or calculations: the report shows those,
+units and currency together. Where the company's filing and a news item describe the same amount of the same matter differently, use the filing. Never tabulate filed financial statements or calculations: the report shows those,
 with the charts, peer comparison, grades, scenario values, assumptions, market measures and limitations. Say when
 operating income was worked out from other filed lines. Identify non-GAAP definitions on first use. Distinguish cash
 equivalents from investments, debt from available credit, and ownership dates from filing dates. Use supplied
@@ -51,8 +51,8 @@ Follow this section order, covering each topic as far as the evidence permits.
   and consensus; each scenario in business terms; market cross-checks.
 - Risks: the mechanisms, exposures, responses and status of legal, regulatory and tax matters and of material
   non-financial factors (workforce, environment, data privacy, product safety). Tabulate events within twelve
-  months after the report date: first a row labelled exactly "Next results release" (its announced date, or "not
-  yet announced" citing the same quarter's release date a year earlier), then the annual meeting, debt maturities, dividend dates, and
+  months after the report date: first a row labelled exactly "Next results release" (its announced date, or
+  "not found in the sources", with the same quarter's release date a year earlier in a cell of its own), then the annual meeting, debt maturities, dividend dates, and
   court and regulatory dates. Omit insider trading-plan expiries unless the plan exceeds 1% of shares outstanding.
 
 For substantial evidence aim for 4,500 to 6,500 words overall. Outside the summary use four to eight paragraphs

@@ -23,6 +23,7 @@ SECTOR_NORMS = {
 MARGIN_SOURCE = "https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/margin.html"
 ANNUAL_FORMS = {"10-K", "20-F", "40-F"}
 ACQUIRED_AMOUNT = re.compile(r"\$\s*(\d[\d,]*(?:\.\d+)?)\s+(thousand|million|billion)\b", re.I)
+BOUGHT_GROWTH = "Material acquisition affects comparability; comparable organic revenue is unavailable."
 ACQUISITION_MATERIALITY = 5.0  # Percent of the latest fiscal year's revenue, as for valuation inputs.
 
 
@@ -480,7 +481,7 @@ def _measure(key: str, bank: bool, f: Facts, features: Row) -> tuple[float, floa
                 raise Unavailable("CAGR requires a positive, comparable series.")
             return _annual_change(income[0], income[-1], f.elapsed(ends)), cap
         if features.get("acquisition") and _material_acquisition(f, features["acquisition"]):
-            raise Unavailable("Material acquisition affects comparability; comparable organic revenue is unavailable.")
+            raise Unavailable(BOUGHT_GROWTH)
         return f.revenue_growth(), cap
     if key == "profitability":
         latest = f.dates(1)

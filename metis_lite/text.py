@@ -216,12 +216,12 @@ def join_cells(cells: list[str]) -> str:
     return " | ".join(merged)
 
 
-def wrap(line: str, width: int = WRAP) -> list[str]:
-    """Wrap a line of text at the requested width and return the wrapped lines."""
+def wrap(line: str) -> list[str]:
+    """Wrap a line of text at the width of a saved filing and return the wrapped lines."""
     parts: list[str] = []
-    while len(line) > width:
-        cut = line.rfind(" ", 0, width)
-        cut = cut if cut > 0 else width
+    while len(line) > WRAP:
+        cut = line.rfind(" ", 0, WRAP)
+        cut = cut if cut > 0 else WRAP
         parts.append(line[:cut])
         line = line[cut:].lstrip()
     parts.append(line)
@@ -308,12 +308,11 @@ def company_name(company: Mapping[str, object]) -> str:
     return shown if isinstance(shown, str) and shown.strip() else display_name(name) if isinstance(name, str) else ""
 
 
-def numbers_in(s: str, *, canonical_only: bool = False) -> set[str]:
+def numbers_in(s: str) -> set[str]:
     """Digit strings in a text, without commas or signs, for the writer's number check."""
     out: set[str] = set()
     for m in re.finditer(r"\d[\d,]*(?:\.\d+)?", s):
         v = m.group().replace(",", "").rstrip(".")
-        if not canonical_only:
-            out.add(v)
+        out.add(v)
         out.add(v.rstrip("0").rstrip(".") if "." in v else v)
     return out

@@ -114,7 +114,7 @@ for line in sys.stdin:
         answer = "not JSON" if behavior == "malformed" else '{"answer": 3}'
         if behavior.startswith("research") and "Your part:" in prompt:
             assert "The company operates ten stores." in prompt and "Irrelevant controls material" not in prompt
-            assert set(params["outputSchema"]["required"]) == {"claims", "notes"}
+            assert set(params["outputSchema"]["required"]) == {"claims", "notes", "unanswered"}
             claim = {"question": "G07.01", "context": "", "id": "filing", "source": "sources/sec/10-K_item-1.txt",
                      "text": "The company operates ten stores.", "passage": "The company operates ten stores."}
             url = "https://example.com/release"
@@ -135,7 +135,7 @@ for line in sys.stdin:
                 continue
             if behavior == "research-malformed":
                 del claims[0]["passage"]
-            answer = json.dumps({"claims": claims, "notes": ""})
+            answer = json.dumps({"claims": claims, "notes": "", "unanswered": []})
         event("item/completed", item={"type": "agentMessage", "phase": "final_answer", "text": answer})
         if behavior != "missing-meter":
             event("thread/tokenUsage/updated", tokenUsage={"total": {"inputTokens": 42,
@@ -310,7 +310,7 @@ def test_research_archives_web_results_for_the_existing_passage_checker(codex_re
 
     monkeypatch.setattr(web.urllib.request, "build_opener", lambda *_: Page())
     result = research_run(codex_report)
-    assert result.ok and set(result.output) == {"claims", "notes"}
+    assert result.ok and set(result.output) == {"claims", "notes", "unanswered"}
     assert all(not {"OPENAI_API_KEY", "CODEX_API_KEY"} & set(json.loads(row)["keys"])
                for row in trace.read_text().splitlines())  # fmt: skip
     items = verify.collect(run)
@@ -363,7 +363,8 @@ def test_malformed_event_fails_closed(tmp_path, fake_codex):
     route, _ = fake_codex
     route("bad-stream")
     result = run(tmp_path)
-    assert result.policy_violation and not result.ok and result.output is None
+    assert result.error and not result.ok and result.output is None
+    assert not result.policy_violation  # the account was checked again, so the run can still be resumed
 
 
 def test_tool_event_fails_closed(tmp_path, fake_codex):

@@ -68,6 +68,7 @@
     "property_impairment": "Real estate impairment",
     "long_term_debt_total": "Long-term debt including current maturities",
     "common_shares_outstanding": "Common shares outstanding",
+    "basic_shares": "Basic weighted-average shares",
     "economic_common_shares": "Common shares outstanding after treasury shares",
     "common_income": "Net income available to common shareholders",
     "managed_net_interest_income": "Net interest income (managed)",

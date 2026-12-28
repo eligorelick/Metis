@@ -80,8 +80,8 @@ def _note(rows: Iterable[Row], name: str, status: str, detail: str, refs: list[s
         row["cross_checks"].append(check)
 
 
-def _untested(rows: Iterable[Row], name: str, detail: str, refs: list[str] | None = None) -> None:
-    _note(rows, name, "untested", detail, refs or [])
+def _untested(rows: Iterable[Row], name: str, detail: str) -> None:
+    _note(rows, name, "untested", detail, [])
 
 
 def authority_error(row: Row, company: Row) -> str:
@@ -546,14 +546,27 @@ def valuation_share_counts(figures: list[Row], anchor: str, *, bank: bool = Fals
     if selected := financial.same_value([r for r in diluted if key(r) == latest]):
         end = selected["period_end"]
         known = _filed_share_counts(figures, anchor)
-        comparisons = [known] if known and not _split_between(figures, known["period_end"], end) else []
+        comparisons = [known] if known and not split_between(figures, known["period_end"], end) else []
 
         return dict(value=selected["value"], inputs=[selected["id"]], period_end=end, classes=["common"], confidence="Estimated",
                     formula="filed diluted weighted-average common shares", diluted=True, comparisons=comparisons)  # fmt: skip
     return None
 
 
-def _split_between(rows: list[Row], first: str, last: str) -> bool:
+def dilution(figures: list[Row]) -> Row | None:
+    """How far the latest year's options and convertibles lower a value per share. A loss year shows no effect."""
+    years = [{end: r for end, r in financial._series(figures, metric, "fiscal_year").items() if _authority(r)}
+             for metric in ("basic_shares", "diluted_shares")]  # fmt: skip
+    basic, diluted = (rows.get(max(years[0].keys() & years[1].keys(), default="")) for rows in years)
+    if not basic or not diluted or min(basic["value"], diluted["value"]) <= 0:
+        return None
+    if _authority(basic)["accession"] != _authority(diluted)["accession"]:
+        return None  # counts from two filings can differ by a share split
+    return dict(period_end=basic["period_end"], effect=1 - basic["value"] / diluted["value"])
+
+
+def split_between(rows: list[Row], first: str, last: str) -> bool:
+    """Return whether a filed share split falls between two dates."""
     low, high = sorted((first, last))
     return any(low < day <= high for row in rows for day in row.get("share_split_dates", []))
 
@@ -621,7 +634,7 @@ def _filed_share_counts(figures: list[Row], anchor: str, ticker: str = "") -> Ro
                             for c, alternative in counts[1:] if c["period_end"] >= scope_start
                             and bool(c.get("equal_eps_classes")) == bool(shares.get("equal_eps_classes"))
                             and c.get("class_ratios") == shares.get("class_ratios")
-                            and not _split_between(group + alternative, c["period_end"], end)]  # fmt: skip
+                            and not split_between(group + alternative, c["period_end"], end)]  # fmt: skip
     if end != anchor or any(c["value"] != shares["value"] for c in shares["comparisons"]):
         shares["confidence"] = "Estimated"
     shares["filed_inputs"] = {r["id"]: dict(_authority(r), period_type=r["period_type"])

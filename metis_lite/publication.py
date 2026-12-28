@@ -65,7 +65,7 @@ def rival_table(company: Row, rivals: list[Row], kept: list[Row], calcs: list[Ro
 
 
 PUBLICATION = "publication.json"
-VERSION = 7  # Version 6 added filing reader replay. Version 7 also checks the published HTML digest.
+VERSION = 8  # 6 added filing reader replay, 7 the published HTML digest, 8 one date for a valuation's inputs.
 COVERAGE = REPORT_LABELS["coverage_reasons"]
 _REASONS = REPORT_LABELS["replay_reasons"] | COVERAGE
 
@@ -291,7 +291,7 @@ def acceptance(run: Row, items: list[Row], ev: Row, html: str) -> dict[str, bool
         "at most 40 words quoted from any web page outside SEC and U.S. government sites": all(
             v <= verify.WEB_WORD_CAP for v in web_words.values()
         ),
-        "the company and at least four verified named rivals": len(run["rival_table"]) >= 5,
+        "the company and at least four verified named rivals": len(report.shown_rivals(run["rival_table"])) >= 5,
         "every section ends with a What this means paragraph": endings >= required,
         "every written sentence was read by the checker against what it cites": all(
             verdicts.get(writer.unit_key(x, where), {}).get("verdict") == "supported" for x, where in units

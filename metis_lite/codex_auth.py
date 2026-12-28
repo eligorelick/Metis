@@ -27,6 +27,7 @@ _pending = False
 _login_error = ""
 _checking_grant = ContextVar("codex_checking_grant", default=False)
 SEARCH_UNAVAILABLE = "Codex web search is unavailable."
+UNREADABLE = "Codex output could not be read. Check the ChatGPT connection."
 PAID = "Codex reported API-key use, paid usage or an included-usage limit."
 
 
@@ -92,9 +93,11 @@ class Server:
             try:
                 event: dict[str, Any] = claude_transport.unique_json(line)
             except ValueError as exc:
-                raise provider_auth.IncludedUsageError("Codex emitted an unreadable subscription event.") from exc
+                if provider_auth.paid_text(line.encode()):
+                    raise provider_auth.IncludedUsageError("Codex emitted an unreadable subscription event.") from exc
+                raise TurnFailure(UNREADABLE) from exc
             if not isinstance(event, dict):
-                raise provider_auth.IncludedUsageError(REQUIRED)
+                raise TurnFailure(UNREADABLE)
             if "id" in event and "method" in event:
                 raise provider_auth.IncludedUsageError(
                     "Codex requested an interactive action during a managed session."
@@ -184,7 +187,7 @@ def server(timeout: float = 15) -> Iterator[Server]:
                 if expired.is_set():
                     raise TurnFailure("Codex timed out.")
     except (OSError, UnicodeError, TypeError, KeyError, AttributeError) as exc:
-        raise provider_auth.IncludedUsageError(REQUIRED) from exc
+        raise TurnFailure(UNREADABLE) from exc
 
 
 def session(client: Server, *, refresh: bool = False) -> dict[str, Any]:

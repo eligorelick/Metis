@@ -1,0 +1,80 @@
+"""What a report says beside a grade or a value that rests on incomplete or unusual evidence."""
+
+import pytest
+from test_price_checks import evidence, model
+
+from metis_lite import financial_factors, report, report_presentation, scenario_model, scorecard
+
+
+def business(*scores):
+    """A grade over equally weighted parts, where None is a part without evidence."""
+    return scorecard._summary([dict(weight=10, score=score, confidence="Standard") for score in scores])
+
+
+def test_a_letter_with_missing_parts_says_how_far_they_could_move_it():
+    full, thin = business(80, 80, 80, 0), business(80, 80, 80, None)
+    assert (full["letter"], thin["letter"]) == ("C", "A")  # losing the weak part raised the letter
+    assert "letter would be C" in scorecard.letter_range(thin) and "full points A" in scorecard.letter_range(thin)
+    assert scorecard.letter_range(full) == ""
+
+
+def test_missing_parts_that_could_not_change_the_letter_are_not_mentioned():
+    assert scorecard.letter_range(business(*[95] * 19, None)) == ""
+    assert scorecard.letter_range(business(None, None)) == ""
+
+
+def test_a_withheld_business_grade_has_no_letter_range():
+    withheld = {**business(80, 80, None, None), "letter": None, "status": "withheld"}
+    assert withheld["score"] and scorecard.letter_range(withheld) == ""
+
+
+@pytest.mark.parametrize(
+    ("close", "bear", "said"),
+    [
+        (98, 80, "A price 5% higher would give C."),
+        (90, 80, ""),
+        (192, 80, ""),
+        (103, 80, "A price 5% lower would give B."),
+        (100, 97, "A price 5% lower would give A. A price 5% higher would give C."),
+    ],
+    ids=["below-base", "in-the-middle", "far-above", "above-base", "narrow-range"],
+)
+def test_a_valuation_letter_says_when_a_small_price_move_would_change_it(close, bear, said):
+    assert scorecard.letter_near(dict(price=dict(price=close), bear=bear, per_share=100, bull=130)) == said
+
+
+@pytest.mark.parametrize(("tax", "shown"), [(2.0, True), (20.9, True), (21.0, False), (24.0, False)])
+def test_a_tax_rate_below_the_federal_rate_is_tested_at_the_federal_rate(tax, shown):
+    val = model()
+    for case in val["scenarios"].values():
+        case["drivers"]["tax_rate"] = tax
+    row = val["scenarios"]["base"]
+    row["per_share"] = scenario_model.case_price(val, "base")
+    ev = evidence()
+    page = report_presentation.case_block(val, ev)
+    assert ("calc:taxed_base" in ev) == shown and page.count("U.S. federal rate of 21%") == shown  # once, base only
+    if shown:
+        assert ev["calc:taxed_base"]["value"] == pytest.approx(scenario_model.case_price(val, "base", tax_rate=21))
+        assert ev["calc:taxed_base"]["value"] < row["per_share"]
+    assert "calc:competitive_base" in ev  # the other check still appears
+
+
+@pytest.mark.parametrize("bought", [True, False])
+@pytest.mark.parametrize("graded", [True, False])
+def test_a_forecast_of_bought_growth_says_so_beside_visible_values(bought, graded):
+    reason = financial_factors.BOUGHT_GROWTH if bought else "Revenue is unavailable."
+    run = dict(company=dict(as_of="2026-12-02"), valuation=dict(schema_version="m4", scenarios={"base": {}}),
+               scorecard=dict(status="calculated", factors=[dict(id="growth", unavailable=[reason])],
+                              market=dict(valuation=dict(status="graded" if graded else "unavailable"))))  # fmt: skip
+    assert any("acquired sales" in line for line in report._report_limits(run)) == (bought and graded)
+
+
+@pytest.mark.parametrize("valuation", [{}, dict(schema_version="m4", scenarios={}, research_only="A utility.")])
+def test_a_report_without_values_does_not_warn_that_its_values_are_too_high(valuation):
+    run = dict(company=dict(as_of="2026-12-02"), valuation=valuation,
+               scorecard=dict(status="calculated", factors=[dict(id="growth", unavailable=[financial_factors.BOUGHT_GROWTH])],
+                              market=dict(valuation=dict(status="unavailable", unavailable=["No values."]))))  # fmt: skip
+    limits = report._report_limits(run)
+    assert not any("acquired sales" in line for line in limits) and "No values." not in limits
+    run["scorecard"]["market"]["valuation"] = {}  # an older scorecard without a valuation letter
+    assert not any("acquired sales" in line for line in report._report_limits(run))

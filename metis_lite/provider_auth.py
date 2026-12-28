@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -50,13 +51,18 @@ _report_pin: ContextVar[Callable[[str], None] | None] = ContextVar("report_subsc
 
 
 @contextmanager
-def report_account(pin: Callable[[str], None]) -> Iterator[None]:
-    """Apply the ordinary report identity alongside the filing reader's independent series guard."""
-    token = _report_pin.set(pin)
+def scoped(variable: ContextVar[Any], value: Any) -> Iterator[None]:
+    """Give a context variable this value inside a with block."""
+    token = variable.set(value)
     try:
         yield
     finally:
-        _report_pin.reset(token)
+        variable.reset(token)
+
+
+def report_account(pin: Callable[[str], None]) -> AbstractContextManager[None]:
+    """Apply the ordinary report identity alongside the filing reader's independent series guard."""
+    return scoped(_report_pin, pin)
 
 
 class IncludedUsageError(RuntimeError):
@@ -84,12 +90,14 @@ def max_account_matches(status: dict[str, Any], account: dict[str, Any]) -> bool
     )
 
 
+OVERAGE_FLAGS = ("overageEnabled", "isUsingOverage", "extraUsageEnabled", "usingExtraUsage", "hasExtraUsageEnabled")
+# The first-party Max sign-in, as each field of a Claude event states it.
+SIGN_IN = {"subscriptionType": "max", "apiProvider": "firstParty", "authMethod": "claude.ai"}
+
+
 def overage(record: dict[str, Any]) -> bool:
     """Reject enabled or ambiguous extra-usage flags whenever the CLI supplies them."""
-    return any(
-        record.get(key, False) is not False
-        for key in ("overageEnabled", "isUsingOverage", "extraUsageEnabled", "usingExtraUsage", "hasExtraUsageEnabled")
-    )
+    return any(record.get(key, False) is not False for key in OVERAGE_FLAGS)
 
 
 def paid_credit_route(record: dict[str, Any]) -> bool:
@@ -103,6 +111,20 @@ def paid_credit_route(record: dict[str, Any]) -> bool:
         return float(credits.get("balance") or 0) > 0
     except (TypeError, ValueError):
         return True
+
+
+_UNPAID = dict.fromkeys(OVERAGE_FLAGS, "false") | {k: f'"{v}"' for k, v in {**SIGN_IN, "apiKeySource": "none"}.items()}
+_PAID_TEXT = re.compile(
+    r'"(?:hasCredits|unlimited)"\s*:\s*t|"balance"\s*:\s*"?[\d.]*[1-9]|'
+    r'"(?:billing_err|insufficient_cr|usageLimitExc|account/[a-zA-Z/]+")'
+)
+
+
+def paid_text(line: bytes) -> bool:
+    """Look for paid use in a record too damaged to parse, so a cut-off line cannot hide it."""
+    text = line.decode("utf-8", "replace")
+    fields = re.findall(r'"(\w+)"\s*:\s*("[^"]*"?|\w+)', text)  # a harmless value may itself be cut short
+    return bool(_PAID_TEXT.search(text)) or any(not _UNPAID.get(key, value).startswith(value) for key, value in fields)
 
 
 def _managed_settings() -> bool:

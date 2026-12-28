@@ -280,7 +280,7 @@ def test_structured_leadership_finding_requires_its_own_checker_verdict(tmp_path
     }
     verify.write_json(tmp_path / "agents/leadership.json", {"claims": [ordinary], "scorecard_findings": [finding]})
     repair = {**finding, "question": "G06.13", "text": quote}
-    verify.write_json(tmp_path / "agents/repairs/leadership.json", {"claims": [repair]})
+    verify.write_json(tmp_path / "agents/repairs/leadership.json", {"claims": [repair], "asked": [repair["id"]]})
 
     def judge(_directory, jobs, _rules, _header, cache, *_args, **_kwargs):
         assert len(jobs) == 2
@@ -343,7 +343,8 @@ def test_scorecard_research_repairs_a_finding_quoted_from_another_issuers_filing
     def repair(run, _company, agent, failed, *_):
         [old] = failed
         assert old["source"] == prior and old["reason"] == scorecard_evidence.INELIGIBLE
-        verify.write_json(run / f"agents/repairs/{agent}.json", {"claims": [{**claim, "source": current}]})
+        saved = {"claims": [{**claim, "source": current}], "asked": [claim["id"]]}
+        verify.write_json(run / f"agents/repairs/{agent}.json", saved)
 
     monkeypatch.setattr(verify, "judge", judge)
     monkeypatch.setattr(research, "repair", repair)
@@ -582,7 +583,7 @@ def test_repaired_research_requires_a_verdict_on_the_original_classification(
     (tmp_path / "agents/repairs").mkdir(parents=True)
     verify.write_json(tmp_path / "agents/business.json", {"claims": [claim]})
     fix = {"id": "finding", "question": replacement_question, "text": statement, "source": sid, "passage": passage}
-    verify.write_json(tmp_path / "agents/repairs/business.json", {"claims": [fix]})
+    verify.write_json(tmp_path / "agents/repairs/business.json", {"claims": [fix], "asked": ["finding"]})
 
     def judge(_directory, jobs, _rules, _header, cache, *_args, **_kwargs):
         [job] = jobs

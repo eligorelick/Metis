@@ -7,7 +7,7 @@ import re
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
@@ -79,14 +79,9 @@ _REPORT_ENVIRONMENT: ContextVar[Mapping[str, str] | None] = ContextVar("reader_r
 _ON_DONE: ContextVar[Callable[[agents.RunResult], None] | None] = ContextVar("reader_on_done", default=None)
 
 
-@contextmanager
-def record_usage(callback: Callable[[agents.RunResult], None] | None) -> Iterator[None]:
+def record_usage(callback: Callable[[agents.RunResult], None] | None) -> AbstractContextManager[None]:
     """Record fresh filing-reader attempts alongside ordinary report stage usage."""
-    token = _ON_DONE.set(callback)
-    try:
-        yield
-    finally:
-        _ON_DONE.reset(token)
+    return provider_auth.scoped(_ON_DONE, callback)
 
 
 def _object(value: Any) -> dict[str, Any]:
@@ -95,14 +90,9 @@ def _object(value: Any) -> dict[str, Any]:
     return value
 
 
-@contextmanager
-def report_environment() -> Iterator[None]:
+def report_environment() -> AbstractContextManager[None]:
     """Use an isolated environment for normal reports while preserving standalone credential rejection."""
-    token = _REPORT_ENVIRONMENT.set(provider_auth.environment())
-    try:
-        yield
-    finally:
-        _REPORT_ENVIRONMENT.reset(token)
+    return provider_auth.scoped(_REPORT_ENVIRONMENT, provider_auth.environment())
 
 
 def _environment() -> dict[str, str]:
@@ -218,14 +208,14 @@ def _claude(
         raise SubscriptionStop("Claude Max sign-in with extra usage off could not be verified.") from error
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         raise SubscriptionStop("Claude Max sign-in with extra usage off could not be verified.") from error
-    if stream.policy and stream.policy != "Claude output could not be completely verified.":
+    if stream.policy:
         raise SubscriptionStop(stream.policy)
     if stream.error in (provider_auth.SIGNED_OUT, provider_auth.UNCHECKED):
         raise ResumableReaderError(stream.error)
     if limit := claude_transport.rate_limit_message(stream.events, model):
         raise ResumableReaderError(limit)
-    if stream.policy or stream.error or stream.code:
-        raise ReaderResponseError(stream.policy or stream.error or f"Claude transport exited with {stream.code}.")
+    if stream.error or stream.code:
+        raise ReaderResponseError(stream.error or f"Claude transport exited with {stream.code}.")
     try:
         return _claude_result(stream.events, model)
     except (ValueError, TypeError) as error:
@@ -332,10 +322,7 @@ def _generate(run: Path, state: Path, batch: _Batch, role: Role) -> dict[str, An
         system_prompt=SYSTEM, schema=SCHEMA, cwd=state, timeout=TIMEOUT, effort=batch.policy[role]["effort"],
         pin=check,
     )  # fmt: skip
-    if result.policy_violation and result.policy_violation not in {
-        codex_transport.TOOL_STOP,
-        "Codex output could not be completely verified.",
-    }:
+    if result.policy_violation and result.policy_violation != codex_transport.TOOL_STOP:
         raise SubscriptionStop(result.policy_violation)
     if not result.policy_violation and (on_done := _ON_DONE.get()):
         on_done(replace(result, name=f"filing-{role}"))

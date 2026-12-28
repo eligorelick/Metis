@@ -181,7 +181,7 @@ def test_grade_box_prints_each_finding_once_without_a_repeated_stance_or_calcula
     html = report_presentation.explain({"factors": [cash, moat]}, {"name": "Apple"}, sources, {})  # type: ignore[typeddict-item]
     assert html.count("Fortune reported") == 1 and "Adverse · Fortune reported that Apple" in html
     assert "Calculated" not in html and "AI judgment" in html
-    card = {"status": "calculated", "business": {"status": "graded", "letter": "B", "reason": ""}, "factors": [cash],
+    card = {"status": "calculated", "business": {"status": "graded", "letter": "B", "reason": "", "score": 65.0, "coverage": 100.0}, "factors": [cash],
             "fundamentals": {"status": "graded", "letter": "A"}, "market": {}}  # fmt: skip
     assert "Calculated" not in report_presentation.scorecard_block(card, {"name": "Apple"}, {}, {})  # type: ignore[arg-type]
 

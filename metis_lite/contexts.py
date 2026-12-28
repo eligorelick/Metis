@@ -47,13 +47,13 @@ def validate(items: list[Row], company: Row, sources: SourceIndex) -> None:
             i["incompatible"] = "the series changes reporting currency"
 
 
-def checked(calcs: list[Calc], figs: list[Row], notes: list[str], known: list[Calc] | None = None) -> list[Calc]:
+def checked(calcs: list[Calc], figs: list[Row], notes: list[str]) -> list[Calc]:
     """Reject arithmetic on mixed issuers, currencies or a measure that changes definition."""
     by_id = {i["id"]: i for i in figs}
     lineage = {cid: {cid} for cid in by_id}
     refused = set()
     out = []
-    for k in [*(known or []), *calcs]:
+    for k in calcs:
         leaves = set().union(*(lineage.get(cid, set()) for cid in k.inputs))
         inputs = [by_id[cid] for cid in leaves]
         definitions: dict[str, set[str]] = defaultdict(set)

@@ -321,7 +321,7 @@ def _component_derivation(row: dict[str, Any]) -> None:
 
 def statement_unit(metric: str, currency: str) -> str:
     """Return the dimension used to read, request and validate a statement metric."""
-    if metric in {"diluted_shares", "common_shares_outstanding", "preferred_shares"}:
+    if metric in {"diluted_shares", "basic_shares", "common_shares_outstanding", "preferred_shares"}:
         return "shares"
     if metric in {"reported_roe", "cet1_ratio", "cet1_minimum"}:
         return "percent"

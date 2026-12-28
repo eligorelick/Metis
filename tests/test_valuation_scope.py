@@ -1,0 +1,311 @@
+"""A valuation uses one date for its cash flows and net cash, and says what its bridge to equity leaves out."""
+
+import datetime as dt
+
+import pytest
+
+from metis_lite import (
+    figures,
+    input_confidence,
+    report,
+    report_presentation,
+    scenario_drivers,
+    scenario_model,
+    scorecard,
+)
+
+COMPANY = {"ticker": "EX", "cik": 1, "as_of": "2026-12-02", "sic": "3990", "reporting_currency": "USD",
+           "annual_form": "10-K"}  # fmt: skip
+TAGS = {"common_shares_outstanding": "dei:EntityCommonStockSharesOutstanding", "revenue": "us-gaap:Revenues",
+        "long_term_investments": "us-gaap:LongTermInvestments", "captive_finance_scope": "filing:scope"}  # fmt: skip
+QUARTER = "2026-09-30"
+
+
+def fig(metric, end, value, kind="fiscal_year", start=""):
+    """One filed figure with the authority that production code requires."""
+    point = kind == "balance_sheet_date"
+    unit = "shares" if "shares" in metric else "ratio" if metric == "captive_finance_scope" else "USD"
+    start = "" if point else start or end[:4] + "-01-01"
+    filed = (dt.date.fromisoformat(end) + dt.timedelta(days=40)).isoformat()
+    basis = TAGS.get(metric, "us-gaap:" + metric)
+    auth = figures.filed_authority(
+        cik="1", metric=metric, basis=basis, start=start, end=end, filed=filed, unit=unit, scale="units",
+        accession=f"0000000001-{filed[2:4]}-{filed[5:7]}{filed[8:]}01", value=value, source="sources/sec/x",
+        passage=f"{metric} {value}")  # fmt: skip
+    return {"id": f"{metric}.{end}.{kind}.{value}", "authority": auth, "value": value, "metric": metric,
+            "period_end": end, "period_start": start, "currency": auth["currency"], "unit": unit, "period_type": kind,
+            "issuer": "1", "definition": basis}  # fmt: skip
+
+
+def balance(end, cash, debt=0):
+    """Every balance the bridge from firm value to equity needs at one date."""
+    held = dict(statement_cash=cash, statement_debt=debt, finance_lease_total=0, statement_preferred=0, minority_interest=0)  # fmt: skip
+    return [fig(k, end, v, "balance_sheet_date") for k, v in held.items()]
+
+
+def issuer(*extra, quarter=QUARTER, interim=True, debt=0):
+    """Four calendar years growing 8% at a 15% margin, with $100 of cash at the last close and $240 at the quarter."""
+    rows = [*extra, *balance("2025-12-31", 100, debt), *balance(quarter, 240, debt)]
+    for year, sales in zip(range(2022, 2026), (1000, 1080, 1170, 1260), strict=True):
+        parts = dict(revenue=1, operating_income=0.15, pretax_income=0.15, income_tax_expense=0.0315,
+                     capital_expenditures=0.05, depreciation_amortization=0.04, working_capital_investment=0)  # fmt: skip
+        rows += [fig(metric, f"{year}-12-31", sales * share) for metric, share in parts.items()]
+    for end, scale in ((quarter.replace("2026", "2025"), 925), (quarter, 1010)) if interim else ():
+        rows += [
+            fig("revenue", end, scale, "year_to_date"),
+            fig("operating_income", end, scale * 0.155, "year_to_date"),
+        ]
+    return [*rows, fig("common_shares_outstanding", quarter, 100, "balance_sheet_date")]
+
+
+def value(rows, quarter=QUARTER, market=None):
+    """Value the issuer at a 9% rate with the production valuation code."""
+    rows = input_confidence.assess(rows, COMPANY, market=market)
+    usable = scenario_drivers.eligible(rows, COMPANY, None, comparatives=True)
+    rate = dict(name="discount_rate", base=9.0, derived=True, evidence=["calc:k"], reason="market",
+                risk_free=dict(rate=4.5, date=quarter))  # fmt: skip
+    return scenario_model.build(scenario_model.model_basis(usable, COMPANY, [], quarter, None), COMPANY, rate)
+
+
+def base(result):
+    """The published base value per share."""
+    assert not result["problems"], result["problems"]
+    return result["scenarios"]["base"]["per_share"]
+
+
+def test_comparable_interims_are_valued_at_the_quarter():
+    result = value(issuer())
+    assert base(result) > 0 and result["discount_anchor"] == result["equity_bridge"]["period_end"] == QUARTER
+
+
+def test_a_short_gap_values_everything_at_the_fiscal_close_and_says_so():
+    result = value(issuer(quarter="2026-03-31", interim=False), "2026-03-31")
+    assert base(result) > 0 and result["discount_anchor"] == result["equity_bridge"]["period_end"] == "2025-12-31"
+    assert result["equity_bridge"]["value"] == 100  # not the $240 held a quarter later
+    (note,) = [n for n in result["estimates"] if "full fiscal year" in n]
+    assert "2025-12-31" in note and "2026-03-31" in note and "2.15%" in note
+
+
+@pytest.mark.parametrize(
+    ("extra", "close"),
+    [((), "2025-12-31"), ((fig("revenue", "2025-12-31", 1200),), "2024-12-31")],
+    ids=["nine-months-late", "latest-annual-sales-conflict"],
+)
+def test_a_long_gap_between_the_forecast_and_the_balance_sheet_withholds_the_value(extra, close):
+    rows = issuer(*extra, *balance("2024-12-31", 90), interim=False)
+    (problem,) = value(rows)["problems"]
+    assert close in problem and QUARTER in problem
+
+
+def test_a_changed_fiscal_year_does_not_mix_dates():
+    # Annual filings to June 2025, a six-month transition report, then a March quarter under a December year-end.
+    rows = [*balance("2025-06-30", 100), *balance("2026-03-31", 400)]
+    for year, sales in zip(range(2022, 2026), (1000, 1080, 1170, 1260), strict=True):
+        parts = dict(revenue=1, operating_income=0.15, pretax_income=0.15, income_tax_expense=0.0315,
+                     capital_expenditures=0.05, depreciation_amortization=0.04, working_capital_investment=0)  # fmt: skip
+        rows += [fig(m, f"{year}-06-30", sales * s, start=f"{year - 1}-07-01") for m, s in parts.items()]
+    rows += [fig("revenue", "2026-03-31", 330, "year_to_date"), fig("operating_income", "2026-03-31", 50, "year_to_date"),
+             fig("common_shares_outstanding", "2026-03-31", 100, "balance_sheet_date")]  # fmt: skip
+    (problem,) = value(rows, "2026-03-31")["problems"]
+    assert "2025-06-30" in problem and "2026-03-31" in problem
+
+
+def investments(amount, end=QUARTER):
+    """A filed balance of long-term investments."""
+    return fig("long_term_investments", end, amount, "balance_sheet_date")
+
+
+def test_filed_investments_outside_the_bridge_are_stated_with_their_value_per_share():
+    plain, held = value(issuer()), value(issuer(investments(700)))
+    assert base(held) == base(plain)  # stated, never added
+    (note,) = [n for n in held["estimates"] if "investments" in n]
+    assert "$700" in note and "$7.00 a share" in note and "before tax" in note and QUARTER in note
+    assert not [n for n in plain.get("estimates", []) if "investments" in n]
+
+
+def test_investments_already_counted_as_securities_are_not_reported_as_left_out():
+    securities = fig("statement_marketable_debt", QUARTER, 300, "balance_sheet_date")
+    result = value(issuer(investments(300), securities))
+    assert base(result) and result["equity_bridge"]["value"] == 540
+    assert not [n for n in result.get("estimates", []) if "long-term investments" in n]
+    partly = value(issuer(investments(450), securities))
+    assert [n for n in partly["estimates"] if "$150" in n]
+
+
+def card(result, close, quarter=QUARTER):
+    """Grade the valuation against a closing price with the production scorecard."""
+    quote = dict(date=quarter, as_of=quarter, price=close, ticker="EX", currency="USD", basis="as_traded_close",
+                 share_basis=result["share_basis"], security_type="common_share", instrument="XNAS:EX", source="s",
+                 equivalence_source="s")  # fmt: skip
+    ready = {**result, "market_rate": dict(status="derived", confidence="Standard")}
+    facts = {i for c in result["calcs"] for i in c["inputs"]}
+    return scorecard._market_score({**COMPANY, "as_of": "2026-10-02"}, ready, quote, [], "general", facts)["valuation"]
+
+
+@pytest.mark.parametrize(
+    ("amount", "above_bull", "letter"),
+    [(5, 1.05, "D"), (700, 1.7, "D"), (700, 1.05, None)],
+    ids=["immaterial", "same-letter-either-way", "letter-would-change"],
+)
+def test_a_letter_that_an_omitted_balance_would_change_is_withheld(amount, above_bull, letter):
+    result = value(issuer(investments(amount)))
+    grade = card(result, result["scenarios"]["upper"]["per_share"] * above_bull)
+    assert grade["letter"] == letter and grade["status"] == ("graded" if letter else "unavailable")
+    if not letter:  # the reason shows both letters and the amount per share, in the card and under the limits
+        assert "instead of D" in grade["reason"] and "$7.00 a share" in grade["reason"]
+        assert grade["grade"]["status"] == "withheld"
+        run = dict(company=dict(as_of="2026-10-02"), valuation=result, scorecard=dict(market=dict(valuation=grade)))
+        assert grade["reason"] in report._report_limits(run)
+
+
+@pytest.mark.parametrize(
+    ("debt", "letter"),
+    [(4000, "B"), (4600, None), (9000, "F")],
+    ids=["bear-below-zero", "base-below-zero", "worthless"],
+)
+def test_omitted_investments_are_added_before_a_negative_equity_counts_as_zero(debt, letter):
+    result = value(issuer(investments(700), debt=debt))
+    assert not result["problems"] and result["scenarios"]["lower"]["per_share"] == 0
+    assert (result["scenarios"]["base"]["per_share"] == 0) == (debt > 4000)
+    grade = card(result, 2.0)
+    assert grade["letter"] == letter
+    assert letter or "would be B instead of F" in grade["reason"]
+
+
+def test_the_card_and_the_cases_give_the_date_the_values_are_discounted_to():
+    result = value(issuer(quarter="2026-03-31", interim=False), "2026-03-31")
+    grade = card(result, base(result), "2026-03-31")
+    assert grade["inputs"][0]["model_date"] == "2025-12-31"
+    shown = report_presentation._modeled_cases(result, {})
+    assert "2025-12-31 measurement" in shown and "2026-03-31 measurement" not in shown
+
+
+def test_the_card_gives_the_reason_for_each_withheld_value():
+    late = value(issuer(quarter="2026-09-30", interim=False))
+    arm = value(issuer(fig("captive_finance_scope", QUARTER, 1, "balance_sheet_date")))
+    diluted = value(issuer(*share_years(100, 130)))
+    held = value(issuer(investments(700)))
+    omitted = card(held, held["scenarios"]["upper"]["per_share"] * 1.05)["unavailable"]
+    for reasons in (late["problems"], arm["problems"], diluted["problems"], omitted):
+        assert reasons and report_presentation._plain_reason(reasons) == reasons[0]
+
+
+@pytest.mark.parametrize("scope", [1, 0], ids=["material-finance-arm", "immaterial"])
+def test_a_finance_arms_debt_is_not_charged_whole_to_shareholders(scope):
+    result = value(issuer(fig("captive_finance_scope", QUARTER, scope, "balance_sheet_date"), debt=800))
+    if scope:
+        (problem,) = result["problems"]
+        assert "large finance arm" in problem and "mixed" not in problem and not result["scenarios"]
+    else:
+        assert base(result)
+
+
+def share_years(basic, diluted, end="2025-12-31"):
+    """Annual weighted-average share counts from one filing."""
+    return fig("basic_shares", end, basic), fig("diluted_shares", end, diluted)
+
+
+@pytest.mark.parametrize(
+    ("basic", "diluted", "withheld"),
+    [(100, 130, True), (1000, 1052, False), (100, 102, False), (130, 130, False), (110, 111, False)],
+    ids=["30%-more-shares", "value-falls-4.9%", "ordinary-options", "loss-year-or-split", "buyback"],
+)
+def test_dilution_counts_even_when_the_cover_gives_a_share_count(basic, diluted, withheld):
+    result = value(issuer(*share_years(basic, diluted)))
+    if withheld:
+        assert "dilut" in " ".join(result["problems"]).lower() and "up to 23.1%" in " ".join(result["problems"])
+    else:
+        assert base(result) == base(value(issuer()))
+
+
+def test_share_counts_from_two_filings_are_not_compared():
+    basic, diluted = share_years(100, 130)
+    diluted["authority"]["accession"] = "0000000001-27-000009"
+    assert input_confidence.dilution([basic, diluted]) is None  # a split between the two would look like dilution
+
+
+def share_count(end, count):
+    """A share count from the cover of a filing."""
+    return fig("common_shares_outstanding", end, count, "balance_sheet_date")
+
+
+@pytest.mark.parametrize(("before", "withheld"), [(50, True), (98, False)], ids=["doubled", "two-percent-more"])
+def test_shares_issued_after_the_opening_date_are_not_set_against_its_net_cash(before, withheld):
+    rows = issuer(share_count("2025-10-31", before), quarter="2026-03-31", interim=False)
+    result = value(rows, "2026-03-31")
+    (note,) = [n for n in result["problems" if withheld else "estimates"] if "2025-10-31" in n]
+    assert "common shares" in note and "2026-03-31" in note and bool(result["scenarios"]) != withheld
+
+
+def test_a_share_count_from_before_a_split_is_not_compared():
+    rows = issuer(share_count("2025-10-31", 50), quarter="2026-03-31", interim=False)
+    assert base(value(rows, "2026-03-31", {"splits": [{"date": "2026-01-15"}]})) > 0
+
+
+@pytest.mark.parametrize(
+    ("day", "blocked"), [("2022-12-31", False), ("2025-12-31", True), (QUARTER, True)], ids=["old", "last-year-end", "quarter"]
+)  # fmt: skip
+def test_a_finance_arm_counts_only_while_it_is_in_the_latest_annual_report(day, blocked):
+    result = value(issuer(fig("captive_finance_scope", day, 1, "balance_sheet_date"), debt=100))
+    assert any("finance arm" in p for p in result["problems"]) == blocked
+
+
+@pytest.mark.parametrize(
+    ("day", "stated"), [("2025-12-31", True), ("2024-12-31", False)], ids=["last-year-end", "older"]
+)
+def test_investments_filed_only_in_the_annual_report_are_stated_with_that_date(day, stated):
+    notes = [n for n in value(issuer(investments(700, day)))["estimates"] if "investments" in n]
+    assert [day in n for n in notes] == [True] * stated
+
+
+def test_fewer_diluted_than_basic_shares_are_no_dilution():
+    rows = [fig("basic_shares", "2025-12-31", 100), fig("diluted_shares", "2025-12-31", 95)]
+    result = value(issuer(*rows))
+    assert base(result) > 0 and not [n for n in result["estimates"] if "options" in n]
+
+
+@pytest.mark.parametrize(("debt", "effect"), [(0, "4.4%"), (1000, "5.6%"), (2600, "11.8%")])
+def test_debt_raises_the_stated_effect_of_a_date_gap(debt, effect):
+    result = value(issuer(quarter="2026-06-30", interim=False, debt=debt), "2026-06-30")
+    (note,) = [n for n in [*result["problems"], *result.get("estimates", [])] if "full fiscal year" in n]
+    assert f"up to {effect}." in note
+    assert bool(result["scenarios"]) == (debt == 0)  # above 5% the values are withheld
+
+
+def test_a_date_gap_does_not_withhold_shares_that_stay_worthless():
+    result = value(issuer(quarter="2026-03-31", interim=False, debt=9000), "2026-03-31")
+    assert base(result) == 0
+
+
+@pytest.mark.parametrize(("later", "withheld"), [(50, True), (98, False)], ids=["doubled-since", "two-percent-more"])
+def test_the_first_share_count_after_the_opening_date_stands_in_for_a_missing_earlier_one(later, withheld):
+    rows = issuer(share_count("2026-01-31", later), quarter="2026-03-31", interim=False)
+    result = value(rows, "2026-03-31")
+    assert any("2026-01-31" in p for p in result["problems"]) == withheld
+    assert withheld or any("2026-01-31" in note for note in result["estimates"])
+
+
+def test_a_report_says_when_no_earlier_share_count_could_be_compared():
+    result = value(issuer(quarter="2026-03-31", interim=False), "2026-03-31")
+    assert any("share count" in n and "after 2025-12-31 could not be checked" in n for n in result["estimates"])
+
+
+def test_long_term_investments_with_two_filed_amounts_are_mentioned():
+    result = value(issuer(investments(700), investments(900)))
+    (note,) = [n for n in result["estimates"] if "long-term investments" in n]
+    assert QUARTER in note and "could not be settled" in note
+    assert card(result, base(result) * 0.9)["letter"]
+
+
+@pytest.mark.parametrize(
+    ("times_base", "said"),
+    [(0.97, "A price 5% higher would leave the letter blank."), (1.2157, "A price 5% lower would leave the letter blank."),
+     (1.6, "")],
+    ids=["just-below", "just-above", "far-above"],
+)  # fmt: skip
+def test_the_price_note_knows_which_prices_leave_the_letter_blank(times_base, said):
+    result = value(issuer(investments(700)))
+    price = base(result) * times_base
+    assert scorecard.letter_near(card(result, price)["inputs"][0]) == said
+    if said:  # and the app does withhold the letter there
+        assert card(result, price * (1.05 if "higher" in said else 0.95))["letter"] is None

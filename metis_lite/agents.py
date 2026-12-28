@@ -246,11 +246,12 @@ def _report_result(res: RunResult, stream: claude_transport.Stream) -> RunResult
     ]
     res.models_used = list(dict.fromkeys([*(final.get("modelUsage") or {}), *reported]))
     res.output = final.get("structured_output")
+    # A rejected limit explains a run that ended without any result. Beside a result it needs an error of its own.
+    limit = claude_transport.rate_limit_message(stream.events, res.model, require_error=bool(final))
+    if limit and res.error in ("", "timed out") and (not final or stream.code or final.get("is_error")):
+        res.error = limit
     if not res.error:
-        limit = claude_transport.rate_limit_message(stream.events, res.model, require_error=True)
-        if limit and (not final or stream.code or final.get("is_error")):
-            res.error = limit
-        elif not final or stream.code:
+        if not final or stream.code:
             res.error = f"Claude exited with code {stream.code}."
         elif res.models_used != [res.model]:
             res.error = "Claude returned an unsupported model."

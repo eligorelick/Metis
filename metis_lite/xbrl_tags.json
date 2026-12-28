@@ -30,6 +30,9 @@
     "diluted_shares": [
       "WeightedAverageNumberOfDilutedSharesOutstanding"
     ],
+    "basic_shares": [
+      "WeightedAverageNumberOfSharesOutstandingBasic"
+    ],
     "depreciation_amortization": [
       "DepreciationDepletionAndAmortization",
       "DepreciationAndAmortization",
@@ -340,7 +343,8 @@
       "consolidated_profit",
       "common_income",
       "property_sale_gains",
-      "property_impairment"
+      "property_impairment",
+      "basic_shares"
     ],
     "annual": [
       "diluted_common_income",

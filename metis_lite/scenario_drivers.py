@@ -21,6 +21,7 @@ from .xbrl_facts import capital_direction
 
 Row = dict[str, Any]
 History = dict[str, list[DriverObservation]]
+SHOWN_CONFLICTS = {*GROUPS["shares"], "long_term_investments"}  # the model says when these filed amounts disagree
 TAX_BASES = ("cash_net", "cash_paid", "accrual")
 TAX_MAX = 40
 
@@ -50,7 +51,7 @@ def eligible(
             or not all(row.get(key) for key in ("id", "period_type", "metric", "period_end"))
             or (
                 row.get("confidence_blocker")
-                and (row["metric"] not in GROUPS["shares"] or row["confidence_blocker"] != CONFLICT)
+                and (row["metric"] not in SHOWN_CONFLICTS or row["confidence_blocker"] != CONFLICT)
                 and not (comparatives and revenue_comparative(row))
             )
             or row.get("incompatible")

@@ -14,6 +14,7 @@ from . import agents, scorecard, verify
 from .figures import Row, cik, fmt
 from .narrative_checks import (
     BLANK_CELL,
+    HEADING,
     SECTIONS,
     _display_key,
     _paragraphs,
@@ -166,6 +167,8 @@ def _evidence_text(cid: str, item: Row, sources: SourceIndex, *, checking: bool)
     statement = typed_statement(item) or claim["text"]
     display = f" [display: {claim['display']}]" if "atom" not in item and claim.get("display") else ""
     parts = [f"{cid} | {claim.get('agent', '')} | {origin} | {statement}{display}"]
+    if item.get("filed_as"):
+        parts.append(f"The company's own filings give the same amount here: {item['filed_as']}")
     if checking:
         parts.extend(filter(None, (claim.get("near"), claim.get("context"), f'Passage: "{claim["passage"]}"')))
     return "\n".join(parts)
@@ -184,7 +187,7 @@ def bound_review_jobs(report: Row, bound: Row, sources: SourceIndex, digest: str
             + (_evidence_text(cid, bound[cid], sources, checking=True) if cid in bound else f"{cid}: (not found)")
             for cid in x["cites"]
         )
-        place = f"Table cell ({where})" if where else "Sentence"
+        place = "Paragraph heading" if where == HEADING else f"Table cell ({where})" if where else "Sentence"
         body = f'{place}: "{x["text"]}"\nCited items:\n{cited}'
         key = hashlib.sha256(json.dumps([rules, digest, body]).encode()).hexdigest()[:20]
         jobs[unit] = {"key": key, "unit": unit, "id": "s" + key[:10], "block": f"[s{key[:10]}]\n{body}"}
@@ -239,7 +242,7 @@ def apply_repairs(draft: Row, baseline: Row, targets: list[Row], repairs: Row) -
     patched = deepcopy(draft)
     sections = {s["key"]: s for s in patched["sections"]}
     existing_prose = {
-        sec["key"]: {normalize(x["text"]) for kind, x, _ in _units(sec) if kind != "cell"}
+        sec["key"]: {normalize(x["text"]) for kind, x, _ in _units(sec) if kind not in ("cell", HEADING)}
         for sec in baseline["sections"]
     }
     proposed: set[str] = set()
@@ -284,7 +287,7 @@ def retain_verified(draft: Row, patched: Row, before: Row, after: Row) -> Row:
 
     def units(section: Row) -> Counter[tuple[str, str]]:
         """Count checked units by content and placement within a section."""
-        return Counter((kind, unit_key(x, where)) for kind, x, where in _units(section) if x["cites"])
+        return Counter((k, unit_key(x, where)) for k, x, where in _units(section) if x["cites"] and k != HEADING)
 
     prior = {s["key"]: units(s) for s in before["sections"]}
     current = {s["key"]: units(s) for s in after["sections"]}

@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
@@ -296,10 +297,20 @@ def test_reports_progress_from_partial_to_verified(tmp_path: Path) -> None:
         source_kind="sec",
     )
     (run / source).write_text("\n".join([f["passage"] for f in figs] + [passage]), encoding="utf8")
-    rivals = [
-        dict(name=name, ticker=name, claim=claim["id"], basis=passage) for name in ("Alpha", "Beta", "Gamma", "Delta")
-    ]
+    index, rivals, peers = pipeline._read(run / "sources/sec_index.json"), [], []
+    for cik, name in enumerate(("Alpha", "Beta", "Gamma", "Delta"), start=2):
+        filing = f"sources/sec/rival-{name}_10-K_item-8.txt"
+        (run / filing).write_text("revenue | 200", encoding="utf8")
+        index.append({**index[0], "id": filing, "rival": name, "cik": cik, "filer": name})
+        rivals.append(dict(name=name, ticker=name, claim=claim["id"], basis=passage,
+                           report=dict(ticker=name, cik=cik, period="2025-12-31")))  # fmt: skip
+        authority = {**figs[0]["authority"], "cik": str(cik), "source": filing}
+        peers.append({**figs[0], "id": f"{name}.revenue", "company": name, "source": filing, "authority": authority})
+    pipeline._write(run / "sources/sec_index.json", index)
     pipeline._write(run / "rivals.json", rivals)
+    from metis_lite import financial_history
+
+    pipeline._write(run / "calcs.json", [asdict(k) for k in financial_history.rival_calcs(pipeline.own_figures(peers, rival=True))])  # fmt: skip
     company = {
         **pipeline._read(run / "company.json"),
         "research_only": "Filed coverage only.",
@@ -318,6 +329,7 @@ def test_reports_progress_from_partial_to_verified(tmp_path: Path) -> None:
     }
     verdicts = {writer.unit_key(s): {"verdict": "supported", "reason": "synthetic"} for s in (sentence, meaning)}
     for facts, expected in ((figs[:-1], "partial"), (figs, "verified")):
+        facts = [*facts, *peers]
         pipeline._write(run / "claims.json", [*facts, claim])
         pipeline._write(run / "claims_for_writer.json", [*facts, claim])
         from metis_lite import scorecard

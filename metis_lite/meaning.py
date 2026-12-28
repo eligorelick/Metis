@@ -142,7 +142,7 @@ def _filing_facts(root: ET.Element, namespaces: dict[str, str]) -> list[Fact]:
     return facts
 
 
-def reported_returns(run: Path, items: list[dict[str, Any]], paths: list[Path] | None = None) -> None:
+def reported_returns(run: Path, items: list[dict[str, Any]]) -> None:
     """Add reported return figures parsed directly from the saved filings."""
     annual = {
         i["period_end"][:4]: i
@@ -159,7 +159,7 @@ def reported_returns(run: Path, items: list[dict[str, Any]], paths: list[Path] |
         else {}
     )
     seen = set()
-    for p in sorted(paths if paths is not None else (run / "sources/sec").glob("10-K_*_item-*.txt"), reverse=True):
+    for p in sorted((run / "sources/sec").glob("10-K_*_item-*.txt"), reverse=True):
         source = p.relative_to(run).as_posix()
         meta = sources.get(source, {})
         years: list[str] = []

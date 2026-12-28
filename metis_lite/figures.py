@@ -181,9 +181,6 @@ def _series(figs: list[Row], metric: str, ptype: str) -> dict[str, Row]:
     return out
 
 
-PERIOD_RANK = {"quarter": 3, "year_to_date": 2, "fiscal_year": 1}
-
-
 def _equity_amount(figs: Iterable[Row], end: str, metrics: set[str], series: bool) -> Row | None:
     amounts = (f for f in figs if f["metric"] in metrics and f["period_type"] == "balance_sheet_date")
     rows = [f for f in amounts if f["period_end"] == end]
