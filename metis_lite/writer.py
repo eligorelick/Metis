@@ -14,6 +14,7 @@ from . import agents, scorecard, verify
 from .figures import Row, cik, fmt
 from .narrative_checks import (
     BLANK_CELL,
+    HEADING,
     SECTIONS,
     _display_key,
     _paragraphs,
@@ -25,6 +26,7 @@ from .narrative_checks import (
     style_amounts,
     typed_statement,
     unit_key,
+    values_withheld,
 )
 from .narrative_checks import MISSING as MISSING
 from .narrative_checks import check_report as check_report
@@ -94,6 +96,8 @@ def judgment_context(
     ):
         for name, label, record in _grade_records(saved):
             result["grade:" + name] = {"kind": "grade", "label": label, "record": record}
+    letter = (saved.get("market") or {}).get("valuation") or {}
+    shown = letter.get("status") == "graded"  # the report hides the values when it withholds the letter
     expected = {"ticker": ticker, "report_date": as_of, "knowledge_cutoff": cutoff}
     if any(val.get(key, value) != value for key, value in expected.items()):
         return result
@@ -115,7 +119,7 @@ def judgment_context(
             "case": case,
             "label": f"{case.title()} scenario",
             "record": {
-                "per_share": fmt(outcome["per_share"], "usd_per_share"),
+                **({"per_share": fmt(outcome["per_share"], "usd_per_share")} if shown else {}),
                 **_selected(outcome, "driver_delta_from_base"),
                 "assumptions": parameters,
                 "limitations": _selected(val, "method", "problems", "assumption_coverage", "market_status"),
@@ -166,6 +170,8 @@ def _evidence_text(cid: str, item: Row, sources: SourceIndex, *, checking: bool)
     statement = typed_statement(item) or claim["text"]
     display = f" [display: {claim['display']}]" if "atom" not in item and claim.get("display") else ""
     parts = [f"{cid} | {claim.get('agent', '')} | {origin} | {statement}{display}"]
+    if item.get("filed_as"):
+        parts.append(f"The company's own filings give the same amount here: {item['filed_as']}")
     if checking:
         parts.extend(filter(None, (claim.get("near"), claim.get("context"), f'Passage: "{claim["passage"]}"')))
     return "\n".join(parts)
@@ -184,7 +190,7 @@ def bound_review_jobs(report: Row, bound: Row, sources: SourceIndex, digest: str
             + (_evidence_text(cid, bound[cid], sources, checking=True) if cid in bound else f"{cid}: (not found)")
             for cid in x["cites"]
         )
-        place = f"Table cell ({where})" if where else "Sentence"
+        place = "Paragraph heading" if where == HEADING else f"Table cell ({where})" if where else "Sentence"
         body = f'{place}: "{x["text"]}"\nCited items:\n{cited}'
         key = hashlib.sha256(json.dumps([rules, digest, body]).encode()).hexdigest()[:20]
         jobs[unit] = {"key": key, "unit": unit, "id": "s" + key[:10], "block": f"[s{key[:10]}]\n{body}"}
@@ -239,7 +245,7 @@ def apply_repairs(draft: Row, baseline: Row, targets: list[Row], repairs: Row) -
     patched = deepcopy(draft)
     sections = {s["key"]: s for s in patched["sections"]}
     existing_prose = {
-        sec["key"]: {normalize(x["text"]) for kind, x, _ in _units(sec) if kind != "cell"}
+        sec["key"]: {normalize(x["text"]) for kind, x, _ in _units(sec) if kind not in ("cell", HEADING)}
         for sec in baseline["sections"]
     }
     proposed: set[str] = set()
@@ -256,11 +262,10 @@ def apply_repairs(draft: Row, baseline: Row, targets: list[Row], repairs: Row) -
             if not sentences:
                 continue
             seen.update(normalize(style_amounts(x["text"])) for x in sentences)
-            fragment = {**fragment, "sentences": sentences}
-        value = fragment
-        if target["kind"] in ("sentence", "cell"):
-            if len(fragment["sentences"]) != 1:
-                continue
+            value = fragment = {**fragment, "sentences": sentences}
+        elif len(fragment["sentences"]) != 1:
+            continue
+        else:
             value = fragment["sentences"][0]
         if target["kind"] == "cell" and (not value["cites"] or BLANK_CELL.fullmatch(value["text"].strip())):
             continue
@@ -284,7 +289,7 @@ def retain_verified(draft: Row, patched: Row, before: Row, after: Row) -> Row:
 
     def units(section: Row) -> Counter[tuple[str, str]]:
         """Count checked units by content and placement within a section."""
-        return Counter((kind, unit_key(x, where)) for kind, x, where in _units(section) if x["cites"])
+        return Counter((k, unit_key(x, where)) for k, x, where in _units(section) if x["cites"] and k != HEADING)
 
     prior = {s["key"]: units(s) for s in before["sections"]}
     current = {s["key"]: units(s) for s in after["sections"]}
@@ -357,8 +362,8 @@ def task(company: Row, claims: list[Row], calcs: list[Row],
             "Research-only report. Discuss verified operating evidence without a per-share valuation. "
             + val["research_only"]
         )
-    if val.get("problems"):
-        lines.append("Valuation not available, so state no value per share: " + "; ".join(val["problems"]))
+    if reasons := val.get("problems") or values_withheld(judgments) and ["the valuation letter is withheld."]:
+        lines.append("Valuation not available, so state no value per share: " + "; ".join(reasons))
     return "\n".join(lines) + "\n"
 
 

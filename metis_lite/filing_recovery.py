@@ -15,7 +15,7 @@ from typing import Any
 from . import filing_inputs, meaning, scorecard_inputs, sec, share_reconciliation, xbrl_facts
 from .figures import METRICS, SCALES
 from .filing_inputs import cell_text as _text
-from .filing_types import FilingSource, filed_figure, row_authority
+from .filing_types import FILING_CONCEPTS, FilingSource, filed_figure, row_authority
 from .reference_data import FILING_REFERENCE, bank_method
 
 TABLE_PREFIX = "sources/sec/dated-table-"
@@ -189,13 +189,8 @@ def extract(
 INVESTING_SPEND = "capital spending in filed investing activities"
 PRIMARY_TAGS = {
     **dict.fromkeys(xbrl_facts.TAGS["revenue"], "revenue"),
-    **dict.fromkeys((*scorecard_inputs.CAPEX_TAGS, "PaymentsToAcquirePropertyAndEquipment"), "capital_expenditures"),
-    "PaymentsForCapitalImprovements": "capital_expenditures",
-    "OperatingIncomeLoss": "operating_income",
-    "EarningsPerShareDiluted": "diluted_eps",
-    "NetCashProvidedByUsedInOperatingActivities": "operating_cash_flow",
-    "dei:EntityCommonStockSharesOutstanding": "common_shares_outstanding",
-    INVESTING_SPEND: "capital_expenditures",
+    **dict.fromkeys((*scorecard_inputs.CAPEX_TAGS, INVESTING_SPEND), "capital_expenditures"),
+    **FILING_CONCEPTS["primary_tags"],
 }
 
 
@@ -208,8 +203,8 @@ _AFTER_SALES = set(FILING_REFERENCE["tags_after_sales"])
 
 def _net_sales(
     table: list[ET.Element], groups: list[list[dict[str, Any]]], captions: list[str]
-) -> tuple[dict[tuple[int, str], tuple[dict[str, Any], str]], set[tuple[int, str]]]:
-    """Reconcile tagged revenue surrounding an excise deduction in the same dated statement column."""
+) -> dict[tuple[int, str], dict[str, Any]]:
+    """Qualify the revenue cells around an excise deduction, reconciling each dated statement column."""
 
     def key(f: dict[str, Any]) -> tuple[str, ...]:
         """Identify the comparable context of a signed fact."""
@@ -221,8 +216,8 @@ def _net_sales(
                  if caption.rstrip(":") in {"operating expenses", "costs and expenses"}
                  or any(r["definition"].split(":")[-1] in _AFTER_SALES for r in group)), len(table))  # fmt: skip
     positions = [i for i in range(stop) if revenue[i]]
-    found = {}
-    unproven: set[tuple[int, str]] = set()
+    found: dict[tuple[int, str], dict[str, Any]] = {}
+    unproven: dict[tuple[int, str], dict[str, Any]] = {}
     for i, (tr, caption) in enumerate(zip(table[:stop], captions[:stop], strict=True)):
         named = bool(_EXCISE_ROW.search(caption))
         if not named and not any(_EXCISE_TAG.search(n.get("name", "").split(":")[-1])
@@ -246,11 +241,14 @@ def _net_sales(
                 if math.isclose(
                     sales["signed"] - abs(excise["signed"]), row["signed"], abs_tol=rounding, rel_tol=1e-12
                 ):
-                    found[after, row["column"]] = sales, " / ".join(_text(table[p]) for p in (before, i, after))
+                    found[after, row["column"]] = dict(
+                        gross_sales=sales["signed"], gross_sales_basis=sales["definition"],
+                        excise_reconciliation=" / ".join(_text(table[p]) for p in (before, i, after)),
+                    )  # fmt: skip
                     resolved.add(context)
-        unproven.update((p, r["column"]) for p, rows in ((before, gross), (after, net))
-                        for r in rows if key(r) not in resolved)  # fmt: skip
-    return found, unproven
+        unproven.update({(p, r["column"]): {"unreconciled_excise": True} for p, rows in ((before, gross), (after, net))
+                         for r in rows if key(r) not in resolved})  # fmt: skip
+    return found | unproven
 
 
 _EPS_CLASS = re.compile(
@@ -268,8 +266,7 @@ def _class_eps(
     fiscal_ends: Iterable[str],
 ) -> Iterable[dict[str, Any]]:
     facts = meaning.fact_index(r for r in document.dated_facts(src["period"], currency + "/shares")
-                              if r["definition"] == "us-gaap:EarningsPerShareDiluted"
-                              and r["unit"] == currency + "/shares" and _period(r, fiscal_ends))  # fmt: skip
+                              if r["definition"] == "us-gaap:EarningsPerShareDiluted" and _period(r, fiscal_ends))  # fmt: skip
     axis = share_reconciliation.CLASS_AXIS
     named = {r.get("class_member"): r["security_class"] for r in listings}
     provenance = _provenance(src)
@@ -288,16 +285,13 @@ def _class_eps(
             yield eps(fact, fact["row_text"] or fact["printed"], dimensions=dimensions, security_class=security_class)
     for table in meaning.table_rows(document.root):
         for tr in table:
-            if tr.findall(".//{*}table"):
-                continue
-            caption = _text(tr[0]) if len(tr) else ""
-            if not (label := _EPS_CLASS.search(caption)):
+            label = _EPS_CLASS.search(_text(tr[0])) if len(tr) else None
+            if not label or tr.findall(".//{*}table"):
                 continue
             security_class = (label[2] or label[3] or label[4]).upper()
             for fact in meaning.row_facts(tr, facts):
-                if fact["dimensions"]:
-                    continue
-                yield eps(fact, _text(tr), security_class=security_class, eps_equivalent=bool(label[1]))
+                if not fact["dimensions"]:
+                    yield eps(fact, _text(tr), security_class=security_class, eps_equivalent=bool(label[1]))
 
 
 def primary_observations(
@@ -324,10 +318,8 @@ def primary_observations(
                 out.append({**cover, **{k: r[k] for k in ("dimensions", "security_class", "share_classes", "consolidated_treasury")},
                             "common_listings": listings})  # fmt: skip
         out.extend(_class_eps(document, src, currency, listings, fiscal_ends))
-    if form not in {"10-K", "10-Q"}:
-        return out
     annual = form == "10-K"
-    if capex_only and not annual:
+    if not annual and (capex_only or form != "10-Q"):
         return out
     minimum, maximum = (349, 377) if annual else (1, 348)
     facts = meaning.fact_index(
@@ -346,31 +338,15 @@ def primary_observations(
             continue
         captions = [_text(tr[0]).casefold() if len(tr) else "" for tr in table]
         groups = [list(meaning.row_facts(row, facts)) for row in table]
-        adjusted, unproven = _net_sales(table, groups, captions) if excise_statement else ({}, set())
+        net_sales = _net_sales(table, groups, captions) if excise_statement else {}
 
         positions = {(r["definition"], r["column"]): i for i, group in enumerate(groups) for r in group}
-        for i, (tr, group) in enumerate(zip(table, groups, strict=True)):
-            caption = captions[i]
+        for i, (tr, caption, group) in enumerate(zip(table, captions, groups, strict=True)):
             for r in group:
                 basis = r["definition"]
                 tag = basis.split(":")[-1]
                 metric = PRIMARY_TAGS.get(tag)
-                key = i, r["column"]
-                if metric == "revenue" and (key in adjusted or key in unproven):
-                    period = "fiscal_year" if annual else _period(r, fiscal_ends)
-                    if period:
-                        observation = _measure(
-                            [{**r, **provenance, "row": _text(tr)}], "revenue", basis, period_type=period
-                        )
-                        observation["scope"] = "continuing operations" if recast else "consolidated"
-                        if key in unproven:
-                            observation["unreconciled_excise"] = True
-                        else:
-                            gross, passage = adjusted[key]
-                            observation.update(gross_sales=gross["signed"], gross_sales_basis=gross["definition"],
-                                               excise_reconciliation=passage)  # fmt: skip
-                        out.append(observation)
-                    continue
+                excise = net_sales.get((i, r["column"]), {}) if metric == "revenue" else {}
                 start = positions.get(("us-gaap:NetCashProvidedByUsedInOperatingActivities", r["column"]))
                 stop = positions.get(("us-gaap:NetCashProvidedByUsedInInvestingActivities", r["column"]))
                 investing = start is not None and stop is not None and i < stop and (start < i or stop < start)
@@ -390,15 +366,17 @@ def primary_observations(
                     basis, metric = INVESTING_SPEND, "capital_expenditures"
                 primary_income = income and (metric == "revenue" or recast and metric == "operating_income")
                 primary_cash = cash and metric == "operating_cash_flow"
-                if (investing and metric == "capital_expenditures") or (
-                    annual and not capex_only and (primary_income or primary_cash)
+                if (
+                    excise
+                    or (investing and metric == "capital_expenditures")
+                    or (annual and not capex_only and (primary_income or primary_cash))
                 ):
-                    scope = "continuing operations" if income and recast else "consolidated"
+                    scope = "continuing operations" if recast and (income or excise) else "consolidated"
                     if metric and (period := _period(r, fiscal_ends)):
                         observation = _measure(
                             [{**r, **provenance, "row": _text(tr)}], metric, basis, period_type=period
                         )
-                        out.append(dict(observation, scope=scope))
+                        out.append(dict(observation, scope=scope, **excise))
     return out
 
 
@@ -458,10 +436,8 @@ def apply_report(run: Path, cache: Path, company: dict[str, Any], items: list[di
         metrics = {"common_income", "ffo", "normalized_ffo"}
     else:
         return
-    sources = filing_inputs.primary_sources(
-        run, company["as_of"], company.get("excluded_accessions", []), ("10-K", "10-K/A")
-    )[::-1]
-    for source in sources[:1]:
+    excluded = company.get("excluded_accessions", [])
+    for source in filing_inputs.primary_sources(run, company["as_of"], excluded, ("10-K", "10-K/A"))[-1:]:
         facts = extract(run, cache, company["cik"], company.get("reporting_currency", ""), annual_sources=[source])
         save_report_rows(
             [f for f in facts if f["metric"] in metrics and f["period_type"] == "fiscal_year"], source, run, items

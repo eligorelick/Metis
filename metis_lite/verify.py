@@ -7,6 +7,7 @@ import json
 import re
 import time
 import urllib.parse
+from collections import Counter
 from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
@@ -21,6 +22,7 @@ from .text import normalize, passage_found, word_count
 from .web import published_date, sec_filing, sec_host, second_hand
 
 WEB_WORD_CAP = 40  # words quoted in all from any one page that can be copyrighted
+OVER_LIMIT = f"over the {WEB_WORD_CAP}-word quotation limit"
 BATCH = 25
 SECOND_HAND = "the source repackages data or opinion; it is not an original source"
 CHECKER_RULES = stage_instructions("check-claims")
@@ -34,9 +36,18 @@ def context_for(passage: str, text: str) -> str:
     """Find a passage's nearest title, units and column headings in the saved source."""
     lines = text.splitlines()
     norm = normalize(passage)
-    idx = next((i for n in (60, 25) for i, line in enumerate(lines) if norm[:n] in normalize(line)), None)
-    if idx is None:
-        return ""
+    plain = [normalize(line) for line in lines]
+    found = ([i for i, line in enumerate(plain) if start in line] for start in (norm, norm[:60], norm[:25]))
+    spots = next(filter(None, found), [])
+    if norm not in "".join(plain[i] for i in spots[:1]):
+        spots = spots[:1]  # the passage runs over several lines, and other text can begin the same way
+    blocks = dict.fromkeys(_context_at(lines, i, passage) for i in spots[:4])
+    if len(spots) > 4:
+        blocks["(This source holds more copies of the text, not shown here.)"] = None
+    return "\n(The same text appears again in this source, below these lines:)\n".join(filter(None, blocks))
+
+
+def _context_at(lines: list[str], idx: int, passage: str) -> str:
     keep = set(range(max(0, idx - 2), idx))
     doc_units = ""
     if " | " in lines[idx]:  # a table row: add the nearest units line and the nearest heading row with years
@@ -180,14 +191,22 @@ def collect(run_dir: Path) -> list[dict[str, Any]]:
     repairs: dict[str, dict[str, Any] | None] = {}  # the agent's one repair of a claim the checker rejected
     for path in sorted((run_dir / "agents" / "repairs").glob("*.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
-        repairs.update((f"{path.stem}.{claim['id']}", claim) for claim in data.get("claims", []))
-        repairs.update(dict.fromkeys(f"{path.stem}.{cid}" for cid in data.get("withdrawn", [])))
+        answers = [(c["id"], c) for c in data.get("claims", [])] + [(cid, None) for cid in data.get("withdrawn", [])]
+        for cid, answer in answers:  # only for the claims it was asked about
+            own = cid if cid in data["asked"] else cid.removeprefix(f"{path.stem}.")
+            if own in data["asked"]:
+                repairs[f"{path.stem}.{own}"] = answer
     outputs = (path for path in (run_dir / "agents").glob("*.json") if path.name != "mcp.json")
     for path in sorted(outputs):
         data = json.loads(path.read_text(encoding="utf-8"))
         agent = path.stem
         for claim in (*data.get("claims", []), *data.get("scorecard_findings", [])):
-            cid = f"{agent}.{claim['id']}"
+            cid = first = f"{agent}.{claim['id']}"
+            copies = 1
+            while cid in seen:  # an id the agent used twice
+                copies += 1
+                cid = f"{first}~{copies}"
+            seen.add(cid)
             it = {**claim, "id": cid, "agent": agent, "type": "claim"}
             if fix := repairs.get(cid):
                 it.update((k, fix[k]) for k in ("text", "source", "passage", "context") if k in fix)
@@ -195,10 +214,6 @@ def collect(run_dir: Path) -> list[dict[str, Any]]:
                 it["before_repair"] = {"text": claim["text"], "passage": claim["passage"]}
             elif cid in repairs:
                 it["withdrawn"] = True
-            if cid in seen:
-                it["id"] = f"{cid}~{len(seen)}"
-                it["duplicate"] = True
-            seen.add(it["id"])
             items.append(it)
     return items
 
@@ -228,19 +243,35 @@ def page_groups(sources: SourceIndex) -> dict[str, str]:
     return {sid: root("id:" + sid).removeprefix("id:") for sid in sources}
 
 
+def allow_quotations(items: list[dict[str, Any]], sources: SourceIndex) -> bool:
+    """Fit passages to each page's allowance. Return whether words that the checker freed let a waiting claim in."""
+    words: dict[str, int] = {}
+    accepted: dict[tuple[str, str], bool] = {}  # a passage shown twice is counted once, and refused twice
+    pages, admitted = page_groups(sources), False
+    waiting = [it for it in items if it.get("reason") == OVER_LIMIT]
+    for it in [*(it for it in items if it["status"] in ("passage ok", "kept")), *waiting]:
+        if not capped(sources[it["source"]]):
+            continue
+        page, passage = pages[it["source"]], normalize(it["passage"])
+        if (page, passage) not in accepted:
+            total = words.get(page, 0) + word_count(it["passage"])
+            accepted[page, passage] = total <= WEB_WORD_CAP
+            words[page] = total if total <= WEB_WORD_CAP else words.get(page, 0)
+        if not accepted[page, passage]:
+            it["status"], it["reason"] = "dropped", OVER_LIMIT
+        elif it.get("reason") == OVER_LIMIT:
+            it["status"], admitted = "passage ok", True
+            del it["reason"]
+    return admitted
+
+
 def code_check(items: list[dict[str, Any]], sources: SourceIndex, run_dir: Path) -> None:
     """Update claim status after checking passages, source rules and quotation limits."""
     texts: dict[str, str] = {}
-    web_words: dict[str, int] = {}
-    accepted: dict[tuple[str, str], bool] = {}  # passage -> whether it fitted the quotation cap
-    pages = page_groups(sources)
     for it in items:
         if (sid := str(it.get("source", "")).split(" ")[0]) in sources:  # a model may append a description
             it["source"] = sid
         src = sources.get(it.get("source", ""))
-        if it.get("duplicate"):
-            it["status"], it["reason"] = "dropped", "the agent used the same id for two items"
-            continue
         if it.get("withdrawn"):
             it["status"], it["reason"] = "dropped", "withdrawn by its agent after the checker's reason"
             continue
@@ -262,18 +293,9 @@ def code_check(items: list[dict[str, Any]], sources: SourceIndex, run_dir: Path)
             it["status"], it["reason"] = "dropped", "the passage is not in the source word for word"
         else:
             it["status"] = "passage ok"
-            page = pages[src["id"]]
-            key = (page, normalize(it["passage"]))
-            if capped(src):  # a passage shown twice is counted once, and refused twice
-                if key not in accepted:
-                    words = word_count(it["passage"])
-                    accepted[key] = web_words.get(page, 0) + words <= WEB_WORD_CAP
-                    if accepted[key]:
-                        web_words[page] = web_words.get(page, 0) + words
-                if not accepted[key]:
-                    it["status"], it["reason"] = "dropped", f"over the {WEB_WORD_CAP}-word quotation limit"
         if it["status"] == "passage ok" and src["kind"] == "sec":  # web page text stays inside the passage
             it["near"] = context_for(it["passage"], text)
+    allow_quotations(items, sources)
 
 
 FORM_FACTS: dict[str, str] = FILING_REFERENCE["form_facts"]
@@ -313,7 +335,7 @@ def item_block(it: dict[str, Any], sources: SourceIndex, company: str = "") -> s
         for sighting in binding.get("sightings", []):
             block.append(f"Candidate trigger: {sighting['trigger']} | {sighting['source']}:{sighting['line']}"
                          f" | Filing excerpt: {sighting['passage']}")  # fmt: skip
-        if target := binding.get("target"):
+        for target in [binding["target"], *binding.get("also", [])] if "target" in binding else []:
             block.append(f"Prior adverse finding | {target['filed']} | {target['source']} | "
                          f"{target['url']} | {target['reason']} | Filing excerpt: {target['passage']}")  # fmt: skip
     if it.get("context"):
@@ -367,7 +389,8 @@ def judge(check_dir: Path, jobs: list[dict[str, str]], rules: str, header: str, 
         results.append(res)
         agents.require_meter(res, on_done)
         if res.ok:
-            by_id = {v["id"]: v for v in res.output.get("verdicts", [])}
+            answers = res.output.get("verdicts", [])  # of two answers for one item, a rejection counts
+            by_id = {v["id"]: v for v in sorted(answers, key=lambda v: v["verdict"] != "supported")}
             for j in batch:
                 if j["id"] in by_id:
                     cache[j["key"]] = {**by_id[j["id"]], "model": res.model}
@@ -393,13 +416,15 @@ def run_checker(run_dir: Path, items: list[dict[str, Any]], sources: SourceIndex
     check_dir = run_dir / "check"
     cache_file = check_dir / "verdicts.json"
     cache: dict[str, dict[str, Any]] = json.loads(cache_file.read_text(encoding="utf-8")) if cache_file.exists() else {}
+    waiting = [it for it in items if it["status"] == "passage ok"]
+    for it in waiting:  # what an earlier pass noted is no part of the question
+        it.pop("reason", None)
+        it.pop("checker", None)
     jobs = [{"key": _key(it, sources, company), "id": it["id"], "block": item_block(it, sources, company)}
-            for it in items if it["status"] == "passage ok"]  # fmt: skip
+            for it in waiting]  # fmt: skip
     results = judge(check_dir, jobs, CHECKER_RULES, f"The filer is {company}. Judge each item.", cache, cache_file,
                     log, on_done, budget=budget)  # fmt: skip
-    for it in items:
-        if it["status"] != "passage ok":
-            continue
+    for it in waiting:
         v = cache.get(_key(it, sources, company))
         it["checker"] = v["model"] if v else "none"
         if v is None:  # left as "passage ok": the run pauses and checks it again when resumed
@@ -426,7 +451,10 @@ def verify(run_dir: Path, company: str, log: Any = print,
     bad = sum(it["status"] == "dropped" for it in items)
     log(f"  passage check: {len(items) - bad} of {len(items)} passed")
     results = run_checker(run_dir, items, sources, company, log, on_done)
+    if allow_quotations(items, sources):
+        results += run_checker(run_dir, items, sources, company, log, on_done)
     write_json(run_dir / "claims.json", items)
-    kept = sum(it["status"] == "kept" for it in items)
-    log(f"  checker: {kept} kept, {len(items) - kept} dropped in all")
+    count = Counter(it["status"] for it in items)
+    waiting = f", {count['passage ok']} waiting for a verdict" if count["passage ok"] else ""
+    log(f"  checker: {count['kept']} kept, {count['dropped']} dropped{waiting}")
     return items, results

@@ -229,28 +229,24 @@ def _report_result(res: RunResult, stream: claude_transport.Stream) -> RunResult
                 res.overage_enabled = res.overage_enabled or flag
             if type(flag := record.get("isUsingOverage")) is bool:
                 res.using_overage = res.using_overage or flag
-        if ev.get("type") == "assistant":
-            for part in ev.get("message", {}).get("content", []):
-                if part.get("type") == "tool_use":
-                    res.tool_calls[part["name"]] = res.tool_calls.get(part["name"], 0) + 1
+    messages = [ev.get("message", {}) for ev in stream.events if ev.get("type") == "assistant"]
+    parts = (part for message in messages for part in message.get("content", []))
+    res.tool_calls = dict(Counter(part["name"] for part in parts if part.get("type") == "tool_use"))
     final: dict[str, Any] = next((ev for ev in reversed(stream.events) if ev.get("type") == "result"), {})
     cost = final.get("total_cost_usd")
     if not stream.policy:
         res.tokens = claude_transport.usage(final.get("usage"))
         res.cost_usd = float(cost) if _valid_cost(cost) else None
     res.turns = int(final.get("num_turns") or 0)
-    reported = [
-        ev["message"]["model"]
-        for ev in stream.events
-        if ev.get("type") == "assistant" and ev.get("message", {}).get("model")
-    ]
+    reported = [message["model"] for message in messages if message.get("model")]
     res.models_used = list(dict.fromkeys([*(final.get("modelUsage") or {}), *reported]))
     res.output = final.get("structured_output")
+    # A rejected limit explains a run that ended without any result. Beside a result it needs an error of its own.
+    limit = claude_transport.rate_limit_message(stream.events, res.model, require_error=bool(final))
+    if limit and res.error in ("", "timed out") and (not final or stream.code or final.get("is_error")):
+        res.error = limit
     if not res.error:
-        limit = claude_transport.rate_limit_message(stream.events, res.model, require_error=True)
-        if limit and (not final or stream.code or final.get("is_error")):
-            res.error = limit
-        elif not final or stream.code:
+        if not final or stream.code:
             res.error = f"Claude exited with code {stream.code}."
         elif res.models_used != [res.model]:
             res.error = "Claude returned an unsupported model."

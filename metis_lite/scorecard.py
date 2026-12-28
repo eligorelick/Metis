@@ -8,6 +8,7 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from contextlib import closing
 from datetime import date
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -15,7 +16,6 @@ from . import captive_finance, input_confidence, run_settings, scenario_model, s
 from .binding import authorities
 from .figures import Row, cik
 from .financial_factors import Facts, Unavailable, _date, _measure, _number, _operating_profitability
-from .financial_factors import _ratio as _ratio
 from .market import TECHNICAL_HISTORY_DAYS, accepted_snapshot, annual_window, report_day
 from .market_yahoo import MarketError
 from .reader import primary_rows
@@ -94,6 +94,32 @@ def price_position(close: float, bear: float, base: float, bull: float) -> str:
     return next((letter for letter, top in zip("ABCD", (bear, base, bull, 2 * bull), strict=True) if close <= top), "F")
 
 
+def _case_range(cases: Mapping[str, float | None]) -> tuple[float, float, float]:
+    """The bear, base and bull values. A missing bear case counts as worthless, a missing bull case as the base value."""
+    bear, base, bull = (cases.get(case) for case in ("lower", "base", "upper"))
+    return bear or 0.0, base or 0.0, (base or 0.0) if bull is None else bull
+
+
+def letter_near(info: Row) -> str:
+    """Say which other letter a price 5% lower or 5% higher would give, or that it would leave the letter blank."""
+    ranges = [(info["bear"], info["per_share"], info["bull"]), info.get("raised")]
+    letter, lower, higher = ({price_position(info["price"]["price"] * move, *values) for values in ranges if values}
+                             for move in (1, 0.95, 1.05))  # fmt: skip
+    near = (("lower", lower), ("higher", higher))
+    return " ".join(f"A price 5% {way} would " + ("leave the letter blank." if len(other) > 1 else f"give {min(other)}.")
+                    for way, other in near if other != letter)  # fmt: skip
+
+
+def letter_range(grade: Grade) -> str:
+    """Say which letters the parts left out could have led to, from no points to full points."""
+    if grade["letter"] is None or grade["score"] is None:
+        return ""
+    low = grade["score"] * grade["coverage"] / 100
+    worst, best = _band(low), _band(low + 100 - grade["coverage"])
+    said = f"With no points for the parts left out the letter would be {worst}, and with full points {best}."
+    return said if worst != best else ""
+
+
 def _summary(slots: Sequence[WeightedScore], *, allowed: bool = True) -> Grade:
     """Score the observed evidence over the weight it covers; unobserved parts are left out, not guessed."""
     weight = sum(slot["weight"] for slot in slots)
@@ -160,15 +186,12 @@ def _technical_grade(ticker: str | None, cutoff: date, history: list[Row], grade
 
 def _market_measures(price: Row) -> dict[str, MarketMeasure]:
     market: dict[str, MarketMeasure] = {}
-    valuation = "A reconciled positive base value and comparable dated price are required."
-    technicals = "A full year of comparable split-adjusted prices is required. Dividends are excluded."
-    for key, knots, reason in (("valuation", (), valuation), ("technicals", (-40, -15, 0, 20, 50), technicals)):
+    for key, row in SCORECARD_RUBRIC["market"].items():
         error = price.get("error" if key == "valuation" else "history_error")
-        if isinstance(error, str) and error:
-            reason = error
+        reason = error if isinstance(error, str) and error else row["requirement"]
         market[key] = MarketMeasure(
             score=None, status="unavailable", value=None, letter=None, coverage=0, reason=reason,
-            knots=list(zip(knots, POINTS, strict=True)) if knots else [], inputs=[], price_date=None,
+            knots=list(zip(row["knots"], POINTS, strict=True)) if row["knots"] else [], inputs=[], price_date=None,
             market_basis=None, positive=[], negative=[], unavailable=[reason],
         )  # fmt: skip
     return market
@@ -184,7 +207,7 @@ def _market_score(
     ticker = company.get("ticker")
     quote_date = price.get("date", "")
     base = valuation.get("scenarios", {}).get("base", {})
-    anchor = valuation.get("valuation_date", "")
+    anchor = valuation.get("discount_anchor") or valuation.get("valuation_date", "")  # the day the values apply to
     ref: Row = next((row for row in valuation.get("calcs", []) if row["id"] == "value_per_share_base"), {})
     refs = ref.get("figure_inputs") or ref.get("inputs", [])
     rate = valuation.get("market_rate", {})
@@ -210,24 +233,30 @@ def _market_score(
         and bool(anchor)
         and _date(anchor) <= cutoff
     )
+    cases = {case: row.get("per_share") for case, row in valuation.get("scenarios", {}).items()}
+    bear, middle, bull = _case_range(cases)
+    omitted = bridge.get("omitted", {})  # filed investments that the values leave out
+    raised = _case_range(omitted.get("cases", cases))
+    letter, other = (("F" if values[1] <= 0 else price_position(price["price"], *values)) if comparable else ""
+                     for values in ((bear, middle, bull), raised))  # fmt: skip
+    measured_base = (
+        usable_base and comparable and rate.get("status") == "derived" and rate_usable and cap_check != "fail"
+    )
     if route_name == "research_only" or valuation.get("research_only"):
         reason = valuation.get("research_only") or "Research-only valuation route."
         card.update({"reason": reason, "unavailable": [reason]})
-    elif usable_base and base["per_share"] <= 0:
+    elif usable_base and middle <= 0 and (raised[1] <= 0 or other == "F"):
         reason = "The base-case common equity value is zero or less, which earns an F."
         card.update({"status": "graded", "letter": "F", "reason": reason, "negative": [reason], "unavailable": []})
-    elif usable_base and comparable and rate.get("status") == "derived" and rate_usable and cap_check != "fail":
+    elif measured_base and letter != other:
+        reason = f"The valuation letter would be {other} instead of {letter} if filed long-term investments that the model leaves out, carried at ${omitted['per_share']:,.2f} a share before tax, were added."
+        card.update({"reason": reason, "unavailable": [reason]})
+    elif measured_base:
         days = abs((_date(quote_date) - _date(anchor)).days)
-        # A missing bear case counts as worthless; a missing bull case gives no room above the base. The model
-        # publishes no cases out of bear-to-bull order, so the letter reads them as a range.
-        cases = {c: valuation["scenarios"].get(c, {}).get("per_share") for c in ("lower", "upper")}
-        bear = 0.0 if cases["lower"] is None else cases["lower"]
-        bull = base["per_share"] if cases["upper"] is None else cases["upper"]
         reason = VALUATION_RULE
-        letter = price_position(price["price"], bear, base["per_share"], bull)
         stale_bridge = days > 120 or historical_shares.get("confidence") == "Estimated"
-        inputs = dict(price=price, per_share=base["per_share"], bear=bear, bull=bull, model_date=anchor,
-                      missing_cases=[case for case, value in cases.items() if value is None],
+        inputs = dict(price=price, per_share=base["per_share"], bear=bear, bull=bull, model_date=anchor, raised=[*raised],
+                      missing_cases=[case for case in ("lower", "upper") if cases.get(case) is None],
                       figure_inputs=refs, capitalization_check=cap_check, balance_to_close_days=days,
                       bridge_comparability="Estimated" if stale_bridge else "Standard",
                       measurement_confidence="Estimated" if valuation.get("estimates") else confidence)  # fmt: skip
@@ -294,7 +323,7 @@ def _financial_factor(
     facts.used, facts.notes, facts.positives, facts.negatives, facts.alternate_label = {}, [], [], [], ""
     score, value, cap = None, None, None
     measurement: Row = {}
-    conflict = False
+    refusal = ""
     anchors = PAYOUT_POINTS if bank and key == "capital_allocation" else POINTS
     try:
         if route_name == "research_only" and key not in ROUTE_NEUTRAL:
@@ -313,7 +342,6 @@ def _financial_factor(
                 first, *_, last = facts.dates(4)
                 label = label.replace("Three-year ", "").replace("three-year ", "")
                 label = f"{label[:1].upper() + label[1:]} ({first} to {last}, annualized)"
-        reason = label + "."
         if not _number(value):
             raise Unavailable("Arithmetic falls outside the supported range.")
         if not bank and key == "balance_sheet" and facts.balance_estimated and len({
@@ -327,16 +355,14 @@ def _financial_factor(
         if cap is not None:
             score = min(cap, score)
     except Unavailable as exc:
-        reason = str(exc)
-        conflict = reason.startswith("Conflicting ")
+        refusal = str(exc)
     if (
         key == "balance_sheet"
         and not bank
         and any(r["metric"] == captive_finance.SCOPE and r["value"] == 1 for r in facts.used.values())
     ):
         label = INDUSTRIAL_BALANCE
-        if score is not None:
-            reason = label + "."
+    reason = refusal or label + "."
     evidence = _factor_evidence(key, features, facts, label, value, score)
     shown_inputs = [_raw(r) for r in facts.used.values()]
     confidence = input_confidence.weakest(r["confidence"] for r in shown_inputs)
@@ -350,10 +376,10 @@ def _financial_factor(
     factor = FinancialMeasure(
         id=key, label=label, unit="percentage_points" if bank and key == "balance_sheet" else "percent",
         score=score, value=value, score_cap=cap, confidence=confidence if score is not None else None,
-        conflict=conflict, weight=weight, knots=list(zip(knots, anchors, strict=True)) if knots else [],
-        reason=reason, notes=facts.notes, positive=facts.positives, negative=facts.negatives,
-        unavailable=[reason] if score is None else [], inputs=shown_inputs, evidence=evidence,
-        calculation_ids=calculations,
+        conflict=refusal.startswith("Conflicting "), weight=weight,
+        knots=list(zip(knots, anchors, strict=True)) if knots else [], reason=reason, notes=facts.notes,
+        positive=facts.positives, negative=facts.negatives, unavailable=[reason] if score is None else [],
+        inputs=shown_inputs, evidence=evidence, calculation_ids=calculations,
     )  # fmt: skip
     if measurement:
         factor["measurement"] = measurement
@@ -421,16 +447,14 @@ def build(
         for (key, (label, knots)), weight in zip(rubric.items(), FINANCIAL_WEIGHTS, strict=True)
     ]
     families = _qualitative_families(qual)
-    factors: list[FinancialFactor | QualitativeFamily] = [*financial, *families]
     # An ungraded family's areas count as missing parts of the business grade.
     slots = [WeightedScore(score=s["score"] if f["score"] is not None else None, weight=s["weight"],
                            confidence=s.get("confidence")) for f in families for s in f["slots"]]  # fmt: skip
-    all_slots: list[WeightedScore] = [*financial, *slots]
     observed_fundamentals = sum(f["score"] is not None for f in financial)
     method = SCORECARD_RUBRIC["method"]
     required = method["minimum_observed_fundamentals"]
     sufficient = observed_fundamentals >= required
-    aggregate = _summary(all_slots, allowed=route_name != "research_only" and sufficient)
+    aggregate = _summary([*financial, *slots], allowed=route_name != "research_only" and sufficient)
     reason = "Scored on the factors and evidence areas that could be graded, over the weight they cover."
     if route_name == "research_only":
         reason = "This type of company needs a different grading method."
@@ -455,7 +479,7 @@ def build(
         route=route_name, currency=facts.currency, fiscal_year_end=annual, fiscal_year_days=days,
         fiscal_year_weeks=days // 7 if days in (364, 371) else None,
         business=business, qualitative_history=(evidence_history or {}).get("coverage", {}),
-        fundamentals=_summary(financial, allowed=sufficient), factors=factors,
+        fundamentals=_summary(financial, allowed=sufficient), factors=[*financial, *families],
         market=_market_score(company, valuation or {}, price or {}, market_history or [], route_name, fact_ids),
         rubric={"bands": BANDS, **method, "reuse": method["reuse"].copy()},
     )  # fmt: skip
@@ -506,7 +530,7 @@ def _history(db: sqlite3.Connection, company: Row, run_dir: Path, before: int | 
                 if scorecard_evidence.eligible_filing(finding, company):
                     adverse[slot][finding["fingerprint"]] = finding
         for slot, resolutions in report["resolutions"].items():
-            eligible = (r for r in resolutions if scorecard_evidence.eligible_filing(r, company))
+            eligible = (r for r in resolutions if scorecard_evidence.confirms_end(r, company))
             retired[slot] = scorecard_evidence.retirement_dates(retired[slot], eligible)
     return {
         "coverage": {"status": "prior_report" if coverage else "no_prior_report", "reports": coverage},
@@ -636,14 +660,10 @@ def save(
     stored = json.loads((run_dir / FILENAME).read_bytes()) if (run_dir / FILENAME).exists() else {}
     saved = load(run_dir) if stored.get("rubric_version", VERSION) == VERSION and stored else None
     previous: Mapping[str, Any] | None = saved
-
-    def calculate(history: Row) -> Scorecard:
-        """Return the scorecard built from the saved findings and the supplied prior history."""
-        return from_run(run_dir, company, rows, calcs, claims, sources, valuation, price, history, previous)
-
+    calculate = partial(from_run, run_dir, company, rows, calcs, claims, sources, valuation, price)
     path = _history_path(run_dir, company, history_root)
     if path is None:
-        result = calculate({"coverage": {"status": "disabled", "reports": {}}})
+        result = calculate({"coverage": {"status": "disabled", "reports": {}}}, previous)
     else:
         # New connections see either the last completed snapshot or the fully committed new one.
         with closing(sqlite3.connect(path, timeout=30)) as db, db:
@@ -655,7 +675,7 @@ def save(
             history = _history(db, company, run_dir)
             if saved and saved["qualitative_history"].get("status") in ("no_prior_report", "prior_report"):
                 previous = previous_inventory(saved)
-            result = calculate(history)
+            result = calculate(history, previous)
             db.execute(
                 "INSERT OR IGNORE INTO reports VALUES (?, ?, ?, ?)",
                 (result["cik"], result["as_of"], run_dir.name, json.dumps(_journal_entry(result), sort_keys=True)),

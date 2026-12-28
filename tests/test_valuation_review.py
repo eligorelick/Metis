@@ -155,18 +155,27 @@ def test_unavailable_fiscal_calendar_projects_from_the_last_filed_month_and_day(
 
 
 @pytest.mark.parametrize(
-    ("ticker", "annual", "quarter"),
-    [("LLY", "2025-12-31", "2026-09-30"), ("NKE", "2026-05-31", "2026-08-31"), ("BGS", "2026-01-03", "2026-10-03")],
+    ("ticker", "annual", "quarter", "withheld"),
+    [
+        ("LLY", "2025-12-31", "2026-09-30", True),
+        ("NKE", "2026-05-31", "2026-08-31", False),
+        ("BGS", "2026-01-03", "2026-10-03", True),
+    ],
 )
-def test_unaligned_start_forecasts_full_years_from_the_last_filed_close(ticker, annual, quarter):
+def test_unaligned_start_forecasts_full_years_from_the_last_filed_close(ticker, annual, quarter, withheld):
     rows = _forecast_fixture(annual, quarter, aligned=False)
     company = {**COMPANY, "ticker": ticker}
     ends = [date.fromisoformat(annual).replace(year=int(annual[:4]) + n) for n in range(1, 11)]
     result = scenario_model.build(scenario_model.model_basis(rows, company, ends, quarter), company, None)
     assert result["starting_state"]["end"] == annual
     assert result["discount_anchor"] == annual and result["valuation_date"] == quarter
-    assert result["scenarios"]["base"]["rows"][0]["duration"] == 1
-    assert any("full fiscal year" in note and annual in note for note in dict(result)["estimates"])
+    assert result["equity_bridge"]["period_end"] == annual
+    notes = result["problems"] if withheld else dict(result)["estimates"]
+    assert any("full fiscal year" in note and annual in note and quarter in note for note in notes)
+    if withheld:  # nine months at the discount rate move the value by more than 5%
+        assert not result["scenarios"]
+    else:
+        assert result["scenarios"]["base"]["rows"][0]["duration"] == 1
 
 
 @pytest.mark.parametrize(
@@ -492,7 +501,7 @@ def test_infeasible_terminal_margin_keeps_other_cases_only_beside_a_base_case(mo
     ],
 )
 def test_quarterly_borrowing_cost_estimate_uses_base_case_materiality(annual, quarter, uncertainty, withheld):
-    rows = _forecast_fixture(annual, quarter, aligned=False)
+    rows = _forecast_fixture(annual, quarter, aligned=True)  # so that borrowing cost is the only uncertainty
     rate = dict(name="discount_rate", lower=9.0, base=9.0, upper=9.0, derived=True, evidence=[],
                 reason="Dated borrowing cost", model_date=quarter,
                 estimate=f"The cost of capital at {quarter} uses interest at {annual}.", uncertainty=uncertainty)  # fmt: skip

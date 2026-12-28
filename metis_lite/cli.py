@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import pipeline, run_settings
+from . import pipeline, run_settings, runlock
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -28,8 +28,12 @@ def main(argv: list[str] | None = None) -> int:
     switch.add_argument("model")
     a = p.parse_args(argv)
     if a.command == "switch-model":
+        run = Path(a.run_dir)
+        if runlock.held(run):
+            print("This report is running. Stop it before switching a model.")
+            return 2
         try:
-            run_settings.switch_model(Path(a.run_dir), a.role, a.model, "usage limit")
+            run_settings.switch_model(run, a.role, a.model, "usage limit")
         except ValueError as error:
             print(error)
             return 2

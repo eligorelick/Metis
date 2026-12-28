@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Iterator, Mapping
@@ -11,6 +10,7 @@ from typing import Any, TypeVar
 
 from .figures import filed_authority
 from .reader_ixbrl import decode_number, parse_document
+from .sec import _read_index
 
 T = TypeVar("T")
 FactKey = tuple[str, str, str]
@@ -142,7 +142,7 @@ def _filing_facts(root: ET.Element, namespaces: dict[str, str]) -> list[Fact]:
     return facts
 
 
-def reported_returns(run: Path, items: list[dict[str, Any]], paths: list[Path] | None = None) -> None:
+def reported_returns(run: Path, items: list[dict[str, Any]]) -> None:
     """Add reported return figures parsed directly from the saved filings."""
     annual = {
         i["period_end"][:4]: i
@@ -153,15 +153,11 @@ def reported_returns(run: Path, items: list[dict[str, Any]], paths: list[Path] |
         and i.get("status", "kept") == "kept"
         and not i.get("incompatible")
     }
-    sources = (
-        {s["id"]: s for s in json.loads((run / "sources/sec_index.json").read_text("utf8"))}
-        if (run / "sources/sec_index.json").exists()
-        else {}
-    )
+    sources = {s["id"]: s for s in _read_index(run)}
     seen = set()
-    for p in sorted(paths if paths is not None else (run / "sources/sec").glob("10-K_*_item-*.txt"), reverse=True):
+    for p in sorted((run / "sources/sec").glob("10-K_*_item-*.txt"), reverse=True):
         source = p.relative_to(run).as_posix()
-        meta = sources.get(source, {})
+        meta: Mapping[str, Any] = sources.get(source, {})
         years: list[str] = []
         for line in p.read_text("utf8").splitlines():
             cells = [c.strip() for c in line.split("|")]

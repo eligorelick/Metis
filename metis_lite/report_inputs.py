@@ -127,13 +127,7 @@ class Inputs:
 
 def _matched_market_rows(saved: Scorecard, expected: Scorecard) -> dict[str, MarketGrade | UnboundMarketGrade]:
     """Keep each saved market grade that this run's evidence reproduces; mark the others as unbound."""
-    rows: dict[str, MarketGrade | UnboundMarketGrade] = {}
-    for key, row in expected["market"].items():
-        old = saved["market"][key]
-        if canonical(row) == canonical(old):
-            rows[key] = old
-        else:
-            rows[key] = UnboundMarketGrade(
-                status="unavailable", reason="Saved market evidence differs from this run.", unbound=True
-            )
-    return rows
+    reason = "Saved market evidence differs from this run."
+    unbound = UnboundMarketGrade(status="unavailable", reason=reason, unbound=True)
+    rows = saved["market"]
+    return {k: rows[k] if canonical(row) == canonical(rows[k]) else unbound for k, row in expected["market"].items()}

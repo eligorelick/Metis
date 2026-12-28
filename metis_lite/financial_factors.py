@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from contextlib import suppress
+from itertools import pairwise
 from math import prod
 
 from . import captive_finance, figures, input_confidence, scorecard_inputs
@@ -16,13 +17,11 @@ from .scorecard_inputs import iso_day as _date
 from .scorecard_inputs import perimeter as _perimeter
 
 # January 2026 NYU Stern US cohorts, unadjusted operating margin.
-SECTOR_NORMS = {
-    sic: (row["label"], row["count"], row["margin"])
-    for sic, row in SCORECARD_RUBRIC["operating_margin_cohorts"].items()
-}
-MARGIN_SOURCE = "https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/margin.html"
+SECTOR_NORMS: dict[str, Row] = SCORECARD_RUBRIC["operating_margin_cohorts"]
+NOTES: dict[str, str] = SCORECARD_RUBRIC["factor_notes"]
 ANNUAL_FORMS = {"10-K", "20-F", "40-F"}
 ACQUIRED_AMOUNT = re.compile(r"\$\s*(\d[\d,]*(?:\.\d+)?)\s+(thousand|million|billion)\b", re.I)
+BOUGHT_GROWTH = "Material acquisition affects comparability; comparable organic revenue is unavailable."
 ACQUISITION_MATERIALITY = 5.0  # Percent of the latest fiscal year's revenue, as for valuation inputs.
 
 
@@ -159,7 +158,7 @@ class Facts:
         if rows[0]["metric"] == "revenue" and len(revised) > 1:
             candidates = self.consolidated("revenue") + self.comparatives
             ratios = []
-            for old, new in zip(rows, rows[1:], strict=False):
+            for old, new in pairwise(rows):
                 pair = revenue_pair(candidates, old, new)
                 if not pair or pair[0]["value"] <= 0 or pair[1]["value"] < 0:
                     raise Unavailable("Revenue restatements need comparable filed fiscal-year pairs.")
@@ -170,10 +169,7 @@ class Facts:
         if set(days) == {364, 371} and days[0] != days[-1]:
             endpoint = 0 if days[0] == 371 else -1
             values[endpoint] *= 52 / 53
-            self.notes.append(
-                f"Compared revenue on a 52-week basis over three fiscal years. Multiplied the filed 53-week "
-                f"revenue for {rows[endpoint]['period_end']} by 52/53. The other endpoint spans 52 weeks."
-            )
+            self.notes.append(NOTES["fifty_three_weeks"].format(end=rows[endpoint]["period_end"]))
         if values[0] <= 0 or values[-1] < 0:
             raise Unavailable("Revenue CAGR requires positive opening revenue and nonnegative ending revenue.")
         return _annual_change(values[0], values[-1], self.elapsed(ends))
@@ -224,7 +220,7 @@ class Facts:
         ends = self.annual[-count:]
         if len(ends) != count or any(
             (_date(b) - _date(a)).days not in FULL_FISCAL_YEAR_DAYS and not self.transition(a, b)
-            for a, b in zip(ends, ends[1:], strict=False)
+            for a, b in pairwise(ends)
         ):
             raise Unavailable(f"Need {count} consecutive filed fiscal year ends.")
         return ends
@@ -297,14 +293,15 @@ class Facts:
         end = assets["period_end"]
         bridge = self.valuation.get("equity_bridge") or {}
         liquid = BRIDGE_BALANCES[-1]  # filed noncurrent marketable securities count as liquid investments when filed
-        names = {"cash and current liquid investments", "carrying borrowings", "finance leases", liquid[1]}
+        required = {"cash and current liquid investments", "carrying borrowings"}
         claims = bridge.get("claims", {}) if bridge.get("period_end") == end else {}
         balances = [(name, sign, claims.get(name) or dated_balance(self.rows, metric, name, end, self.sources))
                     for metric, name, sign in (*BRIDGE_BALANCES[:5], liquid)]  # fmt: skip
-        missing = [name for name, _, claim in balances
-                   if name in names - {"finance leases", liquid[1]} and claim["value"] is None]  # fmt: skip
+        if missing := [name for name, _, claim in balances if name in required and claim["value"] is None]:
+            # Name every missing balance, so one fix doesn't uncover the next.
+            raise Unavailable(f"Filed {' and '.join(missing)} could not be established at {end}.")
         net, low, high = 0.0, 0.0, 0.0
-        for name, sign, claim in balances if not missing else []:
+        for name, sign, claim in balances:
             if name == liquid[1] and claim["value"] is None:
                 continue
             self.use([r for r in self.rows if r["id"] in claim["inputs"]])
@@ -312,16 +309,12 @@ class Facts:
                 self.notes.append(note)
             if name == "finance leases" and claim["value"] is None:
                 claim = dict(value=0, low=0, high=float("inf"), state="bounded")
-                self.notes.append(
-                    "The displayed net debt ratio is a lower bound because additional finance leases may be owed."
-                )
-            if name in names:
+                self.notes.append(NOTES["lease_floor"])
+            if name in required | {"finance leases", liquid[1]}:
                 net -= sign * claim["value"]
                 a, b = sorted((-sign * claim.get("low", 0), -sign * claim.get("high", 0)))
                 low, high = low + a, high + b
                 self.balance_estimated |= claim["state"] in {"estimated", "bounded"}
-        if missing:  # name every missing balance, so one fix doesn't uncover the next
-            raise Unavailable(f"Filed {' and '.join(missing)} could not be established at {end}.")
         self.balance_range = (_ratio(net + low, assets["value"]), _ratio(net + high, assets["value"]))
         return net
 
@@ -341,11 +334,7 @@ class Facts:
                 raise Unavailable(message) from exc
             if len({r["authority"]["accession"] for r in (scope, debt, liquidity, assets)}) != 1:
                 raise Unavailable(message)
-            self.notes.append(
-                "Uses external industrial debt and industrial cash and liquid investments. "
-                "Assets equal consolidated assets less gross captive-finance assets. "
-                "All net consolidation adjustments are assigned to industrial assets."
-            )
+            self.notes.append(NOTES["industrial_debt"])
             return debt["value"] - liquidity["value"], assets["value"]
         assets = self.latest(self.consolidated("total_assets", end, False), "total assets", end)
         return self.net_debt(assets), assets["value"]
@@ -397,7 +386,7 @@ class Facts:
         selected = [self.latest([r for r in rows if r["period_end"] == day], "diluted shares", day) for day in ends]
         self.match_periods(ends, selected, check_anchors=False)
         opening, closing = selected[0]["value"], selected[-1]["value"]
-        if min(r["value"] for r in selected) <= 0 or len({_tag(r) for r in selected}) > 1:
+        if min(r["value"] for r in selected) <= 0 or len({self.scope(r)[0].split(":")[-1] for r in selected}) > 1:
             raise Unavailable("Diluted share counts require a comparable positive split- and class-adjusted basis.")
         span = len(ends) - 1
         self.alternate_label = f"Annualized diluted weighted-average share change ({span} annual intervals)"
@@ -411,10 +400,6 @@ def _filed(row: Row) -> str:
 
 def _accession(row: Row) -> str:
     return input_confidence._authority(row).get("accession", "").replace("-", "")
-
-
-def _tag(row: Row) -> str:
-    return Facts.scope(row)[0].split(":")[-1]
 
 
 def _match_flows(rows: list[Row]) -> None:
@@ -456,14 +441,12 @@ def _operating_profitability(company: Row, facts: Facts) -> tuple[float, str, tu
     cohort = SECTOR_NORMS.get(str(company.get("sic", "")))
     if not cohort or company["as_of"][:10] < "2026-02-01":
         return value, "Reported operating margin (general anchors)", (-10, 0, 8, 18, 55), details
-    sector, count, m = cohort
+    m = cohort["margin"]
     details.update(
         method="operating_margin",
-        sector=sector,
-        cohort_size=count,
-        benchmark_vintage="2026-01",
-        benchmark_url=MARGIN_SOURCE,
-        benchmark_field="Pre-tax Unadjusted Operating Margin",
+        sector=cohort["label"],
+        cohort_size=cohort["count"],
+        **SCORECARD_RUBRIC["operating_margin_benchmark"],
         benchmark_percent=m,
     )
     anchors = (-max(5, m / 2), 0, m, m + max(2, m / 4), m + max(5, 0.75 * m))
@@ -480,7 +463,7 @@ def _measure(key: str, bank: bool, f: Facts, features: Row) -> tuple[float, floa
                 raise Unavailable("CAGR requires a positive, comparable series.")
             return _annual_change(income[0], income[-1], f.elapsed(ends)), cap
         if features.get("acquisition") and _material_acquisition(f, features["acquisition"]):
-            raise Unavailable("Material acquisition affects comparability; comparable organic revenue is unavailable.")
+            raise Unavailable(BOUGHT_GROWTH)
         return f.revenue_growth(), cap
     if key == "profitability":
         latest = f.dates(1)
@@ -507,9 +490,7 @@ def _measure(key: str, bank: bool, f: Facts, features: Row) -> tuple[float, floa
                 f.negatives.append("Delinquencies rose while allowance coverage fell.")
         except Unavailable:
             f.notes.append("Delinquency and allowance trend could not be reconciled.")
-        return _ratio(
-            sum(max(0, loss) for loss in losses), sum((a + b) / 2 for a, b in zip(loans, loans[1:], strict=False))
-        ), cap
+        return _ratio(sum(max(0, loss) for loss in losses), sum((a + b) / 2 for a, b in pairwise(loans))), cap
     if key == "balance_sheet":
         end = f.financial_end
         if not bank:
@@ -537,9 +518,7 @@ def _measure(key: str, bank: bool, f: Facts, features: Row) -> tuple[float, floa
             f.negatives.append("Common dividend declarations or buybacks continued with cumulative common losses.")
             return 140.0, 0
         if allocated and income_total > 0 and allocated / income_total >= 0.55:
-            f.notes.append(
-                "Consult the separate binding CET1 requirement and buffer before interpreting payout capacity."
-            )
+            f.notes.append(NOTES["bank_payout"])
         return _ratio(allocated, income_total), cap
     ends = f.dates(4) if len(f.annual) >= 4 else []
     change = f.share_change(ends, bool(features.get("split")))

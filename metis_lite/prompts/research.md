@@ -7,6 +7,10 @@ When a fact needs a second passage, make it a second claim.
 Include the heading or units as context when the evidence is a table. Preserve issuer, reporting currency, fiscal
 period, share class, and the distinction between reported results, guidance and subsequent events. No future evidence. When filings of different dates give the same
 measure or the status of the same matter, report the latest one with its date.
+For each lawsuit, order, deal, approval, target and guidance item, look for a later status up to today, first from
+the court, regulator or company itself. Report the latest status with its own date. When a value changed, give the
+old and the new value, each with its date and on one definition, as one claim only if one passage states both. Repeating a target is not raising it. Call something
+scheduled, estimated, reported or confirmed as its source does, and say when a planned date has passed.
 Identify commissioned market research and name the sponsor when disclosed. Attribute a statement to its original
 publisher, call a company press release the company's own statement, and take what an executive said from the
 filing, the company's release or an established outlet, never a blog or aggregator. Two sources give the same data
@@ -16,4 +20,6 @@ cause. From any one web page outside .gov sites take at most two passages of at 
 the key figures (size, growth, share), and take further facts from other pages or the original publisher.
 Code performs all financial calculations. Do not supply your own ratios, forecasts, scores or target prices.
 Give the writer the facts a reader needs, including role start dates, comparable periods and what changed.
-List unanswered questions and their reasons in notes.{tool_limit}
+If your output has an unanswered list, put each assigned question you leave without a claim there, with its ID, the reason and, in detail, what you
+searched and up to what date. Use not_applicable only when the question does not fit this company, and say why.
+Also list there a dated matter for which you looked and found nothing newer than the status you report.{tool_limit}

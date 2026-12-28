@@ -11,7 +11,7 @@ from . import figures as financial
 from . import scorecard_inputs
 from .assumptions import DRIVERS, LONG_RUN, REINVESTMENT, REVENUE_GROWTH_CAP, SCENARIOS, parameter
 from .binding import derived_authority, filed_shape
-from .figures import Calc, _agrees, one_year_apart, rounded, same_value, trailing_parts
+from .figures import Calc, Row, _agrees, one_year_apart, rounded, same_value, trailing_parts
 from .financial_factors import Facts, Unavailable
 from .financial_history import primary_revenue, revenue_pair
 from .input_confidence import CONFLICT, GROUPS, revenue_comparative
@@ -19,19 +19,18 @@ from .reference_data import REPORT_LABELS
 from .scenario_records import DriverEvidence, DriverObservation, ObservationPeriod, ScenarioAssumption
 from .xbrl_facts import capital_direction
 
-Row = dict[str, Any]
 History = dict[str, list[DriverObservation]]
-TAX_BASES = ("cash_net", "cash_paid", "accrual")
-TAX_MAX = 40
+SHOWN_CONFLICTS = {*GROUPS["shares"], "long_term_investments"}  # the model says when these filed amounts disagree
+TAX_BASES: dict[str, list[str]] = REPORT_LABELS["tax_bases"]  # each basis with its metric and formula, best first
+RATE_CAPS = {**dict.fromkeys([*TAX_BASES, "tax_rate"], 40), "payout_rate": 100}  # percent; none can be negative
 
 
 def rejection(name: str, value: float) -> str:
     """State why a historical value cannot set a forecast input."""
     if not math.isfinite(value):
         return "The ratio must be finite."
-    cap = TAX_MAX if name in (*TAX_BASES, "tax_rate") else 100
-    if name in (*TAX_BASES, "tax_rate", "payout_rate") and not 0 <= value <= cap:
-        return f"Outside the admissible range of 0% to {cap}% for this ratio."
+    if name in RATE_CAPS and not 0 <= value <= RATE_CAPS[name]:
+        return f"Outside the admissible range of 0% to {RATE_CAPS[name]}% for this ratio."
     return ""
 
 
@@ -50,7 +49,7 @@ def eligible(
             or not all(row.get(key) for key in ("id", "period_type", "metric", "period_end"))
             or (
                 row.get("confidence_blocker")
-                and (row["metric"] not in GROUPS["shares"] or row["confidence_blocker"] != CONFLICT)
+                and (row["metric"] not in SHOWN_CONFLICTS or row["confidence_blocker"] != CONFLICT)
                 and not (comparatives and revenue_comparative(row))
             )
             or row.get("incompatible")
@@ -173,15 +172,7 @@ def _tax_and_reinvestment(
     total = "statement_consolidated_pretax"
     scope = _compatible(flow, "pretax_income", "income_tax_expense", "consolidated_profit")
     continuing_only = bool(scope and not _agrees([scope[0]], scope[1:]))
-    for basis, tax_metric, formula in (
-        ("cash_net", "cash_taxes", "cash income taxes paid net / positive consolidated pretax income"),
-        ("cash_paid", "cash_taxes_paid", "cash income taxes paid / positive consolidated pretax income"),
-        (
-            "accrual",
-            "income_tax_expense",
-            "accrual effective tax proxy: filed income tax expense / pretax income on the same scope",
-        ),
-    ):
+    for basis, (tax_metric, formula) in TAX_BASES.items():
         pretax = total if basis != "accrual" and total in flow else "pretax_income"
         if basis != "accrual" and pretax != total and continuing_only:
             continue

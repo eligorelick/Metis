@@ -60,10 +60,7 @@ def violation(event: dict[str, Any], *, reader: bool = False) -> str:
             return "Claude reported a billing or credit error."
         if obs.get("apiKeySource", "none") != "none":
             return "Claude reported an unexpected credential source."
-        if any(
-            obs.get(k, v) != v
-            for k, v in {"subscriptionType": "max", "apiProvider": "firstParty", "authMethod": "claude.ai"}.items()
-        ):
+        if any(obs.get(k, v) != v for k, v in provider_auth.SIGN_IN.items()):
             return "Claude reported a change from first-party Max sign-in."
         if provider_auth.overage(obs):
             return "Claude reported overage."
@@ -138,7 +135,6 @@ class Stream:
     code: int = -1
     error: str = ""
     policy: str = ""
-    blocked_items: list[dict[str, str | None]] = field(default_factory=list)
 
 
 def _redactor(env: dict[str, str]) -> Callable[[bytes], bytes]:
@@ -188,12 +184,10 @@ def execute(
     log: Path | None,
     inspect: Callable[[dict[str, Any]], str],
     label: str,
-    diagnostic: Callable[[str], str] | None = None,
 ) -> Stream:
     """Run a bounded CLI process and stop as soon as its stream violates the provider policy."""
     result = Stream()
     redact = _redactor(env)
-    stderr_issue = ""
     with contextlib.ExitStack() as files:
         text = files.enter_context(tempfile.TemporaryFile())
         text.write(prompt.encode())
@@ -201,13 +195,13 @@ def execute(
         out = files.enter_context(log.open("wb")) if log else None
         err = files.enter_context(log.with_suffix(".err").open("wb")) if log else None
         proc = subprocess.Popen(args, cwd=cwd, env=env, stdin=text, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE if err or diagnostic else subprocess.DEVNULL)  # fmt: skip
+                                stderr=subprocess.PIPE if err else subprocess.DEVNULL)  # fmt: skip
 
         def collect(events: bool) -> None:
             """Drain one pipe, scrub persisted bytes and stop on unsafe or unreadable events."""
-            nonlocal stderr_issue
             pipe, target = (proc.stdout, out) if events else (proc.stderr, err)
             assert pipe is not None
+            line = b""
             try:
                 with pipe:
                     for line in pipe:
@@ -227,16 +221,14 @@ def execute(
                                 result.policy = issue
                                 stop_process(proc)
                                 break
-                        elif not events and diagnostic and (issue := diagnostic(line.decode("utf-8", "replace"))):
-                            stderr_issue = issue
-                            stop_process(proc)
-                            break
             except (ValueError, TypeError, KeyError, AttributeError, OSError):
-                result.policy = f"{label} emitted an unreadable subscription event."
+                result.error = result.error or f"{label} output could not be read."
+                if provider_auth.paid_text(line):
+                    result.policy = f"{label} emitted an unreadable subscription event."
                 stop_process(proc)
 
         streams = [threading.Thread(target=collect, args=(True,), daemon=True)]
-        if err or diagnostic:
+        if err:
             streams.append(threading.Thread(target=collect, args=(False,), daemon=True))
         for thread in streams:
             thread.start()
@@ -251,8 +243,7 @@ def execute(
             for thread in streams:
                 thread.join(timeout=2)
                 if thread.is_alive():
-                    result.policy = f"{label} output could not be completely verified."
-    result.policy = stderr_issue or result.policy
+                    result.error = result.error or f"{label} output could not be read to its end."
     return result
 
 

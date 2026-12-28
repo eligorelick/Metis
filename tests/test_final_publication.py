@@ -149,7 +149,15 @@ def test_final_uses_the_rendered_report(tmp_path, monkeypatch, case):
         "scorecard": card,
         "review": review,
         "claims": [claim],
-        "rival_table": [{"name": f"Company {i}", "year": ""} for i in range(5)],
+        "rival_table": [
+            {
+                "name": f"Company {i}",
+                "year": "",
+                "basis": {"text": "named", "cites": [claim["id"]]},
+                "revenue": {"text": "$1.0 billion", "cites": [claim["id"]]},
+            }
+            for i in range(5)
+        ],
         "missing": [],
         "wall_minutes": 0,
         "usage": [],

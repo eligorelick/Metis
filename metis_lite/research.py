@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,8 @@ from .report_inputs import distinct_rivals, read
 QUESTIONS: dict[str, list[list[str]]] = json.loads(
     (Path(__file__).parent / "questions.json").read_text(encoding="utf-8")
 )
+QUESTION_ID = re.compile(r"\bG\d\d\.(?:[a-z]+\.)?\d+\b", re.I)
+OPEN: dict[str, Any] = REPORT_LABELS["open_questions"]
 SECTOR_NAMES = REPORT_LABELS["sector_names"]
 
 
@@ -30,6 +33,7 @@ class Spec:
     name: str
     title: str
     groups: list[str]
+    filing_items: str
     focus: str
     tool_calls: int
     budget: float
@@ -60,6 +64,14 @@ BASES = ["competitor named in the annual report", "pay peer named in the proxy s
 def schema_for(spec: Spec) -> dict[str, Any]:
     """Return the structured output schema for the research spec."""
     props = {"claims": array(_claim_schema(spec.name == "financials")), "notes": STRING}
+    if spec.name != "rivals":
+        props["unanswered"] = array(
+            object_schema(
+                question=STRING,
+                reason=choice([key for key in OPEN["reasons"] if key not in ("silent", "failed")]),
+                detail=STRING,
+            )
+        )
     if family := SCORECARD_FAMILIES.get(spec.name):
         slots = [slot for slot, group in scorecard_evidence.SLOTS.items() if group == family]
         stances = (*scorecard_evidence.ANCHORS, "resolution", "screened")
@@ -82,6 +94,38 @@ def questions_for(spec: Spec, playbook: str | None) -> list[list[str]]:
     core = [q for q in QUESTIONS["core"] if q[0][:3] in spec.groups or q[0] in spec.groups]
     sector = [q for q in QUESTIONS.get(playbook or "", []) if q[0][:3] in spec.groups]
     return core + sector
+
+
+def question_outcomes(run_dir: Path, playbook: str | None, kept: list[dict[str, Any]]) -> dict[str, str]:
+    """Each assigned question with "answered", "closed" by a reason why it does not apply, or why it is open."""
+    files = [read(run_dir / "agents" / f"{spec.name}.json", {}) for spec in SPECS]
+    if not any(files):
+        return {}
+    answered = {qid.casefold() for claim in kept for qid in QUESTION_ID.findall(claim.get("question", ""))}
+    for label, qid in OPEN["rival_labels"].items():  # the rivals agent names a company in place of a question
+        if any(claim.get("question", "").startswith(label) for claim in kept):
+            answered.add(qid.casefold())
+    said = {qid.casefold(): "failed" for data in files for claim in data.get("claims", [])
+            for qid in QUESTION_ID.findall(claim.get("question", ""))}  # fmt: skip
+    for spec, data in zip(SPECS, files, strict=True):
+        own = {qid.casefold() for qid, _ in questions_for(spec, playbook)}  # another agent's word closes nothing
+        for row in data.get("unanswered", []):
+            why = "closed" if row["reason"] == "not_applicable" and row["detail"].strip() else row["reason"]
+            for qid in own.intersection(map(str.casefold, QUESTION_ID.findall(row["question"]))):
+                said.setdefault(qid, why)  # an answer that was dropped is not a missing answer
+    return {qid: "answered" if qid.casefold() in answered else said.get(qid.casefold(), "silent")
+            for spec in SPECS for qid, _ in questions_for(spec, playbook)}  # fmt: skip
+
+
+def open_questions(run_dir: Path, playbook: str | None, kept: list[dict[str, Any]]) -> list[str]:
+    """Describe the assigned questions that no kept claim answers."""
+    outcomes = question_outcomes(run_dir, playbook, kept)
+    still = {qid: why for qid, why in outcomes.items() if why not in ("answered", "closed")}
+    named = [OPEN["named"].format(topic=topic, reason=OPEN["reasons"][still[qid]])
+             for qid, topic in OPEN["important"].items() if qid in still]  # fmt: skip
+    count = [OPEN["count"].format(open=len(still), total=len(outcomes))] if still else []
+    closed = list(outcomes.values()).count("closed")
+    return [*count, *named, *([OPEN["closed"].format(closed=closed)] if closed else [])]
 
 
 def task_prompt(spec: Spec, company: dict[str, Any], playbook: str | None, sources: list[dict[str, Any]],
@@ -120,10 +164,7 @@ def task_prompt(spec: Spec, company: dict[str, Any], playbook: str | None, sourc
         for slot, findings in (scorecard_history or {}).get("adverse", {}).items():
             if scorecard_evidence.SLOTS[slot] != family or not findings:
                 continue
-            lines.append(
-                f"Prior adverse findings for {slot}. To propose a resolution, use the listed ID as score_candidate "
-                "and quote a later filing that explicitly ends the specific finding."
-            )
+            lines.append(stage_instructions("research-prior-findings").format(slot=slot))
             for finding in findings:
                 lines.append(
                     f"- {finding['resolution_id']} | {finding['filed']} | {finding['url']} | {finding['passage']}"
@@ -131,9 +172,7 @@ def task_prompt(spec: Spec, company: dict[str, Any], playbook: str | None, sourc
     if spec.name == "financials":
         lines.append(stage_instructions("research-financial-features"))
     if company.get("annual_form") == "20-F":
-        lines.append(
-            "Use the 20-F consolidated statements and subsequent 6-Ks. Quote amounts in the reporting currency; distinguish convenience translations, ADRs and ordinary shares."
-        )
+        lines.append(stage_instructions("research-foreign-filer"))
     return "\n".join(lines) + "\n"
 
 
@@ -147,12 +186,6 @@ def system_prompt(spec: Spec, *, codex: bool = False) -> str:
 
 
 TOOLS = ["Read", "Grep", "Glob", "WebSearch", web.MCP_TOOL]
-ITEMS = {
-    "business": "1 1A 2 7 8 15 I-1 I-2 II-1A", "sector": "1 1A 7 I-2",
-    "leadership": "1 1A 3 5 7 8 9 9A 10 11 12 13 15 I-1 I-2 I-4 II-1 II-1A II-2 II-3",
-    "financials": "5 7 7A 8 9A I-1 I-2 I-3 I-4", "risks": "1A 3 7 7A 8 9B I-2 II-1 II-1A",
-    "peers": "1 1A II-1A", "rivals": "1 1A 7 I-2",
-}  # fmt: skip
 CODEX_SOURCES = stage_instructions("codex-sources")
 
 
@@ -162,7 +195,7 @@ def _codex_research(run_dir: Path) -> bool:
 
 
 def _selected_filings(spec: Spec, sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    items = ITEMS.get(spec.name, "").split()
+    items = spec.filing_items.split()
     return [
         src
         for src in sources
@@ -227,17 +260,21 @@ def run_all(run_dir: Path, cache_dir: Path, company: dict[str, Any], log: Any = 
         prompt = task_prompt(spec, company, company_playbook(company), sources, extra, inventory, scorecard_history)
         if codex:
             prompt += _filing_packet(run_dir, _selected_filings(spec, sources))
-        res = agents.run_stage(run_dir, "research",
+        unarchived = out_dir / "unarchived" / f"{spec.name}.json"  # answered, but its cited pages are not all saved
+        res = agents.RunResult(**answer) if (answer := read(unarchived)) else agents.run_stage(run_dir, "research",
             spec.name, prompt=prompt, system_prompt=rules, schema=schema_for(spec), cwd=run_dir,
             log_dir=out_dir / "logs", tools=[] if codex else TOOLS, web_search=codex,
             max_turns=spec.tool_calls + 20, max_budget=spec.budget,
             timeout=40 * 60, mcp_cache=cache_dir)  # fmt: skip
-        agents.require_meter(res, on_done)
-        log("  " + res.line())
+        if not answer:
+            agents.require_meter(res, on_done)
+            log("  " + res.line())
         if res.ok:
             if codex:
+                run_settings.write(unarchived, asdict(res), indent=1)
                 _archive_codex_claims(res, run_dir, cache_dir, log)
             run_settings.write(out_dir / f"{spec.name}.json", res.output, indent=1)
+            unarchived.unlink(missing_ok=True)
         results[res.name] = res
     return results
 
@@ -281,19 +318,16 @@ def repair(run_dir: Path, company: dict[str, Any], agent: str, failed: list[dict
     log("  " + res.line())
     if res.ok:
         asked = [it["id"].split(".", 1)[1] for it in failed]
-        data = {**res.output, "asked": asked, "rounds": 1}
-        if before:
-            data = {"claims": before.get("claims", []) + res.output["claims"],
-                    "withdrawn": before.get("withdrawn", []) + res.output["withdrawn"],
-                    "asked": before["asked"] + asked, "rounds": before.get("rounds", 1) + 1}  # fmt: skip
+        named = {*asked, *(it["id"] for it in failed)}  # an answer about any other claim is not taken
+        old = before or {"rounds": 0, "asked": []}
+        data = {"claims": old.get("claims", []) + [c for c in res.output["claims"] if c["id"] in named],
+                "withdrawn": old.get("withdrawn", []) + [cid for cid in res.output["withdrawn"] if cid in named],
+                "asked": old["asked"] + asked, "rounds": old.get("rounds", 1) + 1}  # fmt: skip
         run_settings.write(path, data, indent=1)
     return bool(res.ok)
 
 
 def repair_pending(run_dir: Path, agent: str, failed: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Return the failed claims for this run and agent that have no saved repair attempt."""
-    path = run_dir / "agents" / "repairs" / f"{agent}.json"
-    if not path.exists():
-        return failed
-    asked = set(json.loads(path.read_text(encoding="utf-8"))["asked"])
+    asked = read(run_dir / "agents" / "repairs" / f"{agent}.json", {"asked": []})["asked"]
     return [it for it in failed if it["id"].split(".", 1)[1] not in asked]

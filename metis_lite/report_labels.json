@@ -204,8 +204,17 @@
   "case_tests": {
     "stable": "If the initial {0} annualized sales decline eases to zero by the tenth period",
     "competitive": "If new investment after the forecast earns exactly the cost of capital",
+    "taxed": "If profit were taxed at the U.S. federal rate of 21% throughout",
     "note": "The cases carry no assigned probabilities. These sensitivity checks leave the grades unchanged.",
     "floor": " A shortfall after senior claims gives common equity a value of $0."
+  },
+  "tax_bases": {
+    "cash_net": ["cash_taxes", "cash income taxes paid net / positive consolidated pretax income"],
+    "cash_paid": ["cash_taxes_paid", "cash income taxes paid / positive consolidated pretax income"],
+    "accrual": [
+      "income_tax_expense",
+      "accrual effective tax proxy: filed income tax expense / pretax income on the same scope"
+    ]
   },
   "capital_rules": {
     "rate_cap": "The ten-year Treasury yield of {0:g}% on {1}, the market's rate for a long-lived nominal investment, is the most a company can grow forever",
@@ -213,12 +222,34 @@
     "continuing": "After year ten new capital earns no more than the cost of capital in the bear case, as if competition removed the company's advantage, while the base and bull cases keep the company's own record, but earn no less than the cost of capital.",
     "no_growth": "Sales did not grow over the years ended {0}, so the company's own capital per added dollar of sales cannot be measured. New capital earns exactly the cost of capital: the case's after-tax margin divided by the discount rate."
   },
+  "origin_notice": {
+    "agents": "It was researched and written by AI agents, and no person reviewed it. Statements can be wrong.",
+    "filings": "This report contains filing figures and results calculated from them."
+  },
+  "missing_spy_closes": "SPY closes on the same dates were not saved, so the market comparison is left out.",
+  "no_model_rate": {
+    "no_borrowing_cost": "A comparable recent interest expense and carrying borrowing balance are required to derive the cost of capital.",
+    "out_of_range": "The derived discount rate falls outside the valuation model's supported range."
+  },
+  "primary_figure_source": "Primary-issuer figures require a filed observation or verified filing-reader answer.",
+  "closed_program": "The program was closed while this report was being made. Press Resume to carry on.",
   "m4_notes": {
+    "carrying_basis": "Cash and securities outside operations add to enterprise value. Borrowings and senior equity claims reduce it. Operating leases remain in operating profit.",
     "return_on_equity": "The bank model solves for near-term common ROE with payout and terminal assumptions held fixed. Earnings and book growth follow from ROE and retention, so the share price alone cannot identify a standalone growth rate.",
     "revenue_growth": "The closing price assumes year-one sales growth of {0}%{1}, against {2}% in the base case, with every other base assumption unchanged.",
     "above_cap": ", beyond the {0:g}% the forecast allows",
     "unmatched": "No single {0} from {1:g}% to {2:g}% gives the closing price.",
-    "too_high": " The price assumes wider margins than the company has recorded, returns above the cost of capital beyond year ten, or a lower cost of capital."
+    "too_high": " The price assumes wider margins than the company has recorded, returns above the cost of capital beyond year ten, or a lower cost of capital.",
+    "date_gap": "The forecast starts with the full fiscal year after {opened}, with net cash of that date, because comparable interim sales and operating profit were unavailable. The time from then to {measured}",
+    "calendar": "Projected fiscal year ends use the month and day of the last filed fiscal close, {close}.",
+    "unaligned": "Aligned operating profit and sales are unavailable for the fiscal year ended {end}.",
+    "finance_arm": "The company has a large finance arm at {end}. This model cannot value its lending and debt apart from the rest.",
+    "restricted_shares": "{restriction}. No filed economic common share count for the valuation was established at {anchor}.",
+    "diluted_shares": "Value per share uses filed diluted weighted-average common shares for the period ended {day}.",
+    "unchecked_shares": "Shares issued after {opened} could not be fully checked: the filings have no two comparable share counts that cover all the time since then.",
+    "omitted_investments": "These values leave out filed long-term investments of {held} at {day}{less}, carried at {each} a share before tax.",
+    "counted_securities": ", after {0} of securities counted with cash",
+    "unsettled_investments": "These values leave out long-term investments filed at {day}. Their amount could not be settled."
   },
   "research_agents": {
     "business": "Business",
@@ -229,6 +260,14 @@
     "peers": "Peers",
     "rivals": "Rivals' filings"
   },
+  "stop_messages": [
+    "Research agents failed:",
+    "Some claims were not checked.",
+    "Claim repair failed:",
+    "The writer failed.",
+    "Some sentences were not checked.",
+    "The writer review is incomplete."
+  ],
   "progress_steps": [
     [
       [
@@ -289,17 +328,58 @@
     "cost_of_debt": "Cost of debt",
     "cost_of_capital": "Weighted cost of capital"
   },
+  "reported_end": "Reported ended, not yet confirmed in a company filing or by the regulator",
+  "open_questions": {
+    "rival_labels": {"sells:": "G08.03", "strategy:": "G08.04"},
+    "count": "{open} of {total} research questions are unanswered: no claim about them passed its checks.",
+    "closed": "Research questions that an agent closed as not applicable to this company, without a second check: {closed}.",
+    "named": "Open question: {topic} ({reason}).",
+    "reasons": {
+      "silent": "no answer was given",
+      "not_found": "no source was found",
+      "not_disclosed": "the research found no disclosure of it",
+      "not_applicable": "said not to apply, without a reason",
+      "not_opened": "a source was found but could not be read",
+      "failed": "an answer did not pass its check"
+    },
+    "important": {
+      "G02.04": "what changed in the latest interim period, and why",
+      "G05.05": "the latest quarter as released",
+      "G05.03": "changes to the company's guidance, with dates and reasons",
+      "G05.04": "the guidance now in force",
+      "G04.06": "the date of the next results",
+      "G04.07": "pending regulatory and legal decisions, and when they are expected",
+      "G09.06": "material legal proceedings and their next dates",
+      "G09.07": "orders and investigations by regulators",
+      "G03.08": "borrowings and when they fall due",
+      "G04.02": "acquisitions, disposals and financings",
+      "G04.05": "events since the annual report that no filing reflects",
+      "G06.04": "changes of senior executives",
+      "G08.08": "the company's and its rivals' market shares"
+    }
+  },
   "report_limits": [
     "The report relies on public documents and archived web pages. It includes no interviews.",
     "The cited sources support the published figures and claims. They may omit more recent or more relevant evidence.",
+    "Unless a different model was chosen for checking, the same AI model finds and checks the research claims, so it can make the same mistake twice.",
     "Results-call transcripts are outside the source set. Market observations carry separate dates."
   ],
+  "figure_checks": {
+    "share_classes": "The combined common share count at {end} is withheld. The filing needs dated counts and, for each outstanding class, diluted EPS that is equal or keeps one fixed whole-number ratio in every period it prints.",
+    "per_share": "{income} divided by diluted shares for the year to {end} is {implied}, but the diluted earnings per share figure is {filed}; one of the three figures may be in the wrong units or belong to another line.",
+    "tax_rate": "The effective tax rate for the year to {end} works out at {rate}%, outside the usual range; the tax line may be a benefit, or may be printed with the opposite sign.",
+    "fivefold": "{measure} changes more than fivefold between the years to {first} and {last}; the two figures may be in different units{split}.",
+    "net_interest_income": "The company had net interest income for the year to {end}, so interest cover is not meaningful."
+  },
+  "short_price_history": "Less than a year of comparable closes, stale prices or a trading gap prevents a full-year return.",
   "valuation_limit": "Scenario values use dated common shares and assumptions measured from the company's filings and dated market data. The equity risk premium is a fixed convention.",
   "filing_limits": {
     "derived_operating_income": "The income statement prints no operating income line. The report works it out from gross profit and the filed operating lines, which reconcile to income before income taxes.",
     "tax_signs_fixed": "Income tax shown in brackets was treated as an expense where it reconciles to filed net income."
   },
+  "bought_growth": "The forecast's sales growth includes acquired sales, and its new capital leaves out what was paid for them, so the values can be too high. The growth grade is withheld for the same reason.",
   "peer_comparison": "Pay peers are named in the proxy statement for pay comparison. P/E is the last close by the cutoff divided by the latest fiscal year's diluted earnings per share. A dash means the measure was unavailable. P/E requires a comparable closing price, positive US dollar earnings per share and no subsequent split. A rival without any verified measure appears only in the text.",
+  "bank_comparison": "For a bank, revenue is net interest income plus noninterest income. The margin uses net income. ",
   "sections": {
     "summary": "Summary",
     "business": "Business",
@@ -336,6 +416,17 @@
     "Three-year free cash flow margin": "Three-year free cash flow as a share of revenue",
     "Three-year (operating cash flow - cash capex) / common earnings": "Three-year free cash flow as a share of common earnings"
   },
+  "readable_reasons": [
+    "Common shares on the ",
+    "Filed shares times the ",
+    "Uncertainty in borrowing cost ",
+    "The company has a large finance arm",
+    "The forecast starts with the full fiscal year after ",
+    "Leaving out the options, awards and convertibles ",
+    "The valuation letter would be ",
+    "The filing treats shares held by consolidated entities as treasury stock",
+    "The filings lack a complete dated share count "
+  ],
   "plain_reasons": [
     [
       "carrying borrowings could not|no filed borrowing balance",

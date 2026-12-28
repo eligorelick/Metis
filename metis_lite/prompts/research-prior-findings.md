@@ -1,0 +1,1 @@
+Prior adverse findings for {slot}. To propose a resolution, use the listed ID as score_candidate and quote a later filing, government document or dated page that explicitly ends the specific finding.

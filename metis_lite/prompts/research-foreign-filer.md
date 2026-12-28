@@ -1,0 +1,1 @@
+Use the 20-F consolidated statements and subsequent 6-Ks. Quote amounts in the reporting currency; distinguish convenience translations, ADRs and ordinary shares.

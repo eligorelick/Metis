@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from . import run_settings, runlock
+from .reference_data import REPORT_LABELS
 
 BEAT_SECONDS = 3
 STARTING_SECONDS = 30  # how long a just-started process may take to load and take the lock
@@ -27,14 +28,7 @@ def write_status(run_dir: Path, data: dict[str, Any]) -> None:
     run_settings.write(run_dir / "app_run.json", data)
 
 
-STOP_PREFIXES = (
-    "Research agents failed:",
-    "Some claims were not checked.",
-    "Claim repair failed:",
-    "The writer failed.",
-    "Some sentences were not checked.",
-    "The writer review is incomplete.",
-)
+STOP_PREFIXES = tuple(REPORT_LABELS["stop_messages"])
 
 
 def _stop_reason(lines: list[str]) -> str:

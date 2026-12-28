@@ -115,7 +115,7 @@ def _annual_observations(figs: list[dict[str, Any]], add: _AddObservation, *, ba
                 f["definition"],
             )
     for f in figs:
-        if f["metric"] == "diluted_shares" and f["period_type"] in filing_figures.PERIOD_RANK:
+        if f["metric"] == "diluted_shares" and f["period_type"] in ("quarter", "year_to_date", "fiscal_year"):
             add(
                 "fv.dilutedShares", f["period_start"], f["period_end"], f["value"], "shares", [f["id"]], f["definition"]
             )

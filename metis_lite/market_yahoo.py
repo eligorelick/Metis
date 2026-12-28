@@ -17,6 +17,7 @@ from importlib.resources import files
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .reference_data import FILING_REFERENCE
 from .source_records import response_body
 
 SOURCE = "Yahoo Finance (historical daily chart)"
@@ -25,10 +26,7 @@ FILING_ONLY = "filing-only"
 HOST = "https://query1.finance.yahoo.com"
 CHART_PATH = "/v8/finance/chart/"
 EASTERN = "America/New_York"
-EXCHANGES = {
-    "NMS": "XNAS", "NGM": "XNAS", "NCM": "XNAS", "NYQ": "XNYS", "ASE": "XASE",
-    "TEX": "TXSE", "PCX": "ARCX", "BTS": "BATS", "BATS": "BATS",
-}  # fmt: skip
+EXCHANGES: dict[str, str] = FILING_REFERENCE["yahoo_mics"]
 
 
 class MarketError(RuntimeError):
@@ -251,7 +249,7 @@ def quarterly_cap(ticker: str, end: dt.date) -> dict[str, Any]:
         dict(symbol=key, type=series, period1=int(start.timestamp()), period2=int(stop.timestamp()))
     )
     url = f"{HOST}/ws/fundamentals-timeseries/v1/finance/timeseries/{urllib.parse.quote(key)}?{query}"
-    try:
+    with suppress(MarketError, AttributeError, KeyError, ValueError, TypeError, OverflowError):
         data = _get(url)["timeseries"]
         matches = {
             _positive(item["reportedValue"]["raw"])
@@ -269,6 +267,4 @@ def quarterly_cap(ticker: str, end: dt.date) -> dict[str, Any]:
                 fetched_at=dt.datetime.now(dt.UTC).isoformat(),
                 ticker=ticker,
             )
-    except (MarketError, AttributeError, KeyError, ValueError, TypeError, OverflowError):
-        pass
     return {}

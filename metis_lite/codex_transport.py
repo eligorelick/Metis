@@ -6,6 +6,7 @@ import json
 import re
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -62,12 +63,10 @@ def _identity(client: codex_auth.Server) -> str:
 
 def legacy_account(identity: str) -> str | None:
     """Recover the verified account ID used by reports created before managed sign-in."""
-    try:
+    with suppress(ValueError):
         pair = json.loads(identity)
         if isinstance(pair, list) and len(pair) == 2 and all(isinstance(v, str) and v for v in pair):
             return str(pair[0])
-    except ValueError:
-        pass
     return None
 
 
@@ -301,10 +300,8 @@ def launch(
         return result
     result.error = "Codex did not return metered output matching the stage schema."
     if text and result.turns == 1 and result.tokens and time.monotonic() - started <= timeout:
-        try:
+        with suppress(ValueError):
             output = claude_transport.unique_json(text)
             if output_schema.matches(output, schema):
                 result.output, result.error = output, ""
-        except ValueError:
-            pass
     return result

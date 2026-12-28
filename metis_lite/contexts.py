@@ -47,15 +47,16 @@ def validate(items: list[Row], company: Row, sources: SourceIndex) -> None:
             i["incompatible"] = "the series changes reporting currency"
 
 
-def checked(calcs: list[Calc], figs: list[Row], notes: list[str], known: list[Calc] | None = None) -> list[Calc]:
+def checked(calcs: list[Calc], figs: list[Row], notes: list[str]) -> list[Calc]:
     """Reject arithmetic on mixed issuers, currencies or a measure that changes definition."""
     by_id = {i["id"]: i for i in figs}
     lineage = {cid: {cid} for cid in by_id}
     refused = set()
     out = []
-    for k in [*(known or []), *calcs]:
+    for k in calcs:
         leaves = set().union(*(lineage.get(cid, set()) for cid in k.inputs))
         inputs = [by_id[cid] for cid in leaves]
+        currencies = {f["currency"] for f in inputs if f["currency"]}
         definitions: dict[str, set[str]] = defaultdict(set)
         # Compare whole capital-spending definitions across periods, retaining the individual filed lines.
         spending = {f["id"] for f in inputs if f["metric"] == "capital_expenditures"}
@@ -70,7 +71,7 @@ def checked(calcs: list[Calc], figs: list[Row], notes: list[str], known: list[Ca
             reason = "an input reference is unavailable"
         elif len({str(f["issuer"]).lstrip("0") for f in inputs}) > 1:
             reason = "inputs are for different issuers"
-        elif len({f["currency"] for f in inputs if f["currency"]}) > 1:
+        elif len(currencies) > 1:
             reason = "inputs use different currencies"
         elif spending or any(len(defs) > 1 for defs in definitions.values()):
             reason = "the filing definition changes between inputs"
@@ -78,15 +79,12 @@ def checked(calcs: list[Calc], figs: list[Row], notes: list[str], known: list[Ca
             notes.append(f"{k.label} not comparable: {reason}")
             refused.add("calc:" + k.id)
         else:
-            currencies = {f["currency"] for f in inputs if f["currency"]}
-            if k.unit in ("usd", "usd_per_share") and len(currencies) == 1:
-                currency = next(iter(currencies))
-                if currency != "USD":
-                    k.unit = currency if k.unit == "usd" else currency + "/shares"
-                    k.display = fmt(k.value, k.unit)
+            currency = next(iter(currencies), "USD")
+            if currency != "USD" and k.unit in ("usd", "usd_per_share"):
+                k.unit = currency if k.unit == "usd" else currency + "/shares"
+                k.display = fmt(k.value, k.unit)
             lineage["calc:" + k.id] = leaves
-            if k in calcs:
-                out.append(k)
+            out.append(k)
     return out
 
 

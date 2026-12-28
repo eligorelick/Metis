@@ -342,6 +342,23 @@
       "revolving credit facilities and commercial paper"
     ]
   },
+  "primary_tags": {
+    "PaymentsToAcquirePropertyAndEquipment": "capital_expenditures",
+    "PaymentsForCapitalImprovements": "capital_expenditures",
+    "OperatingIncomeLoss": "operating_income",
+    "EarningsPerShareDiluted": "diluted_eps",
+    "NetCashProvidedByUsedInOperatingActivities": "operating_cash_flow",
+    "dei:EntityCommonStockSharesOutstanding": "common_shares_outstanding"
+  },
+  "reader_period_tags": [
+    "Revenues",
+    "RevenueFromContractWithCustomerExcludingAssessedTax",
+    "SalesRevenueNet",
+    "NetIncomeLoss",
+    "ProfitLoss",
+    "EarningsPerShareDiluted",
+    "NetCashProvidedByUsedInOperatingActivities"
+  ],
   "unclassified_payables": [
     "AccountsPayable",
     "AccountsPayableAndAccruedLiabilitiesCurrentAndNoncurrent",
@@ -372,5 +389,28 @@
     "IncomeTaxesPayable",
     "OperatingLeaseLiabilityCurrent",
     "OperatingLeaseLiabilityNoncurrent"
-  ]
+  ],
+  "zero_claim_tags": {
+    "statement_debt": [
+      "LongTermDebt",
+      "ShortTermDebt",
+      "DebtInstrument",
+      "DebtCurrent",
+      "DebtNoncurrent",
+      "SecuredDebt",
+      "Borrowing",
+      "Notes(?:AndLoans)?Payable",
+      "BankLoan",
+      "CommercialPaper",
+      "Lines?OfCredit",
+      "CreditFacility",
+      "Revolv",
+      "TermLoan"
+    ],
+    "minority_interest": [
+      "^(?:(?:Non)?Redeemable)?(?:MinorityInterest|NoncontrollingInterest)s?$",
+      "^EquityAttributableToNoncontrollingInterests?$"
+    ],
+    "preferred": ["^(?:(?:Non)?Redeemable|Convertible)?(?:Preferred(?:Stock|Shares|Equity)|PreferenceShares)"]
+  }
 }

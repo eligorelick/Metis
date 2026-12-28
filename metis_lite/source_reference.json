@@ -18,6 +18,9 @@
     "insidermonkey.com",
     "companiesmarketcap.com"
   ],
+  "second_hand_refusal": "This site repackages share-price data, stock opinion or press releases and is not used as a source. Find the original: the company's filing, the official body, or the publisher that reported the fact.",
+  "page_header": "source id: {id}\nurl: {url}\ntitle: {title}\npublication date in the page's metadata: {day} (the checker sees only this date; name no other date unless the passage states it)\n",
+  "contact_characters": "The SEC contact is sent as a web header, so write it in Latin letters, such as Lukasz rather than \u0141ukasz.",
   "publication_date_patterns": [
     "property=\"(?:article:published_time|og:published_time)\"[^>]{0,300}content=\"([^\"]{1,40})\"",
     "content=\"([^\"]{1,40})\"[^>]{0,300}property=\"(?:article:published_time|og:published_time)\"",

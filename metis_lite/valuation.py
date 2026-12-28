@@ -42,18 +42,16 @@ def sensitivity(
     """Return per-share values across rate and growth assumptions, with nulls for invalid cells."""
     rates = [vals[rate] + d for d in (-1.0, -0.5, 0.0, 0.5, 1.0)]
     growths = [vals[growth] + d for d in (-0.5, 0.0, 0.5)]
-    rows: list[list[float | None]] = []
-    for r in rates:
-        row: list[float | None] = []
-        for g in growths:
-            try:
-                cell = value({**vals, rate: r, growth: g}) / shares
-                row.append(cell if math.isfinite(cell) else None)
-            except (ValueError, ArithmeticError):
-                row.append(None)
-        rows.append(row)
-    return dict(rate=rate, growth=growth, rates=[round(r, 2) for r in rates],
-                growths=[round(g, 2) for g in growths], per_share=rows)  # fmt: skip
+
+    def _cell(r: float, g: float) -> float | None:
+        try:
+            amount = value({**vals, rate: r, growth: g}) / shares
+        except (ValueError, ArithmeticError):
+            return None
+        return amount if math.isfinite(amount) else None
+
+    return dict(rate=rate, growth=growth, rates=[round(r, 2) for r in rates], growths=[round(g, 2) for g in growths],
+                per_share=[[_cell(r, g) for g in growths] for r in rates])  # fmt: skip
 
 
 def fiscal_anchor(figs: list[dict[str, Any]], bank: bool) -> str:

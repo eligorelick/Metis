@@ -9,6 +9,10 @@
       "cash_flow": "Free cash flow margin; payout funding can lift the share-reduction cap."
     }
   },
+  "finding_rules": {
+    "moat": " For a finding about just one business, name it and cite evidence that it accounts for at least 10% of company revenue or operating profit. Exclude moves below 1% in a single quarter. Give at least two findings covering the strongest evidence for and against.",
+    "leadership": " Give at least two findings covering the strongest evidence for and against."
+  },
   "valuation_rule": "The letter places the closing price against the case values: A at or below the bear value, B up to the base value, C up to the bull value, D up to twice the bull value, and F above that or when the base value is zero.",
   "factor_features": {
     "growth": [
@@ -129,10 +133,37 @@
       ]
     }
   },
+  "market": {
+    "valuation": {
+      "requirement": "A reconciled positive base value and comparable dated price are required.",
+      "knots": []
+    },
+    "technicals": {
+      "requirement": "A full year of comparable split-adjusted prices is required. Dividends are excluded.",
+      "knots": [
+        -40,
+        -15,
+        0,
+        20,
+        50
+      ]
+    }
+  },
   "bank_allocation_inputs": {
     "common_cash_dividends_declared": "Common cash dividends declared",
     "share_repurchases": "Completed common buybacks",
     "common_income": "Common earnings"
+  },
+  "operating_margin_benchmark": {
+    "benchmark_vintage": "2026-01",
+    "benchmark_url": "https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/margin.html",
+    "benchmark_field": "Pre-tax Unadjusted Operating Margin"
+  },
+  "factor_notes": {
+    "fifty_three_weeks": "Compared revenue on a 52-week basis over three fiscal years. Multiplied the filed 53-week revenue for {end} by 52/53. The other endpoint spans 52 weeks.",
+    "lease_floor": "The displayed net debt ratio is a lower bound because additional finance leases may be owed.",
+    "industrial_debt": "Uses external industrial debt and industrial cash and liquid investments. Assets equal consolidated assets less gross captive-finance assets. All net consolidation adjustments are assigned to industrial assets.",
+    "bank_payout": "Consult the separate binding CET1 requirement and buffer before interpreting payout capacity."
   },
   "operating_margin_cohorts": {
     "5331": {

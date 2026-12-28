@@ -8,7 +8,7 @@ import re
 from calendar import month_abbr, month_name, monthrange
 from collections.abc import Iterator
 from copy import deepcopy
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -26,6 +26,14 @@ BANNED = re.compile(
     r"\bcheap\b|\bexpensive\b|\bover(?:sold|bought)\b|\bbreak ?outs?\b|\b(?:golden|death) cross|\b(?:support|resistance) (?:level|line|zone)",
     re.I,
 )
+
+
+VALUE_CALCS = ("calc:value_per_share_", "calc:implied_")
+
+
+def values_withheld(judgments: dict[str, dict[str, Any]] | None) -> bool:
+    """Return whether the report hides its case values, so that its text may not state them either."""
+    return any(j["kind"] == "scenario" and "per_share" not in j["record"] for j in (judgments or {}).values())
 
 
 def evidence(claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
@@ -66,11 +74,24 @@ def evidence(claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
         filing = re.search(r"/Archives/edgar/data/\d+/(\d{18})/", source.get("url", ""))
         accession = (source.get("accession") or (filing[1] if filing else "")).replace("-", "")
         item["undated"] = not day and "atom" not in item
-        item["late"] = day > cutoff or accession in excluded or item["undated"] and bool(known.get("cutoff"))
+        # A page is saved under a UTC time, so an evening run may stamp it with the next day.
+        saved = _iso_day(source.get("fetched"))
+        after = bool(saved) and (date.fromisoformat(saved) - timedelta(days=1)).isoformat() > cutoff
+        item["late"] = day > cutoff or accession in excluded or item["undated"] and (after or bool(known.get("cutoff")))
         if passage_found(claim["passage"], source.get("content", ""), figure="atom" in item):
             item["quoted_passage"] = claim["passage"]
         ev[cid] = item
+    # News can attach a filed amount to something else, so the filings' own statements of it go beside the news.
+    origin = {cid: (sources or {}).get(item["claim"].get("source", ""), {}) for cid, item in ev.items()}
+    filed = {item["text"]: _large_amounts(item["text"]) for cid, item in ev.items()
+             if origin[cid].get("kind") == "sec" and not origin[cid].get("rival")}  # fmt: skip
+    for cid, item in ev.items():
+        if origin[cid].get("kind") == "web" and (amounts := _large_amounts(item["text"])):
+            item["filed_as"] = " ".join(text for text, own in filed.items() if own & amounts)
+    hidden = VALUE_CALCS if values_withheld(judgments) else ()
     for cid, calc in binding.calc_authorities(calcs, facts).items():
+        if cid.startswith(hidden):
+            continue
         ev[cid] = {
             "kind": "calc",
             "atom": calc,
@@ -102,6 +123,13 @@ SPELLED_AMOUNT = re.compile(
     r"[- ]+(?:hundred|thousand|million|billion|trillion|percent|per cent|dollars|euros|shares))\b",
     re.I,
 )
+
+
+def _large_amounts(text: str) -> set[float]:
+    """Return the dollar amounts printed in millions or more, without round ones such as $1 billion."""
+    found = re.findall(r"\$\s?(\d[\d,]*(?:\.\d+)?)[\s-]*(million|billion|trillion)", text, re.I)
+    return {float(number.replace(",", "")) * SCALE_WORDS[scale.lower()] for number, scale in found
+            if len(re.sub(r"\D", "", number).strip("0")) > 1}  # fmt: skip
 
 
 def quantitative(text: str) -> bool:
@@ -136,15 +164,15 @@ def label_found(text: str, context: list[str]) -> bool:
             and numbers_in(text) <= numbers_in(joined))  # fmt: skip
 
 
-def _content_words(text: str) -> set[str]:
-    return set(re.findall(r"[a-z]{3,}", text.casefold()))
+NEGATION = re.compile(r"(?i)\b(?:no|not|never|nor|neither|none|without|cannot|few|fail\w*|\w+n['\u2019]t)\b")
 
 
 def repeats(text: str, other: str) -> bool:
-    """Return whether a sufficiently long sentence adds no numbers and few words to another."""
-    words = _content_words(text)
-    return (len(words) >= 6 and len(words & _content_words(other)) >= 0.8 * len(words)
-            and numbers_in(text) <= numbers_in(other))  # fmt: skip
+    """Return whether another sentence holds every word and number of a long enough one, in the same order."""
+    words, others = ([w.strip(".,;:()") for w in t.casefold().split()] for t in (text, other))
+    rest = iter(others)
+    return (len(set(words)) >= 6 and all(word in rest for word in words)
+            and len(NEGATION.findall(text)) == len(NEGATION.findall(other)))  # fmt: skip
 
 
 def drop_repeats(sec: dict[str, Any], dropped: list[dict[str, str]]) -> None:
@@ -153,17 +181,16 @@ def drop_repeats(sec: dict[str, Any], dropped: list[dict[str, str]]) -> None:
     outcomes = [{c for c in x["cites"] if c.startswith(("grade:", "scenario:"))} for x in body]
     gone: set[int] = set()
     for i, x in enumerate(body):
-        for j, y in enumerate(body):
-            if (
-                i != j
-                and outcomes[i] == outcomes[j]
-                and repeats(x["text"], y["text"])
-                and not (i < j and repeats(y["text"], x["text"]))
-            ):
-                gone.add(id(x))
-                reason = "repeats another sentence in this section"
-                dropped.append({"kind": "sentence", "section": sec["key"], "text": x["text"], "reason": reason})
-                break
+        if any(
+            i != j
+            and outcomes[i] == outcomes[j]
+            and repeats(x["text"], y["text"])
+            and not (i < j and repeats(y["text"], x["text"]))
+            for j, y in enumerate(body)
+        ):
+            gone.add(id(x))
+            reason = "repeats another sentence in this section"
+            dropped.append({"kind": "sentence", "section": sec["key"], "text": x["text"], "reason": reason})
     for para in sec["paragraphs"]:
         para["sentences"] = [x for x in para["sentences"] if id(x) not in gone]
 
@@ -265,11 +292,9 @@ def check_sentence(s: dict[str, Any], ev: dict[str, dict[str, Any]], allow_empty
         if is_label and numbers_in(text):
             return "numeric row label needs a checked figure in its row"
         return "" if allow_empty and (text.lower() == MISSING or is_label) else "cites nothing"
-    unknown = [c for c in s["cites"] if c not in ev]
-    if unknown:
+    if unknown := [c for c in s["cites"] if c not in ev]:
         return f"cites unknown items {unknown[:3]}"
-    m = BANNED.search(text)
-    if m:
+    if m := BANNED.search(text):
         return f"uses banned wording '{m.group()}'"
     cited = [ev[c] for c in s["cites"]]
     if any(item.get("late") for item in cited):
@@ -299,7 +324,8 @@ def _displays(item: dict[str, Any]) -> list[str]:
         return list(item.get("shown", {}).values())
     if item["kind"] == "scenario":
         record = item["record"]
-        return [record["per_share"] + " per share", *(a["value"] for a in record["assumptions"].values())]
+        value = [record["per_share"] + " per share"] if "per_share" in record else []
+        return value + [a["value"] for a in record.get("assumptions", {}).values()]
     return []
 
 
@@ -352,6 +378,9 @@ def cell_where(table: dict[str, Any], row: dict[str, Any], i: int) -> str:
     return f'table "{table.get("title", "")}", row "{label}", column "{col}"'
 
 
+HEADING = "paragraph heading"
+
+
 def _paragraphs(sec: dict[str, Any]) -> Iterator[tuple[list[Any], dict[str, Any]]]:
     for i, paragraph in enumerate(sec.get("paragraphs", [])):
         yield ["paragraphs", i], paragraph
@@ -362,6 +391,8 @@ def _units(sec: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any], str]]:
     """Yield each sentence and each table cell other than a generated placeholder."""
     for path, paragraph in _paragraphs(sec):
         kind = "meaning" if path == ["meaning"] else "paragraph"
+        if kind == "paragraph" and paragraph.get("heading") and paragraph.get("heading_cites"):
+            yield HEADING, {"text": paragraph["heading"], "cites": paragraph["heading_cites"]}, HEADING
         for sentence in paragraph.get("sentences", []):
             yield kind, sentence, ""
     for table in sec.get("tables", []):
@@ -403,15 +434,22 @@ class _DraftCheck:
     def _check_paragraphs(self, sec: dict[str, Any]) -> None:
         for _, para in _paragraphs(sec):
             keep = []
+            cites: list[str] = []  # fixed before the checker's rejections, so that a heading's verdict stays its own
             for s in para["sentences"]:
-                why = check_sentence(s, self.ev) or _review_reason(self.verdicts, s)
+                why = check_sentence(s, self.ev)
+                cites += [] if why else s["cites"]
+                why = why or _review_reason(self.verdicts, s)
                 if why:
                     self.dropped.append({"kind": "sentence", "section": sec["key"], "text": s["text"], "reason": why})
                 else:
                     keep.append({**s, "text": style_amounts(s["text"])})
             para["sentences"] = keep
             head = para.get("heading", "").strip()
-            para["heading"] = "" if len(head.split()) > 8 or check_heading(head) or numbers_in(head) else head
+            para["heading_cites"] = list(dict.fromkeys(cites))
+            refused = _review_reason(self.verdicts, {"text": head, "cites": para["heading_cites"]}, HEADING)
+            para["heading"] = (
+                "" if len(head.split()) > 8 or check_heading(head) or numbers_in(head) or refused else head
+            )
         drop_repeats(sec, self.dropped)
         sec["paragraphs"] = [p for p in sec["paragraphs"] if p["sentences"]]
 

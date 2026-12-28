@@ -15,6 +15,7 @@ from .agents import cost_label, total_cost
 from .assumptions import REVENUE_GROWTH_CAP
 from .figures import AGENT_METRICS, EXTRA_METRICS, METRICS, Row, common_shares, fmt
 from .filing_types import filing_index
+from .financial_factors import BOUGHT_GROWTH
 from .market_metrics import price_gap
 from .reference_data import REPORT_LABELS, bank_method
 from .report_presentation import esc as esc
@@ -157,8 +158,8 @@ def figures_table(figs: list[Row], calcs: list[Row], *, ticker: str = "") -> str
         """One row per figure with a cell per (period type, period end) column, labelling missing cells."""
         annual = columns[0][0] == "fiscal_year"
 
-        def _row(title: str, cells: dict[tuple[str, str], str], missing: str) -> str:
-            values = "".join(cells.get(col, f"<td class='n note'>{missing}</td>") for col in columns)
+        def _row(title: str, cells: dict[tuple[str, str], str]) -> str:
+            values = "".join(cells.get(col, "<td class='n note'>—</td>") for col in columns)
             return f"<tr><th>{title}</th>{values}</tr>" if cells else ""
 
         rows = []
@@ -188,14 +189,14 @@ def figures_table(figs: list[Row], calcs: list[Row], *, ticker: str = "") -> str
             if point and cells:  # a balance has no year-to-date value
                 cells |= {col: "<td class='n note'>—</td>" for col in columns if col[0] == "year_to_date"}
             basis = f" <span class='small'>({'as of date shown' if point else 'year ended'})</span>"
-            rows.append(_row(esc(METRICS[metric]) + (basis if annual or point else ""), cells, "—"))
+            rows.append(_row(esc(METRICS[metric]) + (basis if annual or point else ""), cells))
         for prefix, label in (HISTORICAL_CALCS if annual else {}).items():
             cells = {}
             for col in columns:
                 if k := by_calc.get(f"{prefix}_{col[1]}"):
                     amount = presentation.amount(k["value"], k["unit"])
                     cells[col] = _cell("calc:" + k["id"], _level(k.get("figure_inputs", [])), amount)
-            rows.append(_row(label, cells, "—"))
+            rows.append(_row(label, cells))
         heads = (end if annual else f"{binding.PERIODS[kind].capitalize()} {end}" for kind, end in columns)
         head = "".join(f"<th class='n'>{esc(heading)}</th>" for heading in heads)
         return f"<div class='wrap'><table><thead><tr><th>Figure</th>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
@@ -292,7 +293,7 @@ def sensitivity_block(val: Row) -> str:
 def _model_dates(val: Row) -> str:
     model, anchor = val["valuation_date"], val.get("discount_anchor")
     if anchor and anchor != model:
-        return f"balance sheet {esc(model)} · discounted to {esc(anchor)}"
+        return f"discounted to {esc(anchor)}, with net cash of that date · latest balance sheet {esc(model)}"
     return esc(model)
 
 
@@ -336,11 +337,17 @@ def market_block(val: Row, grade: Mapping[str, Any], ev: Row) -> str:
             f"the same financial inputs ({_model_dates(val)}). The model cannot establish a consensus forecast.</p></div>")  # fmt: skip
 
 
+def shown_rivals(rows: list[Row]) -> list[Row]:
+    """The company and each rival with at least one verified measure."""
+    measures = ("revenue", "growth", "margin", "pe")
+    return [r for i, r in enumerate(rows) if not i or any((r.get(k) or {}).get("cites") for k in measures)]
+
+
 def rival_block(rows: list[Row]) -> str:
     """The company and its named rivals on the same measures."""
     cols = [("revenue", "Revenue, latest year"), ("growth", "Growth"),
             ("margin", rows[0].get("margin_kind", "Operating margin") if rows else ""), ("pe", "P/E, latest close")]  # fmt: skip
-    rows = [r for i, r in enumerate(rows) if not i or any((r.get(k) or {}).get("cites") for k, _ in cols)]
+    rows = shown_rivals(rows)
     if not rows:
         return ""
     head = "".join(f"<th class='n'>{esc(t)}</th>" for _, t in cols)
@@ -357,11 +364,7 @@ def rival_block(rows: list[Row]) -> str:
         named.setdefault(r["basis"]["text"], []).append(r["name"])
     how = "; ".join(f"{', '.join(names)}: {basis}" for basis, names in named.items() if not numbers_in(basis))
     basis = f"How each rival was identified: {esc(how)}. " if how else ""
-    bank = (
-        "For a bank, revenue is net interest income plus noninterest income. The margin uses net income. "
-        if cols[2][1] == "Net margin"
-        else ""
-    )
+    bank = REPORT_LABELS["bank_comparison"] if cols[2][1] == "Net margin" else ""
     return (f"<h3>The company and its named rivals</h3><div class='wrap'><table><thead><tr><th>Company</th>{head}</tr>"
             f"</thead><tbody>{body}</tbody></table></div><p class='note'>{basis}Revenue, growth and margin come from "
             f"each company's own annual report. {bank}{REPORT_LABELS['peer_comparison']}</p>")  # fmt: skip
@@ -552,7 +555,8 @@ def _text_cell(cell: Row, *, numeric: bool = False, narrative: bool = False, row
     if cell.get("cites") and (text or narrative):
         button = f'<button type="button" class="s" data-c="{esc(" ".join(cell["cites"]))}">{esc(text)}</button>'
         return f'<{tag}{scope} class="{css}">{button}</{tag}>'
-    return f"<{tag}{scope} class='{css} note'>{esc(text or '—')}</{tag}>"
+    text = text or ("Failed its check" if cell.get("failed") else "—")
+    return f"<{tag}{scope} class='{css} note'>{esc(text)}</{tag}>"
 
 
 def _narrative(run: Row, sections: list[Row]) -> list[str]:
@@ -631,6 +635,15 @@ def _report_limits(run: Row) -> list[str]:
     if checks and "filled" not in checks:
         limits.append("Structured filing data was not read for this report.")
     limits.extend(text for key, text in REPORT_LABELS["filing_limits"].items() if checks.get(key))
+    limits.extend(run.get("open_questions", []))
+    score = run.get("scorecard", {})
+    letter = score.get("market", {}).get("valuation", {})
+    bought = any(f["id"] == "growth" and BOUGHT_GROWTH in f.get("unavailable", []) for f in score.get("factors", []))
+    if run["valuation"].get("scenarios"):  # without values there is nothing to qualify
+        if letter.get("status") != "graded":  # the values are hidden with it
+            limits.extend(esc(reason) for reason in letter.get("unavailable", []))
+        elif bought:
+            limits.append(REPORT_LABELS["bought_growth"])
     for missing in run.get("missing", []):
         if missing.startswith("a comparison table"):
             limits.append("A verified peer comparison is unavailable.")
@@ -736,11 +749,7 @@ def build(run: Row) -> str:
     name = company_name(c)
     exch = ", ".join(dict.fromkeys(x for x in c.get("exchanges") or [] if x))  # once each, as SEC records list it
     fy = fiscal_year_label(c, sources, run["figures"])
-    narrative_notice = (
-        "It was researched and written by AI agents, and no person reviewed it. Statements can be wrong."
-        if sections
-        else "This report contains filing figures and results calculated from them."
-    )
+    narrative_notice = REPORT_LABELS["origin_notice"]["agents" if sections else "filings"]
     return f"""<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -762,7 +771,7 @@ Located by AI, found in the filing by an AI reader and checked. Untagged figures
 <h2 id="limits">Limits of this report</h2><ul>{"".join(f"<li>{x}</li>" for x in limits)}</ul>
 {('<h2 id="errata">Errata</h2>' + presentation.items(run["errata"])) if run.get("errata") else ""}
 <h2 id="appendix">Appendix</h2>{methodology}
-<details><summary>Sources cited ({len(src_list)})</summary><ul class="small">{"".join(src_list)}</ul></details>
+<details><summary>Sources of all accepted evidence ({len(src_list)})</summary><ul class="small">{"".join(src_list)}</ul></details>
 <p class="small strip">{_verification_strip(run)} {len(runs)} agent runs took {run["wall_minutes"]:.0f} minutes
 and cost {cost_label(total_cost(runs))} at list prices.</p>
 <p class="note">Informational only; not investment advice. SEC filings from sec.gov.</p>

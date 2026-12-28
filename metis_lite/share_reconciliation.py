@@ -97,26 +97,10 @@ def listed_classes(symbol: str, listings: list[CommonListing]) -> set[str]:
     return matching
 
 
-def _unique(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
-    if not rows or len({r["signed"] for r in rows}) != 1:
-        return None
-    return rows[0]
-
-
 def _component(rows: list[dict[str, Any]], tag: str, *scopes: dict[str, str]) -> dict[str, Any] | None:
     for scope in scopes:
-        matches = [r for r in rows if r["definition"] == "us-gaap:" + tag and r["dimensions"] == scope]
-        if matches:
-            return _unique(matches)
-    return None
-
-
-def net_common_parts(rows: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]] | None:
-    """Return dated issued and treasury share facts with explicit scopes."""
-    issued = _component(rows, ISSUED, {})
-    treasury = _component(rows, TREASURY, {}, _TREASURY_SCOPE)
-    if issued and treasury and 0 <= treasury["signed"] < issued["signed"]:
-        return issued, treasury
+        if matches := [r for r in rows if r["definition"] == "us-gaap:" + tag and r["dimensions"] == scope]:
+            return matches[0] if len({r["signed"] for r in matches}) == 1 else None
     return None
 
 
@@ -146,44 +130,37 @@ def instant_outstanding(dated: list[dict[str, Any]], text: str, *, multi_class: 
     scoped = [r for r in direct if set(r["dimensions"]) == {CLASS_AXIS}]
     if multi_class:
         return entity + scoped
-    if entity and not equity:
+    issued = _component(dated, ISSUED, {})
+    if equity and entity and issued:
+        gross = issued["signed"]
+        tolerance = rounding(issued)
+        for other, candidate, explicitly_net in (
+            (
+                entity,
+                equity,
+                "shares are net of treasury shares" in text.lower()
+                and all(re.match(r"Balances? (?:at|as of)\b", r["row_text"], re.I) for r in equity),
+            ),
+            (
+                equity,
+                entity + scoped,
+                all(re.search(r"\boutstanding\b", r["row_text"], re.I) for r in entity)
+                and any(r["signed"] != gross for r in entity),
+            ),
+        ):
+            if explicitly_net and all(abs(r["signed"] - gross) <= rounding(r) + tolerance for r in other):
+                return candidate
+    treasury = _component(dated, TREASURY, {}, _TREASURY_SCOPE)
+    if entity or scoped or equity or not issued or not treasury or not 0 <= treasury["signed"] < issued["signed"]:
         return direct
-    if equity and entity:
-        issued = _component(dated, ISSUED, {})
-        if issued:
-            gross = issued["signed"]
-            tolerance = rounding(issued)
-            for other, candidate, explicitly_net in (
-                (
-                    entity,
-                    equity,
-                    "shares are net of treasury shares" in text.lower()
-                    and all(re.match(r"Balances? (?:at|as of)\b", r["row_text"], re.I) for r in equity),
-                ),
-                (
-                    equity,
-                    entity + scoped,
-                    all(re.search(r"\boutstanding\b", r["row_text"], re.I) for r in entity)
-                    and any(r["signed"] != gross for r in entity),
-                ),
-            ):
-                if explicitly_net and all(abs(r["signed"] - gross) <= rounding(r) + tolerance for r in other):
-                    return candidate
-        return direct
-    if scoped or equity:
-        return direct
-    parts = net_common_parts(dated)
-    if not parts:
-        return direct
-    issued, treasury = parts
-    decimals = [r.get("decimals", "") for r in parts]
-    precision = [int(d) for d in decimals if DECIMALS.fullmatch(str(d))]
+    parts = [issued, treasury]
+    precision = [int(r["decimals"]) for r in parts if DECIMALS.fullmatch(str(r.get("decimals", "")))]
     return [
         {
             **issued,
             "definition": "us-gaap:" + OUTSTANDING,
             "signed": issued["signed"] - treasury["signed"],
-            "share_components": list(parts),
+            "share_components": parts,
             "decimals": str(min(precision) - 1) if len(precision) == 2 else str(min(precision)) if precision else "INF",
         }
     ]

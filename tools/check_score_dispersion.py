@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from metis_lite import scorecard
+from metis_lite import financial_factors, scorecard
 from tools.check_scorecard_dev import replay_inputs
 
 DEVELOPMENT = ("COST", "JPM", "O", "NVDA", "EXPE", "TSM", "RIVN", "CAT")
@@ -24,7 +24,8 @@ def ceiling_ok(scores: list[float]) -> bool:
 def old_margin(facts: scorecard.Facts) -> str:
     try:
         latest = facts.dates(1)
-        value = scorecard._ratio(facts.series("operating_income", latest)[0], facts.series("revenue", latest)[0])
+        profit, sales = facts.series("operating_income", latest)[0], facts.series("revenue", latest)[0]
+        value = financial_factors._ratio(profit, sales)
     except scorecard.Unavailable as exc:
         return f"Unavailable ({exc})"
     return f"{value:.3f}% ({scorecard.interpolate(value, LEGACY_MARGIN_KNOTS):.3f} points)"

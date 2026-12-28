@@ -149,6 +149,17 @@
     "NASDAQ GLOBAL MARKET": "XNAS",
     "NASDAQ CAPITAL MARKET": "XNAS"
   },
+  "yahoo_mics": {
+    "NMS": "XNAS",
+    "NGM": "XNAS",
+    "NCM": "XNAS",
+    "NYQ": "XNYS",
+    "ASE": "XASE",
+    "TEX": "TXSE",
+    "PCX": "ARCX",
+    "BTS": "BATS",
+    "BATS": "BATS"
+  },
   "currency_names": {
     "new taiwan dollars": "TWD",
     "danish kroner": "DKK",

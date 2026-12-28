@@ -6,24 +6,34 @@ import calendar
 import datetime as dt
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import asdict, dataclass
 from functools import cache
 from itertools import pairwise
 from typing import Any, cast
 
+from . import captive_finance
 from . import scenario_drivers as drivers
 from .assumptions import DRIVERS, POLICY_VERSION, REVENUE_GROWTH_CAP, SCENARIOS, coverage, parameter
-from .figures import Calc, Row, book_equity, rounded, trailing_parts
+from .figures import Calc, Row, book_equity, fmt, rounded, trailing_parts
 from .financial_history import BRIDGE_BALANCES, dated_balance
-from .input_confidence import GROUPS, valuation_share_counts, valuation_share_restriction, weakest
+from .input_confidence import (
+    GROUPS,
+    dilution,
+    split_between,
+    standard_balance,
+    valuation_share_counts,
+    valuation_share_restriction,
+    weakest,
+)
 from .market_metrics import price_calc
 from .reference_data import REPORT_LABELS, bank_method
 from .scenario_records import DriverObservation, ScenarioOutcome, ScenarioResult
 from .scorecard_inputs import finite_number
 from .valuation import CASE_NAMES, bank_rows, dcf_rows, fiscal_anchor, present_value, sensitivity, solve
 
+NOTES: dict[str, str] = REPORT_LABELS["m4_notes"]
 OUT_OF_ORDER = "At this company's record, faster growth lowers value, so the three cases do not form a range."
 
 
@@ -72,9 +82,7 @@ def fiscal_periods(anchor: str, fiscal_end: str, ends: list[dt.date]) -> tuple[l
 def _bridge(figures: list[Row], end: str, sources: Row | None = None) -> Row:
     """Return the equity bridge and the filed state of each required senior claim."""
     components, assumptions, claims, problems = [], [], {}, []
-    treatments = {
-        "carrying_basis": "Cash and securities outside operations add to enterprise value. Borrowings and senior equity claims reduce it. Operating leases remain in operating profit."
-    }
+    treatments = {"carrying_basis": NOTES["carrying_basis"]}
     for metric, name, sign in BRIDGE_BALANCES:
         claim = dated_balance(figures, metric, name, end, sources)
         state = claim["state"]
@@ -93,9 +101,14 @@ def _bridge(figures: list[Row], end: str, sources: Row | None = None) -> Row:
         if state not in ("unresolved", "bounded", "included"):
             components.append({"name": name, "value": sign * claim["value"]}
                               | {k: claim[k] for k in ("inputs", "period_end", "confidence", "basis")})  # fmt: skip
+    year = fiscal_anchor(figures, False)  # a finance arm last reported before this year end may have been sold
+    if any(f["metric"] == captive_finance.SCOPE and f["value"] == 1 and f["period_end"] >= year for f in figures):
+        problems.append(NOTES["finance_arm"].format(end=end))
     if assumptions:
         treatments["unreported_adjustments"] = "Estimated: no separate adjustment for " + ", ".join(assumptions) + "."
+    omitted = _omitted_investments(figures, year, end, claims, sources)
     return dict(
+        **({"omitted": omitted} if omitted else {}),
         value=None if problems else sum(c["value"] for c in components),
         period_end=end, components=components, claims=claims, problems=problems, treatments=treatments,
         confidence="Estimated" if assumptions or any(c["state"] in {"bounded", "unresolved", "estimated"} for c in claims.values())
@@ -103,6 +116,24 @@ def _bridge(figures: list[Row], end: str, sources: Row | None = None) -> Row:
         inputs=list(dict.fromkeys(i for c in claims.values() for i in c["inputs"])),
         formula="signed sum of separately filed carrying balances",
     )  # fmt: skip
+
+
+def _omitted_investments(figures: list[Row], year: str, end: str, claims: Row, sources: Row | None) -> Row | None:
+    """Return the latest filed long-term investments that the bridge leaves out, less securities it already counts."""
+    metric = "long_term_investments"
+    days = [f["period_end"] for f in figures if f["metric"] == metric and year <= f["period_end"] <= end]
+    if not days:
+        return None
+    if not (held := standard_balance(figures, metric, end := max(days))):
+        return dict(value=None, period_end=end)
+    total, inputs, counted = held["value"], held["inputs"], 0
+    if any(f["id"] in inputs and f["authority"]["basis"].endswith(":LongTermInvestments") for f in figures):
+        securities, name, _ = BRIDGE_BALANCES[-1]  # this tag is the total, so it includes securities of the same day
+        same_day = dated_balance(figures, securities, name, end, sources)
+        if same_day["value"] is None and claims.get(name, {}).get("value"):
+            return dict(value=None, period_end=end)
+        counted, inputs = same_day["value"] or 0, [*inputs, *same_day["inputs"]]
+    return dict(value=total - counted, counted=counted, inputs=inputs, period_end=end) if total > counted else None
 
 
 def bridge_authorities(valuation: Row) -> dict[str, Row]:
@@ -168,15 +199,15 @@ def model_basis(figs: list[Row], company: Row, ends: list[dt.date], reported_qua
         if not anchor:
             reason = "No verified comparable fiscal year"
         elif restriction := valuation_share_restriction(figs):
-            reason = (
-                f"{restriction}. No filed economic common share count for the valuation was established at {anchor}."
-            )
+            reason = NOTES["restricted_shares"].format(restriction=restriction, anchor=anchor)
         elif any(len(r.get("share_classes", [])) > 1 for r in figs if r["metric"] in GROUPS["shares"]):
             reason = f"The filings lack a complete dated share count supported by equal, nonzero diluted earnings per share for each outstanding class at {anchor}."
         else:
             reason = f"No comparable common share count was available at {anchor}"
         result.header["problems"].append(reason)
         return result
+    if not bank and not shares.get("diluted") and (extra := dilution(figs)):
+        shares["dilution"] = extra
     result.header.update(shares=shares, share_basis=f"{company['ticker']}:economic-common:{shares['period_end']}")
     try:
         opening = _dated_opening(figs, bank, fiscal, anchor, ends, shares, sources)
@@ -189,34 +220,49 @@ def model_basis(figs: list[Row], company: Row, ends: list[dt.date], reported_qua
         result.header["calendar_source"] = "observed fiscal calendar" if ends else "same month/day as last fiscal close"
         result.header["discount_anchor"] = (opening.periods[0][0] - dt.timedelta(days=1)).isoformat()
         result.opening = opening
+        opened = opening.start["end"]
+        if not bank and opened != anchor:  # net cash is from the opening date, so the shares then matter too
+            days = sorted({f["period_end"] for f in figs if f["metric"] in GROUPS["shares"]})
+            counts = (valuation_share_counts([f for f in figs if f["period_end"] <= day], day, ticker=company["ticker"])
+                      for day in (opened, *(day for day in days if day > opened)))  # fmt: skip
+            # The first count after that date stands in for a missing one. A diluted average is no share count.
+            then = next((c for c in counts if c and c.get("diluted") == shares.get("diluted")), shares)
+            first, last = then["period_end"], shares["period_end"]
+            if first < last and not split_between(figs, first, last):
+                known = {key: then[key] for key in ("period_end", "value", "inputs")}
+                shares["comparisons"] = [*shares.get("comparisons", []), known]
+            else:
+                shares["unchecked"] = opened
     return result
 
 
 def _materiality(
-    bridge: Row, shares: Row, equity: float, rate_effect: tuple[str, float] | None = None, *, case: str = "base"
+    bridge: Row, shares: Row, equity: float, other: Sequence[tuple[str, float]] = ()
 ) -> tuple[list[str], list[str]]:
     effects = [
         (f"Uncertainty in {name} at {bridge['period_end']}", claim["upper"] / equity)
         for name, claim in bridge.get("claims", {}).items() if equity > 0 and claim.get("upper")
     ]  # fmt: skip
     effects.extend((
-            f"Using common shares at {old['period_end']} in place of the filed count at {shares['period_end']}",
-            abs(shares["value"] / old["value"] - 1),
-        ) for old in shares.get("comparisons", []) if equity > 0 and old["value"] != shares["value"])  # fmt: skip
-    if rate_effect:
-        effects.append(rate_effect)
+            f"Using common shares at {day} in place of the filed count at {shares['period_end']}",
+            abs(shares["value"] / old - 1),
+        ) for day, old in dict.fromkeys((c["period_end"], c["value"]) for c in shares.get("comparisons", []))
+        if equity > 0 and old != shares["value"])  # fmt: skip
+    if (extra := shares.get("dilution")) and extra["effect"] > 0 and equity > 0:
+        effects.append((f"Leaving out the options, awards and convertibles that diluted the year to {extra['period_end']}", extra["effect"]))  # fmt: skip
+    effects.extend(other)
     problems: list[str] = []
     estimates = [c["evidence"] for c in bridge.get("claims", {}).values() if c["state"] == "estimated"]
     for name, effect in effects:
         messages = problems if effect > 0.05 and not math.isclose(effect, 0.05) else estimates
         magnitude = "less than 0.1%" if 0 < effect < 0.001 else f"up to {rounded(effect * 100, 1)}%"
-        messages.append(f"{name} could move the {case} value per share by {magnitude}.")
+        messages.append(f"{name} could move the base value per share by {magnitude}.")
+    if opened := shares.get("unchecked"):
+        estimates.append(NOTES["unchecked_shares"].format(opened=opened))
     day = shares["period_end"]
     days = abs((dt.date.fromisoformat(day) - dt.date.fromisoformat(bridge.get("period_end") or day)).days)
     if shares.get("diluted"):
-        estimates.append(
-            f"Value per share uses filed diluted weighted-average common shares for the period ended {day}."
-        )
+        estimates.append(NOTES["diluted_shares"].format(day=day))
     elif days and ("comparisons" not in shares or days > 120 or not estimates):
         estimates.append(f"The filed share count is dated {shares['period_end']}, {days} days from the balance sheet.")
     return problems, estimates
@@ -234,12 +280,10 @@ def _dated_opening(
         start = dict(**book, period=f"common book at {anchor}")
         bridge: Row = dict(value=0.0, period_end=anchor, inputs=[], treatments={})
     else:
-        bridge = _bridge(figs, anchor, sources)
         start = _start_general(figs, anchor, fiscal) or _start_general(figs, fiscal, fiscal)
         if start is None:
-            raise ValueError(
-                f"Aligned operating profit and sales are unavailable for the fiscal year ended {fiscal or anchor}."
-            )
+            raise ValueError(NOTES["unaligned"].format(end=fiscal or anchor))
+        bridge = _bridge(figs, start["end"], sources)  # net cash of the day the forecast starts from
     periods, fraction = fiscal_periods(start["end"], fiscal or anchor, ends)
     return OpeningModel(bank, periods, fraction, shares, start, bridge)
 
@@ -284,7 +328,15 @@ def _publish_cases(
         return _project(start, vals, model.fraction, bank, bridge["value"])[3]
 
     equity = base["equity_value"]
-    rate_effect = None
+    effects = []
+    opened, measured = result.get("discount_anchor", result["valuation_date"]), result["valuation_date"]
+    if opened != measured:
+        years = (dt.date.fromisoformat(measured) - dt.date.fromisoformat(opened)).days / 365
+        growth = (1 + base_drivers[rate_name] / 100) ** years
+        # Debt stays the same size while the firm's value grows, so it raises the effect on the shares.
+        later = max(equity * growth, base.get("enterprise_value", 0) * growth + bridge["value"])
+        effect = later / equity - 1 if equity else math.inf if later else 0
+        effects.append((NOTES["date_gap"].format(opened=opened, measured=measured), effect))
     if rate and rate.get("estimate"):
         shift = rate["uncertainty"]
         # Reprice with the sensitivity table's cash flows across the plausible borrowing-cost range.
@@ -294,22 +346,25 @@ def _publish_cases(
             effect = max(moves) / equity if equity else (math.inf if any(moves) else 0)
         except (ValueError, ArithmeticError):
             effect = math.inf
-        rate_effect = (f"Uncertainty in borrowing cost at {result['valuation_date']}", effect)
-    problems, estimates = _materiality(bridge, shares, equity, rate_effect)
-    if problems and bank:
-        result["problems"].extend(problems)
-        return
-    if rate_effect and rate:
+        effects.append((f"Uncertainty in borrowing cost at {measured}", effect))
+    problems, estimates = _materiality(bridge, shares, equity, effects)
+    if rate and rate.get("estimate"):
         estimates.insert(0, rate["estimate"])
     if result.get("calendar_source", "").startswith("same month"):
-        estimates.append(
-            f"Projected fiscal year ends use the month and day of the last filed fiscal close, {result['fiscal_anchor']}."
-        )
-    if result.get("discount_anchor", result["valuation_date"]) != result["valuation_date"]:
-        estimates.append(
-            f"The forecast starts with a full fiscal year after {start['end']} because comparable interim sales and operating profit were unavailable."
-        )
-    if estimates:
+        estimates.append(NOTES["calendar"].format(close=result["fiscal_anchor"]))
+    omitted = bridge.get("omitted")
+    if omitted and omitted["value"] is None:
+        estimates.append(NOTES["unsettled_investments"].format(day=omitted["period_end"]))
+    elif omitted:
+        omitted["per_share"], added = omitted["value"] / shares["value"], bridge["value"] + omitted["value"]
+        omitted["cases"] = {case: _project(start, row["drivers"], model.fraction, bank, added)[3] / shares["value"]
+                            for case, row in resolved.items()}  # fmt: skip
+        held, each = fmt(omitted["value"], "usd"), fmt(omitted["per_share"], "usd_per_share")
+        less = NOTES["counted_securities"].format(fmt(omitted["counted"], "usd")) if omitted["counted"] else ""
+        note = NOTES["omitted_investments"].format(held=held, day=omitted["period_end"], less=less, each=each)
+        omitted["note"] = note
+        estimates.append(note)
+    if estimates and not (bank and problems):  # a blocked bank model states only what blocks it
         cast(Row, result)["estimates"] = estimates
     if problems:
         result["problems"].extend(problems)
@@ -474,19 +529,18 @@ def add_market_cross_checks(val: Row, price: Row, capital: list[Row] | None = No
     if not capital:
         val["calcs"].append(asdict(quote))
     # Keep m4 metadata reproducible. The report explains both closes separately, using the numeric inputs.
-    notes = REPORT_LABELS["m4_notes"]
     target, low, high = price_driver(base)
     if (root := implied_driver(val, quote.value)) is not None:
         implied = Calc("implied_" + target, f"Price-implied {target.replace('_', ' ')} (judgment)", root, "percent",
                        "Reprice the base cash flows until common value per share equals the dated close",
                        ["calc:value_per_share_base", "calc:fiscal_close_price"])  # fmt: skip
         val["calcs"].append(asdict(implied))
-        cap = notes["above_cap"].format(REVENUE_GROWTH_CAP) if root > REVENUE_GROWTH_CAP else ""
-        val["implied_note"] = notes[target].format(rounded(root, 1), cap, rounded(base["drivers"][target], 1))
+        cap = NOTES["above_cap"].format(REVENUE_GROWTH_CAP) if root > REVENUE_GROWTH_CAP else ""
+        val["implied_note"] = NOTES[target].format(rounded(root, 1), cap, rounded(base["drivers"][target], 1))
     else:
-        val["implied_note"] = notes["unmatched"].format(
+        val["implied_note"] = NOTES["unmatched"].format(
             "year-one sales growth" if target == "revenue_growth" else "return on equity", low, high
         )
         with suppress(ValueError, ArithmeticError):
             if target == "revenue_growth" and case_price(val, "base", revenue_growth=high) < quote.value:
-                val["implied_note"] += notes["too_high"]
+                val["implied_note"] += NOTES["too_high"]
