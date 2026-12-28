@@ -244,9 +244,10 @@ def _materiality(
         for name, claim in bridge.get("claims", {}).items() if equity > 0 and claim.get("upper")
     ]  # fmt: skip
     effects.extend((
-            f"Using common shares at {old['period_end']} in place of the filed count at {shares['period_end']}",
-            abs(shares["value"] / old["value"] - 1),
-        ) for old in shares.get("comparisons", []) if equity > 0 and old["value"] != shares["value"])  # fmt: skip
+            f"Using common shares at {day} in place of the filed count at {shares['period_end']}",
+            abs(shares["value"] / old - 1),
+        ) for day, old in dict.fromkeys((c["period_end"], c["value"]) for c in shares.get("comparisons", []))
+        if equity > 0 and old != shares["value"])  # fmt: skip
     if (extra := shares.get("dilution")) and extra["effect"] > 0 and equity > 0:
         effects.append((f"Leaving out the options, awards and convertibles that diluted the year to {extra['period_end']}", extra["effect"]))  # fmt: skip
     effects.extend(other)
@@ -360,11 +361,10 @@ def _publish_cases(
                             for case, row in resolved.items()}  # fmt: skip
         held, each = fmt(omitted["value"], "usd"), fmt(omitted["per_share"], "usd_per_share")
         less = NOTES["counted_securities"].format(fmt(omitted["counted"], "usd")) if omitted["counted"] else ""
-        omitted["note"] = NOTES["omitted_investments"].format(
-            held=held, day=omitted["period_end"], less=less, each=each
-        )
-        estimates.append(omitted["note"])
-    if estimates and not (bank and problems):
+        note = NOTES["omitted_investments"].format(held=held, day=omitted["period_end"], less=less, each=each)
+        omitted["note"] = note
+        estimates.append(note)
+    if estimates and not (bank and problems):  # a blocked bank model states only what blocks it
         cast(Row, result)["estimates"] = estimates
     if problems:
         result["problems"].extend(problems)

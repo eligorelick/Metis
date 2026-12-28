@@ -7,7 +7,7 @@ import threading
 import pytest
 from test_pipeline import make_run
 
-from metis_lite import agents, scorecard, sec, verify, web
+from metis_lite import agents, filing_recovery, input_confidence, meaning, scorecard, sec, verify, web
 
 SUPPORTED = {"verdict": "supported", "reason": "fixture"}
 
@@ -136,3 +136,48 @@ def test_a_redirect_is_judged_by_the_page_it_ends_on(tmp_path, monkeypatch, barr
         page = web.fetch_page(f"http://127.0.0.1:{server.server_port}/start", tmp_path, tmp_path / "cache")
         server.shutdown()
     assert ("not used as a source" in page["error"]) if barred else page["host"] == "localhost"
+
+
+def excise_statement(net, *, tag="us-gaap:ExciseAndSalesTaxes", label="Less: excise taxes"):
+    """Sales figures that a 10-K gives before and after excise taxes, as the figure checks receive them."""
+    lines = (("Sales", "us-gaap:Revenues", 1000), (label, tag, 100),
+             ("Revenues net of excise taxes", "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax", net),
+             ("Diluted", "us-gaap:EarningsPerShareDiluted", 2))  # fmt: skip
+    rows = "".join(
+        f'<tr><td>{name}</td><td><nonFraction name="{basis}" contextRef="y" unitRef="usd" scale="6">{value}'
+        "</nonFraction></td></tr>" for name, basis, value in lines)  # fmt: skip
+    xml = ('<html><context id="y"><identifier>7</identifier><startDate>2025-01-01</startDate><endDate>2025-12-31'
+           f'</endDate></context><unit id="usd"><measure>USD</measure></unit><table>{rows}</table></html>')  # fmt: skip
+    source = dict(cik=7, accession="0000000007-26-000001", form="10-K", filed="2026-02-01", period="2025-12-31",
+                  url="https://www.sec.gov/Archives/edgar/data/7/000000000726000001/a.htm", kind="sec")  # fmt: skip
+    found = filing_recovery.primary_observations(meaning.InlineFiling(xml.encode(), 7), source, "", "USD")
+    figures = [row for row in found if row["metric"] == "revenue"]
+    return [{**row, "id": f"sec_data.primary_{n}", "authority": dict(
+        cik="7", unit="USD", start="2025-01-01", end="2025-12-31", filed="2026-02-01", basis=row["definition"],
+        accession="0000000007-26-000001")} for n, row in enumerate(figures)]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("tag", "label"),
+    [("us-gaap:ExciseAndSalesTaxes", "Less: excise taxes"), ("x:ExciseTaxesOnProducts", "Taxes on products"),
+     ("x:Deduction", "Excise duties")],
+    ids=["both", "tag-only", "label-only"],
+)  # fmt: skip
+def test_sales_before_excise_taxes_are_not_used_as_revenue(tag, label):
+    rows = excise_statement(900, tag=tag, label=label)
+    input_confidence._exclude_gross_sales(rows)
+    usable = [row["value"] for row in rows if not row.get("confidence_blocker")]
+    assert usable == [900e6] and len(rows) == 2
+    (blocked,) = [row["confidence_blocker"] for row in rows if row.get("confidence_blocker")]
+    assert "deducts excise taxes from these sales" in blocked
+
+
+def test_neither_sales_figure_is_used_when_the_excise_deduction_does_not_add_up():
+    rows = excise_statement(850)
+    input_confidence._exclude_gross_sales(rows)
+    assert len(rows) == 2 and all("does not reconcile to net sales" in row["confidence_blocker"] for row in rows)
+
+
+def test_a_deduction_that_is_not_an_excise_tax_leaves_both_figures_alone():
+    rows = excise_statement(900, tag="x:SalesReturns", label="Less: returns")
+    assert len(rows) == 2 and not any("gross_sales" in row or "unreconciled_excise" in row for row in rows)

@@ -28,14 +28,14 @@
 
 ### Fixes
 
-- A valuation uses one date for its forecast, discounting and net cash. When only an earlier fiscal close has comparable sales and operating profit, the net cash of that close is used. The values are withheld when the gap, or shares issued or bought back since then, could move the middle value by more than 5%. The test counts debt, and the report says when there is only one share count to compare.
+- A valuation uses one date for its forecast, discounting and net cash. When only an earlier fiscal close has comparable sales and operating profit, the net cash of that close is used. The values are withheld when the gap, or shares issued or bought back since then, could move the middle value by more than 5%. The test counts debt, and the report says when the filings do not allow that comparison.
 - Values are withheld when options, awards and convertibles would lower the value per share by more than 5%, or when the company has a large finance arm, which the model cannot value separately.
 - Filed long-term investments left out of the values are stated per share, after the securities of the same date that the values count, with a link to the filed amounts. The valuation letter and values are withheld when adding them would change the letter. When the filed amounts conflict, the report says the investments are left out.
 - When the valuation letter is withheld, the writer and the sentence checker no longer receive the case values, so the text cannot state a value that the report leaves out.
 - Provider output that is cut off or unreadable no longer ends a run for good, unless the damaged text shows paid use. Signing out of Claude or reaching its usage limit no longer counts as a failed attempt at a stage. A timeout does, unless the usage limit was reached first.
 - A Codex research answer is saved before its pages are archived, so a failed download no longer pays for the answer again. A repair that failed twice leaves the original rejections in place and the report continues.
 - Moving research to another model gives the areas that had failed a new try.
-- A rerun stopped by a sign-in or run-history problem no longer removes the finished report. A model cannot be switched while the report is running.
+- A rerun that cannot start because of a sign-in or run-history problem no longer removes the finished report. Once a step is being redone, the old report goes, as before. A model cannot be switched while the report is running.
 - Dropped quotations give back their words to the page's 40-word allowance, and claims that were waiting for it are checked. An agent that uses one ID for two claims no longer loses the second. A repair can change only the claims it was asked about. A claim whose page was never saved can be repaired.
 - When a checker answers twice for one claim, the rejection counts. When a passage appears more than once in a filing, the checker sees the headings above each copy, up to four, and is told when there are more.
 - A sentence is removed as a repeat only when another sentence in the section holds all of its words in the same order. The sentence checker also reviews paragraph headings.

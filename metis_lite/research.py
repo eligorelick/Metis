@@ -107,11 +107,12 @@ def question_outcomes(run_dir: Path, playbook: str | None, kept: list[dict[str, 
             answered.add(qid.casefold())
     said = {qid.casefold(): "failed" for data in files for claim in data.get("claims", [])
             for qid in QUESTION_ID.findall(claim.get("question", ""))}  # fmt: skip
-    for row in (row for data in files for row in data.get("unanswered", [])):
-        for qid in map(str.casefold, QUESTION_ID.findall(row["question"])):
-            said.setdefault(qid, row["reason"])  # an answer that was dropped is not a missing answer
-            if row["reason"] == "not_applicable" and row["detail"].strip():
-                said[qid] = "closed"
+    for spec, data in zip(SPECS, files, strict=True):
+        own = {qid.casefold() for qid, _ in questions_for(spec, playbook)}  # another agent's word closes nothing
+        for row in data.get("unanswered", []):
+            why = "closed" if row["reason"] == "not_applicable" and row["detail"].strip() else row["reason"]
+            for qid in own.intersection(map(str.casefold, QUESTION_ID.findall(row["question"]))):
+                said.setdefault(qid, why)  # an answer that was dropped is not a missing answer
     return {qid: "answered" if qid.casefold() in answered else said.get(qid.casefold(), "silent")
             for spec in SPECS for qid, _ in questions_for(spec, playbook)}  # fmt: skip
 

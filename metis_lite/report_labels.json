@@ -231,6 +231,7 @@
     "no_borrowing_cost": "A comparable recent interest expense and carrying borrowing balance are required to derive the cost of capital.",
     "out_of_range": "The derived discount rate falls outside the valuation model's supported range."
   },
+  "primary_figure_source": "Primary-issuer figures require a filed observation or verified filing-reader answer.",
   "closed_program": "The program was closed while this report was being made. Press Resume to carry on.",
   "m4_notes": {
     "carrying_basis": "Cash and securities outside operations add to enterprise value. Borrowings and senior equity claims reduce it. Operating leases remain in operating profit.",
@@ -245,7 +246,7 @@
     "finance_arm": "The company has a large finance arm at {end}. This model cannot value its lending and debt apart from the rest.",
     "restricted_shares": "{restriction}. No filed economic common share count for the valuation was established at {anchor}.",
     "diluted_shares": "Value per share uses filed diluted weighted-average common shares for the period ended {day}.",
-    "unchecked_shares": "Shares issued after {opened} could not be checked: only one comparable share count was filed.",
+    "unchecked_shares": "Shares issued after {opened} could not be fully checked: the filings have no two comparable share counts that cover all the time since then.",
     "omitted_investments": "These values leave out filed long-term investments of {held} at {day}{less}, carried at {each} a share before tax.",
     "counted_securities": ", after {0} of securities counted with cash",
     "unsettled_investments": "These values leave out long-term investments filed at {day}. Their amount could not be settled."

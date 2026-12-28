@@ -288,7 +288,7 @@ def test_the_first_share_count_after_the_opening_date_stands_in_for_a_missing_ea
 
 def test_a_report_says_when_no_earlier_share_count_could_be_compared():
     result = value(issuer(quarter="2026-03-31", interim=False), "2026-03-31")
-    assert any("share count" in n and "after 2025-12-31 could not be checked" in n for n in result["estimates"])
+    assert any("share count" in n and "after 2025-12-31 could not be fully checked" in n for n in result["estimates"])
 
 
 def test_long_term_investments_with_two_filed_amounts_are_mentioned():
@@ -329,7 +329,7 @@ def test_last_years_diluted_average_is_not_taken_for_a_share_count():
     # The dilution check already covers options. Comparing the average with the cover would count them twice.
     result = value(issuer(*share_years(102, 106), quarter="2026-03-31", interim=False), "2026-03-31")
     assert base(result) > 0
-    assert any("after 2025-12-31 could not be checked" in n for n in result["estimates"])
+    assert any("after 2025-12-31 could not be fully checked" in n for n in result["estimates"])
 
 
 def securities(amount, end=QUARTER):
@@ -385,3 +385,48 @@ def test_the_writer_never_receives_values_that_the_report_withholds(withheld):
     text = f"In the base scenario a share is worth {shown[1]}."
     assert bool(writer.check_sentence({"text": text, "cites": ["scenario:base"]}, ev)) == withheld
     assert (shown[1] in str(report._judgment_panel(judgments))) != withheld
+
+
+@pytest.mark.parametrize("filings", [1, 2])
+def test_one_earlier_share_count_is_given_as_a_reason_only_once(filings):
+    counts = [share_count("2026-02-10", 90) for _ in range(filings)]
+    for number, row in enumerate(counts):
+        row["authority"]["accession"] = f"0000000001-26-00000{number}"
+    result = value(late_cover(*counts), "2026-03-31")
+    assert len([p for p in result["problems"] if "2026-02-10" in p]) == 1
+
+
+def test_a_split_does_not_make_the_report_deny_a_count_that_it_compared():
+    rows = late_cover(share_count("2025-10-31", 50), share_count("2026-02-10", 98))
+    result = value(rows, "2026-03-31", {"splits": [{"date": "2026-01-20"}]})
+    notes = " ".join(result["estimates"])
+    assert "at 2026-02-10 in place of" in notes and "only one" not in notes
+    assert "no two comparable share counts that cover all the time since then" in notes
+
+
+def test_a_different_count_of_the_same_date_still_withholds_the_value():
+    """The balance sheet gives 85 shares at the close, where the comparable diluted average is 108."""
+    rows = [row for row in issuer(quarter="2026-03-31", interim=False) if row["metric"] != "common_shares_outstanding"]
+    close = share_count("2025-12-31", 85)
+    close["authority"]["basis"] = "us-gaap:CommonStockSharesOutstanding"
+    averages = fig("diluted_shares", "2025-12-31", 108), fig("diluted_shares", "2026-03-31", 110, "year_to_date")
+    result = value([*rows, close, *averages], "2026-03-31")
+    assert any("2025-12-31" in p and "up to 29.4%" in p for p in result["problems"]) and not result["scenarios"]
+
+
+def test_two_counts_filed_for_one_date_are_both_compared():
+    for counts in ((90, 99), (99, 90)):
+        pair = [share_count("2026-02-10", count) for count in counts]
+        for number, row in enumerate(pair):
+            row["authority"]["accession"] = f"0000000001-26-00000{number}"
+        result = value(late_cover(*pair), "2026-03-31")
+        assert {c["value"] for c in result["shares"]["comparisons"]} == {90, 99}
+        assert any("2026-02-10" in p and "up to 11.1%" in p for p in result["problems"])
+
+
+def test_a_single_count_at_the_close_is_not_called_missing():
+    rows = [row for row in issuer(quarter="2026-03-31", interim=False) if row["metric"] != "common_shares_outstanding"]
+    (note,) = [
+        n for n in value([*rows, share_count("2025-12-31", 100)], "2026-03-31")["estimates"] if "Shares issued" in n
+    ]
+    assert "no two comparable share counts" in note and "or earlier" not in note

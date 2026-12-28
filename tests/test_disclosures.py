@@ -1,5 +1,10 @@
 """What a report says beside a grade or a value that rests on incomplete or unusual evidence."""
 
+import ast
+import importlib
+import string
+from pathlib import Path
+
 import pytest
 from test_price_checks import evidence, model
 
@@ -78,3 +83,24 @@ def test_a_report_without_values_does_not_warn_that_its_values_are_too_high(valu
     assert not any("acquired sales" in line for line in limits) and "No values." not in limits
     run["scorecard"]["market"]["valuation"] = {}  # an older scorecard without a valuation letter
     assert not any("acquired sales" in line for line in report._report_limits(run))
+
+
+def test_every_saved_message_is_filled_with_the_names_it_uses():
+    """The type checker sees a wrong name in an f-string, but not in a message kept in a data file."""
+    checked = []
+    for path in sorted(Path(report.__file__).parent.glob("*.py")):
+        names = vars(importlib.import_module(f"metis_lite.{path.stem}")) if path.stem != "__main__" else {}
+        for call in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr == "format"):
+                continue
+            if not isinstance(call.func.value, ast.Subscript) or any(k.arg is None for k in call.keywords):
+                continue
+            try:
+                template = eval(ast.unparse(call.func.value), dict(names))
+            except NameError:  # the key is known only when the code runs
+                continue
+            fields = [name for _, name, _, _ in string.Formatter().parse(template) if name is not None]
+            given = {str(n) for n in range(len(call.args))} | {k.arg for k in call.keywords}
+            assert set(fields) <= given, f"{path.name}:{call.lineno}"
+            checked.append(template)
+    assert len(checked) >= 20

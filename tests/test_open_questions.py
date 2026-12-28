@@ -160,3 +160,17 @@ def test_a_search_that_found_nothing_is_not_a_statement_about_the_company(tmp_pa
     kept = answers(tmp_path, None, skip=("G05.04",), unanswered=[said("G05.04", "not_disclosed")])
     line = research.open_questions(tmp_path, None, kept)[1]
     assert "does not disclose" not in line and "found no disclosure" in line
+
+
+def test_only_the_agent_that_was_asked_a_question_can_close_it(tmp_path):
+    kept = answers(tmp_path, None, skip=("G09.06",), unanswered=[said("G09.06", "not_found")])
+    other = dict(claims=[], unanswered=[said("G09.06", "not_applicable", "Belongs to the risks agent.")])
+    (tmp_path / "agents/business.json").write_text(json.dumps(other), encoding="utf-8")
+    assert research.question_outcomes(tmp_path, None, kept)["G09.06"] == "not_found"
+
+
+def test_an_answer_that_failed_its_check_is_not_closed_as_not_applicable(tmp_path):
+    kept = answers(tmp_path, None, skip=("G05.04",))
+    lost = dict(claims=[dict(id="C1", question="G05.04")], unanswered=[said("G05.04", "not_applicable")])
+    (tmp_path / "agents/financials.json").write_text(json.dumps(lost), encoding="utf-8")
+    assert research.question_outcomes(tmp_path, None, kept)["G05.04"] == "failed"

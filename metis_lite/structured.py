@@ -15,7 +15,7 @@ from . import xbrl_facts as xbrl
 from .figures import METRICS, SCALES, DerivationInput, FiledFigure, Row
 from .filing_inputs import cache_path, dated_sources, include_filed_statements
 from .filing_types import FilingSource, row_authority
-from .reference_data import bank_method
+from .reference_data import REPORT_LABELS, bank_method
 from .sec import COMPANY_FACTS, FORM_10K, SecClient, _read_index, _write_index
 from .text import parse_number
 from .xbrl_facts import SOURCE_ID, TAGS
@@ -474,9 +474,7 @@ def apply(run_dir: Path, items: list[Row], bank: bool, *, historical_balances: b
             and item.get("agent") not in (xbrl.AGENT, "filing")
             and not item.get("reader_verification")
         ):
-            item["incompatible"] = (
-                "Primary-issuer figures require a filed observation or verified filing-reader answer."
-            )
+            item["incompatible"] = REPORT_LABELS["primary_figure_source"]
     years = data["fiscal_years"][-5:]
     interim, prior = data.get("interim_end"), data.get("prior_interim_end")
     latest = interim or years[-1]
