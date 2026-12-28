@@ -102,6 +102,43 @@ def test_launching_after_an_update_replaces_the_running_app(port, launch):
     assert new.poll() is None and build(port) == app_mod.BUILD
 
 
+@pytest.mark.parametrize("updated", [False, True])
+def test_launches_at_the_same_moment_leave_one_app(port, launch, updated):
+    if updated:
+        launch(port, "-c", OLD)
+        wait_for(port, "old")
+    launches = [launch(port) for _ in range(4)]
+    deadline = time.monotonic() + 30
+    while len(running := [proc for proc in launches if proc.poll() is None]) > 1:
+        assert time.monotonic() < deadline, f"{len(running)} copies are still running"
+        time.sleep(0.1)
+    wait_for(port, app_mod.BUILD)
+    assert len(running) == 1 and {proc.returncode for proc in launches if proc not in running} == {0}
+    assert build(port + 1) == ""
+
+
+def test_another_program_on_the_address_moves_the_app_to_the_next(port, launch):
+    class Other(BaseHTTPRequestHandler):
+        """A program that is not Metis."""
+
+        def log_message(self, *_: Any) -> None:
+            return
+
+    with serving(HTTPServer(("127.0.0.1", port), Other)):
+        launch(port)
+        wait_for(port + 1, app_mod.BUILD)
+
+
+def test_every_launch_opens_the_window_at_the_address_in_use(port, launch, tmp_path):
+    show = f"app.webbrowser.open = lambda url: open({str(tmp_path / 'opened')!r}, 'a').write(url + ' ')"
+    command = f"import sys; from metis_lite import app; {show}; sys.exit(app.main(sys.argv[1:2]))"
+    with serving(HTTPServer(("127.0.0.1", port), BaseHTTPRequestHandler)):  # another program has the first address
+        first = launch(port, "-c", command)
+        wait_for(port + 1, app_mod.BUILD)
+        assert launch(port, "-c", command).wait(30) == 0 and first.poll() is None
+    assert (tmp_path / "opened").read_text() == f"http://127.0.0.1:{port + 1}/ " * 2
+
+
 def test_an_app_too_old_to_be_replaced_is_left_alone(port, launch):
     class Before(BaseHTTPRequestHandler):
         """The app as it was before it could be asked to quit."""
@@ -122,15 +159,16 @@ def test_an_app_too_old_to_be_replaced_is_left_alone(port, launch):
         assert new.poll() is None and build(port) == "none"
 
 
-def test_only_the_app_itself_can_ask_it_to_quit(tmp_path):
+def test_only_a_launch_that_saw_this_version_can_ask_it_to_quit(tmp_path):
+    this, other = (json.dumps({"build": value}).encode() for value in (app_mod.BUILD, "another version"))
     with serving(app_mod.make_server(app_mod.App(tmp_path, tmp_path / "settings.json"), 0)) as port:
-        for request in (
-            urllib.request.Request(f"http://127.0.0.1:{port}/api/quit"),
-            urllib.request.Request(f"http://127.0.0.1:{port}/api/quit", b"{}"),
-            urllib.request.Request(
-                f"http://127.0.0.1:{port}/api/quit", b"{}", {"X-Metis": "1", "Host": "evil.example"}
-            ),
+        for body, headers in (
+            (None, {"X-Metis": "1"}),
+            (this, {}),
+            (this, {"X-Metis": "1", "Host": "evil.example"}),
+            (other, {"X-Metis": "1"}),
         ):
+            request = urllib.request.Request(f"http://127.0.0.1:{port}/api/quit", body, headers)
             with pytest.raises(urllib.error.HTTPError):
                 urllib.request.urlopen(request, timeout=5)
         assert build(port) == app_mod.BUILD

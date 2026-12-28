@@ -412,10 +412,9 @@ class App:
                 return {"error": problem}
             if run_name is not None and _permanent_reader_stop(d):
                 return {"error": "The filing reader stopped permanently on this run. Start a new report instead."}
-            if self._running_pid(d, runner.read_status(d)) is not None:
-                return {"id": name}  # already running: just show it
-            if d.exists() and (run_name is None or pipeline.publication(d)[1]):
-                return {"id": name}  # open existing work; only Resume starts a new attempt
+            running = self._running_pid(d, runner.read_status(d)) is not None
+            if running or d.exists() and (run_name is None or pipeline.publication(d)[1]):
+                return {"id": name}  # show a live run or existing work; only Resume starts a new attempt
             try:
                 agents.require_history(d, resume=True)
                 initial = run_settings.pin(d, self.settings_file, ROOT)
@@ -459,19 +458,18 @@ class App:
     def cancel(self, d: Path, expected: list[Any] | None = None) -> dict[str, Any]:
         """Stop the matching report process in the given directory and return its run ID or an error."""
         cancelled = "Cancelled. Press Resume to carry on from where it stopped."
+        changed = {"error": "The run changed. Review its current status and try again."}
         with self._start_lock:
             status = runner.read_status(d)
             if expected is not None and expected != _attempt(status):
-                return {"error": "The run changed. Review its current status and try again."}
+                return changed
             pid = self._running_pid(d, status)
             if pid is None:
-                if self._settle(d, cancelled, _attempt(status)):
-                    return {"id": d.name}
-                return {"error": "The run changed. Review its current status and try again."}
+                return {"id": d.name} if self._settle(d, cancelled, _attempt(status)) else changed
             if not pid:
                 return {"error": "This report was started outside this window, from the command line. Stop it there."}
             if _attempt(runner.read_status(d)) != _attempt(status):
-                return {"error": "The run changed. Review its current status and try again."}
+                return changed
             problem = kill_tree(pid)
             if not self._settle(d, cancelled, _attempt(status), wait=15):
                 detail = f" ({problem})" if problem else ""
@@ -559,17 +557,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except ValueError:
             return self._json_out({"error": "Expected a JSON object."}, 400)
-        url = urllib.parse.urlsplit(self.path)
-        app = self.app
+        url, app = urllib.parse.urlsplit(self.path), self.app
         match post, url.path.split("/")[1:]:
-            case False, ["" | "index.html"] | ["static", "index.html"]:
-                return self._send(200, PAGES["index.html"], STATIC["index.html"])
-            case False, ["static", name] if name in STATIC:
-                return self._send(200, PAGES[name], STATIC[name])
+            case False, ["" | "index.html" as name] | ["static", name] if (file := name or "index.html") in STATIC:
+                return self._send(200, PAGES[file], STATIC[file])
             case False, ["api", "ping"]:
                 return self._json_out({"app": "metis-lite", "build": BUILD})
-            case True, ["api", "quit"]:  # a newer version takes over; a running report is its own process
-                self._json_out({"app": "metis-lite"})
+            case True, ["api", "quit"] if body.get("build") == BUILD:  # a running report is its own process
+                self._json_out({})
                 return self.server.shutdown()
             case False, ["api", "runs", name, "viewer"] if directory := app.run_dir(name):
                 return self._json_out(app.viewer(directory))
@@ -592,8 +587,7 @@ class Handler(BaseHTTPRequestHandler):
             case True, ["api", "settings"]:
                 return self._json_out({"error": app.save_settings(body)})
             case _, ["api", "runs", name, *tail] if tail in ((["resume"], ["cancel"]) if post else ([],)):
-                directory = app.run_dir(name)
-                if not directory:
+                if not (directory := app.run_dir(name)):
                     return self._json_out({"error": "No such report."}, 404)
                 return self._json_out(app.run_action(directory, tail[0], body) if post else app.detail(directory))
             case False, ["runs", name, filename] if (directory := app.run_dir(name)) and not _issuer_error(directory):
@@ -613,13 +607,19 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = do_GET
 
 
-def make_server(app: App, port: int = PORT) -> ThreadingHTTPServer:
+class Server(ThreadingHTTPServer):
+    """The local server. On Windows, address reuse would let two copies share one port."""
+
+    allow_reuse_address = os.name != "nt"
+
+
+def make_server(app: App, port: int = PORT) -> Server:
     """Bind the local research library to the loopback interface."""
-    return ThreadingHTTPServer(("127.0.0.1", port), type("BoundHandler", (Handler,), {"app": app}))
+    return Server(("127.0.0.1", port), type("BoundHandler", (Handler,), {"app": app}))
 
 
 def ask(port: int, path: str, body: bytes | None = None) -> dict[str, Any]:
-    """Call the app that answers on a local port. Empty when there is none or it does not know the path."""
+    """Call the app that answers on a local port. Empty when there is none."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     request = urllib.request.Request(f"http://127.0.0.1:{port}/api/{path}", body, {"X-Metis": "1"})
     with contextlib.suppress(Exception), opener.open(request, timeout=2) as reply:
@@ -632,25 +632,25 @@ def main(argv: list[str] | None = None) -> int:
     """Parse app options from argv, serve the local UI and return an exit status."""
     argv = sys.argv[1:] if argv is None else argv
     browser = "--no-browser" not in argv
-    nums = [a for a in argv if a.isdigit()]
-    port = int(nums[0]) if nums else PORT
-    while (running := ask(port, "ping")) and running.get("build") != BUILD:  # started before an update
-        if ask(port, "quit", b"{}"):
-            while ask(port, "ping") == running:
-                time.sleep(0.1)
+    port = int(next((a for a in argv if a.isdigit()), PORT))
+    server = None
+    while not server and (running := ask(port, "ping")).get("build") != BUILD:
+        if "build" in running:  # started before an update: ask that version to make room
+            ask(port, "quit", json.dumps(running).encode())
+            time.sleep(0.1)
+        elif running:  # too old to be asked, so leave it alone and use the next address
+            port += 1
         else:
-            port += 1  # it is too old to be asked, so leave it alone and use the next address
+            try:
+                server = make_server(App(ROOT / "runs", ROOT / "settings.json"), port)
+            except OSError:  # another launch was first, or another program has the port
+                port += not ask(port, "ping")
     url = f"http://127.0.0.1:{port}/"
-    if running:  # a second double-click just opens the window again
-        if browser:
-            webbrowser.open(url)
-        return 0
-    app = App(ROOT / "runs", ROOT / "settings.json")
-    server = make_server(app, port)
     if browser:
-        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
-    with contextlib.suppress(KeyboardInterrupt), server:
-        server.serve_forever()
+        threading.Timer(0.6 if server else 0, lambda: webbrowser.open(url)).start()
+    if server:  # otherwise a second double-click just opened the window again
+        with contextlib.suppress(KeyboardInterrupt), server:
+            server.serve_forever()
     return 0
 
 
