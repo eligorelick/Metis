@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -31,10 +32,23 @@ PORT = 8642
 TICKER_RE = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
 RUN_RE = re.compile(r"^[A-Z0-9.\-]{1,10}-\d{4}-\d{2}-\d{2}$")
 
-
 STATIC = {"index.html": "text/html; charset=utf-8", "app.css": "text/css; charset=utf-8",
           "app.js": "text/javascript; charset=utf-8", "icon.svg": "image/svg+xml"}  # fmt: skip
 STATIC.update({"fonts.css": "text/css", **{p.name: "font/woff2" for p in WEB.glob("*.woff2")}})
+
+
+def _build() -> str:
+    kinds = ("*.py", "*.json", "prompts/*.md", "web/*.js", "web/*.css", "web/*.html", "web/*.svg", "web/*.woff2")
+    files = sorted(path for kind in kinds for path in WEB.parent.glob(kind))  # a stray note or desktop.ini is no update
+    return hashlib.sha256(b"".join(p.read_bytes() for p in files)).hexdigest()[:16]
+
+
+# Read once at the start. An update on disk must not give this process a page written for newer code.
+BUILD = _build()
+PAGES = {name: (WEB / name).read_bytes() for name in STATIC}
+for mark, text in {"<!-- brand lockup -->": brand.lockup_svg(), "/* shared palette */": brand.PALETTE,
+                   'data-build=""': f'data-build="{BUILD}"'}.items():  # fmt: skip
+    PAGES["index.html"] = PAGES["index.html"].replace(mark.encode(), text.encode())
 
 AGENTS: list[tuple[str, str]] = list(REPORT_LABELS["research_agents"].items())
 STEPS = [(tuple(markers), text) for markers, text in REPORT_LABELS["progress_steps"]]
@@ -99,13 +113,8 @@ def _issuer_error(directory: Path) -> str:
     matches = ticker and ticker.replace(".", "-") == directory.name[:-11].replace(".", "-")
     if matches and (not published or marker.get("file") == f"{ticker}-report.html"):
         return ""
-    checkpoints = ("structured.json", "rivals.json", "claims.json", "writer.json", "writer_review.json")
-    if (
-        (directory / "company.json").exists()
-        or published
-        or any((directory / key).exists() for key in checkpoints)
-        or any((directory / "agents").glob("*.json"))
-    ):
+    saved = ("company.json", "structured.json", "rivals.json", "claims.json", "writer.json", "writer_review.json")
+    if published or any((directory / key).exists() for key in saved) or any((directory / "agents").glob("*.json")):
         return "The saved company does not match this report folder. Restore the original folder before resuming."
     return ""
 
@@ -201,8 +210,7 @@ class App:
 
     def resolve(self, query: str) -> dict[str, Any]:
         """Return SEC-listed companies matching the input ticker or name."""
-        up = query.strip().upper()
-        if not up:
+        if not (up := query.strip().upper()):
             return {"matches": []}
         try:
             client = sec.SecClient(
@@ -216,15 +224,10 @@ class App:
         scored = []
         for t, (_, title) in rows.items():
             name = title.upper()
-            if t == up.replace(".", "-"):
-                score = 0
-            elif name.startswith(up):
-                score = 1
-            elif words and all(w.search(name) for w in words):
-                score = 2
-            else:
-                continue
-            scored.append((score, len(title), t, title))
+            all_words = bool(words) and all(w.search(name) for w in words)
+            fits = (t == up.replace(".", "-"), name.startswith(up), all_words)
+            if any(fits):  # the best kind of match first
+                scored.append((fits.index(True), len(title), t, title))
         scored.sort()
         return {"matches": [{"ticker": t, "name": display_name(title)} for _, _, t, title in scored[:6]]}
 
@@ -247,13 +250,11 @@ class App:
         local_reservation = starting and reservation == status.get("started") and proc is not None
         local_pid = proc.pid if proc and proc.poll() is None else None
         if own_lock or not runlock.held(directory):
-            if not starting or time.time() - (_seconds(status.get("started")) or 0) >= runner.STARTING_SECONDS:
+            age = time.time() - (_seconds(status.get("started")) or 0)
+            if not starting or age >= runner.STARTING_SECONDS or (local_reservation and local_pid is None):
                 return None
-            if local_reservation and local_pid is None:
-                return None
-        if local_pid is not None and (
-            local_reservation or status.get("state") == "running" and status.get("pid") == local_pid
-        ):
+        same_run = status.get("state") == "running" and status.get("pid") == local_pid
+        if local_pid is not None and (local_reservation or same_run):
             return local_pid
         pid = status.get("pid")
         fresh = time.time() - (_seconds(status.get("beat")) or 0) < runner.STARTING_SECONDS
@@ -292,17 +293,13 @@ class App:
     def viewer(self, d: Path) -> dict[str, Any]:
         """Describe the reader shell. The document request verifies the report before serving it."""
         company, marker = _json(d / "company.json") or {}, _json(d / pipeline.PUBLICATION) or {}
-        if (
-            marker.get("state") not in ("verified", "partial")
-            or not (ticker := company.get("ticker"))
-            or _issuer_error(d)
-        ):
+        published = marker.get("state") in ("verified", "partial")
+        if not published or not (ticker := company.get("ticker")) or _issuer_error(d):
             return {"report": ""}
         partial = marker["state"] == "partial"
         label = "Partial report" if partial else "Completed"
         reason = partial_reason(marker.get("missing_checks"), _json(d / "valuation.json")) if partial else ""
-        return {"name": company_name(company) or ticker, "ticker": ticker, "label": label,
-                "reason": reason,
+        return {"name": company_name(company) or ticker, "ticker": ticker, "label": label, "reason": reason,
                 "date": d.name[-10:], "report": f"/runs/{d.name}/{ticker}-report.html"}  # fmt: skip
 
     def _state(self, d: Path) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -355,17 +352,10 @@ class App:
                 and state.get("accounted_app_start") != started):  # fmt: skip
             elapsed += max(0.0, time.time() - started)
         reached = [i for i, (markers, _) in enumerate(STEPS) if any(line.startswith(markers) for line in log)]
-        if base["state"] == "finished":
-            current = len(STEPS)
-        else:
-            first_missing = next((i for i in range(len(STEPS)) if not _step_done(d, i)), len(STEPS) - 1)
-            current = max(reached, default=first_missing)
-        steps = []
-        for i, (_, label) in enumerate(STEPS):
-            state_name = "done" if i < current else "waiting"
-            if i == current:
-                state_name = "active" if running else "stopped"
-            steps.append({"label": label, "state": state_name})
+        first_missing = next((i for i in range(len(STEPS)) if not _step_done(d, i)), len(STEPS) - 1)
+        current = len(STEPS) if base["state"] == "finished" else max(reached, default=first_missing)
+        states = ["done"] * current + ["active" if running else "stopped"] + ["waiting"] * len(STEPS)
+        steps = [{"label": label, "state": state} for (_, label), state in zip(STEPS, states, strict=False)]
         attempts = {entry["name"]: entry for entry in usage or [] if isinstance(entry.get("name"), str)}
         latest_usage = _modified(d / "usage.json")
         rivals_list = _json(d / "rivals.json", list)
@@ -419,10 +409,11 @@ class App:
                 return {"error": problem}
             if run_name is not None and _permanent_reader_stop(d):
                 return {"error": "The filing reader stopped permanently on this run. Start a new report instead."}
-            if self._running_pid(d, runner.read_status(d)) is not None:
-                return {"id": name}  # already running: just show it
-            if d.exists() and (run_name is None or pipeline.publication(d)[1]):
-                return {"id": name}  # open existing work; only Resume starts a new attempt
+            running = self._running_pid(d, runner.read_status(d)) is not None
+            if running or d.exists() and (run_name is None or pipeline.publication(d)[1]):
+                return {"id": name}  # show a live run or existing work; only Resume starts a new attempt
+            if _build() != BUILD:  # the report would run the new code under this old app
+                return {"error": "Metis Lite was updated. Open it again before starting a report."}
             try:
                 agents.require_history(d, resume=True)
                 initial = run_settings.pin(d, self.settings_file, ROOT)
@@ -466,19 +457,18 @@ class App:
     def cancel(self, d: Path, expected: list[Any] | None = None) -> dict[str, Any]:
         """Stop the matching report process in the given directory and return its run ID or an error."""
         cancelled = "Cancelled. Press Resume to carry on from where it stopped."
+        changed = {"error": "The run changed. Review its current status and try again."}
         with self._start_lock:
             status = runner.read_status(d)
             if expected is not None and expected != _attempt(status):
-                return {"error": "The run changed. Review its current status and try again."}
+                return changed
             pid = self._running_pid(d, status)
             if pid is None:
-                if self._settle(d, cancelled, _attempt(status)):
-                    return {"id": d.name}
-                return {"error": "The run changed. Review its current status and try again."}
+                return {"id": d.name} if self._settle(d, cancelled, _attempt(status)) else changed
             if not pid:
                 return {"error": "This report was started outside this window, from the command line. Stop it there."}
             if _attempt(runner.read_status(d)) != _attempt(status):
-                return {"error": "The run changed. Review its current status and try again."}
+                return changed
             problem = kill_tree(pid)
             if not self._settle(d, cancelled, _attempt(status), wait=15):
                 detail = f" ({problem})" if problem else ""
@@ -513,9 +503,8 @@ def kill_tree(pid: int) -> str:
 def console_python() -> str:
     """Return the console Python executable so the run and its agents share a hidden console."""
     exe = Path(sys.executable)
-    if exe.name.lower() == "pythonw.exe" and (exe.parent / "python.exe").exists():
-        return str(exe.parent / "python.exe")
-    return str(exe)
+    console = exe.with_name("python.exe")
+    return str(console if exe.name.lower() == "pythonw.exe" and console.exists() else exe)
 
 
 def _current_log(d: Path) -> list[str]:
@@ -535,7 +524,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt: str, *args: Any) -> None:  # quiet: nothing to show the user here
         """Suppress the HTTP handler's default request logging."""
-        return
 
     def _send(self, code: int, body: bytes, ctype: str) -> None:
         self.send_response(code)
@@ -543,6 +531,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "private, max-age=86400" if ctype == "font/woff2" else "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Metis-Build", BUILD)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -567,17 +556,16 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except ValueError:
             return self._json_out({"error": "Expected a JSON object."}, 400)
-        url = urllib.parse.urlsplit(self.path)
-        app = self.app
+        url, app = urllib.parse.urlsplit(self.path), self.app
         match post, url.path.split("/")[1:]:
-            case False, ["" | "index.html"] | ["static", "index.html"]:
-                page = (WEB / "index.html").read_bytes().replace(b"<!-- brand lockup -->", brand.lockup_svg().encode())
-                page = page.replace(b"/* shared palette */", brand.PALETTE.encode())
-                return self._send(200, page, STATIC["index.html"])
-            case False, ["static", name] if name in STATIC:
-                return self._send(200, (WEB / name).read_bytes(), STATIC[name])
+            case False, ["" | "index.html" as name] | ["static", name] if (file := name or "index.html") in STATIC:
+                return self._send(200, PAGES[file], STATIC[file])
             case False, ["api", "ping"]:
-                return self._json_out({"app": "metis-lite"})
+                return self._json_out({"app": "metis-lite", "build": BUILD})
+            case True, ["api", "quit"] if body.get("build") == BUILD:  # a running report is its own process
+                with app._start_lock:  # a report that is being started or settings being saved come first
+                    self._json_out({})
+                    return self.server.shutdown()
             case False, ["api", "runs", name, "viewer"] if directory := app.run_dir(name):
                 return self._json_out(app.viewer(directory))
             case False, ["api", "settings"]:
@@ -598,11 +586,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json_out(app.start(str(body.get("ticker", ""))))
             case True, ["api", "settings"]:
                 return self._json_out({"error": app.save_settings(body)})
-            case _, ["api", "runs", name, *tail] if (not post and not tail) or (
-                post and tail in (["resume"], ["cancel"])
-            ):
-                directory = app.run_dir(name)
-                if not directory:
+            case _, ["api", "runs", name, *tail] if tail in ((["resume"], ["cancel"]) if post else ([],)):
+                if not (directory := app.run_dir(name)):
                     return self._json_out({"error": "No such report."}, 404)
                 return self._json_out(app.run_action(directory, tail[0], body) if post else app.detail(directory))
             case False, ["runs", name, filename] if (directory := app.run_dir(name)) and not _issuer_error(directory):
@@ -622,38 +607,50 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = do_GET
 
 
-def make_server(app: App, port: int = PORT) -> ThreadingHTTPServer:
+class Server(ThreadingHTTPServer):
+    """The local server. On Windows, address reuse would let two copies share one port."""
+
+    allow_reuse_address = os.name != "nt"
+
+
+def make_server(app: App, port: int = PORT) -> Server:
     """Bind the local research library to the loopback interface."""
-    return ThreadingHTTPServer(("127.0.0.1", port), type("BoundHandler", (Handler,), {"app": app}))
+    return Server(("127.0.0.1", port), type("BoundHandler", (Handler,), {"app": app}))
 
 
-def already_running(port: int) -> bool:
-    """Return whether the local port already answers as this app."""
-    try:
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with opener.open(f"http://127.0.0.1:{port}/api/ping", timeout=2) as r:
-            return bool(json.loads(r.read()).get("app") == "metis-lite")
-    except Exception:
-        return False
+def ask(port: int, path: str, body: bytes | None = None) -> dict[str, Any]:
+    """Call the app that answers on a local port. Empty when there is none."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/api/{path}", body, {"X-Metis": "1"})
+    with contextlib.suppress(Exception), opener.open(request, timeout=2) as reply:
+        answer: dict[str, Any] = json.loads(reply.read())
+        return answer if answer.get("app") == "metis-lite" else {}
+    return {}
 
 
 def main(argv: list[str] | None = None) -> int:
     """Parse app options from argv, serve the local UI and return an exit status."""
     argv = sys.argv[1:] if argv is None else argv
     browser = "--no-browser" not in argv
-    nums = [a for a in argv if a.isdigit()]
-    port = int(nums[0]) if nums else PORT
+    port = int(next((a for a in argv if a.isdigit()), PORT))
+    server = None
+    while not server and (running := ask(port, "ping")).get("build") != BUILD:
+        if "build" in running:  # started before an update: ask that version to make room
+            ask(port, "quit", json.dumps(running).encode())
+            time.sleep(0.1)
+        elif running:  # too old to be asked, so leave it alone and use the next address
+            port += 1
+        else:
+            try:
+                server = make_server(App(ROOT / "runs", ROOT / "settings.json"), port)
+            except OSError:  # another launch was first, or another program has the port
+                port += not ask(port, "ping")
     url = f"http://127.0.0.1:{port}/"
-    if already_running(port):  # a second double-click just opens the window again
-        if browser:
-            webbrowser.open(url)
-        return 0
-    app = App(ROOT / "runs", ROOT / "settings.json")
-    server = make_server(app, port)
     if browser:
-        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
-    with contextlib.suppress(KeyboardInterrupt):
-        server.serve_forever()
+        threading.Timer(0.6 if server else 0, lambda: webbrowser.open(url)).start()
+    if server:  # otherwise a second double-click just opened the window again
+        with contextlib.suppress(KeyboardInterrupt), server:
+            server.serve_forever()
     return 0
 
 

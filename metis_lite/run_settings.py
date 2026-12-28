@@ -213,11 +213,12 @@ def switch_model(directory: Path, role: str, model: str, reason: str = "") -> di
     provider = choice.get("provider", "claude")
     if model == choice["model"]:
         raise ValueError(f"The {role} role already uses {model}.")
-    known: Iterable[str] = REPORT_MODELS[provider]
-    if model not in known:  # a model released after this version
-        known = (claude_transport.models() if provider == "claude" else codex_auth.status()["models"]) or known
+    if model not in REPORT_MODELS[provider]:  # a model released after this version
+        known: Any = codex_auth.status()["models"] if provider == "codex" else claude_transport.models()
         if model not in known:
-            raise ValueError(f"Choose one of: {', '.join(known)}.")
+            raise ValueError(f"Choose one of: {', '.join(known or REPORT_MODELS[provider])}.")
+        if provider == "codex":
+            codex_transport.validate_model(model, choice["effort"], known)
     switch = {"role": role, "from": choice["model"], "to": model, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
               "reason": reason[:300]}  # fmt: skip
     switches = [*settings.get("switches", []), switch]

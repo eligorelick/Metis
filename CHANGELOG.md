@@ -29,6 +29,10 @@
 
 ### Fixes
 
+- Updating Métis while it is open no longer empties the model lists in Settings. The running app keeps the page it started with, and opening Métis again replaces it with the new version. Open pages then reload, and a report in progress keeps running. An app that was updated but not opened again asks for that before it starts a report.
+- A version from before this change can't be replaced this way, so the new one opens at the next address, such as `http://127.0.0.1:8643/`. Settings at the old address says so.
+- Opening Métis several times at once leaves one copy running. On Windows, two or three could share one address. When another program has the address, Métis opens at the next one.
+- Settings no longer stays at “Checking…” after a failed Codex connection check. A temporary file left by Claude Code no longer hides its model list. `switch-model` refuses a newly released Codex model that lacks the effort the report uses.
 - Settings opens without waiting for the Codex connection check. The connection status and model lists fill in when the checks finish.
 - A valuation uses one date for its forecast, discounting and net cash. When only an earlier fiscal close has comparable sales and operating profit, the net cash of that close is used. The values are withheld when the gap, or shares issued or bought back since then, could move the middle value by more than 5%. The test counts debt, and the report says when the filings do not allow that comparison.
 - Values are withheld when options, awards and convertibles would lower the value per share by more than 5%, or when the company has a large finance arm, which the model cannot value separately.

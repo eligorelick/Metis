@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -456,3 +458,30 @@ def test_a_started_report_can_move_to_a_model_released_after_this_version(tmp_pa
         run_settings.switch_model(tmp_path, "research", "claude-opus-9-2")
     moved = run_settings.switch_model(tmp_path, "research", "claude-opus-9-1")
     assert moved["report"]["research"]["model"] == "claude-opus-9-1"
+
+
+def test_a_started_report_cannot_move_to_a_codex_model_without_its_effort(tmp_path, monkeypatch):
+    plan = {role: {"provider": "codex", "model": "gpt-6.3-astra", "effort": "ultra"} for role in run_settings.STAGES}
+    run_settings.write(tmp_path / run_settings.SNAPSHOT, {
+        "report": plan, "billing": {"codex": run_settings.BILLING["codex"]},
+        "edgar_contact": "Example test@example.com"}, immutable=True)  # fmt: skip
+    offered = {"gpt-9-small": ["low"], "gpt-9-large": ["low", "ultra"]}
+    monkeypatch.setattr(run_settings.codex_auth, "status", lambda: {"state": "connected", "models": offered})
+    with pytest.raises(ValueError, match="gpt-9-small does not offer ultra effort"):
+        run_settings.switch_model(tmp_path, "research", "gpt-9-small")
+    assert not (tmp_path / run_settings.SWITCHES).exists()
+    moved = run_settings.switch_model(tmp_path, "research", "gpt-9-large")
+    assert moved["report"]["research"] == {"provider": "codex", "model": "gpt-9-large", "effort": "ultra"}
+
+
+def test_the_model_list_survives_a_file_left_in_its_folder(monkeypatch):
+    left, row = [], {"value": "claude-opus-9-1", "supportedEffortLevels": ["high"]}
+    answer = {"type": "control_response", "response": {"response": {"models": [row]}}}
+
+    def leave_a_file_open(args, cwd, **_):
+        left.append((Path(cwd) / "log.txt").open("w"))  # Windows can't delete it while it is open
+        return subprocess.CompletedProcess(args, 0, json.dumps(answer).encode(), b"")
+
+    monkeypatch.setattr(run_settings.claude_transport.subprocess, "run", leave_a_file_open)
+    assert claude_models() == ["claude-opus-9-1"]
+    left[0].close()

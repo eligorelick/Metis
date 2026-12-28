@@ -181,7 +181,7 @@ def models() -> list[str]:
     args = [*provider_auth.command("claude"), "--print", "--restricted", "--strict-mcp-config", "--setting-sources=",
             "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]  # fmt: skip
     unreadable = (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError)
-    with contextlib.suppress(*unreadable), tempfile.TemporaryDirectory() as cwd:
+    with contextlib.suppress(*unreadable), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as cwd:
         reply = subprocess.run(args, input=json.dumps(request).encode() + b"\n", cwd=cwd, env=provider_auth.environment(),
                                capture_output=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # fmt: skip
         events = map(unique_json, reply.stdout.splitlines())

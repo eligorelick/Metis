@@ -164,7 +164,6 @@ summary::-webkit-details-marker { display: none; }
   .run-evidence { padding: 0; border: 0; }
 }
 @media print { .top, .rail { display: none; } .reader { display: block; } }
-
 .settings-form { max-width: 760px; margin-top: 25px; border-top: 1px solid var(--ink); }
 .settings-form h2 { margin-top: 28px; }
 .stage-settings { display: flex; flex-wrap: wrap; gap: 12px; min-width: 0; padding: 12px; margin: 12px 0; border: 1px solid var(--line); border-radius: 4px; }

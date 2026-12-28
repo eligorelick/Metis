@@ -13,11 +13,13 @@ const icon = {
   pdf: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4v-7h16v7h-2M7 14h10v7H7z"/></svg>',
 };
 
+const {build} = document.documentElement.dataset;  // the version of the app this page came from
 async function api(path, body) {
   const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Metis": "1" }, body: JSON.stringify(body) };
   const r = await fetch(path, { ...opts, cache: "no-store", signal: AbortSignal.timeout(20000) });
-  const data = await r.json();
-  if (!r.ok && !data.error) throw new Error("Request failed");
+  const data = await r.json().catch(() => null);
+  if ((r.headers.get("X-Metis-Build") || "") !== build && !(body && data?.error)) location.reload();  // another version took over, and a refused form keeps its error
+  if (!data || (!r.ok && !data.error)) throw new Error("Request failed");
   return data;
 }
 
@@ -144,6 +146,7 @@ async function settings() {
   main.innerHTML = '<div class="page"><h1>Settings</h1><p role="status">Loading settings…</p></div>';
   const config = await loadView("/api/settings", "Settings are unavailable. Check your connection and try again.");
   if (!config) return;
+  if (!build) config.error = "An older version of Metis Lite is still running at this address. Open Metis Lite again to use the new one. Restarting the PC closes the old one.";
   if (config.error) { showRetry(config.error); return; }
   const stages = Object.keys(config.report), roles = ["reader", "checker"];
   const options = (values, selected, label = (v) => v) => values.map((value) =>
@@ -310,8 +313,8 @@ async function settings() {
     const read = ++reads;  // a later read or change makes this answer stale
     const result = await api("/api/connections/codex").catch(() => null);
     if (read !== reads) return;
-    if (result) showConnection(result);
-    else if (form.isConnected) { connect.disabled = false; say(connection, "The connection status is unavailable."); }
+    const state = live.codex.state === "pending" ? "pending" : "unavailable";  // a sign-in in progress is asked again
+    showConnection(result || {...live.codex, state, error: "The connection status is unavailable."});
   }
   async function changeConnection(action) {
     reads++;
