@@ -65,9 +65,6 @@ class QualitativeSlot(WeightedScore):
     anchors: dict[str, int]
     searches: list[dict[str, Any]]
     candidates: list[dict[str, Any]]
-    checklist_version: int
-    search_pattern: str
-    trigger_rules: list[str]
     candidate_dispositions: dict[str, list[str]]
     event_groups: dict[str, list[str]]
     inventory_history: dict[str, str]
@@ -147,8 +144,6 @@ class CalculatedScorecard(TypedDict):
     route: str
     currency: str
     fiscal_year_end: str | None
-    fiscal_year_days: int | None
-    fiscal_year_weeks: int | None
     business: BusinessGrade
     qualitative_history: dict[str, Any]
     fundamentals: Grade

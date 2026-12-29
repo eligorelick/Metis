@@ -354,9 +354,8 @@ def _financial_factor(
             label = f"{label[:1].upper() + label[1:]} ({first} to {last}, annualized)"
         if not _number(value):
             raise Unavailable("Arithmetic falls outside the supported range.")
-        if not bank and key == "balance_sheet" and facts.balance_estimated and len({
-            _band(interpolate(x, knots, anchors)) for x in facts.balance_range
-        }) > 1:  # fmt: skip
+        estimated = key == "balance_sheet" and facts.balance_estimated
+        if estimated and len({_band(interpolate(x, knots, anchors)) for x in facts.balance_range}) > 1:
             raise Unavailable("The filed balance-sheet uncertainty crosses a factor letter boundary.")
         if key == "growth":
             _refuse_bought_growth(facts, value, knots, features.get("acquisition", []), bank)
@@ -368,11 +367,7 @@ def _financial_factor(
             score = min(cap, score)
     except Unavailable as exc:
         refusal = str(exc)
-    if (
-        key == "balance_sheet"
-        and not bank
-        and any(r["metric"] == captive_finance.SCOPE and r["value"] == 1 for r in facts.used.values())
-    ):
+    if any(r["metric"] == captive_finance.SCOPE and r["value"] == 1 for r in facts.used.values()):
         label = INDUSTRIAL_BALANCE
     reason = refusal or label + "."
     evidence = [f for kind in scorecard_evidence.FACTOR_FEATURES.get(key, ()) for f in features.get(kind, [])]
@@ -480,23 +475,13 @@ def build(
     elif not sufficient:
         reason = f"Only {observed_fundamentals} of the {len(financial)} financial factors could be measured, and a business grade needs at least {required}."
     business = BusinessGrade(**aggregate, reason=reason)
-    annual = facts.annual[-1] if facts.annual else None
-    starts = {
-        _date(r["period_start"])
-        for r in facts.rows
-        if r["period_end"] == annual and r["period_type"] == "fiscal_year" and r.get("period_start")
-    }
-    days = (_date(annual) - next(iter(starts))).days + 1 if annual and len(starts) == 1 else None
-    fact_ids = {
-        r["id"]
-        for r in facts.rows
-        if r.get("confidence") in ("Verified", "Standard") and not r.get("confidence_blocker")
-    } | scenario_model.bridge_authorities(valuation or {}).keys()
+    fact_ids = {r["id"] for r in facts.rows if not r.get("confidence_blocker")}
+    fact_ids |= scenario_model.bridge_authorities(valuation or {}).keys()
     return Scorecard(
         schema_version=1, rubric_version=VERSION, status="calculated",
         cik=facts.cik, ticker=company.get("ticker"), as_of=company["as_of"], cutoff=company.get("cutoff") or company["as_of"],
-        route=route_name, currency=facts.currency, fiscal_year_end=annual, fiscal_year_days=days,
-        fiscal_year_weeks=days // 7 if days in (364, 371) else None,
+        route=route_name, currency=facts.currency,
+        fiscal_year_end=facts.annual[-1] if facts.annual else None,
         business=business, qualitative_history=(evidence_history or {}).get("coverage", {}),
         fundamentals=_summary(financial, allowed=sufficient), factors=[*financial, *families],
         market=_market_score(company, valuation or {}, price or {}, market_history or [], route_name, fact_ids),

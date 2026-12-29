@@ -118,29 +118,25 @@ def own_sources(company: Row, sources: Row, *, annual: bool = False) -> Row:
     }
 
 
-def statement_sections(
-    text: str, heading: str, total: str
-) -> Iterator[tuple[list[tuple[str, list[float]]], list[float]]]:
+Lines = list[tuple[str, list[float]]]  # a statement's rows: the label and the printed amount of each column
+
+
+def statement_sections(text: str, heading: str, total: str) -> Iterator[tuple[Lines, list[float]]]:
     """Yield the rows and the printed total of each statement section whose rows add up to that total in every column.
 
     A row keeps the sub-heading printed above it. A section that does not add up was not read whole and is left out.
     """
-    rows: list[tuple[str, list[float]]] = []
+    rows: Lines = []
     above = ""
     for line in text.splitlines():
         label, *cells = (cell.strip(" \u200b") for cell in line.split("|"))
-        amounts = [
-            a
-            for c in cells
-            if (a := 0.0 if c.strip("$ ") in ("\u2014", "\u2013", "-") else parse_number(c)) is not None
-        ]
+        numbers = (0.0 if c.strip("$ ") in ("\u2014", "\u2013", "-") else parse_number(c) for c in cells)
+        amounts = [n for n in numbers if n is not None]
         if re.fullmatch(heading, label, re.I) and not amounts:
             rows, above = [], ""
         elif amounts and re.fullmatch(total, label, re.I):
-            columns = [*zip(*(row for _, row in rows), strict=True)] if len({len(row) for _, row in rows}) == 1 else []
-            if len(columns) == len(amounts) and all(
-                abs(sum(c) - t) <= 2 for c, t in zip(columns, amounts, strict=True)
-            ):
+            whole = rows and all(len(row) == len(amounts) for _, row in rows)
+            if whole and all(abs(sum(row[i] for _, row in rows) - t) <= 2 for i, t in enumerate(amounts)):
                 yield rows, amounts
             rows = []
         elif not amounts:
@@ -590,9 +586,6 @@ def _assess_slot(
         "weight": 5,
         "anchors": ANCHORS,
         **state,
-        "checklist_version": 3,
-        "search_pattern": "|".join(TRIGGERS[slot].values()),
-        "trigger_rules": list(TRIGGERS[slot]),
         "event_groups": event_groups,
         "inventory_history": checked | old_sources,
         "inventory_gaps": gaps,

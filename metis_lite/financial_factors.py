@@ -157,6 +157,10 @@ class Facts:
         self.use([best])
         return best
 
+    def filed(self, metric: str, end: str, annual: bool = True) -> Row:
+        """Return the latest eligible filing's company total for one measure and date."""
+        return self.latest(self.consolidated(metric, end, annual), metric.replace("_", " "), end)
+
     def comparable_revenue(self, ends: list[str], minimum: int | None = None, perimeter: str = "") -> list[Row]:
         """Use each fiscal year's filed primary revenue concept and retain gaps in the series."""
         chosen = [self.latest(peers, "revenue", end) for end in ends if (peers := primary_revenue(
@@ -249,7 +253,7 @@ class Facts:
         sales = {r["period_end"]: r for r in revenue or []}
         total = 0.0
         for day in ends:
-            flow = self.latest(self.consolidated("operating_cash_flow", day), "operating cash flow", day)
+            flow = self.filed("operating_cash_flow", day)
             purchases = self.capex(day)
             if not purchases:
                 raise Unavailable(f"No eligible filed capital spending or zero for {day}.")
@@ -288,7 +292,7 @@ class Facts:
         for day in reversed(self.annual):
             used, notes = self.used.copy(), self.notes.copy()
             try:
-                flow = self.latest(self.consolidated("operating_cash_flow", day), "operating cash flow", day)
+                flow = self.filed("operating_cash_flow", day)
                 [revenue] = self.comparable_revenue([day], perimeter=_perimeter(flow))
                 cash = self.cash([day], [revenue])
             except Unavailable:
@@ -320,7 +324,7 @@ class Facts:
 
     def filed_lines(self, heading: str, total: str, metric: str, end: str) -> list[tuple[str, float]]:
         """Return the lines of the newest filed statement section that adds up to this company's figure for its total."""
-        amount = self.latest(self.consolidated(metric, end, False), metric.replace("_", " "), end)["value"]
+        amount = self.filed(metric, end, annual=False)["value"]
         filings = sorted(own_sources(self.company, self.sources).values(), key=lambda s: s["filed"], reverse=True)
         for rows, totals in (found for s in filings for found in statement_sections(s["content"], heading, total)):
             for unit in (1, 1e3, 1e6):
@@ -333,13 +337,11 @@ class Facts:
         """Limit the balance sheet grade of a company with operating losses and cash burn by the years its cash lasts."""
         with suppress(Unavailable):
             years = self.dates(3)
-            operating = sum(self.latest(self.consolidated("operating_income", day), "operating income", day)["value"]
-                            for day in years)  # fmt: skip
+            operating = sum(self.filed("operating_income", day)["value"] for day in years)
             burn = -self.cash(years) / 3
             if operating < 0 < burn:
-                left = (
-                    sum(v for name, v in self.filed_lines(*ASSETS, "total_assets", end) if LIQUID.search(name)) / burn
-                )
+                held = [value for name, value in self.filed_lines(*ASSETS, "total_assets", end) if LIQUID.search(name)]
+                left = sum(held) / burn
                 self.notes.append(NOTES["cash_burn"].format(years=left, end=end))
                 return 35 + 15 * left if left < 2 else None  # D below one year, C below two
         self.used, self.notes = {}, []  # the rule does not apply, so its figures are no evidence for the grade
@@ -393,7 +395,7 @@ class Facts:
                 raise Unavailable(message)
             self.notes.append(NOTES["industrial_debt"])
             return debt["value"] - liquidity["value"], assets["value"]
-        assets = self.latest(self.consolidated("total_assets", end, False), "total assets", end)
+        assets = self.filed("total_assets", end, annual=False)
         return self.net_debt(assets), assets["value"]
 
     def share_change(self, ends: list[str], splits: list[Row]) -> float:
@@ -549,9 +551,7 @@ def _operating_profitability(facts: Facts) -> float:
     """Pool three fiscal years, so that one unusual year does not decide the letter."""
     ends = facts.dates(3)
     revenue = facts.comparable_revenue(ends)
-    operating = [
-        facts.latest(facts.consolidated("operating_income", end), "operating income", end) for end in reversed(ends)
-    ][::-1]  # newest first, so that a missing line is named at its latest year
+    operating = [facts.filed("operating_income", end) for end in reversed(ends)][::-1]  # names the latest missing year
     for pair in zip(operating, revenue, strict=True):
         _match_flows([*pair])
     value = _ratio(sum(r["value"] for r in operating), sum(r["value"] for r in revenue))
@@ -565,7 +565,7 @@ def others_money(f: Facts) -> str:
     """Say why a fee business cannot be graded like other companies, or "" when it holds little of others' money."""
     try:
         lines = f.filed_lines(*LIABILITIES, "total_liabilities", f.financial_end)
-        assets = f.latest(f.consolidated("total_assets", f.financial_end, False), "total assets", f.financial_end)
+        assets = f.filed("total_assets", f.financial_end, annual=False)
     except Unavailable:
         return NOTES["section_unread"].format(name="total liabilities") + NOTES["others_money_unknown"]
     held = [(amount, label) for label, amount in lines if OTHERS_MONEY.search(label)]
