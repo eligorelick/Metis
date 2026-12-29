@@ -471,7 +471,7 @@ def add_history(cik: int, run_dir: Path, cache_dir: Path, log: Any = print, *, a
 
 
 NAMES = {key: re.compile(pattern, re.I) for key, pattern in FILING_REFERENCE["company_names"].items()}
-BRAND_USES = 20  # times a filer's annual report must print a brand before its figures stand beside that brand
+BRAND_USES = 20  # times a filer's annual report must print a brand before the filer counts as the company behind it
 
 
 def _name_words(name: str) -> list[str]:
@@ -482,9 +482,9 @@ def _name_words(name: str) -> list[str]:
 
 def _within(name: str, title: str) -> bool:
     """Whether the title contains every word of the name or begins with its letters, as Exxon Mobil does ExxonMobil."""
-    words, full = _name_words(name), _name_words(title)
+    words, full = (_name_words(NAMES["bank"].sub("bank", text)) for text in (name, title))
     short, joined = "".join(words), "".join(full)
-    return bool(words) and (set(words) <= set(full) or short == joined or len(short) > 5 and joined.startswith(short))
+    return bool(words) and (set(words) <= set(full) or short == joined or len(short) > 4 and joined.startswith(short))
 
 
 def _abroad(name: str, title: str) -> bool:
@@ -509,58 +509,70 @@ def lookup_cik_by_name(client: SecClient, name: str) -> int | None:
     return _only_issuer([(int(hit["_id"]), hit.get("_source", {}).get("entity", "")) for hit in hits], name)
 
 
-def _latest_annual(client: SecClient, cik: int, as_of: str) -> tuple[str, list[str], Filing | None, str]:
-    """A filer's name, its former names, and its latest annual report with the text, if filed within 15 months."""
+def _latest_annual(client: SecClient, cik: int, as_of: str) -> tuple[dict[str, Any], Filing | None, str]:
+    """A filer's SEC record, and its latest annual report with the text on one line, if filed within 15 months."""
     subs, cutoff = client.get_json(f"{SUBMISSIONS}CIK{cik:010d}.json"), as_of or dt.date.today().isoformat()
     annuals = [f for f in filing_window(client, subs, cutoff, 1) if f.form in (*FORM_10K, "20-F", "40-F")]
     latest = max((f for f in annuals if f.filed >= proxy_floor(cutoff)), key=lambda f: f.filed, default=None)
     text = client.get(latest.directory(cik) + latest.primary).decode("utf-8", errors="replace") if latest else ""
-    return subs.get("name", ""), [old["name"] for old in subs.get("formerNames") or []], latest, html_to_text(text)
+    return subs, latest, html_to_text(text).replace("\n", " ")
 
 
-def _brand(name: str, legal: str, former: list[str], text: str) -> str:
-    """Put the filer before a brand or earlier name it goes by: "Alphabet Inc. (Google)". Else return ""."""
-    short, *notes = [part.strip() for part in re.split(r"[()]", name) if part.strip()] or [""]
-    # A filing also prints its divisions and customers often, but not as often as the filer's own name.
-    own = len(re.findall(name_pattern(" ".join(_name_words(legal))), text, re.I))
-    known = any(_within(short, old) for old in former) or any(_within(n, legal) for n in notes)
-    if known or _name_words(short) and len(re.findall(name_pattern(short), text)) >= max(BRAND_USES, own):
-        return f"{display_name(legal, text)} ({short})"
-    return ""
+def _own_name(name: str, filer: dict[str, Any], text: str) -> bool:
+    """Whether a filer goes by this name: its initials, or a name its report gives beside "we" or "the Company"."""
+    letters, printed = "".join(_name_words(name)), name_pattern(name)
+    initials = "".join(word[0] for word in _name_words(filer["name"]) if word != "OF")
+    shortened = len(letters) > 1 and initials.startswith(letters) and re.search(printed, text)
+    return bool(shortened or re.search(NAMES["own_name"].pattern.replace("NAME", printed), text, re.I))
+
+
+def _behind(name: str, filer: dict[str, Any], text: str) -> bool:
+    """Whether the name is a filer's earlier one, or a brand it prints as often as its own, as Alphabet does Google."""
+    printed = name_pattern(name)
+    if re.search(NAMES["unit"].pattern.replace("NAME", printed), text):
+        return False  # defined apart from the filer, as Lumen does Level 3: only a part of it
+    if any(_within(name, old["name"]) for old in filer.get("formerNames") or []):
+        return True
+    words, plain = _name_words(filer["name"]), re.sub("['\u2019]", "", text)  # the SEC writes KOHLS, its report Kohl's
+    own = max(len(re.findall(name_pattern(part), plain, re.I)) for part in (*words, " ".join(words)))
+    return len(re.findall(printed, plain)) >= max(BRAND_USES, own)
 
 
 def _depositary(form: str, text: str) -> bool:
     """Whether a report's cover registers American depositary shares. Banks also list depositary preferred shares."""
     cover = NAMES["registered"].search(text)  # a 20-F's contents page always mentions them, under Item 12
-    return bool(
-        NAMES["20-F depositary" if form == "20-F" else "depositary"].search(cover[1] if cover else text[:12_000])
-    )
+    kind = "20-F depositary" if form == "20-F" else "depositary"
+    return bool(NAMES[kind].search(cover[1] if cover else text[:12_000]))
 
 
 def find_rival(name: str, ticker: str, cache_dir: Path, log: Any = print, *, as_of: str = "") -> dict[str, Any]:
     """Match a named rival to its SEC filer: the name and ticker to show and its annual report, or why it has none."""
     client = SecClient(cache_dir, log=log)
+    short, group = re.split(r"\s*\(", name)[0], False  # the row names the company, not a business in brackets
     directory, symbol = ticker_directory(client), ticker.strip().upper()
     own, title = directory.get(symbol.replace(".", "-"), (0, ""))
     fits = own and not _abroad(name, title)
     # An exact name comes before a ticker that fits only in part: "GE Vernova" is not General Electric.
-    cik = own if fits and _within(name, title) else _only_issuer(directory.values(), name)
-    if not cik and fits:
-        legal, former, _, text = _latest_annual(client, own, as_of)
-        if label := _brand(name, legal, former, text):
-            cik, name = own, label
-    if not (cik := cik or lookup_cik_by_name(client, name)):  # a ticker the SEC does not list can stay as a label
-        label, why = ("", "ticker") if own else (symbol, "filing")
-        return {"name": name, "ticker": label, "report": None, "no_report": why}
+    cik = own if fits and _within(short, title) else _only_issuer(directory.values(), short)
+    if not cik and fits and _name_words(short):
+        filer, _, text = _latest_annual(client, own, as_of)
+        goes_by = _own_name(short, filer, text)
+        group = not goes_by and _behind(short, filer, text)
+        cik = own if goes_by or group else None
+    if not (cik := cik or lookup_cik_by_name(client, short)):  # a ticker the SEC does not list can stay as a label
+        if own:
+            return {"name": short, "ticker": "", "report": None, "no_report": "ticker", "owner": display_name(title)}
+        return {"name": name, "ticker": symbol, "report": None, "no_report": "filing"}
     if cik != own:
         symbol = next((key for key, (issuer, _) in directory.items() if issuer == cik), f"CIK{cik}")
-    legal, _, annual, text = _latest_annual(client, cik, as_of)
+    filer, annual, text = _latest_annual(client, cik, as_of)
     if annual is None:
         return {"name": name, "ticker": symbol, "report": None, "no_report": "filing"}
-    report = {"ticker": symbol, "name": legal or symbol, "cik": cik, "filed": annual.filed, "period": annual.report_date,
+    report = {"ticker": symbol, "name": filer["name"] or symbol, "cik": cik, "filed": annual.filed, "period": annual.report_date,
               "accession": annual.accession, "form": annual.form, "primary": annual.primary,
-              "depositary": _depositary(annual.form, text)}  # fmt: skip
-    return {"name": name, "ticker": symbol, "report": report}
+              "sic": str(filer.get("sic", "")), "depositary": _depositary(annual.form, text)}  # fmt: skip
+    shown = f"{display_name(filer['name'], text)} ({short})" if group else short
+    return {"name": shown, "ticker": symbol, "report": report, "group": group}
 
 
 def add_rival(report: dict[str, Any], run_dir: Path, cache_dir: Path, log: Any = print) -> None:

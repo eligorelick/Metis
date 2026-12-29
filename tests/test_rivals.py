@@ -28,8 +28,10 @@ ANNUAL, ELSEWHERE, PAY = (
 SUBJECT = dict(ticker="EXM", listed_tickers=["EXM"], cik=1, name="Example Co", as_of="2026-11-30", sic="7371")
 
 
-def filer(cik, title, *tickers, former=(), form="10-K", filed="2026-02-20", text="", name=None):
-    return dict(cik=cik, title=title, tickers=tickers, former=former, form=form, filed=filed, text=text, name=name)
+def filer(cik, title, *tickers, former=(), form="10-K", filed="2026-02-20", text="", name=None, sic=""):
+    return dict(
+        cik=cik, title=title, tickers=tickers, former=former, form=form, filed=filed, text=text, name=name, sic=sic
+    )
 
 
 class FakeSec:
@@ -53,7 +55,7 @@ class FakeSec:
         year = int(found["filed"][:4]) - 1
         recent = dict(form=[found["form"]], accessionNumber=[f"{found['cik']:010d}-26-000001"], items=[""],
                       filingDate=[found["filed"]], reportDate=[f"{year}-12-31"], primaryDocument=["annual.htm"])  # fmt: skip
-        return {"cik": found["cik"], "name": found["name"] or found["title"], "formerNames": [{"name": n} for n in found["former"]],
+        return {"cik": found["cik"], "sic": found["sic"], "name": found["name"] or found["title"], "formerNames": [{"name": n} for n in found["former"]],
                 "filings": {"recent": recent, "files": []}}  # fmt: skip
 
     def get(self, url, max_age=None, expect_json=False):
@@ -133,12 +135,20 @@ DIRECTORY = [
         15, "Alphabet Inc.", "GOOGL", "GOOG", text="Google and Alphabet report together.\n" + "Google sells ads. " * 40
     ),
     filer(16, "Meta Platforms, Inc.", "META", former=["Facebook Inc"]),
-    filer(17, "GENERAL ELECTRIC CO", "GE", text="GE Aerospace makes engines. " * 40 + "GE Vernova left. " * 30),
+    filer(
+        17,
+        "GENERAL ELECTRIC CO",
+        "GE",
+        text="General Electric Company operates as GE Aerospace (GE Aerospace or the Company). "
+        + "GE Vernova left. " * 30,
+    ),
     filer(18, "GE Vernova Inc.", "GEV"),
     filer(19, "MICROSOFT CORP", "MSFT", text="Microsoft Corp sells software. " * 50 + "LinkedIn is a network. " * 25),
-    filer(20, "Maplebear Inc.", "CART"),
+    filer(
+        20, "Maplebear Inc.", "CART", text="Maplebear Inc. (the \u201cCompany\u201d or \u201cInstacart\u201d) delivers."
+    ),
     filer(21, "NOKIA CORP", "NOK", form="20-F"),
-    filer(22, "JPMORGAN CHASE & CO", "JPM"),
+    filer(22, "JPMORGAN CHASE & CO", "JPM", sic="6021"),
     filer(23, "O REILLY AUTOMOTIVE INC", "ORLY"),
     filer(24, "ESTEE LAUDER COMPANIES INC", "EL"),
     filer(25, "Compass, Inc.", "COMP"),
@@ -148,6 +158,90 @@ DIRECTORY = [
     filer(29, "UNLISTED RAIL, LLC"),
     filer(30, "COCA COLA CO", "KO", text="Coca-Cola HBC is a bottler. " * 6 + "Coca-Cola sells drinks. " * 40),
     filer(31, "WIDE HOLDINGS INC", "WIDE", text="Acme Stores is a customer. " * 5),
+    # The sentences below, and about how often each name is printed, come from the companies' own annual reports.
+    filer(
+        32, "PROCTER & GAMBLE Co", "PG", text='The terms "Company," "P&G," "we," "our" or "us" refer to the registrant.'
+    ),
+    filer(33, "JOHNSON & JOHNSON", "JNJ", text="Employees build skills on our learning platform, J&J Learn."),
+    filer(34, "US BANCORP \\DE\\", "USB"),
+    filer(
+        35,
+        "DEERE & CO",
+        "DE",
+        text="The terms \u201cJohn Deere,\u201d \u201cwe,\u201d or \u201cthe Company\u201d refer to Deere.",
+    ),
+    filer(
+        36,
+        "TAIWAN SEMICONDUCTOR MANUFACTURING CO LTD",
+        "TSM",
+        form="20-F",
+        text="All references to \u201cwe,\u201d \u201cus,\u201d the \u201cCompany\u201d and\n\u201cTSMC\u201d are to Taiwan Semiconductor.",
+    ),
+    filer(
+        37,
+        "BERKSHIRE HATHAWAY INC",
+        "BRK-B",
+        text="Burlington Northern Santa Fe, LLC (\u201cBNSF\u201d) is a railroad. "
+        + "Berkshire Hathaway reports. " * 79
+        + "Berkshire invests. " * 200
+        + "BNSF hauls. " * 86
+        + "GEICO insures. " * 45,
+    ),  # fmt: skip
+    filer(
+        38,
+        "Walt Disney Co",
+        "DIS",
+        text="Walt Disney. " * 50 + "Disney. " * 200 + "Hulu streams. " * 62 + "ESPN. " * 49,
+    ),
+    filer(39, "Macy's, Inc.", "M", text="Macy\u2019s sells clothes. " * 227 + "Bloomingdale\u2019s does too. " * 40),
+    filer(
+        40,
+        "General Motors Co",
+        "GM",
+        text="We provide financing through General Motors Financial Company, Inc. (GM Financial). "
+        + "General Motors builds cars. " * 213
+        + "GM sells cars. " * 112
+        + "GM Financial lends. " * 247,
+    ),  # fmt: skip
+    filer(
+        41,
+        "AMAZON COM INC",
+        "AMZN",
+        text="We have three segments: North America, International, and Amazon Web Services (\u201cAWS\u201d). "
+        + "Amazon.com sells. " * 56
+        + "Amazon ships. " * 76
+        + "AWS computes. " * 57,
+    ),  # fmt: skip
+    filer(
+        42,
+        "Lumen Technologies, Inc.",
+        "LUMN",
+        former=["CENTURYLINK, INC"],
+        text='References in the Notes to "Level 3" refer to Level 3 Parent, LLC. '
+        + "Lumen connects. " * 210
+        + "Level 3 connects. " * 401,
+    ),
+    filer(43, "KOHLS Corp", "KSS", text="Kohl\u2019s sells clothes. " * 90 + "Sephora sells creams. " * 40),
+    filer(
+        44,
+        "NEXTERA ENERGY INC",
+        "NEE",
+        former=["FPL GROUP INC"],
+        text="Florida Power & Light Company (FPL) is a utility. "
+        "Exhibits refer to \u201cFPL Group\u201d and \u201cFPL Group Capital,\u201d used before 2010. "
+        + "NextEra Energy. "
+        * 30,
+    ),
+    filer(45, "V F CORP", "VFC", text="VF sells shoes. " * 100 + "Vans sells shoes. " * 45),
+    filer(46, "PULTEGROUP INC/MI/", "PHM"),
+    filer(47, "FIRST BANCORP /NC/", "FBNC"),
+    filer(48, "FIRST BANCORP /PR/", "FBP"),
+    filer(
+        49,
+        "HORTON D R INC /DE/",
+        "DHI",
+        text="The terms \u201cD.R.\nHorton,\u201d the \u201cCompany,\u201d \u201cwe\u201d refer to it.",
+    ),
 ]
 
 
@@ -167,16 +261,47 @@ DIRECTORY = [
         # Harmless differences keep the rival.
         ("Merck", "MRK", 12, "Merck", "MRK"),
         ("Prudential", "PRU", 13, "Prudential", "PRU"),
-        ("Alphabet Inc. (Google)", "GOOGL", 15, "Alphabet Inc. (Google)", "GOOGL"),
         ("Nokia Oyj", "NOK", 21, "Nokia Oyj", "NOK"),
         ("J.P. Morgan", "JPM", 22, "J.P. Morgan", "JPM"),
         ("O'Reilly", "ORLY", 23, "O'Reilly", "ORLY"),
         ("Est\u00e9e Lauder", "EL", 24, "Est\u00e9e Lauder", "EL"),
-        # The filer's own name stands beside a brand, so the reader sees whose figures these are.
+        ("Pulte", "PHM", 46, "Pulte", "PHM"),
+        # A short name that the filer uses for itself.
+        ("P&G", "PG", 32, "P&G", "PG"),
+        ("J&J", "JNJ", 33, "J&J", "JNJ"),
+        ("US Bank", "USB", 34, "US Bank", "USB"),
+        ("U.S. Bank", "USB", 34, "U.S. Bank", "USB"),
+        ("U.S. Bank", "", None, "U.S. Bank", ""),
+        ("First Bank", "FBP", 48, "First Bank", "FBP"),
+        ("GM", "GM", 40, "GM", "GM"),
+        ("D.R. Horton", "DHI", 49, "D.R. Horton", "DHI"),
+        ("TSMC", "TSM", 36, "TSMC", "TSM"),
+        ("John Deere", "DE", 35, "John Deere", "DE"),
+        ("GE Aerospace", "GE", 17, "GE Aerospace", "GE"),
+        ("Instacart (Maplebear)", "CART", 20, "Instacart", "CART"),
+        # The filer's own name stands before an earlier name or its main brand, so the reader sees whose figures these are.
         ("Google", "GOOGL", 15, "Alphabet Inc. (Google)", "GOOGL"),
         ("Facebook", "META", 16, "Meta Platforms, Inc. (Facebook)", "META"),
-        ("GE Aerospace", "GE", 17, "General Electric Co (GE Aerospace)", "GE"),
-        ("Instacart (Maplebear)", "CART", 20, "Maplebear Inc. (Instacart)", "CART"),
+        ("CenturyLink", "LUMN", 42, "Lumen Technologies, Inc. (CenturyLink)", "LUMN"),
+        # A business inside the filer gets no figures of the whole group, however often the filer names it.
+        ("BNSF", "BRK.B", None, "BNSF", ""),
+        ("GEICO", "BRK.B", None, "GEICO", ""),
+        ("GEICO (Berkshire Hathaway)", "BRK.B", None, "GEICO", ""),
+        ("Hulu", "DIS", None, "Hulu", ""),
+        ("ESPN", "DIS", None, "ESPN", ""),
+        ("Bloomingdale's", "M", None, "Bloomingdale's", ""),
+        ("Sephora", "KSS", None, "Sephora", ""),
+        ("GM Financial", "GM", None, "GM Financial", ""),
+        ("AWS", "AMZN", None, "AWS", ""),
+        ("Amazon Web Services", "AMZN", None, "Amazon Web Services", ""),
+        ("Level 3", "LUMN", None, "Level 3", ""),
+        ("Google Cloud", "GOOGL", None, "Google Cloud", ""),
+        ("GE Appliances", "GE", None, "GE Appliances", ""),
+        ("FPL", "NEE", None, "FPL", ""),
+        ("Vans", "VFC", None, "Vans", ""),
+        # A business in brackets after the company's name is left off the row that holds the company's figures.
+        ("Berkshire Hathaway (GEICO)", "BRK.B", 37, "Berkshire Hathaway", "BRK.B"),
+        ("Alphabet Inc. (Google Cloud)", "GOOGL", 15, "Alphabet Inc.", "GOOGL"),
         # Without a listed ticker the unique SEC name still finds the filer.
         ("Unlisted Rail LLC", "", 29, "Unlisted Rail LLC", "CIK29"),
         ("Prudential plc", "PRU.L", 14, "Prudential plc", "PUK"),
@@ -188,6 +313,23 @@ def test_a_ticker_counts_only_for_the_company_it_names(choose, name, ticker, cik
     assert ((rival["report"] or {}).get("cik"), rival["name"], rival["ticker"]) == (cik, shown, symbol)
     if cik is None:
         assert rival["no_report"] == ("ticker" if ticker else "filing")
+    if cik is None and ticker:  # the note under the table can name the company the ticker belongs to
+        title = next(f["title"] for f in DIRECTORY if ticker.replace(".", "-") in f["tickers"])
+        assert rival["owner"] == sec.display_name(title)
+
+
+def test_only_a_brand_row_says_its_figures_are_for_the_whole_company(choose):
+    chosen = choose([("Google", "GOOGL", ELSEWHERE, "N1"), ("P&G", "PG", ELSEWHERE, "N2")], DIRECTORY)
+    calcs = [dict(id=f"rival_{t}_revenue_2025-12-31", display="$1") for t in ("GOOGL", "PG")]
+    table = publication.rival_table(SUBJECT, chosen, [{"id": "peers.N1"}, {"id": "peers.N2"}], calcs, [])
+    page = report.rival_block(table)
+    whole = report.REPORT_LABELS["rival_notes"]["whole group"]
+    assert f"Read with care: Alphabet Inc. (Google) (GOOGL): {whole}. " in page and "P&amp;G (PG)" in page
+
+
+def test_a_name_equal_to_its_ticker_is_printed_once(choose):
+    chosen = choose([("GM", "GM", ELSEWHERE, "N1")], DIRECTORY)
+    assert publication.rival_table(SUBJECT, chosen, [{"id": "peers.N1"}], [], [])[1]["name"] == "GM"
 
 
 def test_a_wrong_ticker_costs_no_company_its_place(choose):
@@ -224,7 +366,7 @@ def test_the_table_names_each_rival_left_out_with_the_reason(tmp_path):
     rivals = [
         rival("Shown", "SHN"),
         rival("Refused", "RFD"),
-        rival("Mistaken", "", no_report="ticker"),
+        rival("Mistaken", "", no_report="ticker", owner="Owner Inc"),
         rival("Private", "", no_report="filing"),
         rival("Offline", "OFF", no_report="download"),
         dict(rival("Blank", "BLK"), report={"cik": 9, "period": "2025-12-31"}),
@@ -233,12 +375,12 @@ def test_the_table_names_each_rival_left_out_with_the_reason(tmp_path):
     calcs = [{"id": "rival_SHN_price_to_earnings", "display": "12.0x"}]
     table = publication.rival_table(SUBJECT, rivals, kept, calcs, [])
     left = publication.left_out(tmp_path, SUBJECT, rivals, table)
-    assert left == [("Mistaken", "ticker"), ("Private", "filing"), ("Offline", "download"), ("Blank", "figures"),
+    assert left == [("Mistaken (Owner Inc)", "ticker"), ("Private", "filing"), ("Offline", "download"), ("Blank", "figures"),
                     ("Refused", "claim")]  # fmt: skip
     page = report.rival_block(table, [*left, ("Tenth <b>", "limit")])
     note = page.partition("Named rivals left out: ")[2].partition(". ")[0]
     reasons = report.REPORT_LABELS["rival_left_out"]
-    assert note.startswith(f"Mistaken: {reasons['ticker']}; Private: {reasons['filing']}")
+    assert note.startswith(f"Mistaken (Owner Inc): {report.esc(reasons['ticker'])}; Private: {reasons['filing']}")
     assert f"Tenth &lt;b&gt;: {reasons['limit']}" in note
     assert "Named rivals left out" not in report.rival_block(table)
 
@@ -266,7 +408,19 @@ def test_a_bank_table_marks_a_rival_whose_revenue_is_as_filed():
     parts = facts(YEARS, net_interest_income=(40, 50), noninterest_income=(40, 50), net_income=(20, 30))
     calcs = [asdict(k) for k in financial_history.rival_calcs(parts, True)]
     row = publication.rival_table(company, [PEER], [{"id": "peers.X"}], calcs, [])[1]
-    assert row["revenue"]["text"] == "$100" and note not in report.rival_block([table_row("Bank", revenue="$1"), row])
+    assert row["revenue"]["text"] == "$100" and "Read with care" not in report.rival_block([table_row("Bank"), row])
+
+
+def test_a_bank_beside_a_company_that_is_no_bank_is_marked(choose):
+    """JPMorgan stood beside PayPal with $182.45 billion of revenue and a blank margin, without a word."""
+    rows = [("JPMorgan", "JPM", ELSEWHERE, "N1"), ("Coca-Cola", "KO", ELSEWHERE, "N2")]
+    calcs = [dict(id=f"rival_{t}_revenue_2025-12-31", label="revenue", display="$1") for t in ("JPM", "KO")]
+    kept = [{"id": "peers.N1"}, {"id": "peers.N2"}]
+    note = report.REPORT_LABELS["rival_notes"]["bank rival"]
+    table = publication.rival_table(SUBJECT, choose(rows, DIRECTORY), kept, calcs, [])
+    assert f"Read with care: JPMorgan (JPM): {note}. " in report.rival_block(table)
+    beside_a_bank = publication.rival_table({**SUBJECT, "sic": "6021"}, choose(rows, DIRECTORY), kept, calcs, [])
+    assert note not in report.rival_block(beside_a_bank)
 
 
 @pytest.mark.parametrize("interest", [False, True], ids=["card-network", "lender-without-fee-line"])
@@ -311,6 +465,27 @@ def test_growth_across_a_53_week_year_is_marked_for_a_rival_and_the_company():
     assert report.REPORT_LABELS["rival_notes"]["53-week year"] not in report.rival_block(table)
 
 
+def test_the_53_week_note_is_true_at_any_growth_rate():
+    """At 3% growth the extra week moves growth by about 2 points, at Micron's 256% by about 7."""
+    note = report.REPORT_LABELS["rival_notes"]["53-week year"]
+    assert "point" not in note and "one of the two years has an extra week" in note
+
+
+# Taiwan Semiconductor's cover, filed 2026-04-16: the table lists common shares, a note at the end the depositary shares.
+FOOTNOTED = (
+    """REGISTRATION STATEMENT PURSUANT TO SECTION 12(b) OR 12(g) OF THE SECURITIES EXCHANGE ACT OF 1934
+Securities registered or to be registered pursuant to Section 12(b) of the Act:
+Common Shares, par value NT$10.00 each* | TSM | The New York Stock Exchange, Inc.
+Securities registered or to be registered pursuant to Section 12(g) of the Act:
+None
+"""
+    + "Indicate by check mark whether the registrant has filed all reports. Yes No\n" * 45
+    + """{}
+TABLE OF CONTENTS
+"""
+    + "ITEM 4. | INFORMATION ON THE COMPANY | 14\n" * 12
+    + "ITEM 12D. | AMERICAN DEPOSITARY SHARES | 73"
+)
 COVER = "Securities registered or to be registered pursuant to Section 12(b) of the Act:\n{}\nSecurities registered or to be " \
         "registered pursuant to Section 12(g) of the Act: None\nItem 12.D American Depositary Shares"  # fmt: skip
 
@@ -320,6 +495,7 @@ COVER = "Securities registered or to be registered pursuant to Section 12(b) of 
     [
         ("10-K", "American Depositary Shares, each representing 13 ordinary shares", True),
         ("10-K", "ADSs, each representing 13 ordinary shares", True),
+        ("10-K", "Ordinary shares, listed in connection with American\nDepositary Shares", True),
         ("20-F", "ADSs, each representing five ordinary shares", True),
         (
             "10-K",
@@ -331,6 +507,13 @@ COVER = "Securities registered or to be registered pursuant to Section 12(b) of 
 )
 def test_a_cover_says_whether_the_quoted_share_is_a_depositary_share(form, title, depositary):
     assert sec._depositary(form, COVER.format(title)) is depositary
+
+
+def test_a_note_at_the_end_of_the_cover_can_name_the_depositary_shares():
+    note = """*Not for trading, but only in connection with the listing on the New York Stock Exchange, Inc. of American
+Depositary Shares (\u201cADS\u201d) representing such Common Shares."""
+    assert sec._depositary("20-F", FOOTNOTED.format(note)) is True
+    assert sec._depositary("20-F", FOOTNOTED.format("")) is False  # the contents page alone proves nothing
 
 
 @pytest.mark.parametrize("subject", [False, True])

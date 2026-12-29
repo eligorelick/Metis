@@ -139,9 +139,12 @@
     "legal_form": "\\b(inc|incorporated|corp|corporation|co|company|companies|llc|ltd|limited|lp|the|and|plc|ag|se|kgaa|nv|sa|asa|ab|oyj|spa)\\b",
     "foreign_form": "(?!^)\\b(plc|ag|se|kgaa|nv|sa|asa|ab|oyj|spa)\\b",
     "domestic_form": "\\b(inc|incorporated|llc)\\b",
-    "depositary": "\\bamerican depositary\\b|\\bADSs?\\b,? (?:\\(|each|represent)",
+    "bank": "\\bban(corp|corporation|[ck]shares)\\b",
+    "own_name": "NAME,?[\"'\u2018-\u201d],?\\s*(?:and\\s|or\\s)?(?:the\\s)?[\"'\u2018-\u201d](?:the\\s)?(?:company|corporation|registrant|firm|group|we|us|our),?[\"'\u2018-\u201d]|[\"'\u2018-\u201d](?:the\\s)?(?:company|corporation|registrant|firm|group|we|us|our),?[\"'\u2018-\u201d],?\\s*(?:and\\s|or\\s)?(?:the\\s)?[\"'\u2018-\u201d]NAME|\\(NAME(?:,| or) (?:the company|we)\\b",
+    "unit": "\\((?:the\\s)?[\"'\u2018-\u201d]?NAME[\"'\u2018-\u201d]?\\)|[\"'\u2018-\u201d]NAME[\"'\u2018-\u201d] (?:means|refers?)",
+    "depositary": "\\bamerican\\s+depositary\\b|\\bADSs?\\b,? (?:\\(|each|represent)",
     "20-F depositary": "depositary|\\bADSs?\\b",
-    "registered": "(?s)pursuant to Section\\s*12\\(b\\)(.*?)Section\\s*12\\(g\\)"
+    "registered": "(?s)pursuant to Section\\s*12\\(b\\)(.*?Section\\s*12\\(g\\)(?:.{0,9000}?not for trading.{0,300})?)"
   },
   "form_titles": {
     "10-K": "Annual report (10-K)",
