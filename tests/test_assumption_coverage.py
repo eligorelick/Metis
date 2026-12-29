@@ -323,9 +323,8 @@ def test_reinvestment_is_unobserved_when_a_working_capital_line_is_missing_or_un
     assert _reinvestment({**CHANGES, "IncreaseDecreaseInUnrecognizedThing": 1}, components=4) == []
     assert _reinvestment({}) == []
     unfiled = annual("operating_capital_change", 1, 2025)
-    assert (
-        drivers._operating_capital({"operating_capital_change": [{**unfiled, "authority": None}]}, "2025-01-01") == []
-    )
+    _, rows, _ = drivers._capital_change({"operating_capital_change": [{**unfiled, "authority": None}]}, "2025-01-01")
+    assert rows == []
 
 
 def test_costco_style_tax_conflicting_fiscal_starts_are_not_silently_ranked():
