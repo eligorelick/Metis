@@ -88,11 +88,8 @@ class Facts:
 
     def consolidated(self, metric: str, end: str = "", annual: bool = True, basis: str = "") -> list[Row]:
         """Return unsegmented, class-neutral rows on the requested measurement basis."""
-        kind = "fiscal_year" if annual else "balance_sheet_date"
-        if end:
-            rows = (self.years if annual else self.balances).get(end, {}).get(metric, [])
-        else:
-            rows = [r for r in self.rows if r["metric"] == metric and r["period_type"] == kind]
+        periods = self.years if annual else self.balances
+        rows = [r for day in ([end] if end else periods) for r in periods.get(day, {}).get(metric, [])]
         rows = [r for r in rows if scorecard_inputs.consolidated(r) and (not basis or self.scope(r)[0] == basis)]
         filed = [r for r in rows if r["id"].startswith("sec_data.primary_")] if end else []
         return filed or rows
