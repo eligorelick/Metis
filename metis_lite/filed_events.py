@@ -50,7 +50,8 @@ def notices(company: Row, sources: Row) -> dict[str, str]:
 def _ended(petition: Row, filings: list[Row], emerged: re.Pattern[str]) -> bool:
     """Tell whether the newest report no longer mentions the bankruptcy, or the company's first exit came after it."""
     reports = [s for s in filings if s["filed"] > petition["filed"] and s["form"] in (*FORM_10K, *FORM_10Q)]
-    if reports and (text := reports[-1]["content"]) and not re.search(r"chapter\s+11|bankruptcy\s+court", text, re.I):
+    newest = " ".join(s["content"] for s in reports if s["filed"] == reports[-1]["filed"])  # a report and its exhibits
+    if newest.strip() and not re.search(r"chapter\s+11|bankruptcy\s+court", newest, re.I):
         return True
     return petition["filed"] <= next((s["filed"] for s in filings if emerged.search(s["content"])), "")
 

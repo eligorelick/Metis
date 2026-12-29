@@ -82,6 +82,8 @@ def test_a_bankruptcy_that_the_newest_report_no_longer_mentions_has_ended():
     old = filed("2026-02-20", "10-K", "The Bankruptcy Court confirmed the plan of reorganization.")
     assert "bankruptcy" in notices(COMPANY, saved(petition, old))
     assert not notices(COMPANY, saved(petition, old, current))
+    exhibit = old | {"id": "z-exhibit", "content": "Exhibit 31. Certification of the chief executive officer."}
+    assert "bankruptcy" in notices(COMPANY, saved(petition, old, exhibit))  # one report, saved as two documents
     assert "bankruptcy" in notices(COMPANY, saved(petition, filed("2026-05-08", "10-Q")))  # nothing was read
 
 

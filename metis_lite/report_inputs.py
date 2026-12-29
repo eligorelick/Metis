@@ -13,7 +13,7 @@ from . import figures as filing_figures
 from . import market, scorecard, scorecard_inputs, treasury
 from .figures import Row
 from .reader_inventory import canonical
-from .scorecard_types import DisplayScorecard, MarketGrade, Scorecard, ScorecardView, UnboundMarketGrade
+from .scorecard_types import DisplayScorecard, MarketGrade, ScorecardView, UnboundMarketGrade
 from .source_records import EvidenceSource
 
 
