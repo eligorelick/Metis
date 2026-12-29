@@ -78,9 +78,9 @@ def _inputs(run: Path, company: Row) -> tuple[dict[str, Row], Row, list[Row]]:
 
 
 def _plan(company: Row, policy: Row, inventory: dict[str, Row], snapshot: Row, packets: list[Row]) -> list[Row]:
-    fingerprint = _digest(
-        [company, policy, reader_inventory.corpus_digest(inventory), _digest(snapshot), _digest(packets)]
-    )
+    texts = {"content", "cell_contexts"}  # the manifest metadata carries their digests
+    corpus = {sid: {key: src[key] for key in src.keys() - texts} for sid, src in inventory.items()}
+    fingerprint = _digest([company, policy, _digest(corpus), _digest(snapshot), _digest(packets)])
     return [
         {**q, "archive_sha256": fingerprint, "source_id": packet["source_id"]}
         for packet in packets for q in packet["requests"]
@@ -385,20 +385,6 @@ def legacy_limit_stop(run: Path) -> bool:
     return path.is_file() and run_settings.read(path) == _LEGACY_LIMIT_STOP
 
 
-def _error(run: Path, error: BaseException) -> ReaderOverlayError:
-    path = run / ".reader-stop.json"
-    if not path.exists() and not isinstance(error, (OSError, reader_provider.ResumableReaderError)):
-        failure = {
-            "fatal": str(error),
-            "provider_stop": isinstance(error, reader_provider.ReaderProviderError),
-            "subscription_stop": isinstance(error, reader_provider.SubscriptionStop),
-        }
-        run_settings.write(path, failure, immutable=True)
-        if not (run / DECISIONS).exists():
-            run_settings.write(run / DECISIONS, failure, immutable=True)
-    return ReaderOverlayError(f"Filing reader stopped. {error}")
-
-
 def read_inputs(run: Path, company: Row, _first: list[Row], sources: SourceIndex) -> tuple[list[Row], dict[str, Any]]:
     """Run the independent pair under the report lock and reopen exact archived answers on resume."""
     if not (run / QUESTIONS).is_file():
@@ -408,7 +394,17 @@ def read_inputs(run: Path, company: Row, _first: list[Row], sources: SourceIndex
         decisions, claims, inventory = _replay(run, company, generate=True)
         return claims, _sources(sources, inventory, claims, decisions)
     except (ValueError, RuntimeError, OSError, KeyError, TypeError) as error:
-        raise _error(run, error) from error
+        path = run / ".reader-stop.json"
+        if not path.exists() and not isinstance(error, (OSError, reader_provider.ResumableReaderError)):
+            failure = {
+                "fatal": str(error),
+                "provider_stop": isinstance(error, reader_provider.ReaderProviderError),
+                "subscription_stop": isinstance(error, reader_provider.SubscriptionStop),
+            }
+            run_settings.write(path, failure, immutable=True)
+            if not (run / DECISIONS).exists():
+                run_settings.write(run / DECISIONS, failure, immutable=True)
+        raise ReaderOverlayError(f"Filing reader stopped. {error}") from error
 
 
 def check_stop(run: Path, *, verify_existing: bool = False) -> None:

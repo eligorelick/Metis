@@ -321,8 +321,14 @@ def test_a_passing_file_error_at_start_does_not_stop_the_reader_for_good(tmp_pat
         reader.check_stop(tmp_path, verify_existing=True)
     assert not (tmp_path / ".reader-stop.json").exists()
     reader.check_stop(tmp_path, verify_existing=True)  # the next start reads the archive again
+
     # A subscription stop is still kept for every later start.
-    reader._error(tmp_path, reader_provider.SubscriptionStop("The included usage limit was reached."))
+    def stop(run, company, *, generate):
+        raise reader_provider.SubscriptionStop("The included usage limit was reached.")
+
+    monkeypatch.setattr(reader, "_replay", stop)
+    with pytest.raises(reader.ReaderOverlayError, match="limit was reached"):
+        reader.read_inputs(tmp_path, {}, [], {})
     with pytest.raises(reader.ReaderOverlayError, match="previously stopped"):
         reader.check_stop(tmp_path, verify_existing=True)
 
