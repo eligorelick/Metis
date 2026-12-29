@@ -81,8 +81,7 @@ _REASONS = REPORT_LABELS["replay_reasons"] | COVERAGE
 
 def partial_reason(missing: object, valuation: Row | None = None) -> str:
     """Summarize one failed check. Use only known input names from the saved model."""
-    checks = missing if isinstance(missing, list) else []
-    key = next((k for k in _REASONS if k in checks), "")
+    key = next((k for k in _REASONS if isinstance(missing, list) and k in missing), "")
     reason = _REASONS.get(key, "Some required evidence is missing.")
     val = valuation or {}
     problems = val.get("problems")
@@ -147,11 +146,10 @@ def invalidate_publication(run_dir: Path) -> None:
 def _bind_layout_evidence(
     company: Row, calcs: list[Row], val: Row, facts: Row, historical: Row, limitation: str
 ) -> tuple[list[Row], Row]:
-    all_calcs = calcs + val.get("calcs", [])
     market_facts = market_metrics.market_authorities(val, company)
     # The caller discarded the saved model if its independent rebuild disagreed.
     bridge_facts = scenario_model.bridge_authorities(val)
-    usable = binding.calc_authorities(all_calcs, {**facts, **market_facts, **bridge_facts})
+    usable = binding.calc_authorities(calcs + val.get("calcs", []), {**facts, **market_facts, **bridge_facts})
     calcs = [k for k in calcs if "calc:" + k["id"] in usable and "calc:" + k["id"] in historical]
     if limitation:
         val = {"method": "Research only", "research_only": limitation, "calcs": [], "assumptions": {}, "scenarios": {}}
@@ -174,14 +172,13 @@ def _bind_layout_evidence(
 def _layout_coverage(
     run_dir: Path, company: Row, sources: SourceIndex, figs: list[Row], val: Row, comparable_rows: int
 ) -> tuple[list[str], bool]:
-    playbook = company_playbook(company)
     annual = scorecard_evidence.latest_fiscal_year(company, dict(sources), figs)
     have = {
         f["metric"]
         for f in figs
         if f["period_end"] == annual and f["period_type"] in ("fiscal_year", "balance_sheet_date")
     }
-    key = KEY_METRICS.get(playbook or "", KEY_METRICS["general"])
+    key = KEY_METRICS.get(company_playbook(company) or "", KEY_METRICS["general"])
     missing = [f"a verified figure for {filing_figures.METRICS[m].lower()}" for m in key if m not in have]
     for spec in (*research.SPECS, research.RIVALS):
         if _read(run_dir / "agents" / f"{spec.name}.json", {}).get("failed"):
@@ -215,11 +212,9 @@ def _issuer_matches(run: Row, ev: Row, html: str) -> bool:
         if own and any(filing_figures.cik(value) != expected for value in identities if value):
             return False
     fiscal_label = report.esc(report.fiscal_year_label(company, sources, run["figures"]))
-    header = html.partition('<p class="meta">')
-    names = (company_name(company), company["name"])  # a report laid out before display names shows the SEC name
-    return any(f"<h1>{report.esc(n)}</h1>" in header[0] for n in names) and header[2].partition("</p>")[0].endswith(
-        fiscal_label
-    )
+    title, _, meta = html.partition('<p class="meta">')
+    named = f"<h1>{report.esc(company_name(company))}</h1>" in title
+    return named and meta.partition("</p>")[0].endswith(fiscal_label)
 
 
 def _publish_report(
@@ -289,6 +284,10 @@ def acceptance(run: Row, items: list[Row], ev: Row, html: str) -> dict[str, bool
     }
     for (page, _), passage in passages.items():
         web_words[page] = web_words.get(page, 0) + word_count(passage)
+    valued = {"valuation range computed in three scenarios": len(val.get("scenarios", {})) == 3}
+    if limitation := val.get("research_only"):
+        explained = not val.get("scenarios") and report.esc(limitation) in html.partition("<script")[0]
+        valued = {"research-only valuation explains the limitation": explained}
     return {
         "every section is present": keys & shown == required,
         "every sentence cites kept evidence": all(x["cites"] and all(c in ev for c in x["cites"]) for x, _ in units),
@@ -308,18 +307,10 @@ def acceptance(run: Row, items: list[Row], ev: Row, html: str) -> dict[str, bool
         "every written sentence was read by the checker against what it cites": all(
             verdicts.get(writer.unit_key(x, where), {}).get("verdict") == "supported" for x, where in units
         ),
-        **(
-            {
-                "research-only valuation explains the limitation": bool(val["research_only"])
-                and not val.get("scenarios")
-                and report.esc(val["research_only"]) in html.partition("<script")[0]
-            }
-            if val.get("research_only")
-            else {"valuation range computed in three scenarios": len(val.get("scenarios", {})) == 3}
+        **valued,
+        "counts, checker and notice shown": all(
+            text in html for text in ("claims checked", "Checker:", "Not investment advice")
         ),
-        "counts, checker and notice shown": "claims checked" in html
-        and "Checker:" in html
-        and "Not investment advice" in html,  # fmt: skip
     }
 
 

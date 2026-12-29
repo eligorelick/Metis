@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping, Sequence
-from datetime import date
 from itertools import count
 from typing import Any
 
@@ -13,7 +12,7 @@ from . import binding, brand, input_confidence, reader, scenario_model, scorecar
 from . import report_presentation as presentation
 from .agents import cost_label, total_cost
 from .assumptions import REVENUE_GROWTH_CAP
-from .figures import AGENT_METRICS, EXTRA_METRICS, METRICS, Row, common_shares, fmt
+from .figures import AGENT_METRICS, EXTRA_METRICS, METRICS, Row, common_shares, fmt, one_year_apart
 from .filing_types import filing_index
 from .financial_factors import BOUGHT_GROWTH
 from .market_metrics import price_gap
@@ -132,8 +131,7 @@ def figures_table(figs: list[Row], calcs: list[Row], *, ticker: str = "") -> str
     years = sorted({f["period_end"] for f in figs if f["period_type"] == "fiscal_year"})[-5:]
     if not years:
         return "<p class='note'>No headline figures passed the checks.</p>"
-    listings = [entry for f in figs for entry in f.get("common_listings", [])]
-    listed = listed_classes(ticker.upper().replace(".", "-"), listings)
+    listed = listed_classes(ticker.upper().replace(".", "-"), [x for f in figs for x in f.get("common_listings", [])])
     multi = any(len(f.get("share_classes", [])) > 1 for f in figs)
     by_period: dict[tuple[str, str, str], Row] = {}
     for figure in scorecard_inputs.with_spending_totals(figs):
@@ -223,8 +221,7 @@ def _latest_interim(figs: list[Row], last_year: str) -> list[tuple[str, str]]:
         end = max((f["period_end"] for f in rows), default="")
         latest = {(end, f.get("period_start") or "") for f in rows if f["period_end"] == end}
         if end > last_year and not latest <= quarter:  # a first-quarter year to date is that quarter
-            ends = sorted({f["period_end"] for f in rows})
-            prior = [e for e in ends if 350 <= (date.fromisoformat(end) - date.fromisoformat(e)).days <= 380]
+            prior = sorted({f["period_end"] for f in rows if one_year_apart(f["period_end"], end)})
             columns += [(kind, e) for e in [*prior[-1:], end]]
         quarter = latest
     return columns
@@ -428,14 +425,13 @@ def charts(figs: list[Row], calcs: list[Row], bank: bool = False) -> str:
     margin = [(e, by_id[f"operating_margin_{e}"]) for e, _ in rev if f"operating_margin_{e}" in by_id]
     fcf = [(e, by_id[f"free_cash_flow_{e}"]) for e, _ in rev if f"free_cash_flow_{e}" in by_id]
     currency = next((f["currency"] for f in figs if f["metric"] == "revenue" and f.get("currency")), "usd")
-    out = [_bars([(e[:7], v, fmt(v, currency).replace(" billion", "bn").replace(" million", "m")) for e, v in rev],
+    got = [_bars([(e[:7], v, fmt(v, currency).replace(" billion", "bn").replace(" million", "m")) for e, v in rev],
                  "Revenue by fiscal year end (from the filings)"),
            _bars([(e[:7], k["value"], presentation.amount(k["value"], k["unit"])) for e, k in margin], "Operating margin by fiscal year end (calculated)",
                  line=True),
            _bars([(e[:7], k["value"], fmt(k["value"], k["unit"]).replace(" billion", "bn").replace(" million", "m"))
                   for e, k in fcf], "Free cash flow by fiscal year end (calculated)")]  # fmt: skip
-    got = "".join(out)
-    return f"<div class='charts'>{got}</div>" if got else ""
+    return f"<div class='charts'>{''.join(got)}</div>" if any(got) else ""
 
 
 def _source_title(src: Row, fallback: str) -> str:
@@ -647,11 +643,8 @@ def _report_limits(run: Row) -> list[str]:
     refusals = [r for f in score.get("factors", []) if f["id"] == "growth" for r in f.get("unavailable", [])]
     if run["valuation"].get("scenarios"):  # without values there is nothing to qualify
         hidden = letter.get("status") != "graded"  # the values are hidden with the letter
-        reasons = [
-            *(letter.get("unavailable", []) if hidden else []),
-            *run["valuation"].get("case_problems", {}).values(),
-        ]
-        limits.extend(map(esc, dict.fromkeys(reasons)))
+        reasons = letter.get("unavailable", []) if hidden else []
+        limits.extend(map(esc, dict.fromkeys([*reasons, *run["valuation"].get("case_problems", {}).values()])))
         if not hidden and any(reason.startswith(BOUGHT_GROWTH) for reason in refusals):
             limits.append(REPORT_LABELS["bought_growth"])
     for missing in run.get("missing", []):
@@ -755,11 +748,8 @@ def build(run: Row) -> str:
     sections, runs, limits = run["report"]["sections"], run["usage"], _report_limits(run)
     src_list = [f"<li>{esc(_source_title(src := sources.get(s, {}), s))}{presentation.link(src.get('url'), 'link', prefix=' · ')}</li>"
                 for s in sorted({x["source"] for x in kept})]  # fmt: skip
-    data = script_json(ev)
     name = company_name(c)
     exch = ", ".join(dict.fromkeys(x for x in c.get("exchanges") or [] if x))  # once each, as SEC records list it
-    fy = fiscal_year_label(c, sources, run["figures"])
-    narrative_notice = REPORT_LABELS["origin_notice"]["agents" if sections else "filings"]
     return f"""<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -767,11 +757,11 @@ def build(run: Row) -> str:
 <style>{CSS}</style><style id="metis-palette">{brand.PALETTE}</style>{_print_header(name, c["ticker"], c["as_of"])}</head><body><main>
 <header class="cover"><div class="brandline">{brand.lockup_svg("lockup", "Metis")}
 <span class="meta">Research report, {esc(c["as_of"])}</span></div><h1>{esc(name)}</h1>
-<p class="meta">{esc(c["ticker"])}{"&nbsp;· " + esc(exch) if exch else ""}&nbsp;· {esc(fy)}</p>
+<p class="meta">{esc(c["ticker"])}{"&nbsp;· " + esc(exch) if exch else ""}&nbsp;· {esc(fiscal_year_label(c, sources, run["figures"]))}</p>
 <p class="meta"><b>For information only. Not investment advice.</b></p>
 {_cover_data(run["scorecard"], run["valuation"])}</header>
 <div class="narrative">
-<p class="notice">{narrative_notice} Forecasts and the valuation range depend on assumptions.</p>
+<p class="notice">{REPORT_LABELS["origin_notice"]["agents" if sections else "filings"]} Forecasts and the valuation range depend on assumptions.</p>
 {('<p class="note"><strong>Partial report.</strong> ' + esc(run.get("partial_reason", "")) + ' See <a href="#limits">Limits of this report</a>.</p>') if run.get("integrity") == "partial" else ""}
 <p class="note tapnote">Select a linked figure or sentence to see its sources and calculations. {REPORT_LABELS["tag_legend"]}</p>
 {"".join(_narrative(run, sections))}
@@ -784,4 +774,4 @@ def build(run: Row) -> str:
 and cost {cost_label(total_cost(runs))} at list prices.</p>
 <p class="note">Informational only; not investment advice. SEC filings from sec.gov.</p>
 </div></main><dialog id="panel" class="panel" aria-label="Evidence"></dialog>
-<script type="application/json" id="ev">{data}</script><script>{JS}</script></body></html>"""
+<script type="application/json" id="ev">{script_json(ev)}</script><script>{JS}</script></body></html>"""

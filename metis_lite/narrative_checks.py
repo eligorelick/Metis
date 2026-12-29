@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Any
 
 from . import binding
-from .figures import excluded_accessions, fmt
+from .figures import Row, excluded_accessions, fmt
 from .reference_data import REPORT_LABELS
 from .source_records import SourceIndex
 from .text import numbers_in, passage_found
@@ -26,19 +26,16 @@ BANNED = re.compile(WORDING["banned"], re.I)  # advice and dealing words
 VALUE_CALCS = ("calc:value_per_share_", "calc:implied_")
 
 
-def values_withheld(judgments: dict[str, dict[str, Any]] | None) -> bool:
+def values_withheld(judgments: dict[str, Row] | None) -> bool:
     """Return whether the report hides its case values, so that its text may not state them either."""
     return any(j["kind"] == "scenario" and "per_share" not in j["record"] for j in (judgments or {}).values())
 
 
-def evidence(claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
-             sources: SourceIndex | None = None,
-             assumptions: dict[str, dict[str, Any]] | None = None, *, company: dict[str, Any] | None = None,
-             rivals: list[dict[str, Any]] | None = None,
-             judgments: dict[str, dict[str, Any]] | None = None,
-             facts: dict[str, dict[str, Any]] | None = None) -> dict[str, dict[str, Any]]:  # fmt: skip
+def evidence(claims: list[Row], calcs: list[Row], sources: SourceIndex | None = None,
+             assumptions: dict[str, Row] | None = None, *, company: Row | None = None, rivals: list[Row] | None = None,
+             judgments: dict[str, Row] | None = None, facts: dict[str, Row] | None = None) -> dict[str, Row]:  # fmt: skip
     """Everything a sentence may cite, keyed by id, with the text its numbers may come from."""
-    ev: dict[str, dict[str, Any]] = {}
+    ev: dict[str, Row] = {}
     if facts is None:
         facts = binding.authorities(claims, sources or {}, company)
     issuers = {r["ticker"]: r["name"] for r in rivals or []}
@@ -59,7 +56,7 @@ def evidence(claims: list[dict[str, Any]], calcs: list[dict[str, Any]],
         if claim.get("type") == "figure":
             if cid not in facts:
                 continue
-            issuer = claim.get("company") or (company or {}).get("name") or f"CIK {facts[cid]['cik']}"
+            issuer = claim.get("company") or known.get("name") or f"CIK {facts[cid]['cik']}"
             item.update(atom=facts[cid], issuer=issuers.get(issuer, issuer))
         day = _iso_day({"web": source.get("published"), "sec": source.get("filed")}.get(source.get("kind", "")))
         if day:  # a page's publication or a filing's filed date may be named with the claim
@@ -162,7 +159,7 @@ def repeats(text: str, other: str) -> bool:
             and len(NEGATION.findall(text)) == len(NEGATION.findall(other)))  # fmt: skip
 
 
-def drop_repeats(sec: dict[str, Any], dropped: list[dict[str, str]]) -> None:
+def drop_repeats(sec: Row, dropped: list[dict[str, str]]) -> None:
     """Remove repeated body sentences from a section and record their rejections."""
     body = [x for para in sec["paragraphs"] for x in para["sentences"]]
     outcomes = [{c for c in x["cites"] if c.startswith(("grade:", "scenario:"))} for x in body]
@@ -202,7 +199,7 @@ CASE_WORDING = re.compile(r"\b(lower|base|upper|bear|bull) (?:-\s*)?(?:case|scen
 CASE_ALIASES = {"bear": "lower", "bull": "upper"}
 
 
-def _check_judgment(text: str, cited: list[dict[str, Any]]) -> str:
+def _check_judgment(text: str, cited: list[Row]) -> str:
     """No grade letters in prose, and a sentence citing a scenario is about that case: the first case it names."""
     if GRADE_WORDING.search(text):
         return "grade letters are supplied by the code scorecard"
@@ -232,7 +229,7 @@ def _date_window(token: re.Match[str]) -> tuple[str, str] | None:
     return start.isoformat(), end.isoformat()
 
 
-def typed_statement(item: dict[str, Any]) -> str:
+def typed_statement(item: Row) -> str:
     """The statement the writer is shown for a filed figure or a calculation."""
     if "atom" not in item:
         return ""
@@ -244,7 +241,7 @@ def typed_statement(item: dict[str, Any]) -> str:
 FISCAL_END = re.compile(r"(?:fiscal year ended|fiscal year from \S+ to|year to) ((?:19|20)\d\d)-(?:0[3-9]|1[0-2])-\d\d")
 
 
-def _without_bound_dates(text: str, cited: list[dict[str, Any]]) -> str:
+def _without_bound_dates(text: str, cited: list[Row]) -> str:
     dates = {(day, day) for item in cited if (day := item.get("publication_date"))}
     for item in cited:
         quote = f"{item.get('text', '')} {typed_statement(item)} {item.get('quoted_passage', '')}"
@@ -265,8 +262,7 @@ LABEL_PHRASE = re.compile(r"(?<![\w.])(\d[\d,.]*)[- ]([a-zA-Z]{4})|[A-Z][\w&]* \
 COMPARISON = re.compile(r"\b(higher|lower|greater|bigger|top|leading|than|larger|smaller|largest|smallest|rank\w*|exceed\w*|ahead|behind|surpass\w*)\b", re.I)  # fmt: skip
 
 
-def check_sentence(s: dict[str, Any], ev: dict[str, dict[str, Any]], allow_empty: bool = False,
-                   label: list[str] | None = None) -> str:  # fmt: skip
+def check_sentence(s: Row, ev: dict[str, Row], allow_empty: bool = False, label: list[str] | None = None) -> str:
     """Check a sentence or table cell against its evidence and return any rejection reason."""
     text = s["text"].strip()
     if not text:
@@ -292,7 +288,7 @@ def check_sentence(s: dict[str, Any], ev: dict[str, dict[str, Any]], allow_empty
     is_quant = quantitative(remaining)
     if is_quant and (why := _check_bound_numbers(remaining, cited)):
         return why
-    currencies = {ev[c].get("currency", "") for c in s["cites"] if re.fullmatch("[A-Z]{3}", ev[c].get("currency", ""))}
+    currencies = {code for item in cited if re.fullmatch("[A-Z]{3}", code := item.get("currency", ""))}
     foreign = currencies - {"USD"}
     if foreign and (len(currencies) > 1 or COMPARISON.search(text)):
         return "not comparable: different reporting currencies"
@@ -301,7 +297,7 @@ def check_sentence(s: dict[str, Any], ev: dict[str, dict[str, Any]], allow_empty
     return ""
 
 
-def _displays(item: dict[str, Any]) -> list[str]:
+def _displays(item: Row) -> list[str]:
     """The values a cited item shows the writer, each of which may be copied into a sentence."""
     if "atom" in item:
         return [binding.calc_display(item["atom"]) if item["kind"] == "calc" else binding.display(item["atom"])]
@@ -314,7 +310,7 @@ def _displays(item: dict[str, Any]) -> list[str]:
     return []
 
 
-def _check_bound_numbers(remaining: str, evidence: list[dict[str, Any]]) -> str:
+def _check_bound_numbers(remaining: str, evidence: list[Row]) -> str:
     # A cited item's supplied display may be worded freely when copied exactly, with no other scale, currency or
     # unit; the independent checker confirms the wording. The issuer named in a statement (an SEC CIK for a
     # calculation), the statement's years and a calculation label's own numbered phrase are not new numbers.
@@ -368,7 +364,7 @@ def _check_bound_numbers(remaining: str, evidence: list[dict[str, Any]]) -> str:
     return "numeric occurrence has no matching typed fact in its issuer, metric, period and unit scope"
 
 
-def cell_where(table: dict[str, Any], row: dict[str, Any], i: int) -> str:
+def cell_where(table: Row, row: Row, i: int) -> str:
     """Where a table cell sits: its table, row label and column heading."""
     label = style_amounts(row["cells"][0]["text"]) if row["cells"] else ""
     col = table["columns"][i] if i < len(table.get("columns", [])) else ""
@@ -379,13 +375,13 @@ HEADING = "paragraph heading"
 FIXED_ROWS: list[str] = REPORT_LABELS["fixed_rows"]  # labels the instructions dictate, which state no fact
 
 
-def _paragraphs(sec: dict[str, Any]) -> Iterator[tuple[list[Any], dict[str, Any]]]:
+def _paragraphs(sec: Row) -> Iterator[tuple[list[Any], Row]]:
     for i, paragraph in enumerate(sec.get("paragraphs", [])):
         yield ["paragraphs", i], paragraph
     yield ["meaning"], sec.get("meaning", {})
 
 
-def _units(sec: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any], str]]:
+def _units(sec: Row) -> Iterator[tuple[str, Row, str]]:
     """Yield each sentence and each table cell other than a generated placeholder."""
     for path, paragraph in _paragraphs(sec):
         kind = "meaning" if path == ["meaning"] else "paragraph"
@@ -400,7 +396,7 @@ def _units(sec: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any], str]]:
                     yield "cell", cell, cell_where(table, row, i)
 
 
-def bad_headings(table: dict[str, Any], ev: dict[str, Any]) -> Iterator[tuple[list[Any], str, str]]:
+def bad_headings(table: Row, ev: Row) -> Iterator[tuple[list[Any], str, str]]:
     """Yield the path, text and fault of each table title or column heading that cannot be printed."""
     cited = {c for row in table["rows"] for cell in row["cells"] for c in cell["cites"] if c in ev}
     known = " ".join(f"{ev[c]['text']} {ev[c].get('quoted_passage', '')}" for c in cited)
@@ -409,21 +405,21 @@ def bad_headings(table: dict[str, Any], ev: dict[str, Any]) -> Iterator[tuple[li
             yield ["columns", i - 1] if i else ["title"], text, why
 
 
-def unit_key(x: dict[str, Any], where: str = "") -> str:
+def unit_key(x: Row, where: str = "") -> str:
     """Hash a sentence and its location for review lookup."""
     parts = [x["text"], sorted(x["cites"])] + ([where] if where else [])
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:20]
 
 
-def _display_key(x: dict[str, Any], where: str = "") -> str:
+def _display_key(x: Row, where: str = "") -> str:
     return unit_key({**x, "text": style_amounts(x["text"])}, where)
 
 
-def _verdict(verdicts: dict[str, Any], x: dict[str, Any], where: str = "") -> dict[str, Any]:
+def _verdict(verdicts: Row, x: Row, where: str = "") -> Row:
     return verdicts.get(unit_key(x, where)) or verdicts.get(_display_key(x, where)) or {}
 
 
-def _review_reason(verdicts: dict[str, Any] | None, x: dict[str, Any], where: str = "") -> str:
+def _review_reason(verdicts: Row | None, x: Row, where: str = "") -> str:
     if verdicts is None or not x["cites"]:
         return ""
     verdict = _verdict(verdicts, x, where)
@@ -433,16 +429,16 @@ def _review_reason(verdicts: dict[str, Any] | None, x: dict[str, Any], where: st
 
 
 class _DraftCheck:
-    def __init__(self, ev: dict[str, Any], names: tuple[str, ...], review: dict[str, Any] | None) -> None:
+    def __init__(self, ev: Row, names: tuple[str, ...], review: Row | None) -> None:
         self.ev = ev
         self.names = names
         self.verdicts = review.get("verdicts", {}) if review is not None else None
         self.dropped: list[dict[str, str]] = []
 
-    def _bound_cell(self, cell: dict[str, Any]) -> bool:
+    def _bound_cell(self, cell: Row) -> bool:
         return bool(cell["cites"]) and quantitative(cell["text"]) and not check_sentence(cell, self.ev)
 
-    def _check_paragraphs(self, sec: dict[str, Any]) -> None:
+    def _check_paragraphs(self, sec: Row) -> None:
         for _, para in _paragraphs(sec):
             keep = []
             cites: list[str] = []  # fixed before the checker's rejections, so that a heading's verdict stays its own
@@ -450,8 +446,7 @@ class _DraftCheck:
                 why = check_sentence(s, self.ev)
                 unseen = self.verdicts is not None and not _verdict(self.verdicts, s)  # by a review of an older version
                 cites += [] if why or unseen else s["cites"]
-                why = why or _review_reason(self.verdicts, s)
-                if why:
+                if why := why or _review_reason(self.verdicts, s):
                     self.dropped.append({"kind": "sentence", "section": sec["key"], "text": s["text"], "reason": why})
                 else:
                     keep.append({**s, "text": style_amounts(s["text"])})
@@ -465,7 +460,7 @@ class _DraftCheck:
         drop_repeats(sec, self.dropped)
         sec["paragraphs"] = [p for p in sec["paragraphs"] if p["sentences"]]
 
-    def _check_row(self, table: dict[str, Any], row: dict[str, Any], section: str) -> bool:
+    def _check_row(self, table: Row, row: Row, section: str) -> bool:
         refs = list(dict.fromkeys(c for cell in row["cells"] for c in cell["cites"] if c in self.ev))
         context = [*self.names, *(self.ev[c].get("label_text", self.ev[c]["text"]) for c in refs)]
         bound_row = any(map(self._bound_cell, row["cells"][1:]))
@@ -494,7 +489,7 @@ class _DraftCheck:
         cells = row["cells"]
         return bool(cells) and (fixed or len(cells) == 1 or any(c["text"] != MISSING for c in cells[1:]))
 
-    def _check_tables(self, sec: dict[str, Any]) -> None:
+    def _check_tables(self, sec: Row) -> None:
         for table in sec["tables"]:
             title = table["title"]
             if bad := next(bad_headings(table, self.ev), None):
@@ -518,19 +513,15 @@ class _DraftCheck:
             ):
                 self.dropped.append({"section": sec["key"], "text": title, "reason": "unbound number in table heading"})
                 retained = []
-            retained_cells = [c for row in retained for c in row["cells"]]
-            table["rows"] = (
-                retained if sum(c.get("failed", False) for c in retained_cells) * 3 <= len(retained_cells) else []
-            )
+            failed = [cell.get("failed", False) for row in retained for cell in row["cells"]]
+            table["rows"] = retained if sum(failed) * 3 <= len(failed) else []
         sec["tables"] = [table for table in sec["tables"] if table["rows"]]
 
 
-def check_report(draft: dict[str, Any], ev: dict[str, dict[str, Any]], names: tuple[str, ...] = (),
-                 review: dict[str, Any] | None = None) -> tuple[dict[str, Any], list[dict[str, str]]]:  # fmt: skip
+def check_report(draft: Row, ev: dict[str, Row], names: tuple[str, ...] = (),
+                 review: Row | None = None) -> tuple[Row, list[dict[str, str]]]:  # fmt: skip
     """Filter a draft against evidence and optional review, returning the report and rejection log."""
-    order = {k: i for i, (k, _) in enumerate(SECTIONS)}
-    sections = sorted((deepcopy(s) for s in draft.get("sections", []) if s["key"] in order),
-                      key=lambda s: order[s["key"]])  # fmt: skip
+    sections = [deepcopy(s) for key, _ in SECTIONS for s in draft.get("sections", []) if s["key"] == key]
     checker = _DraftCheck(ev, names, review)
     for sec in sections:
         sec.setdefault("meaning", {"sentences": []})

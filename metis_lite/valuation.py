@@ -107,8 +107,7 @@ def dcf_rows(
         revenue *= (1 + year_growth) ** duration
         period_revenue = revenue
         if not year and duration < 1:
-            ytd = old_revenue * (1 - duration) if revenue_ytd is None else revenue_ytd
-            period_revenue -= ytd
+            period_revenue -= old_revenue * (1 - duration) if revenue_ytd is None else revenue_ytd
         ebit = period_revenue * year_margin
         taxes = max(ebit, 0.0) * tax  # losses earn no tax refund
         # Each added dollar of sales needs new capital. From year eleven it is the long-run rate on the following
@@ -132,7 +131,6 @@ def dcf_rows(
 def bank_rows(book: float, a: Mapping[str, float], fraction: float = 1) -> list[dict[str, float]]:
     """Project residual income and a terminal year from opening book and scenario drivers."""
     roe, k, g, payout = (a[n] / 100 for n in ("return_on_equity", "cost_of_equity", "long_term_growth", "payout_rate"))
-    mature = k  # in the long run a bank earns its cost of equity
     start = a.get("starting_roe", a["return_on_equity"]) / 100
     bounds = (
         (book > 0, "Opening common equity must be positive."),
@@ -143,17 +141,16 @@ def bank_rows(book: float, a: Mapping[str, float], fraction: float = 1) -> list[
     _check(fraction, {"opening_common_equity": book, **a}, bounds)
     rows = []
     for _, duration, t, early, fade in _timeline(fraction):
-        projected = (start + (roe - start) * early) * (1 - fade) + mature * fade
-        retention = (1 - payout) * (1 - fade) + g / mature * fade
+        projected = (start + (roe - start) * early) * (1 - fade) + k * fade  # in the long run, its cost of equity
+        retention = (1 - payout) * (1 - fade) + g / k * fade
         if duration < 1 and projected <= -1:
             raise ValueError("The first partial year's return on common equity must exceed -100%.")
         # Annual effective returns and the discount rate accrue on the same compounded basis.
         period_roe = projected if duration == 1 else (1 + projected) ** duration - 1
-        period_charge = k if duration == 1 else (1 + k) ** duration - 1
         earnings = period_roe * book
         distributions = max(earnings, 0.0) * (1 - retention)
         closing = book + earnings - distributions
-        capital_charge = period_charge * book
+        capital_charge = (k if duration == 1 else (1 + k) ** duration - 1) * book
         residual = earnings - capital_charge
         if closing <= 0:
             raise ValueError(f"Projected common equity becomes zero or negative after {t:g} years.")

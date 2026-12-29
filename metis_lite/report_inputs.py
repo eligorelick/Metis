@@ -68,10 +68,8 @@ class Inputs:
         from . import pipeline
 
         try:
-            hist = [
-                filing_figures.Calc(**{k: row[k] for k in ("id", "label", "value", "unit", "formula", "inputs")})
-                for row in self.calcs
-            ]
+            fields = ("id", "label", "value", "unit", "formula", "inputs")
+            hist = [filing_figures.Calc(**{k: row[k] for k in fields}) for row in self.calcs]
             calcs = [row.copy() for row in self.calcs]
             expected = pipeline.estimate(
                 self.run, self.company, self.figures.copy(), hist, calcs, self.sources, materialize=False
