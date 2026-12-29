@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import re
 from contextlib import suppress
 from itertools import pairwise
 from math import prod
 
-from . import captive_finance, figures, input_confidence, scorecard_inputs
+from . import acquired_sales, captive_finance, figures, input_confidence, scorecard_inputs
 from .figures import Row, cik
 from .financial_history import BRIDGE_BALANCES, dated_balance, primary_revenue, revenue_pair
 from .reference_data import SCORECARD_RUBRIC
@@ -20,8 +19,7 @@ from .scorecard_inputs import perimeter as _perimeter
 SECTOR_NORMS: dict[str, Row] = SCORECARD_RUBRIC["operating_margin_cohorts"]
 NOTES: dict[str, str] = SCORECARD_RUBRIC["factor_notes"]
 ANNUAL_FORMS = {"10-K", "20-F", "40-F"}
-ACQUIRED_AMOUNT = re.compile(r"\$\s*(\d[\d,]*(?:\.\d+)?)\s+(thousand|million|billion)\b", re.I)
-BOUGHT_GROWTH = "Material acquisition affects comparability; comparable organic revenue is unavailable."
+BOUGHT_GROWTH = "Acquired sales came to "  # opens the reason when an operating company's growth was largely bought
 ACQUISITION_MATERIALITY = 5.0  # Percent of the latest fiscal year's revenue, as for valuation inputs.
 
 
@@ -48,6 +46,9 @@ class Facts:
         ]
         self.years = scorecard_inputs.period_metrics(self.rows)
         self.balances = scorecard_inputs.period_metrics(self.rows, "balance_sheet_date")
+        classes = {name for r in rows for name in r.get("share_classes", ())}
+        classes |= {input_confidence._authority(r).get("security_class") or "common" for r in rows}
+        self.one_class = classes <= {"common"}  # no filing names a second class
         self.annual = sorted(day for day in set(dates).union(self.years) if day <= company["as_of"][:10])
         balance_metrics = {"total_assets", "cash_and_equivalents", "long_term_debt_total", "total_equity"}
         self.financial_end = max(
@@ -131,7 +132,7 @@ class Facts:
         filed = max(_filed(r) for r in rows)
         peers = [r for r in rows if _filed(r) == filed or r.get("confidence_blocker")]
         self.use([r for r in peers if r.get("confidence_blocker")])
-        best = min(peers, key=figures.selection_rank)
+        best = min(peers, key=lambda r: (self.scope(r)[0] == r["metric"], *figures.selection_rank(r)))  # tagged first
         if any(not _same_period_amount(best, r) for r in peers) or len({_perimeter(r) for r in peers}) > 1:
             self.use(peers)
             raise Unavailable(f"Conflicting {metric} scope or amount for {end}.")
@@ -339,7 +340,7 @@ class Facts:
         assets = self.latest(self.consolidated("total_assets", end, False), "total assets", end)
         return self.net_debt(assets), assets["value"]
 
-    def share_change(self, ends: list[str], split_flag: bool) -> float:
+    def share_change(self, ends: list[str], splits: list[Row]) -> float:
         """Use economically comparable period-end shares or one annual EPS table."""
         if len(ends) < 4:
             return self.diluted_change()
@@ -347,8 +348,9 @@ class Facts:
         metrics = {"common_shares_outstanding", "economic_common_shares", "diluted_eps"}
         rows = [r for r in self.rows if r["metric"] in metrics and first <= r["period_end"] <= last]
         a, b = (figures.common_shares(rows, day) for day in (first, last))
-        if (not a or not b or a["classes"] != b["classes"] or a.get("equal_eps_classes") != b.get("equal_eps_classes")
-                or a.get("class_ratios") != b.get("class_ratios")):  # fmt: skip
+        if a and b and self.one_class:  # a count without a label is the single common class
+            a["classes"] = b["classes"] = ["common"]
+        if not a or not b or any(a.get(k) != b.get(k) for k in ("classes", "equal_eps_classes", "class_ratios")):
             return self.diluted_change()
         chosen = [r for r in rows if r["id"] in a["ids"] + b["ids"]]
         opening, closing = a["value"], b["value"]
@@ -362,7 +364,7 @@ class Facts:
                 raise Unavailable("The filed split multiplier is invalid.")
             self.notes.append(f"Restated {opening:g} opening shares by {event['value']:g} for the filed {day} split.")
             opening *= event["value"]
-        elif split_days or split_flag:
+        elif split_days or not all(acquired_sales.split_done_by(split["passage"], first) for split in splits):
             return self.diluted_change()
         if not 0.75 <= closing / opening <= 1.5:
             return self.diluted_change()
@@ -417,18 +419,39 @@ def _ratio(numerator: float, denominator: float) -> float:
     return 100 * numerator / denominator
 
 
-def _material_acquisition(f: Facts, findings: list[Row]) -> bool:
-    """Compare the largest dollar amount in each checked acquisition passage with the latest annual revenue."""
-    end, acquired = f.dates(1)[0], 0.0
-    for finding in findings:
-        if not (amounts := ACQUIRED_AMOUNT.findall(finding["passage"])):
-            return True  # An unquantified effect cannot be shown to be small.
-        acquired += max(float(n.replace(",", "")) * figures.SCALES[unit.lower() + "s"] for n, unit in amounts)
-    share = _ratio(acquired, f.comparable_revenue([end])[0]["value"])
-    if share < ACQUISITION_MATERIALITY:
-        f.notes.append(f"Growth uses reported revenue. The filed acquisition amounts are {share:.1f}% of revenue for "
+def _refuse_bought_growth(f: Facts, findings: list[Row], bank: bool) -> None:
+    """Refuse a growth grade when acquisitions supplied much of the sales or the filings cited do not say how much."""
+    end, first = f.dates(1)[0], f.annual[-4:][0]
+    before = f"{int(first[:4]) - 1}{first[4:]}"  # the first year compared opens as the year before it closes
+    shares: dict[str, float] = {}
+    base, unsized, small = "revenue", [], []
+    for row in findings:
+        annual = f.sources[row["source"]].get("form", "").removesuffix("/A") in ANNUAL_FORMS
+        reading = acquired_sales.read(row["passage"], before, end, row["filed"], annual)
+        deal, added = row.get("event") or row["passage"], reading.added
+        if reading.state == "small":
+            when = f" in {' and '.join(sorted(reading.years))}" if reading.years else ", without naming a year,"
+            small.append((deal, reading, NOTES["small_acquisitions"].format(filed=row["filed"], when=when)))
+        elif reading.state == "unknown" or (added.keys() == {"loans"} and not bank):
+            unsized.append((deal, reading.years))
+        elif added:
+            base = "loans" if added.keys() == {"loans"} else "revenue"
+            parts = ["gross_loans"] if base == "loans" else ["net_interest_income", "noninterest_income"]
+            total = sum(f.series(metric, [end], base != "loans")[0] for metric in parts) if bank else (
+                f.comparable_revenue([end])[0]["value"])  # fmt: skip
+            share = added.get("percent", 0) + _ratio(added.get(base, 0), total)
+            shares[deal] = max(share, shares.get(deal, 0))  # a deal quoted twice counts once
+    if (share := sum(shares.values())) >= ACQUISITION_MATERIALITY:
+        raise Unavailable(f"Acquired {base if bank else 'sales'} came to {share:.1f}% of the latest fiscal year's total, "
+                          f"and a rule withholds the growth grade at {ACQUISITION_MATERIALITY:g}% or more.")  # fmt: skip
+    for deal, years in unsized:  # another passage can size the same deal, or speak for every deal of its years
+        said = [r.years for name, r, _ in small if name == deal or (r.every and r.years and years)]
+        if deal not in shares and not any(years <= covered or not covered for covered in said):
+            raise Unavailable(NOTES["unsized_purchase"])
+    f.notes.extend(dict.fromkeys(note for _, _, note in small))
+    if shares:
+        f.notes.append(f"Growth uses reported revenue. The filed acquisition amounts are {share:.1f}% of {base} for "
                        f"the fiscal year ended {end}, below the {ACQUISITION_MATERIALITY:g}% materiality threshold.")  # fmt: skip
-    return share >= ACQUISITION_MATERIALITY
 
 
 def _operating_profitability(company: Row, facts: Facts) -> tuple[float, str, tuple[float, ...], Row]:
@@ -456,14 +479,14 @@ def _operating_profitability(company: Row, facts: Facts) -> tuple[float, str, tu
 def _measure(key: str, bank: bool, f: Facts, features: Row) -> tuple[float, float | None]:
     cap = None
     if key == "growth":
+        if features.get("acquisition"):
+            _refuse_bought_growth(f, features["acquisition"], bank)
         if bank:
             ends = f.dates(4)
             income = f.series("net_interest_income", ends)
             if min(income) <= 0:
                 raise Unavailable("CAGR requires a positive, comparable series.")
             return _annual_change(income[0], income[-1], f.elapsed(ends)), cap
-        if features.get("acquisition") and _material_acquisition(f, features["acquisition"]):
-            raise Unavailable(BOUGHT_GROWTH)
         return f.revenue_growth(), cap
     if key == "profitability":
         latest = f.dates(1)
@@ -521,7 +544,7 @@ def _measure(key: str, bank: bool, f: Facts, features: Row) -> tuple[float, floa
             f.notes.append(NOTES["bank_payout"])
         return _ratio(allocated, income_total), cap
     ends = f.dates(4) if len(f.annual) >= 4 else []
-    change = f.share_change(ends, bool(features.get("split")))
+    change = f.share_change(ends, features.get("split", []))
     if change < 0:
         cap = 50
         with suppress(Unavailable):

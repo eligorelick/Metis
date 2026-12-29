@@ -300,9 +300,7 @@ def _select_rows(
     return selected
 
 
-def _credit_bridge_rows(
-    rows: _Rows, balance_dates: list[str], years: list[str], bank: bool
-) -> list[tuple[str, str, Row]]:
+def _credit_bridge_rows(rows: _Rows, balance_dates: list[str], years: list[str]) -> list[tuple[str, str, Row]]:
     cover_dates = {
         end for tag, kind, end in rows.by if tag == "dei:EntityCommonStockSharesOutstanding" and kind == "instant"
     }
@@ -312,7 +310,7 @@ def _credit_bridge_rows(
         for end in sorted(
             set(balance_dates)
             | (cover_dates if metric == "common_shares_outstanding" else set())
-            | (set(years) if bank and metric in ("total_equity", "preferred_equity") else set())
+            | (set(years) if metric in ("total_equity", "preferred_equity") else set())
         )
         for r in rows.all(metric, "balance_sheet_date", end)
         if _issuer_filed(r)
@@ -486,7 +484,7 @@ def apply(run_dir: Path, items: list[Row], bank: bool, *, historical_balances: b
         else sorted({years[-1], latest})
     )
     wanted = _wanted_periods(bank, years, balance_dates, interim, prior)
-    bridge_rows = _credit_bridge_rows(rows, balance_dates, years, bank)
+    bridge_rows = _credit_bridge_rows(rows, balance_dates, years)
     selected = _select_rows(rows, wanted, data["fiscal_years"], interim, prior)
     revenue_comparatives = [] if bank else _revenue_comparatives(rows, years)
     ids = {it["id"] for it in items}

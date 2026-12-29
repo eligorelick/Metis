@@ -462,7 +462,11 @@
     "The filings lack a complete dated share count ",
     "At this company's record, faster growth lowers value",
     "Values per share use the common share count at ",
-    "This kind of company funds itself by issuing shares"
+    "This kind of company funds itself by issuing shares",
+    "Acquired sales came to ",
+    "Acquired revenue came to ",
+    "Acquired loans came to ",
+    "The filing passages cited do not say how much an acquired business "
   ],
   "plain_reasons": [
     [
@@ -502,8 +506,12 @@
       "The latest annual report lacks enough share counts to measure how the number of shares changed"
     ],
     [
-      "revenue is unavailable on one concept|revenue business perimeter|material acquisition",
+      "revenue is unavailable on one concept|revenue business perimeter",
       "Sales figures are missing or cover different parts of the company across years"
+    ],
+    [
+      "material acquisition affects",
+      "An acquisition may account for much of the sales growth, so a rule withholds the growth grade"
     ],
     [
       "revenue cagr|cagr requires|positive denominator|arithmetic falls",

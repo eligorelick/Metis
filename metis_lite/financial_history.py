@@ -327,7 +327,12 @@ def revenue_pair(rows: list[Row], earlier: Row, later: Row) -> tuple[Row, Row] |
             ):
                 return None
             return old, new
-    return None if revised else (earlier, later)
+    if revised:
+        return None
+    # The earlier year may be filed under both concepts for one amount; use the later year's.
+    twins = [r for key, periods in filings.items() if key[2:] == (basis, scorecard_inputs.perimeter(later))
+             for r in periods[ends[0]] if r["value"] == earlier["value"]]  # fmt: skip
+    return min(twins, key=lambda r: (r["id"] != earlier["id"], *figures.selection_rank(r)), default=earlier), later
 
 
 def _growth_label(label: str, *years: Row) -> str:

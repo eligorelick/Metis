@@ -142,8 +142,8 @@ def test_business_note_says_in_plain_sentences_what_could_not_be_graded() -> Non
     ]
     card = {"business": {"status": "graded", "letter": "B", "reason": ""}, "factors": factors}
     assert report_presentation.business_note(card) == (  # type: ignore[arg-type]
-        "Graded on 5 of 7 factors. Growth was not graded: sales figures are missing or cover different parts of the "
-        "company across years. Leadership and governance was not graded: the research found too little checked "
+        "Graded on 5 of 7 factors. Growth was not graded: an acquisition may account for much of the sales growth, "
+        "so a rule withholds the growth grade. Leadership and governance was not graded: the research found too little checked "
         "evidence for this grade. Within moat, customer retention and switching costs was not graded: the research "
         "found too little checked evidence for this grade. Within moat, pricing durability was not graded: a filing "
         "passage that may show a weakness has not been reviewed."

@@ -620,6 +620,24 @@ def test_primary_figures_come_from_filed_rows(run: Path) -> None:
     assert again["filled"] == 0 and len(items) == 8 + out["filled"]
 
 
+@pytest.mark.parametrize("bank", [False, True])
+def test_filed_equity_is_read_at_every_fiscal_year_end(tmp_path, bank):
+    # December 2026: the filed equity of earlier years was used for banks only. Elsewhere those years had the filing
+    # readers' figure, whose name differs from the tag, so growth in equity was refused as a changed definition.
+    source = {"accn": "0001-26-001", "filed": "2026-02-01"}
+    equity = [dict(fact(f"{n}-12-31", 100 * n * M), **source) for n in (2023, 2024, 2025)]
+    revenue = [dict(year(n, 10_000 * M), **source) for n in (2023, 2024, 2025)]
+    (tmp_path / "sources/sec").mkdir(parents=True)
+    (tmp_path / "sources/sec_index.json").write_text("[]", encoding="utf8")
+    data = {"cik": 1, "facts": {"us-gaap": facts({"StockholdersEquity": equity, "Revenues": revenue})}}
+    structured.cache_path(tmp_path, structured.COMPANY_FACTS.format(1)).write_text(json.dumps(data))
+    structured.download(1, "Example", "2026-03-01", tmp_path, tmp_path, cached_only=True)
+    items: list[dict[str, Any]] = []
+    structured.apply(tmp_path, items, bank)
+    found = {it["period_end"]: it["definition"] for it in items if it["metric"] == "total_equity"}
+    assert found == {f"{n}-12-31": "StockholdersEquity" for n in (2023, 2024, 2025)}
+
+
 def test_untrusted_debt_quote_cannot_override_filed_borrowings(run: Path) -> None:
     confirmed = [figure("current_debt", "balance_sheet_date", "2026-09-30", "25,500", "thousands")]
     structured.apply(run, confirmed, bank=False)

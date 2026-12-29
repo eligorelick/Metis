@@ -2355,17 +2355,17 @@ def test_filed_factor_modifier_requires_an_exact_second_issuer_passage(ticker, f
 
 
 @pytest.mark.parametrize(
-    ("passage", "share"),
+    ("passage", "share", "reason"),
     [
-        ("The acquired plants contributed $3.0 million of Revenue during fiscal 2025.", 2.3),
-        ("Revenue rose $1.5 million from one acquisition and $2,500 thousand from another.", 1.9),
-        ("The acquired plants contributed $30 million of Revenue during fiscal 2025.", None),
-        ("The acquired plants contributed $6.5 million of Revenue during fiscal 2025.", None),
-        ("Our acquisition of the plants increased Revenue during fiscal 2025.", None),
+        ("The acquired plants contributed $3.0 million of Revenue during fiscal 2025.", 2.3, None),
+        ("Revenue rose $1.5 million from one acquisition and $2,500 thousand from another.", 3.1, None),
+        ("The acquired plants contributed $30 million of Revenue during fiscal 2025.", 23.1, "Acquired sales came to 23.1%"),
+        ("The acquired plants contributed $6.5 million of Revenue during fiscal 2025.", 5.0, "Acquired sales came to 5.0%"),
+        ("Our acquisition of the plants increased Revenue during fiscal 2025.", None, "The filing passages cited do not say"),
     ],
-    ids=["immaterial", "largest-amount", "material", "at-threshold", "unquantified"],
-)
-def test_an_acquisition_withholds_growth_only_when_its_filed_revenue_is_material(passage, share):
+    ids=["immaterial", "summed", "material", "at-threshold", "unquantified"],
+)  # fmt: skip
+def test_an_acquisition_withholds_growth_only_when_its_filed_revenue_is_material(passage, share, reason):
     sid = "_item-7.txt"
     claim = {
         "id": "acquisition",
@@ -2380,11 +2380,9 @@ def test_an_acquisition_withholds_growth_only_when_its_filed_revenue_is_material
     check_findings(sources, [claim])
     growth = factors(build(COMPANY, rows, [], sources=sources, claims=[claim]))["growth"]
     assert [record["passage"] for record in growth["evidence"]] == [passage]
-    if share is None:
+    if reason:
         assert growth["score"] is None
-        assert growth["unavailable"] == [
-            "Material acquisition affects comparability; comparable organic revenue is unavailable."
-        ]
+        assert len(growth["unavailable"]) == 1 and growth["unavailable"][0].startswith(reason)
     else:
         assert growth["value"] == pytest.approx(100 * (1.3 ** (1 / 3) - 1))
         assert growth["grade"]["status"] == "graded"
@@ -2666,6 +2664,97 @@ def test_a_readers_confirming_row_shares_the_filed_rows_basis_and_must_agree_in_
     # AMZN, December 2026: "Less: current portion of long-term debt (6,827)" is a borrowing, not a negative balance.
     less = reader_acceptance._amount({"value": "-6827", "scale": "millions"}, "current_borrowings")
     assert less is not None and less[0] == 6_827_000_000
+
+
+def _read_twin(row, value=None):
+    """The filing reader's own row for a filed amount: it names its metric where the SEC row names a tag."""
+    amount = row["value"] if value is None else value
+    authority = {**row["authority"], "basis": row["metric"], "value": amount}
+    return {**row, "id": f"reader:{row['metric']}:{row['period_end']}", "value": amount, "authority": authority}
+
+
+@pytest.mark.parametrize("missing", [None, *YEARS[1:]])
+def test_share_counts_keep_their_grade_when_the_reader_confirms_only_some_years(missing):
+    # AMZN, December 2026: all three diluted counts were tagged, but without the reader's answer for one year the
+    # grade compared the reader's name for the measure with the tag and refused three matching numbers.
+    tag = "us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding"
+    filed = [
+        fig("diluted_shares", day, value, unit="shares", basis=tag)
+        for day, value in zip(YEARS[1:], (100, 102, 104), strict=True)
+    ]
+    for row in filed:
+        row["id"] = "sec_data." + row["id"]
+        row["authority"]["form"] = "10-K"
+    read = [_read_twin(row) for row in filed if row["period_end"] != missing]
+    graded = factors(build(COMPANY, [*filed, *read], []))["capital_allocation"]
+    assert graded["value"] == pytest.approx(100 * (1.04**0.5 - 1))
+    assert [row["authority"]["basis"] for row in graded["inputs"]] == [tag] * 3
+    refused = factors(build(COMPANY, [*filed, _read_twin(filed[1], 95)], []))["capital_allocation"]
+    assert refused["score"] is None and "diluted" in refused["reason"]
+
+
+def _year_end_shares(opening=100, closing=106, opening_classes=(), closing_classes=("common",)):
+    rows = [
+        fig("common_shares_outstanding", day, value, stock=True, unit="shares", filed=filed, accession=accession)
+        for day, value, filed, accession in (
+            (YEARS[0], opening, "2023-02-01", "0001-23-001"),
+            (YEARS[-1], closing, "2026-02-01", "0001-26-001"),
+        )
+    ]
+    for row, classes in zip(rows, (opening_classes, closing_classes), strict=True):
+        row["share_classes"] = list(classes)
+    return rows
+
+
+def test_an_unlabelled_share_count_is_the_single_common_class_only_when_no_filing_names_another():
+    def measured(*extra, **classes):
+        rows = [*_year_end_shares(**classes), *extra]
+        return factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]
+
+    single = measured()
+    assert single["value"] == pytest.approx(100 * (1.06 ** (1 / 3) - 1)) and "Three-year" in single["label"]
+    assert measured(closing_classes=("A", "B"))["score"] is None
+    assert measured(closing_classes=("A",))["score"] is None  # a lone Class A implies another class
+    between = fig("common_shares_outstanding", YEARS[1], 7, stock=True, unit="shares", accession="0001-24-001")
+    between["share_classes"] = ["common", "B"]
+    assert measured(between)["score"] is None  # another year's filing names the second class
+
+
+@pytest.mark.parametrize(
+    ("passage", "counts"),
+    [
+        ("On May 27, 2022, we effected a 20-for-1 stock split of our common stock.", True),
+        ("In fiscal 2022, we effected a 20-for-1 stock split.", True),
+        ("On December 31, 2022, we effected a 2-for-1 stock split.", True),
+        ("On June 6, 2024, we effected a 10-for-1 stock split.", False),
+        ("We effected a 5-for-4 stock split of our common stock.", False),
+        ("Amounts through December 31, 2025 reflect the 20-for-1 split effected on May 27, 2022.", False),
+        ("In November 2022, the board approved a 5-for-4 stock split, subject to shareholder approval.", False),
+    ],
+)
+def test_only_a_split_before_the_first_year_end_leaves_the_share_counts_comparable(passage, counts):
+    sid = "_item-8.txt"
+    claim = {"id": "split", "source": sid, "status": "kept", "passage": passage, "text": "A stock split.",
+             "question": "scorecard.feature.split"}  # fmt: skip
+    sources = {sid: source(sid, passage)}
+    check_findings(sources, [claim])
+    result = build(COMPANY, _year_end_shares(), [], sources=sources, claims=[claim], fiscal_years=YEARS)
+    assert (factors(result)["capital_allocation"]["score"] is not None) == counts
+
+
+def test_growth_pairs_use_the_equal_row_that_carries_the_later_years_tag():
+    # Alphabet, December 2026: FY2022 growth was refused as a changed definition although both tags gave one amount.
+    from metis_lite import financial_history
+
+    old_tag, new_tag = "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax", "us-gaap:Revenues"
+    day, later = YEARS[0], fig("revenue", YEARS[1], 110, basis=new_tag, accession="0001-24-001")
+    earlier = fig("revenue", day, 100, basis=old_tag, accession="0001-22-001")
+    twin = {**fig("revenue", day, 100, basis=new_tag, accession="0001-23-001"), "id": "twin"}
+    assert financial_history.revenue_pair([earlier, twin, later], earlier, later) == (twin, later)
+    for changed in ({"value": 101}, {"confidence_blocker": "Conflict."}, {"scope": "continuing operations"}):
+        assert financial_history.revenue_pair([earlier, twin | changed, later], earlier, later) == (earlier, later)
+    segment = {**twin, "authority": {**twin["authority"], "dimensions": {"Segment": "Cloud"}}}
+    assert financial_history.revenue_pair([earlier, segment, later], earlier, later) == (earlier, later)
 
 
 @pytest.mark.parametrize(

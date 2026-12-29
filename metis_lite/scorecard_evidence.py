@@ -631,5 +631,8 @@ def checked_features(
     for claim in claims:
         kind = claim.get("question", "").removeprefix("scorecard.feature.")
         if kind in allowed and (source := _checked_source(claim, filed)):
-            out.setdefault(kind, []).append(fingerprint_feature(_filed_finding(claim, source)))
+            record = fingerprint_feature(_filed_finding(claim, source))
+            if kind == "acquisition":
+                record["event"] = claim.get("score_event", "").strip().lower()
+            out.setdefault(kind, []).append(record)
     return out

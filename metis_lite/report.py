@@ -644,7 +644,7 @@ def _report_limits(run: Row) -> list[str]:
     limits.extend(run.get("open_questions", []))
     score = run.get("scorecard", {})
     letter = score.get("market", {}).get("valuation", {})
-    bought = any(f["id"] == "growth" and BOUGHT_GROWTH in f.get("unavailable", []) for f in score.get("factors", []))
+    refusals = [r for f in score.get("factors", []) if f["id"] == "growth" for r in f.get("unavailable", [])]
     if run["valuation"].get("scenarios"):  # without values there is nothing to qualify
         hidden = letter.get("status") != "graded"  # the values are hidden with the letter
         reasons = [
@@ -652,7 +652,7 @@ def _report_limits(run: Row) -> list[str]:
             *run["valuation"].get("case_problems", {}).values(),
         ]
         limits.extend(map(esc, dict.fromkeys(reasons)))
-        if bought and not hidden:
+        if not hidden and any(reason.startswith(BOUGHT_GROWTH) for reason in refusals):
             limits.append(REPORT_LABELS["bought_growth"])
     for missing in run.get("missing", []):
         if missing.startswith("a comparison table"):

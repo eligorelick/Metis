@@ -1,0 +1,117 @@
+"""Read what a checked filing passage says a company's acquisitions added to its sales."""
+
+from __future__ import annotations
+
+import re
+from calendar import month_name
+from collections.abc import Collection
+from dataclasses import dataclass, field
+
+from .figures import SCALES
+from .reference_data import SCORECARD_RUBRIC
+from .scorecard_evidence import SENTENCE_BOUNDARY
+
+RULES: dict[str, list[str]] = SCORECARD_RUBRIC["acquisitions"]
+MONTHS = {name: number for number, name in enumerate(month_name)}
+NOT_COMPANIES = {*MONTHS, "Company", "Inc", "Corp", "Corporation", "LLC", "Ltd", "Net", "Revenue", "The", "We", "Our"}
+
+
+@dataclass
+class Reading:
+    """What a passage establishes about its acquisitions, and the years it speaks for."""
+
+    state: str = "unknown"  # or "measured", "small", or "outside" the years being graded
+    added: dict[str, float] = field(default_factory=dict)
+    years: set[str] = field(default_factory=set)
+    every: bool = False  # speaks for all of those years' acquisitions, not for one
+
+
+def _matches(rule: str, text: str, names: Collection[str] = ()) -> list[re.Match[str]]:
+    """Apply a rule. @x@ in a pattern stands for rule x, and @names@ for the acquired companies."""
+    found: list[re.Match[str]] = []
+    for pattern in RULES[rule]:
+        while part := re.search(r"@(\w+)@", pattern):
+            choices = map(re.escape, sorted(names or {"acquired"})) if part[1] == "names" else RULES[part[1]]
+            pattern = pattern.replace(part[0], f"(?:{'|'.join(choices)})")
+        found += re.finditer(pattern, text, re.I)
+    return found
+
+
+def _dates(text: str) -> list[tuple[str, str]]:
+    """Return the first and last day that each date in a text can mean."""
+    parts = [(m[3], MONTHS.get((m[1] or "").capitalize()), int(m[2] or 0)) for m in _matches("date", text)]
+    return [(f"{y}-{m or 1:02}-{d or 1:02}", f"{y}-{m or 12:02}-{d or 31:02}") for y, m, d in parts]
+
+
+def _years(text: str) -> set[str]:
+    return {day[:4] for day, _ in _dates(text)}
+
+
+def split_done_by(passage: str, day: str) -> bool:
+    """Say whether a passage dates its share split on or before a day, so later share counts already include it."""
+    dates = _dates(passage)
+    return bool(dates and _matches("split_done", passage)) and max(last for _, last in dates) <= day
+
+
+def _added(text: str, names: set[str]) -> dict[str, float] | None:
+    """Sum the acquired sales or loans in a sentence, or return None when it gives amounts that cannot be placed."""
+    found: dict[int, tuple[str, float]] = {}
+    rest = text
+    for unit in ("loans",) if _matches("not_added", text, names) else ("revenue", "loans"):
+        for match in _matches(f"{unit}_added", text, names):
+            for group in match.groupdict():
+                for amount in _matches("amount", match[group] or ""):
+                    at = match.start(group) + amount.start()
+                    number, scale = re.findall(r"[\d,.]*\d|[a-z]+|%", amount[0].lower())[:2]
+                    kind, size = (unit, SCALES[scale + "s"]) if "$" in amount[0] else ("percent", 1)
+                    found[at] = kind, float(number.replace(",", "")) * size
+                    rest = rest[:at] + "~" * len(amount[0]) + rest[at + len(amount[0]) :]
+    listed = [found[at] for n, at in enumerate(sorted(found)) if not (n and _matches("restated", text[:at]))]
+    if listed and "respectively" in text and len(listed) == len(_years(text[max(found, default=0) :])):
+        listed = [max(listed, key=lambda row: row[1])]  # one deal's sales in each of several years
+    total: dict[str, float] = {}
+    for kind, value in listed:
+        total[kind] = total.get(kind, 0) + value
+    if total.keys() - {"loans"} and _matches("unread", rest):
+        return None
+    return None if total.get("percent", 0) >= 5 and not _matches("whole", text) else total
+
+
+def read(passage: str, start: str, end: str, filed: str, annual: bool) -> Reading:
+    """Read one passage for deals that closed after one day and by another. Anything unclear stays unknown."""
+    text = " ".join(passage.split())
+    names = {name for m in _matches("company", text) for part in re.split(r", | and ", m[1])
+             if (name := part.split()[0].rstrip(".,")) not in NOT_COMPANIES}  # fmt: skip
+    outside, ignored, inside, told, stated = set[str](), False, bool(_matches("in_stages", text)), "", ""
+    total: dict[str, float] = {}
+    for sentence in (part for whole in SENTENCE_BOUNDARY.split(text) for part in whole.split("; ")):
+        here = {name for name in names if name in sentence}
+        closed = [day for m in _matches("closed", sentence, names) for day in _dates(m[0])]
+        if (min(closed)[0] > end or max(last for _, last in closed) <= start) if closed else (
+                filed > end and _matches("pending", sentence)):  # fmt: skip
+            outside, ignored = outside | here, True
+            continue
+        inside |= bool(closed)
+        if (here and here <= outside) or not _matches("transaction", sentence, names):
+            continue
+        if _matches("part_year", sentence) or min(_dates(sentence), default=("",))[0] > end:
+            continue
+        added = _added(sentence, names) if annual else {}
+        if added is None:
+            return Reading(years=_years(text))
+        total = {kind: total.get(kind, 0) + added.get(kind, 0) for kind in total | added}
+        if added:
+            told += sentence
+        elif _matches("small", sentence, names) and not _matches("not_small", sentence, names):
+            stated += sentence
+    if _matches("large", re.sub("|".join(RULES["tiny"]), "", text, flags=re.I)):
+        stated = ""
+    names, every = names - outside, bool(_matches("every", told + stated))
+    if not told + stated:
+        return Reading("outside" if ignored and not (inside or names) else "unknown", years=_years(text))
+    if len(names) > 1 and not every and any(name not in told + stated for name in names):
+        return Reading(years=_years(text))
+    if told:
+        return Reading("measured", total, _years(text))
+    years = _years(" ".join(m[0] for m in _matches("closed_in", stated))) or _years(stated) or _years(text)
+    return Reading("unknown", years=_years(text)) if _years(text) - years else Reading("small", {}, years, every)
