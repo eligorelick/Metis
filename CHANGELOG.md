@@ -36,6 +36,7 @@
 - The checker now sees the line a web claim quotes from above its passage, when code finds it there. The report does not print it.
 - A web page is dated only from its own article. A promoted story's date is no longer used, and a page with conflicting dates is undated.
 - Laying out a finished report from an earlier version again keeps the published file when its grades no longer reproduce under the new rules. Text that only the new checks accept appears in new reports.
+- An amount is refused when its digits match the filing only at another scale, such as “$81,412 million” for “$81,412 thousand”. A table title that states a figure, such as “Net sales of $812M”, no longer passes as a product name.
 - An amount in Canadian, Australian, Hong Kong or other dollars no longer supports the same amount written in U.S. dollars.
 - Named competitors now come before pay peers in the rival table, which holds up to eight companies. The note under it names each rival left out and why.
 - A rival's ticker is used only when it belongs to the company named. P/E is no longer shown where the quoted share is a depositary share.

@@ -189,7 +189,10 @@ def check_heading(text: str, known: str = "") -> str:
         return "banned wording in a table heading"
     rest = re.sub(r"\b(?:(?:10-K|10-Q|8-K)(?:/A)?|(?:Q[1-4] )?(?:19|20)\d\d)\b", "", DATE_TOKEN.sub("", text))
     rest = re.sub(rf"\b(?:{MONTH})\.? \d{{1,2}}\b", "", rest, flags=re.I)  # "fiscal years ended December 31"
-    names = {m[0] for m in NAMED.finditer(known)}
+    # "Level 3" is a name where a sentence uses it, and "Deliveries 340" at the start of a line is a label and its figure.
+    names = {
+        m[0] for m in NAMED.finditer(known) if " " not in m[0] or re.search(r"\b[a-z]+,? \(?\Z", known[: m.start()])
+    }
     rest = NAMED.sub(lambda m: "" if m[0] in names else m[0], rest)
     return "a number in a table heading" if re.search(r"\d", rest) else ""
 
@@ -310,6 +313,25 @@ def _displays(item: Row) -> list[str]:
     return []
 
 
+NUMBER_SCALE = re.compile(rf"(\d[\d,]*(?:\.\d+)?)(?:[\s-]*({'|'.join(SCALES)})s?\b)?", re.I)
+
+
+def _digit_scales(text: str) -> list[tuple[str, str]]:
+    """Each number of a text by its digits, with the scale word after it, if any."""
+    return [(min(numbers_in(number), key=len), scale.lower()) for number, scale in NUMBER_SCALE.findall(text)]
+
+
+def _only_at_another_scale(text: str, filed: str) -> bool:
+    """Whether an amount shares its digits with the evidence but not its scale: "$81,412 million" for thousand."""
+    written, known = _digit_scales(text), dict[str, set[str]]()
+    for digits, scale in _digit_scales(filed):
+        known.setdefault(digits, set()).add(scale)
+    scaled = any(scale for _, scale in written)  # the first number of "$10 to $12 million" takes the scale of the last
+    return any(
+        any(at := known.get(digits, set())) and scale not in at and (scale or not scaled) for digits, scale in written
+    )
+
+
 def _check_bound_numbers(remaining: str, evidence: list[Row]) -> str:
     # A cited item's supplied display may be worded freely when copied exactly, with no other scale, currency or
     # unit; the independent checker confirms the wording. The issuer named in a statement (an SEC CIK for a
@@ -348,6 +370,8 @@ def _check_bound_numbers(remaining: str, evidence: list[Row]) -> str:
     for currency, size, *_ in map(_scaled, AMOUNT_RE.finditer(rest)):
         if currency and any(a[1] == size for a in amounts) and not any(a[:2] == (currency, size) for a in amounts):
             return "amount in another currency than its evidence"
+    if _only_at_another_scale(rest, filed):
+        return "amount at another scale than its evidence"
     rest = AMOUNT_RE.sub(lambda m: " " if _scaled(m)[:3] in printed else m[0], rest)
     left, spelled = numbers_in(rest), [m[0].lower() for m in SPELLED_AMOUNT.finditer(rest)]
     if not left and not spelled:
@@ -399,7 +423,7 @@ def _units(sec: Row) -> Iterator[tuple[str, Row, str]]:
 def bad_headings(table: Row, ev: Row) -> Iterator[tuple[list[Any], str, str]]:
     """Yield the path, text and fault of each table title or column heading that cannot be printed."""
     cited = {c for row in table["rows"] for cell in row["cells"] for c in cell["cites"] if c in ev}
-    known = " ".join(f"{ev[c]['text']} {ev[c].get('quoted_passage', '')}" for c in cited)
+    known = "\n".join(f"{ev[c]['text']}\n{ev[c].get('quoted_passage', '')}" for c in cited)
     for i, text in enumerate([table["title"], *table["columns"]]):
         if why := check_heading(text, known):
             yield ["columns", i - 1] if i else ["title"], text, why

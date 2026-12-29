@@ -102,6 +102,29 @@ def test_an_amount_restated_in_another_scale_keeps_its_sign(filed: str, written:
     assert narrative_checks.check_sentence(cell(f"Operating income was {written} in the year.", "a"), ev)
 
 
+@pytest.mark.parametrize(
+    ("filed", "written", "passes"),
+    [
+        ("$81,412 thousand", "$81,412 million", False),
+        ("$81,412 thousand", "$81,412", False),
+        ("$81,412 thousand", "81,412 million dollars", False),
+        ("$12.5 million", "$12.50 billion", False),
+        ("$12.50 million", "$12.5 billion", False),
+        ("340 thousand units", "340 million units", False),
+        ("$4.5 billion", "4.5%", False),
+        ("$81,412 thousand", "$81,412 thousand", True),
+        ("$81,412 thousand", "$81.412 million", True),
+        ("$10 million to $12 million", "$10 to $12 million", True),
+        ("$4.5 billion, up 4.5%", "4.5%", True),
+        ("$81,412", "$81,412 million", True),  # a table prints its scale above the row; the checker binds it
+    ],
+)
+def test_digits_that_match_only_at_another_scale_are_refused(filed: str, written: str, passes: bool) -> None:
+    ev = evidence(a=f"Backlog was {filed} at year end.")
+    for text in (written, f"Backlog was {written} at year end."):  # a table cell, then a sentence
+        assert (narrative_checks.check_sentence(cell(text, "a"), ev) == "") is passes
+
+
 def test_a_typed_figure_is_still_copied_as_shown(monkeypatch: pytest.MonkeyPatch) -> None:
     """A figure with a typed sign and period has one permitted wording, which a cited passage cannot widen."""
     monkeypatch.setattr(narrative_checks, "_displays", lambda item: ["-$4,500 million"])
@@ -110,15 +133,17 @@ def test_a_typed_figure_is_still_copied_as_shown(monkeypatch: pytest.MonkeyPatch
 
 
 def test_a_product_name_with_a_digit_may_head_a_table_but_a_measure_may_not() -> None:
-    ev = evidence(g="GLP-1 medicine sales were $812 million in 2025, up 47%, and 737 MAX deliveries were 340 in 2025. We "
-                    "cut 5000 US jobs, stores rose to 3400, and level 35% of sales came from Level 3 customers.")  # fmt: skip
-    row = [cell("Medicine sales", "g"), cell("$812 million", "g")]
+    ev = evidence(g="GLP-1 medicine sales were $812 million in 2025, up 47%, and M365 seats were 340 in 2025. We cut "
+                    "5000 US jobs, stores rose to 3400, and level 35% of sales came from Level 3 customers.",
+                  h="Net sales of $812M, up 47 PERCENT. Vehicle Deliveries 340. Deliveries 340 in the year.")  # fmt: skip
+    row = [cell("Medicine sales", "g", "h"), cell("$812 million", "g")]
     assert tables(writer.check_report(draft("GLP-1 medicine sales", ["Measure", "2025"], row), ev)[0])
-    jets = [cell("Deliveries", "g"), cell("340", "g")]
-    assert tables(writer.check_report(draft("Aircraft deliveries", ["Measure", "737 MAX"], jets), ev)[0])
+    seats = [cell("Seats", "g"), cell("340", "g")]
+    assert tables(writer.check_report(draft("Cloud seats", ["Measure", "M365"], seats), ev)[0])
     assert tables(writer.check_report(draft("Level 3 customers", ["Measure", "2025"], row), ev)[0])
     for title in ("Sales grew 47%", "Sales of $812 million", "340 deliveries", "GLP-2 medicine sales", "Up 47", "To 340",
-                  "Cut 5000 US jobs", "Level 35 customers"):  # fmt: skip
+                  "Cut 5000 US jobs", "Level 35 customers", "Net sales of $812M", "Sales up 47 PERCENT",
+                  "Deliveries 340"):  # fmt: skip
         clean, dropped = writer.check_report(draft(title, ["Measure", "2025"], row), ev)
         assert tables(clean) == [] and dropped[0]["reason"] == "table a number in a table heading"
 
