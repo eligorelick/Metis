@@ -10,12 +10,13 @@ from datetime import date
 from pathlib import Path
 from typing import Any, cast
 
-from .figures import METRICS, Row, excluded_accessions
+from .figures import METRICS, SCALES, Row, excluded_accessions
 from .figures import cik as normalize_cik
 from .filing_types import archive_cik
 from .reference_data import SCORECARD_RUBRIC
 from .scorecard_types import QualitativeSlot
 from .text import WRAP, normalize, normalized_source, parse_number, passage_found
+from .xbrl_facts import SOURCE_ID
 
 _FACTORS = json.loads(Path(__file__).with_name("qualitative_factors.json").read_bytes())
 SLOTS = {key: row["family"] for key, row in _FACTORS.items()}
@@ -27,6 +28,8 @@ GUIDES = {key: row["evidence"] + SCORECARD_RUBRIC["finding_rules"][row["family"]
 TRIGGERS: dict[str, dict[str, str]] = {key: row["triggers"] for key, row in _FACTORS.items()}
 # A localized hypothetical or negation prevents a general warning from becoming a filed adverse event.
 HYPOTHETICAL = re.compile(SCORECARD_RUBRIC["hypothetical_pattern"], re.I)
+MINOR = SCORECARD_RUBRIC["minor_orders"]  # the rule that these limits and patterns apply is written there
+ORDERS = {name: re.compile(pattern, re.I | re.M) for name, pattern in MINOR["patterns"].items()}
 ANCHORS = {"adverse": 0, "mixed": 50, "favorable": 100}
 ACTIVE_ADVERSE = "A previously checked adverse finding remains active."
 WORST_ANCHOR = "Worst applicable anchor from the dated findings."
@@ -171,6 +174,34 @@ def _excerpt(text: str, start: int, stop: int) -> str:
     return text[lo:hi].strip()
 
 
+def _dollars(number: str, scale: str) -> float:
+    return float(number.replace(",", "")) * SCALES[(scale.lower() or "unit") + "s"]
+
+
+def _small_fine(sources: Row) -> float:
+    """The largest fine that says nothing about a company with these filed yearly sales, or 0 without U.S. dollar sales."""
+    years = ORDERS["sales"].findall(sources.get(SOURCE_ID, {}).get("content", ""))
+    sales = min((_dollars(*amount) for end, *amount in years if end == max(years)[0]), default=0)
+    return min(MINOR["most_dollars"], MINOR["share_of_sales"] * sales)
+
+
+def _minor_order(match: re.Match[str], src: Row, small: float) -> bool:
+    """Recognize an order or fine that is denied, only history, or too small to say anything about leadership today."""
+    sentence = match.string
+    if any(denial.start() < match.end() <= denial.end() for denial in ORDERS["denied"].finditer(sentence)):
+        return True
+    if ORDERS["dated"].search(sentence) and not ORDERS["still_open"].search(sentence):
+        newest = max(int(year) for year in re.findall(r"\b(?:19|20)\d\d\b", sentence))
+        if int(src["filed"][:4]) - newest >= MINOR["calendar_years"]:
+            return True
+    # "$244" in a filing that counts in millions is no small fine: without a scale, only six digits are certain.
+    plain = not re.search(r"\bin (?:thousands|millions|billions)\b", src["content"], re.I)
+    fines = ORDERS["money"].findall(sentence)
+    sizes = [_dollars(*fine) for fine in fines if fine[1] or plain and _dollars(*fine) >= 100_000]
+    only_money = ORDERS["fine"].search(sentence) and not ORDERS["beyond_money"].search(sentence)
+    return bool(only_money) and len(sizes) == len(fines) and 0 < max(sizes, default=0) <= small
+
+
 def checklist(company: Row, sources: Row) -> dict[str, Row]:
     """Build the adverse filing search used by both research and grading, with all sightings retained."""
     filed = own_sources(company, sources)
@@ -184,6 +215,7 @@ def checklist(company: Row, sources: Row) -> dict[str, Row]:
             sentences = [(number, part) for number, line in kept for part in SENTENCE_BOUNDARY.split(line)]
             texts.append((sid, src, len(lines) - len(kept), sentences))
     output = {}
+    small = _small_fine(sources)
     for slot in SLOTS:
         searches = []
         events: dict[str, Row] = {}
@@ -197,7 +229,7 @@ def checklist(company: Row, sources: Row) -> dict[str, Row]:
                         prefix = sentence[max(0, match.start() - 65) : match.start()]
                         local = re.split(r"[;:]|\b(?:but|however|although)\b", prefix, flags=re.I)[-1]
                         if HYPOTHETICAL.search(local + match[0]) or (
-                            rule == "material_weakness" and re.search(r"assess\w* the risk that a\s*$", local, re.I)
+                            rule == "regulatory_order" and _minor_order(match, src, small)
                         ):
                             excluded += 1
                             continue

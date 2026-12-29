@@ -1,5 +1,20 @@
 {
-  "hypothetical_pattern": "(?:\\b(?:if|whether) (?:we|the company|our auditor|a regulator) (?:were to|were unable to|would)|\\b(?:could|may|might|would) (?:be|have|identify|result in|constitute|lead to)|\\b(?:no|not)(?: identified)? (?:such |any |a )?(?:material weakness(?:es)?|disagreements?|related party transactions?)|\\b(?:do|does|did) not (?:depend|rely))",
+  "hypothetical_pattern": "(?:\\b(?:if|whether) (?:we|the company|our auditor|a regulator) (?:were to|were unable to|would)|\\b(?:could|may|might|would) (?:be|have|identify|result in|constitute|lead to)|\\b(?:no|not)(?: identified)? (?:such |any |a )?(?:material weakness(?:es)?|disagreements?|related party transactions?)|\\b(?:do|does|did) not (?:depend|rely)|\\bassess\\w* the risk that a material weakness)",
+  "minor_orders": {
+    "rule": "The search leaves out an order or fine that the company denies having received, one that is only told as history, and one too small for the company's size. History is a sentence in the past tense whose every year is at least calendar_years before the filing's and which dates the order itself. Small is at most share_of_sales of the latest fiscal year's filed U.S. dollar sales and at most most_dollars. When a date, amount or scale is unclear, or the order still binds or asks for more than money, it stays, because a missed penalty is worse than a blank area.",
+    "calendar_years": 8,
+    "share_of_sales": 0.0001,
+    "most_dollars": 10000000,
+    "patterns": {
+      "denied": "\\b(?:(?:has|have) not (?:yet )?(?:received|entered into|been (?:issued|sent|served|subject to))|(?:is|are) not (?:currently |now |presently )?(?:subject to|(?:a )?party to|under)) (?!.*\\b(?:other than|except|until|apart from|aside from|besides)\\b)(?:an?|any|the|such) (?:(?!\\b(?:and|because|since|after|while|when|which|that|but|though|although) )[^.;:,])*",
+      "dated": "(?:^|[:,] )\\W*(?:in|on) (?:early |late |mid-?|the (?:first|second|third|fourth) quarter of )?(?:(?:january|february|march|april|may|june|july|august|september|october|november|december)(?: \\d{1,2},?)? (?:of )?)?(?:19|20)\\d\\d\\b|\\b(?:paid|executed|signed|dated|issued|imposed|assessed|entered)(?: into)? (?:(?:in|on) )?(?:early |late |mid-?|the (?:first|second|third|fourth) quarter of )?(?:(?:january|february|march|april|may|june|july|august|september|october|november|december)(?: \\d{1,2},?)? (?:of )?)?(?:19|20)\\d\\d\\b",
+      "still_open": "\\b(?:has|have|is|are|remains?|continu\\w+|current\\w*|still|ongoing|until|requir(?:es|ing)|now|later|subsequently|today|took effect|in effect|in force|permanent\\w*)\\b",
+      "beyond_money": "[€£¥₹]|[a-z]\\$|\\b(?:guilty|criminal\\w*|fraud\\w*|brib\\w+|corrupt\\w*|will|must|shall|suspen\\w+|revo[ck]\\w+|prohibit\\w*|cease|recall\\w*|monitor\\w*|injunction|remed\\w+|enter(?:ed|ing) into|entry of|per (?:day|violation)|daily|each|or more|more than|at least|in excess of|exceed\\w*|over|requir\\w+ (?:[a-z]+ ){0,3}to (?!pay))\\b",
+      "fine": "\\b(?:fines?|penalt(?:y|ies))\\b[^$]{0,40}\\$ ?\\d|\\$ ?[\\d,.]+(?: (?:thousand|million|billion))? (?:[a-z]+ ){0,3}(?:fines?|penalt(?:y|ies))\\b",
+      "money": "\\$ ?(\\d+(?:,\\d{3})*(?:\\.\\d+)?)(?: (thousand|million|billion))?",
+      "sales": "^Revenue \\|[^|]*\\| fiscal year ended (\\d{4}-\\d\\d-\\d\\d)[^|]*\\| ([\\d,.]+) \\| US dollars(?:, in (thousand|million|billion)s)? \\|"
+    }
+  },
   "method": {
     "business_basis": "Observed points over observed weight, given at least four financial factors.",
     "minimum_observed_fundamentals": 4,
