@@ -6,6 +6,7 @@ import re
 from calendar import month_name
 from collections.abc import Collection
 from dataclasses import dataclass, field
+from math import inf
 
 from .figures import SCALES
 from .reference_data import SCORECARD_RUBRIC
@@ -23,7 +24,8 @@ class Reading:
     state: str = "unknown"  # or "measured", "small", or "outside" the years being graded
     added: dict[str, float] = field(default_factory=dict)
     years: set[str] = field(default_factory=set)
-    every: bool = False  # speaks for all of those years' acquisitions, not for one
+    covers: set[str] = field(default_factory=set)  # the years for which it speaks for every acquisition
+    price: float = 0  # what the acquired businesses cost, when that is the only size given
 
 
 def _matches(rule: str, text: str, names: Collection[str] = ()) -> list[re.Match[str]]:
@@ -35,6 +37,10 @@ def _matches(rule: str, text: str, names: Collection[str] = ()) -> list[re.Match
             pattern = pattern.replace(part[0], f"(?:{'|'.join(choices)})")
         found += re.finditer(pattern, text, re.I)
     return found
+
+
+def _calls_large(text: str) -> bool:
+    return bool(_matches("large", re.sub("|".join(RULES["tiny"]), "", text, flags=re.I)))
 
 
 def _dates(text: str) -> list[tuple[str, str]]:
@@ -51,6 +57,29 @@ def split_done_by(passage: str, day: str) -> bool:
     """Say whether a passage dates its share split on or before a day, so later share counts already include it."""
     dates = _dates(passage)
     return bool(dates and _matches("split_done", passage)) and max(last for _, last in dates) <= day
+
+
+def _price(text: str, names: set[str]) -> float:
+    """Total the dollar amounts of a passage that gives a full price for each business it names, or return 0.
+
+    A passage that calls the effect large returns infinity, so that no price can make the deal small.
+    """
+    if _calls_large(text):
+        return inf
+    priced, amounts = _matches("price", text), _matches("amount", text)
+    if (not priced or len(names) > len(priced) or text.count("$") != len(amounts)
+            or _matches("price_unclear", text)):  # fmt: skip
+        return 0
+    numbers = [re.findall(r"[\d,.]*\d|[a-z]+", amount[0].lower()) for amount in amounts]
+    return sum(float(number.replace(",", "")) * SCALES[scale + "s"] for number, scale in numbers)
+
+
+def years_spoken_for(report: str, start: str, end: str, filed: str) -> set[str]:
+    """Return the years whose acquisitions, all together, an annual report says were small."""
+    lines = [line for line in report.splitlines() if _matches("tiny", line) and _matches("all_deals", line)]
+    lines = [line for line in lines if not _calls_large(line)]
+    readings = (read(part, start, end, filed, True) for line in lines for part in SENTENCE_BOUNDARY.split(line))
+    return set().union(*(reading.covers for reading in readings if reading.state == "small"))
 
 
 def _added(text: str, names: set[str]) -> dict[str, float] | None:
@@ -84,6 +113,9 @@ def read(passage: str, start: str, end: str, filed: str, annual: bool) -> Readin
              if (name := part.split()[0].rstrip(".,")) not in NOT_COMPANIES}  # fmt: skip
     outside, ignored, inside, told, stated = set[str](), False, bool(_matches("in_stages", text)), "", ""
     total: dict[str, float] = {}
+    covers = set[str]()
+    if not _matches("deal", text, names) and "pro forma" not in text.lower():
+        return Reading()
     for sentence in (part for whole in SENTENCE_BOUNDARY.split(text) for part in whole.split("; ")):
         here = {name for name in names if name in sentence}
         closed = [day for m in _matches("closed", sentence, names) for day in _dates(m[0])]
@@ -104,14 +136,16 @@ def read(passage: str, start: str, end: str, filed: str, annual: bool) -> Readin
             told += sentence
         elif _matches("small", sentence, names) and not _matches("not_small", sentence, names):
             stated += sentence
-    if _matches("large", re.sub("|".join(RULES["tiny"]), "", text, flags=re.I)):
+            covers |= set().union(*(_years(m[0]) for m in _matches("all_deals", sentence) if not here))
+    if _calls_large(text):
         stated = ""
     names, every = names - outside, bool(_matches("every", told + stated))
     if not told + stated:
-        return Reading("outside" if ignored and not (inside or names) else "unknown", years=_years(text))
+        state = "outside" if ignored and not (inside or names) else "unknown"
+        return Reading(state, years=_years(text), price=_price(text, names))
     if len(names) > 1 and not every and any(name not in told + stated for name in names):
         return Reading(years=_years(text))
     if told:
         return Reading("measured", total, _years(text))
     years = _years(" ".join(m[0] for m in _matches("closed_in", stated))) or _years(stated) or _years(text)
-    return Reading("unknown", years=_years(text)) if _years(text) - years else Reading("small", {}, years, every)
+    return Reading("unknown", years=_years(text)) if _years(text) - years else Reading("small", {}, years, covers)
