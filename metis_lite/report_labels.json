@@ -227,8 +227,8 @@
     "filings": "This report contains filing figures and results calculated from them."
   },
   "filed_events": {
-    "withdrawn": "On {date} the company reported that filed financial statements should no longer be relied on (Form 8-K, Item 4.02), and no saved report with new statements has replaced them.",
-    "bankruptcy": "On {date} the company reported a bankruptcy or receivership (Form 8-K, Item 1.03), and no later saved filing says that it has emerged. A forecast of the business does not show what shareholders would keep.",
+    "withdrawn": "The company reported on {date} that filed financial statements should no longer be relied on (Form 8-K, Item 4.02), and no saved report with new statements has replaced them.",
+    "bankruptcy": "The company reported a bankruptcy or receivership on {date} (Form 8-K, Item 1.03), and no later saved filing says that it has emerged. A forecast of the business does not show what shareholders would keep.",
     "merger": "The company agreed to be bought for ${price} a share in cash (Form {form} filed {date}). The price now follows that offer, so a letter that compares it with the case values would mislead."
   },
   "missing_spy_closes": "SPY closes on the same dates were not saved, so the market comparison is left out.",
@@ -463,6 +463,8 @@
     "Filed shares times the ",
     "Uncertainty in borrowing cost ",
     "The company has a large finance arm",
+    "The company agreed to be bought for ",
+    "The company reported ",
     "The forecast starts with the full fiscal year after ",
     "Leaving out the options, awards and convertibles ",
     "The valuation letter would be ",

@@ -115,10 +115,12 @@ def detail(ev: dict[str, Row], ref: str, title: str, text: str, inputs: list[str
 
 
 def _plain_reason(reasons: Sequence[str], *, grade: bool = True) -> str:
-    if failed := [r for r in reasons if re.match(r"(?:Bear|Base|Bull) case unavailable\.|No evidence supports ", r)]:
-        return " ".join(failed) + (" The grade is withheld." if grade else "")
-    if reasons and reasons[0].startswith((*_LABELS["readable_reasons"], *_LABELS["method_limits"].values())):
-        return reasons[0]
+    stated = [
+        r for r in reasons[:1] if r.startswith((*_LABELS["readable_reasons"], *_LABELS["method_limits"].values()))
+    ]
+    failed = [r for r in reasons if re.match(r"(?:Bear|Base|Bull) case unavailable\.|No evidence supports ", r)]
+    if stated or failed:
+        return " ".join(stated + failed) + (" The grade is withheld." if grade and failed else "")
     groups: dict[str, list[str]] = {}
     for reason in reasons:
         # Match stable parts of saved reasons, including reasons from older reports.

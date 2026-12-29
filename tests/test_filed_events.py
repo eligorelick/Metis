@@ -6,6 +6,8 @@ from test_scorecard import factors
 
 from metis_lite import pipeline, sec
 from metis_lite.filed_events import notices
+from metis_lite.reference_data import REPORT_LABELS
+from metis_lite.report_presentation import _plain_reason
 from metis_lite.scorecard import GENERAL, build
 
 COMPANY = SAVED_COMPANY | {"as_of": "2026-12-01"}
@@ -129,3 +131,11 @@ def test_an_earlier_bankruptcy_notice_is_saved_with_the_current_filings():
     chosen = sec.select_filings(window, "2026-12-01")
     assert old in chosen
     assert [f.filed for f in chosen] == ["2026-02-20", "2025-11-10", "2025-11-18"]
+
+
+@pytest.mark.parametrize("event", ["withdrawn", "bankruptcy", "merger"])
+def test_the_grade_card_prints_the_event_and_not_a_stock_sentence(event):
+    reason = REPORT_LABELS["filed_events"][event].format(date="2024-09-10", price="24.25", form="8-K")
+    missing = "No evidence supports the operating margin, which needs a year of filed operating profit."
+    assert _plain_reason([reason]) == reason
+    assert _plain_reason([reason, missing]) == f"{reason} {missing} The grade is withheld."
