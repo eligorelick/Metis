@@ -1,0 +1,240 @@
+"""Balance-sheet rows with captions or tags that no list names. Amounts are filed ones, in millions."""
+
+import pytest
+
+from metis_lite.binding import _bridge_amount
+from metis_lite.same_date_claims import _statement_claims
+
+DAY = "2026-09-30"
+SOURCE = dict(id="sources/sec/balance.txt", period=DAY, filed="2026-10-30", accession="0000000001-26-000001")
+CASH = ("Cash and cash equivalents", "CashAndCashEquivalentsAtCarryingValue", 100)
+INSTRUMENT, SEGMENT = "us-gaap:DebtInstrumentAxis", "us-gaap:StatementBusinessSegmentsAxis"
+
+
+def face(current_assets, other_assets, current, noncurrent, classified=True, unread=0):
+    """Lay the rows out as a balance sheet. One without current subtotals adds up to its total liabilities."""
+    total = 8000 if classified else 10 + sum(row[2] for row in [*current, *noncurrent])
+    return [
+        *current_assets,
+        *([("Total current assets", "AssetsCurrent", 5000)] if classified else []),
+        *other_assets,
+        ("Total assets", "Assets", 9000),
+        ("Accounts payable", "AccountsPayableCurrent", 10),
+        *current,
+        *([("Total current liabilities", "LiabilitiesCurrent", 3000)] if classified else []),
+        *noncurrent,
+        ("Total liabilities", "Liabilities", total + unread),
+        ("Total equity", "StockholdersEquity", 1000),
+        ("Total liabilities and equity", "LiabilitiesAndStockholdersEquity", 9000),
+    ]
+
+
+def claims(rows, saved=None):
+    """Read the claims of a filing with these face rows: caption, tag, millions and an optional axis and member."""
+    contexts, cells = {"c": ""}, []
+    for label, tag, value, *dimension in rows:
+        ref = "c"
+        if dimension:
+            ref = f"d{len(contexts)}"
+            axis, member = dimension
+            contexts[ref] = f'<segment><explicitMember dimension="{axis}">abc:{member}</explicitMember></segment>'
+        name = tag if ":" in tag else "us-gaap:" + tag
+        cell = f'<nonFraction name="{name}" contextRef="{ref}" unitRef="u" scale="6">{value}</nonFraction>'
+        cells.append(f"<tr><td>{label}</td><td>{cell}</td></tr>")
+    raw = "".join(
+        f'<context id="{ref}"><entity><identifier>1</identifier>{segment}</entity>'
+        f"<period><instant>{DAY}</instant></period></context>"
+        for ref, segment in contexts.items()
+    )
+    raw = f'<html>{raw}<unit id="u"><measure>iso4217:USD</measure></unit><table>{"".join(cells)}</table></html>'
+    found = {r["metric"]: r for r in _statement_claims(raw.encode(), SOURCE, 1, "USD", False, saved)}
+    for claim in found.values():
+        saved_table = {**SOURCE, "bridge_table": True, "content": claim["passage"] + "\n" + claim["context"]}
+        assert _bridge_amount(claim, claim["authority"], saved_table) == claim["number"], claim["metric"]
+    return {metric: round(r["number"] / 1e6, 1) for metric, r in found.items()}
+
+
+@pytest.mark.parametrize(
+    ("current", "noncurrent", "classified", "expected"),
+    [
+        pytest.param(
+            [("2027 Notes", "ConvertibleDebtCurrent", 14.5)],
+            [
+                ("2030 Notes, net", "ConvertibleDebtNoncurrent", 209.6, INSTRUMENT, "Notes2030Member"),
+                ("Delayed draw term loans, net", "LongTermLineOfCredit", 89.8),
+                ("Delayed draw term loan warrants at fair value", "abc:TermLoanWarrantLiabilityNoncurrent", 1.2),
+                ("Derivative liability on convertible notes", "DerivativeLiabilitiesNoncurrent", 7),
+            ],
+            True,
+            313.9,
+            id="BYND",
+        ),
+        pytest.param(
+            [
+                (
+                    "Current maturities of debt and finance leases",
+                    "LongTermDebtAndCapitalLeaseObligationsCurrent",
+                    3324,
+                ),
+                ("Fuel card obligation", "ShortTermNonBankLoansAndNotesPayable", 1100),
+            ],
+            [("Noncurrent debt and finance leases", "LongTermDebtAndCapitalLeaseObligations", 9527)],
+            True,
+            13951,
+            id="DAL-fuel-card",
+        ),
+        pytest.param([("Borrowings", "DebtAndCapitalLeaseObligations", 2888.1)], [], False, 2888.1, id="WU-one-line"),
+        pytest.param(
+            [
+                ("Other short-term borrowings", "OtherShortTermBorrowings", 14213),
+                ("Federal Home Loan Bank borrowings", "AdvancesFromFederalHomeLoanBanks", 2000),
+                ("Long-term debt", "LongTermDebt", 23808),
+            ],
+            [],
+            False,
+            40021,
+            id="SCHW-unclassified",
+        ),
+        pytest.param(
+            [("Current portion of term loan", "SecuredDebtCurrent", 400)],
+            [("Notes payable and term loan", "LongTermDebt", 7292)],
+            True,
+            7692,
+            id="BIIB",
+        ),
+        pytest.param(
+            [("Current maturities of long-term debt", "abc:LongTermDebtObligationsCurrent", 569.5)],
+            [("Long-term debt", "LongTermDebtNoncurrent", 0)],
+            True,
+            569.5,
+            id="BIG-company-tag",
+        ),
+        pytest.param(
+            [("Current portion of long-term debt", "LongTermDebtCurrent", 5)],
+            [
+                ("Senior notes", "SeniorNotesNoncurrent", 100),
+                ("Term loans", "LongTermLoansPayable", 50),
+                ("Total long-term debt", "LongTermDebtNoncurrent", 150),
+            ],
+            True,
+            155,
+            id="printed-total-counts-once",
+        ),
+        pytest.param(
+            [("Current portion of long-term debt", "LongTermDebtCurrent", 5)],
+            [("Senior notes", "SeniorNotesNoncurrent", 100), ("Total long-term debt", "LongTermDebtNoncurrent", 150)],
+            True,
+            None,
+            id="total-that-misses-a-line",
+        ),
+        pytest.param(
+            [("Current portion of long-term debt", "LongTermDebtCurrent", 5)],
+            [
+                ("Long-term debt", "LongTermDebtNoncurrent", 60),
+                ("Notes payable of the finance company", "NotesPayable", 40, SEGMENT, "FinanceMember"),
+            ],
+            True,
+            None,
+            id="one-business-beside-a-read-line",
+        ),
+        pytest.param(
+            [
+                (
+                    "Notes payable and other borrowings",
+                    "DebtAndCapitalLeaseObligations",
+                    45767,
+                    SEGMENT,
+                    "InsuranceMember",
+                )
+            ],
+            [("Notes payable and other borrowings", "DebtAndCapitalLeaseObligations", 85016, SEGMENT, "RailMember")],
+            False,
+            None,
+            id="BRK-B-split-by-business",
+        ),
+        pytest.param(
+            [("Accrued expenses and notes payable", "NotesPayableCurrent", 30)],
+            [("Long-term debt", "LongTermDebtNoncurrent", 60)],
+            True,
+            None,
+            id="borrowing-tag-without-a-role",
+        ),
+        pytest.param(
+            [("Short-term debt", "DebtCurrent", 20), ("Bank loans", "BankLoansCurrent", 7)],
+            [("Long-term debt", "LongTermDebtNoncurrent", 60)],
+            True,
+            None,
+            id="current-total-beside-another-line",
+        ),
+    ],
+)
+def test_debt_counts_every_borrowing_row_or_none(current, noncurrent, classified, expected):
+    assert claims(face([CASH], [], current, noncurrent, classified)).get("statement_debt") == expected
+
+
+def test_a_liability_that_was_not_read_leaves_the_debt_of_an_unclassified_sheet_unresolved():
+    borrowings = [("Borrowings", "DebtAndCapitalLeaseObligations", 2888)]
+    assert "statement_debt" not in claims(face([CASH], [], borrowings, [], False, unread=30))
+
+
+@pytest.mark.parametrize(
+    ("current_assets", "other_assets", "cash", "securities"),
+    [
+        pytest.param([CASH, ("Short-term and other investments", "ShortTermInvestments", 11)], [], 111, None, id="BA"),
+        pytest.param([CASH, ("Investment securities", "Investments", 1145)], [], 1245, None, id="V"),
+        pytest.param(
+            [CASH, ("Short-term investment securities", "AvailableForSaleSecuritiesDebtSecuritiesCurrent", 117)],
+            [],
+            217,
+            None,
+            id="SAVE",
+        ),
+        pytest.param(
+            [("Cash and cash equivalents", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents", 15365)],
+            [],
+            15365,
+            None,
+            id="PG",
+        ),
+        pytest.param(
+            [
+                (
+                    "Cash, cash equivalents and restricted cash",
+                    "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
+                    9,
+                )
+            ],
+            [],
+            None,
+            None,
+            id="GE-restricted-cash",
+        ),
+        pytest.param(
+            [CASH],
+            [
+                ("Investments, non-current", "AvailableForSaleSecuritiesDebtSecuritiesNoncurrent", 2805),
+                ("Marketable securities", "MarketableSecuritiesNoncurrent", 5),
+                ("Pledged marketable securities", "MarketableSecuritiesNoncurrent", 40),
+            ],
+            100,
+            2810,
+            id="MRNA-noncurrent",
+        ),
+        *(
+            pytest.param([CASH, (caption, "ShortTermInvestments", 40)], [], 100, None, id=caption)
+            for caption in (
+                "Investments held for customers",
+                "Restricted short-term investments",
+                "Pledged marketable securities",
+                "Funds held for clients",
+                "Settlement assets",
+                "Securities held in escrow",
+            )
+        ),
+    ],
+)
+def test_cash_counts_current_investments_by_tag_or_caption_but_never_money_held_for_others(
+    current_assets, other_assets, cash, securities
+):
+    found = claims(face(current_assets, other_assets, [], [("Long-term debt", "LongTermDebtNoncurrent", 60)]))
+    assert (found.get("statement_cash"), found.get("statement_marketable_debt")) == (cash, securities)

@@ -221,59 +221,11 @@
     "NotesAndLoansPayable": "short",
     "CommercialPaper": "short"
   },
-  "labelled_components": {
-    "LongTermDebtToFinancingTrusts": [
-      [
-        "long-term debt to financing trusts"
-      ],
-      "noncurrent"
-    ],
-    "ConvertibleLongTermNotesPayable": [
-      [
-        "convertible notes",
-        "convertible notes, net",
-        "convertible notes, net of current portion",
-        "convertible senior notes",
-        "convertible senior notes, net",
-        "convertible senior notes, net of current portion"
-      ],
-      "noncurrent"
-    ],
-    "EquitySecuritiesFvNi": [
-      [
-        "marketable equity securities"
-      ],
-      "marketable_equity"
-    ],
-    "AvailableForSaleSecuritiesDebtSecuritiesNoncurrent": [
-      [
-        "long-term marketable investments"
-      ],
-      "marketable_debt"
-    ],
-    "MarketableSecuritiesNoncurrent": [
-      [
-        "marketable securities",
-        "non-current marketable securities"
-      ],
-      "marketable_debt"
-    ],
-    "LongTermDebtAndFinanceLeasesNoncurrent": [
-      [
-        "long-term borrowings",
-        "long-term debt",
-        "long-term debt and financing obligation"
-      ],
-      "noncurrent"
-    ],
-    "LongTermDebt": [
-      [
-        "borrowings",
-        "debt",
-        "long-term debt"
-      ],
-      "noncurrent"
-    ]
+  "face_captions": {
+    "cash": "cash(?: and (?:cash )?equivalents)?",
+    "investments": "(?:(?:short.term|current|marketable|temporary|investment|debt|other|and) )*(?:investments|securities)",
+    "held_for_others": "restrict|pledg|collateral|customer|client|settlement|segregat|escrow|held (?:for|by|in)|funds receivable|affiliate|trust",
+    "not_borrowed": "^total\\b|accrued|interest payable|accounts payable|deferred|derivative|issuance|warrant|held for sale|customer|receivable"
   },
   "components": {
     "capital_expenditures": "Each investing cash-flow row purchasing or adding productive assets, including PP&E, revenue equipment, rental fleet and capitalized software. Use gross purchases whenever shown. Use a filed net purchase line only when the filing provides no separate purchase and disposal lines for those assets.",
@@ -399,16 +351,6 @@
     "TemporaryEquityCarryingAmount",
     "TemporaryEquityCarryingAmountAttributableToParent"
   ],
-  "debt_instruments": {
-    "us-gaap:LoansPayable": ["term loans", "loans payable", "term loans payable"],
-    "us-gaap:NotesPayable": ["notes payable", "senior notes payable", "unsecured notes payable"],
-    "us-gaap:SecuredDebt": ["mortgages payable", "mortgage loans payable", "secured debt"],
-    "us-gaap:UnsecuredDebt": ["unsecured debt", "unsecured notes"],
-    "RevolvingCreditFacilityAndCommercialPaper": [
-      "revolving credit facility and commercial paper",
-      "revolving credit facilities and commercial paper"
-    ]
-  },
   "primary_tags": {
     "PaymentsToAcquirePropertyAndEquipment": "capital_expenditures",
     "PaymentsForCapitalImprovements": "capital_expenditures",
@@ -425,13 +367,6 @@
     "ProfitLoss",
     "EarningsPerShareDiluted",
     "NetCashProvidedByUsedInOperatingActivities"
-  ],
-  "unclassified_payables": [
-    "AccountsPayable",
-    "AccountsPayableAndAccruedLiabilitiesCurrentAndNoncurrent",
-    "BelowMarketLeaseNet",
-    "DividendsPayableCurrentAndNoncurrent",
-    "OtherLiabilities"
   ],
   "other_liability_components": [
     "DeferredCreditsAndOtherLiabilities",
@@ -464,7 +399,11 @@
       "DebtInstrument",
       "DebtCurrent",
       "DebtNoncurrent",
-      "SecuredDebt",
+      "DebtAnd(?:Capital|Finance)Lease",
+      "(?:Secured|Subordinated|Convertible)Debt",
+      "(?:Senior|Convertible|LongTerm|Subordinated)Notes",
+      "LoansPayable",
+      "FederalHomeLoanBank",
       "Borrowing",
       "Notes(?:AndLoans)?Payable",
       "BankLoan",

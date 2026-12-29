@@ -1,6 +1,7 @@
 """Regressions for filing scope and presentation in the M7 holdouts."""
 
 import hashlib
+from collections import defaultdict
 from pathlib import Path
 
 import pytest
@@ -89,7 +90,10 @@ def test_separately_filed_securitization_and_current_debt_are_disjoint() -> None
         ("Long-term borrowings", "LongTermDebtAndFinanceLeasesNoncurrent", 40_626),
     ]
     assert classify("Secured long-term borrowings", "SecuredDebt") is None
-    assert sum(debt_parts({str(classify(label, tag)): [amount] for label, tag, amount in rows})) == 63_836
+    found = defaultdict(list)
+    for label, tag, amount in rows:
+        found[classify(label, tag, "noncurrent")].append(amount)
+    assert sum(debt_parts(found)) == 63_836
 
 
 def test_eps_reconciliation_binds_filed_parent_numerator() -> None:

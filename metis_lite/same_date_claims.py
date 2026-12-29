@@ -34,25 +34,29 @@ FactIndex = dict[meaning.FactKey, DatedFact]
 Statement = list[tuple[ET.Element, list[DatedFact]]]
 Components = dict[str, list[DatedFact]]
 _CARRYING_COMPONENTS = FILING_CONCEPTS["carrying_components"]
-_LABELLED_COMPONENTS = FILING_CONCEPTS["labelled_components"]
+_DEBT_ROLES = {"maturity", "current_total", "noncurrent", "short"}
+_OWED = ("current", "noncurrent")
+_ASSET_SIDES = {"cash": ("assets", "current assets"), "investments": ("assets", "current assets"),
+                "marketable_equity": ("current assets",), "marketable_debt": ("noncurrent assets",)}  # fmt: skip
+_CAPTIONS = {name: re.compile(pattern) for name, pattern in FILING_CONCEPTS["face_captions"].items()}
 
 
-def classify(label: str, tag: str) -> str | None:
-    """Map a visible row label and local XBRL tag to a carrying component."""
-    label = label.casefold().strip()
-    if tag in _CARRYING_COMPONENTS:
-        if "lease liability" in label and not re.search(r"debt|finance|borrow", label):
-            return None
-        return _CARRYING_COMPONENTS[tag]
-    if tag in _LABELLED_COMPONENTS:
-        labels, component = _LABELLED_COMPONENTS[tag]
-        return component if label in labels else None
-    if tag in _INVESTMENT_TAGS and re.match(
-        r"(?:short.term investments|marketable (?:debt )?securities|investments)\b", label
-    ):
-        return "investments"
-    if tag == "SecuredDebt" and re.fullmatch(r"(?:short.term )?securiti[sz]ation borrowings", label):
-        return "securitization"
+def classify(label: str, tag: str, side: str = "") -> str | None:
+    """Map a visible row label and local XBRL tag to a carrying component. The side of the sheet places other rows."""
+    label = re.sub(r"\s*\([^)]*\)|\*", "", label.casefold()).strip()
+    held_for_others = _CAPTIONS["held_for_others"].search(label)
+    if role := _CARRYING_COMPONENTS.get(tag):
+        operating = "lease liability" in label and not re.search(r"debt|finance|borrow", label)
+        return None if operating or role == "cash" and held_for_others else role
+    if tag == "EquitySecuritiesFvNi":
+        return "marketable_equity" if label == "marketable equity securities" else None
+    if tag in _INVESTMENT_TAGS | NONCURRENT_MARKETABLE_TAGS and not held_for_others:
+        return "investments" if tag in _INVESTMENT_TAGS else "marketable_debt"
+    if side == "current assets" and not held_for_others:
+        return next((role for role in ("cash", "investments") if _CAPTIONS[role].fullmatch(label)), None)
+    borrowed = _ZERO_LINES[_DEBT].search(label) or "lease" not in label and _borrowing_tag(tag)
+    if side in _OWED and borrowed and not _CAPTIONS["not_borrowed"].search(label):
+        return "short" if side == "current" else "noncurrent"
     if tag == "RedeemableNoncontrollingInterestEquityCarryingAmount" or (
         tag.startswith("SharesSubjectToMandatoryRedemptionSettlementTermsAmount")
         and re.search(r"\bredeemable non[ -]?controlling interests?\b", label)
@@ -68,11 +72,9 @@ def preferred_fact(label: str, tag: str) -> bool:
 
 def debt_parts(groups: dict[str, list[_T]]) -> list[_T]:
     """Return disjoint carrying lines, or an empty list when coverage is incomplete."""
-    noncurrent = groups.get("noncurrent", [])
-    securitization = groups.get("securitization", [])
-    maturity = groups.get("maturity", [])
+    noncurrent, maturity = groups.get("noncurrent", []), groups.get("maturity", [])
     current = groups.get("current_total") or (maturity + groups.get("short", []) if maturity else [])
-    return noncurrent + current + securitization if noncurrent and current and len(securitization) <= 1 else []
+    return noncurrent + current if noncurrent and current else []
 
 
 _COMBINED = "LongTermDebtAndCapitalLeaseObligations"
@@ -162,6 +164,8 @@ def _supplement_debt(facts: FactIndex, groups: dict[str, Components]) -> None:
         for f in _one_per_date(peers):
             at = groups[f.date]
             face = at.get("noncurrent", []) + at.get("maturity", []) + at.get("short", [])
+            if f.value and role in _DEBT_ROLES and any(_agrees([f], [r]) for r in face):
+                continue  # The balance sheet already shows this amount under another caption.
             if role == "statement_debt" and (not re.match(r"total (?:borrowings|debt)", f.row, re.I)
                                                or f.value < sum(r.value for r in face)):  # fmt: skip
                 continue
@@ -191,8 +195,14 @@ def _groups(statement: Statement) -> dict[str, Components]:
     by_date: dict[str, Components] = defaultdict(lambda: defaultdict(list))
     splits: dict[tuple[str, str], list[DatedFact]] = defaultdict(list)
     section = ""
-    classified = any(f.tag == "AssetsCurrent" and not f.dimensions for _, row in statement for f in row)
-    current_assets, noncurrent_assets = True, False
+    printed = {f.tag for _, row in statement for f in row if not f.dimensions}
+    side = "current assets" if "AssetsCurrent" in printed else "assets"
+    after = {"AssetsCurrent": "noncurrent assets", "Assets": "noncurrent", "LiabilitiesCurrent": "noncurrent",
+             "Liabilities": "equity", "CommonStockValue": "equity", "StockholdersEquity": "equity"}  # fmt: skip
+    if "LiabilitiesCurrent" in printed:
+        after["Assets"] = "current"
+    owed: Components = defaultdict(list)
+    untagged = False
     for tr, group in statement:
         label = _text(tr[0]).casefold() if len(tr) else ""
         if not len(tr) or not (label or group):
@@ -202,20 +212,22 @@ def _groups(statement: Statement) -> dict[str, Components]:
         )
         tags = {f.tag for f in group if not f.dimensions}
         candidates: Components = defaultdict(list)
+        # A caption can also carry a fair value in brackets. The row's own amount is the one that counts.
+        group = [f for f in group if "FairValue" not in f.tag] or group
         for f in group:
-            role = classify(label, f.tag)
+            role = classify(label, f.tag, side)
             if not role and re.search(r"\b(?:finance|capital) lease (?:liabilit|obligation)", label):
                 role = "separate_lease_line"
             if preferred_fact(label, f.tag) or (_PREFERRED_LINE.match(label) and f.tag in _TEMPORARY):
                 role = "preferred"
-            if (role in {"cash", "investments", "marketable_equity"} and not current_assets
-                or role == "marketable_equity" and not classified
-                or role == "marketable_debt" and not noncurrent_assets):  # fmt: skip
+            if side not in _ASSET_SIDES.get(role or "", side):
                 continue
+            if not role and f.value and side in _OWED and _borrowing_tag(f.tag) and not label.startswith("total"):
+                role = "unresolved_debt"
             member = f.dimensions[0][1] if len(f.dimensions) == 1 else ""
             preferred = role == "preferred" and member.endswith("PreferredStockMember")
             if f.dimensions and not (member and section == role or preferred):
-                if role in {"maturity", "current_total", "noncurrent", "short"}:
+                if role in _DEBT_ROLES and not tags:
                     splits[f.date, role].append(f)
                 continue
             if role:
@@ -223,17 +235,52 @@ def _groups(statement: Statement) -> dict[str, Components]:
         for role, entries in candidates.items():
             for fact in _one_per_date(entries):
                 by_date[fact.date][role].append(fact)
-        if {"AssetsCurrent", "Assets"} & tags:
-            current_assets, noncurrent_assets = False, "Assets" not in tags
-    axis = "us-gaap:RelatedPartyTransactionsByRelatedPartyAxis"
+        if side in _OWED and not group:
+            untagged |= filing_inputs.has_statement_amount(tr, (node for node, _ in statement))
+        for f in {f.date: f for f in group if not f.dimensions}.values():
+            if (f.tag == "Liabilities" and "LiabilitiesCurrent" not in printed
+                and (untagged or not _agrees(owed[f.date], [f]))):  # fmt: skip
+                by_date[f.date]["unresolved_debt"].append(f)  # A liability on this sheet was not read.
+            if side in _OWED:
+                owed[f.date].append(f)
+        side = next((after[tag] for tag in after if tag in tags), side)
     for (day, role), parts in splits.items():
-        members = {dict(f.dimensions).get(axis) for f in parts if len(f.dimensions) == 1 and f.value >= 0}
-        complete = len(parts) == 2 and members == {"us-gaap:RelatedPartyMember", "us-gaap:NonrelatedPartyMember"}
-        if complete and _agrees(parts, by_date[day].get(role, parts)):
-            by_date[day].setdefault(role, parts)
-        elif complete or (role not in by_date[day] and any(f.value for f in parts)):
-            by_date[day]["unresolved_debt"].extend(parts)
+        _place_split(by_date[day], role, parts)
+    for at in by_date.values():
+        _drop_printed_totals(at)
     return by_date
+
+
+def _place_split(at: Components, role: str, parts: list[DatedFact]) -> None:
+    """Add rows that name one instrument each. Rows for one party or business need the whole company's amount."""
+    read = at.get(role, [])
+    axes = {axis.split(":")[-1] for f in parts for axis, _ in f.dimensions}
+    if axes <= {"DebtInstrumentAxis", "LongtermDebtTypeAxis", "ShortTermDebtTypeAxis"}:
+        at[role] = read + [f for f in parts if f.tag not in {r.tag for r in read}]
+        return
+    members = [f.dimensions[0][1] for f in parts if len(f.dimensions) == 1 and f.value >= 0]
+    complete = axes == {"RelatedPartyTransactionsByRelatedPartyAxis"} and len(parts) == 2 and sorted(members) == [
+        "us-gaap:NonrelatedPartyMember", "us-gaap:RelatedPartyMember"]  # fmt: skip
+    if complete and _agrees(parts, read or parts):
+        at.setdefault(role, parts)
+    elif any(f.value for f in parts):
+        at["unresolved_debt"].extend(parts)
+
+
+def _drop_printed_totals(at: Components) -> None:
+    """Count a printed debt total once. A total that differs from its lines leaves the borrowings unresolved."""
+    for role in ("short", "noncurrent"):
+        for f in at.get(role, []):
+            others = [r for r in at[role] if r is not f]
+            total = f.row.casefold().startswith("total")
+            if others and (total or len(others) > 1) and _agrees([f], others):
+                at[role] = [f]
+            elif others and total:
+                at["unresolved_debt"].append(f)
+    current, short = at.get("current_total", []), at.get("short", [])
+    facts = [(f.tag, f.column, f.dimensions) for role in ("short", "noncurrent") for f in at.get(role, [])]
+    if len(set(facts)) < len(facts) or current and short and not _agrees(current, short + at.get("maturity", [])):
+        at["unresolved_debt"].extend(short or at["noncurrent"])
 
 
 _PRESENTATION = "BalanceSheetPresentationZero"
@@ -246,10 +293,11 @@ _PREFERRED = "statement_preferred"
 _ZERO_TAGS = {key: re.compile("|".join(tags), re.I) for key, tags in FILING_CONCEPTS["zero_claim_tags"].items()}
 _ZERO_LINES = {
     _DEBT: re.compile(r"\b(?:debt(?! securities)|borrowings?|notes? payable|commercial paper|lines? of credit|"
-                      r"credit facilit\w+|revolv\w*|loans?(?! receivable)|credit agreement)\b", re.I),
+                      r"credit facilit\w+|revolv\w*|loans?(?! receivable)|credit agreement|indebtedness|debentures?|"
+                      r"(?:senior|convertible|subordinated|secured) notes)\b", re.I),
     "preferred": re.compile(_PREFERRED_LINE.pattern, re.I | re.M),
 }  # fmt: skip
-_CAPACITY = re.compile(r"Availab|Un(?:used|drawn|utilized|amortized)|Capacity|Commitment|Expir|Covenant|Maximum|Dividends|Waiver|TextBlock|Threshold|FairValue|Maturities|IssuanceCosts", re.I)  # fmt: skip
+_CAPACITY = re.compile(r"Availab|Un(?:used|drawn|utilized|amortized)|Capacity|Commitment|Expir|Covenant|Maximum|Dividends|Waiver|TextBlock|Threshold|FairValue|Maturities|IssuanceCosts|Warrant|Derivative", re.I)  # fmt: skip
 _PARENT = {"StockholdersEquity", "EquityAttributableToOwnersOfParent"}
 _PARENT_COMPONENT = re.compile(FILING_CONCEPTS["patterns"]["parent_component"])
 _EQUITY = {"Equity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"}
@@ -362,56 +410,24 @@ def _agrees(left: list[DatedFact], right: list[DatedFact]) -> bool:
     return abs(sum(f.value for f in left) - sum(f.value for f in right)) <= sum(f.rounding for f in left + right)
 
 
-def _instrument_debt(filing: InlineFiling, facts: FactIndex, statement: Statement, end: str, at: Components) -> None:
-    """Read borrowings by instrument only on a fully reconciled, unclassified balance sheet."""
-    if at.keys() & {_DEBT, "short", "maturity", "current_total", "noncurrent", "unresolved_debt"}:
-        return
-    face = [(i, f) for i, (_, row) in enumerate(statement) for f in row if f.date == end and not f.dimensions]
-    tags = [f.tag for _, f in face]
-    if tags.count("Assets") != 1 or tags.count("Liabilities") != 1 or _LIABILITY_TOTALS.intersection(tags):
-        return
-    start = face[tags.index("Assets")][0] + 1
-    stop, total = face[tags.index("Liabilities")]
-    tagged = {i for i, _ in face}
-    missing = (statement[i][0] for i in range(start, stop) if i not in tagged)
-    if any(filing_inputs.has_statement_amount(tr, (node for node, _ in statement)) for tr in missing):
-        return
-    parts = [f for i, f in face if start <= i < stop]
-    if not total.us_gaap or len({f.tag for f in parts}) != len(parts) or not _agrees(parts, [total]):
-        return
-    instruments = FILING_CONCEPTS["debt_instruments"]
-    borrowings = []
-    for f in parts:
-        if f.column != total.column or f.value < 0:
-            return
-        key = "us-gaap:" + f.tag if f.us_gaap else f.tag
-        label = f.row.partition(" | ")[0].casefold().removesuffix(", net")
-        if label in instruments.get(key, []):
-            borrowings.append(f)
-        elif not f.us_gaap or (f.tag not in _SEPARATE and f.tag not in FILING_CONCEPTS["unclassified_payables"]):
-            return
-    if not borrowings:
-        return
-    at[_DEBT] = borrowings
-    other = next((f for f in parts if f.tag == "OtherLiabilities"), None)
-    leases = [f for f in facts.values() if f.tag == "FinanceLeaseLiability" and f.date == end and not f.dimensions]
-    if not other or len({f.value for f in leases}) != 1:
+def _lease_in_other_liabilities(filing: InlineFiling, facts: FactIndex, end: str, at: Components) -> None:
+    """Find the finance leases inside other liabilities, from a note whose lines add up to that balance-sheet row."""
+    leases = {
+        f.value for f in facts.values() if f.tag == "FinanceLeaseLiability" and f.date == end and not f.dimensions
+    }
+    if len(leases) != 1 or not at.keys() & _DEBT_ROLES or "unresolved_debt" in at:
         return
     for table in meaning.table_rows(filing.root):
-        note = [f for tr in table for f in meaning.row_facts(tr, facts) if f.column == other.column]
-        if not note or note[-1].tag != other.tag or note[-1].value != other.value:
-            continue
-        components = note[:-1]
-        labels = {f.tag for f in components}
+        note = [f for tr in table for f in meaning.row_facts(tr, facts) if f.date == end and not f.dimensions]
         if (
-            "FinanceLeaseLiability" in labels
-            and len(labels) == len(components)
-            and labels <= set(FILING_CONCEPTS["other_liability_components"])
-            and all(f.us_gaap and f.value >= 0 for f in note)
-            and _agrees(components, [other])
+            len({(f.tag, f.column) for f in note}) == len(note) > 1
+            and note[-1].tag == "OtherLiabilities"
+            and "FinanceLeaseLiability" in {f.tag for f in note}
+            and {f.tag for f in note[:-1]} <= set(FILING_CONCEPTS["other_liability_components"])
+            and _agrees(note[:-1], note[-1:])
         ):
             at["other_liability_note"] = note
-            at["lease_total"] = [next(f for f in components if f.tag == "FinanceLeaseLiability")]
+            at["lease_total"] = [f for f in note if f.tag == "FinanceLeaseLiability"]
             return
 
 
@@ -437,7 +453,7 @@ def _presentation_claims(
         claims["preferred"] = presentation_zero
     if not liabilities:
         return claims
-    roles = [(f, classify(f.row.partition(" | ")[0], f.tag)) for f in liabilities]
+    roles = [(f, classify(f.row.partition(" | ")[0], f.tag, "noncurrent")) for f in liabilities]
     lease_tags = {f.tag for f, role in roles if "lease liability" in f.row.lower() and not role}
     tagged = [f for f in index.values() if f.date == end and _borrowing_tag(f.tag) and f.tag not in lease_tags
               and not any("LettersOfCredit" in member for _, member in f.dimensions)]  # fmt: skip
@@ -514,7 +530,7 @@ def _filing_groups(
                 presentation = _presentation_claims(table, facts, end, preferred_tags, saved, last_funding)
                 groups[end].update({role: [fact] for role, fact in presentation.items() if role not in groups[end]})
             _supplement_debt(facts, groups)
-            _instrument_debt(filing, facts, labelled, end, groups[end])
+            _lease_in_other_liabilities(filing, facts, end, groups[end])
             return groups
     return {}
 
@@ -572,8 +588,7 @@ def _statement_claims(
                     "DebtSecurit" in f.tag or f.tag.startswith("HeldToMaturity") for f in investments
                 ):
                     proposed["statement_marketable_equity"] = at["marketable_equity"]
-            if len(at.get("marketable_debt", [])) == 1:
-                proposed["statement_marketable_debt"] = at["marketable_debt"]
+            proposed["statement_marketable_debt"] = at.get("marketable_debt", [])
             proposed[_DEBT] = at.get(_DEBT, [])
             if not proposed[_DEBT] and "unresolved_debt" not in at:
                 proposed[_DEBT] = debt_parts(at) or at.get("noncurrent", []) + at.get("short", [])

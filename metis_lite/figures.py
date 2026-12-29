@@ -390,18 +390,6 @@ def cash_total(figs: list[Row]) -> BridgeTotal | None:
     """Reconcile cash and short-term investments from the latest usable filing figures."""
     end, at = _bridge_rows(figs, CASH_METRICS | {"statement_cash"})
     if statement := same_value([f for f in at if f["metric"] == "statement_cash"]):
-        context = statement.get("context", "").splitlines()
-        if len(context) == 1 and context[0].split(" | ")[1:2] == ["CashAndCashEquivalentsAtCarryingValue"]:
-            claim = statement["authority"]
-            peers = [f for f in at if f["authority"].get("accession") == claim.get("accession")]
-            lines = {(f["metric"], f["authority"].get("basis")) for f in peers}
-            if claim.get("accession") and ("short_term_investments", "us-gaap:ShortTermInvestments") in lines:
-                rows = reconciled_groups([f for f in peers if f["metric"] != "statement_cash"])
-                if not rows or "cash_and_equivalents" not in rows:
-                    return None
-                if not _agrees([statement], [rows["cash_and_equivalents"]]) or not _reconcile(rows, *CASH_PARTS):
-                    return None
-                return _result([statement, rows["short_term_investments"]], end)
         return _result([statement], end)
     rows = reconciled_groups(at)
     parts = _reconcile(rows, *CASH_PARTS) if rows else []

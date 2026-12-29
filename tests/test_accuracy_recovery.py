@@ -40,9 +40,10 @@ def test_panel_uses_confirmed_statement_preferred_and_withholds_conflicting_clai
     assert "fv.preferred" not in observations([{**zero, "authority": None}], [])
 
 
-def test_note_short_term_investments_are_added_once_to_normal_report_net_debt():
+def test_net_debt_uses_the_cash_and_securities_that_the_balance_sheet_shows():
     from metis_lite.financial_history import history
 
+    # The balance sheet names every current investment. One that only a note tags can sit inside cash already.
     figs = [
         balance_fact("statement_cash", 10, context="c | CashAndCashEquivalentsAtCarryingValue | 10 USD | Cash"),
         balance_fact("cash_and_equivalents", 10),
@@ -50,19 +51,12 @@ def test_note_short_term_investments_are_added_once_to_normal_report_net_debt():
         balance_fact("statement_debt", 40),
     ]
     report = {row.id: row for row in history(figs, bank=False)}
-    assert report["cash_total"].value == 15
-    assert "liquid investments" in report["cash_total"].label
-    assert report["net_debt"].value == 25
-    assert report["net_debt"].inputs == ["statement_debt", "statement_cash", "short_term_investments"]
-    for invalid in (
-        {**figs[2], "period_end": "2026-03-31"},
-        {**figs[2], "authority": {**figs[2]["authority"], "accession": "other filing"}},
-    ):
-        assert {row.id: row.value for row in history([*figs[:2], invalid, figs[-1]], bank=False)}["net_debt"] == 30
+    assert report["cash_total"].value == 10 and "liquid investments" in report["cash_total"].label
+    assert report["net_debt"].value == 30 and report["net_debt"].inputs == ["statement_debt", "statement_cash"]
     # AAPL, FY2026: $80.2 billion of noncurrent marketable securities turned a net debt of $24.84 billion into net cash.
     held = balance_fact("statement_marketable_debt", 30, tag="us-gaap:MarketableSecuritiesNoncurrent")
     report = {row.id: row for row in history([*figs, held], bank=False)}
-    assert report["net_debt"].value == -5 and report["net_debt"].inputs[-1] == "statement_marketable_debt"
+    assert report["net_debt"].value == 0 and report["net_debt"].inputs[-1] == "statement_marketable_debt"
 
 
 def test_panel_net_debt_adds_separate_finance_leases_once():
