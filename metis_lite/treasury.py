@@ -35,10 +35,8 @@ def _year(year: str) -> list[tuple[str, float]]:
     for row in root.findall(".//{*}properties"):
         date = row.findtext("{*}NEW_DATE")
         yield_text = row.findtext("{*}BC_10YEAR")
-        if date and yield_text:
-            value = float(yield_text)
-            if math.isfinite(value):
-                rows.append((dt.date.fromisoformat(date[:10]).isoformat(), value))
+        if date and yield_text and math.isfinite(rate := float(yield_text)):
+            rows.append((dt.date.fromisoformat(date[:10]).isoformat(), rate))
     return rows
 
 

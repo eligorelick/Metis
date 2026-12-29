@@ -227,8 +227,7 @@ class App:
             fits = (t == up.replace(".", "-"), name.startswith(up), all_words)
             if any(fits):  # the best kind of match first
                 scored.append((fits.index(True), len(title), t, title))
-        scored.sort()
-        return {"matches": [{"ticker": t, "name": display_name(title)} for _, _, t, title in scored[:6]]}
+        return {"matches": [{"ticker": t, "name": display_name(title)} for _, _, t, title in sorted(scored)[:6]]}
 
     def run_dir(self, name: str) -> Path | None:
         """Resolve a run name to its directory, or return None if invalid or missing."""
@@ -319,8 +318,7 @@ class App:
         checked = raw_claims is not None
         claims = research_claims(raw_claims or [])
         kept = sum(c.get("status") == "kept" for c in claims)
-        identity_error = _issuer_error(d)
-        if identity_error:
+        if identity_error := _issuer_error(d):
             company, status = {}, {**status, "error": identity_error, "issuer_error": True}
         integrity, report = ("failed", None) if identity_error else pipeline.publication(d)
         marker = _json(d / pipeline.PUBLICATION) or {}
