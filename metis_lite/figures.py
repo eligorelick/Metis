@@ -420,8 +420,7 @@ def debt_total(figs: list[Row]) -> BridgeTotal | None:
     end, at = _bridge_rows(figs, DEBT_METRICS | {"statement_debt", "line_of_credit"})
     if statement := same_value([f for f in at if f["metric"] == "statement_debt"]):
         return _result([statement], end)
-    rows = reconciled_groups(at)
-    if not rows:
+    if not (rows := reconciled_groups(at)):
         return None
     total, current, short = (rows.get(k) for k in ("long_term_debt_total", "current_borrowings", "short_borrowings"))
     short = short or rows.get("line_of_credit")
@@ -519,8 +518,7 @@ def _class_rights(
     figures: list[Row], source: Row, classes: set[str], end: str
 ) -> tuple[dict[str, int], list[str], str] | None:
     """Reconcile filed equivalents and same-filing EPS before combining classes."""
-    equivalent = _equivalent_ratios(figures, source["cik"], classes)
-    if equivalent is None:
+    if (equivalent := _equivalent_ratios(figures, source["cik"], classes)) is None:
         return None
     ratios, proof = equivalent
     filed = bool(ratios)
@@ -598,10 +596,10 @@ def _equivalent_ratios(figs: list[Row], cik: str, active: set[str]) -> tuple[dic
             return None
         name, letter = equivalent[0]
         other = next(iter(active - {letter}))
-        own, rest, total = by[letter]["value"], by[other]["value"], by[name]["value"]
-        if min(own, rest, total - own) <= 0:
+        own, rest = by[letter]["value"], by[other]["value"]
+        balance = by[name]["value"] - own
+        if min(own, rest, balance) <= 0:
             return None
-        balance = total - own
         n = round(max(rest, balance) / min(rest, balance))
         if n < 2 or abs((rest / n if rest > balance else rest * n) - balance) > 1:
             return None
@@ -617,13 +615,10 @@ def _equivalent_ratios(figs: list[Row], cik: str, active: set[str]) -> tuple[dic
 
 def _class_shares(dated: list[Row], end: str, figs: list[Row]) -> Row | None:
     _, rows = _bridge_rows(dated, {"common_shares_outstanding"})
-    if not rows or any(f["authority"]["unit"] != "shares" for f in rows):
-        return None
-    if len({f["authority"]["accession"] for f in rows}) != 1:
+    if {f["authority"]["unit"] for f in rows} != {"shares"} or len({f["authority"]["accession"] for f in rows}) != 1:
         return None
     classes = {c for f in rows for c in f.get("share_classes", [])}
-    selected = reconciled_groups(rows, lambda f: f["authority"].get("security_class", ""))
-    if not selected:
+    if not (selected := reconciled_groups(rows, lambda f: f["authority"].get("security_class", ""))):
         return None
     total = selected.pop("", None)
     classes.update(selected)
@@ -638,13 +633,10 @@ def _class_shares(dated: list[Row], end: str, figs: list[Row]) -> Row | None:
     if len(classes) > 1 and set(selected) != classes:
         return None
     active = {name for name, row in selected.items() if row["value"] > 0}
-    ratios: dict[str, int] = {}
-    basis = ""
-    proof: list[str] = []
-    if len(active) > 1:
-        if not (rights := _class_rights(figs, rows[0]["authority"], active, end)):
-            return None
-        ratios, proof, basis = rights
+    rights = _class_rights(figs, rows[0]["authority"], active, end) if len(active) > 1 else ({}, [], "")
+    if not rights:
+        return None
+    ratios, proof, basis = rights
     if total and parts and not _agrees([total], parts):
         return None
     used = [selected[name] for name in sorted(active)] if proof else ([total] if total else parts)
@@ -682,8 +674,7 @@ def tax_signs(figs: list[Row]) -> dict[str, float]:
     for f in figs:
         if f["metric"] != "income_tax_expense" or not f["value"]:
             continue
-        pre = first.get(("pretax_income", f["period_type"], f["period_end"]))
-        ni = first.get(("net_income", f["period_type"], f["period_end"]))
+        pre, ni = (first.get((m, f["period_type"], f["period_end"])) for m in ("pretax_income", "net_income"))
         if not pre or not ni or len({(_scope(v), v.get("period_start")) for v in (f, pre, ni)}) != 1:
             continue
         size = abs(f["value"])
