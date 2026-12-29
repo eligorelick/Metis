@@ -21,7 +21,6 @@ from typing import Any
 
 from . import agents, brand, claude_transport, codex_auth, pipeline, reader, run_settings, runlock, runner, sec
 from .publication import partial_reason
-from .reader_provider import validate_policy
 from .reference_data import REPORT_LABELS
 from .report import research_claims
 from .text import company_name, display_name
@@ -146,12 +145,12 @@ class App:
                     if body["filing_reader"] is None:
                         data.pop("filing_reader", None)
                     else:
-                        data["filing_reader"] = validate_policy(body["filing_reader"])
+                        data["filing_reader"] = run_settings.validate_policy(body["filing_reader"])
                 if "filing_reader_mode" in body:
                     data["filing_reader_mode"] = run_settings.reader_mode(body["filing_reader_mode"])
                 if {"report", "filing_reader", "filing_reader_mode"} & body.keys():
                     report = run_settings.validate(data.get("report", {}), partial=True)
-                    reader = validate_policy(data["filing_reader"]) if "filing_reader" in data else None
+                    reader = run_settings.validate_policy(data["filing_reader"]) if "filing_reader" in data else None
                     policy = None if data.get("filing_reader_mode") == "disabled" else reader
                     routes = run_settings.choices({"report": report, "filing_reader": policy})
                     codex = any(choice["provider"] == "codex" for choice in routes)
@@ -181,7 +180,7 @@ class App:
             return {"error": str(error)}
         warnings = []
         validators = {"report": lambda plan: run_settings.validate(plan, partial=True), "filing_reader_mode": run_settings.reader_mode,
-                      "filing_reader": validate_policy}  # fmt: skip
+                      "filing_reader": run_settings.validate_policy}  # fmt: skip
         for key, validate in validators.items():
             if key in data:
                 try:
@@ -199,7 +198,7 @@ class App:
                 "contact_configured": bool(settings["edgar_contact"]), "market_source": settings["market_source"], "warning": " ".join(warnings),
                 "filing_reader": {"mode": data.get("filing_reader_mode", "automatic"),
                                   "custom": data.get("filing_reader"), "policy": settings.get("filing_reader"),
-                                  "default": run_settings.reader_default("claude")}}  # fmt: skip
+                                  "default": run_settings.reader_default()}}  # fmt: skip
 
     def setup(self) -> list[dict[str, str]]:
         """Return the missing prerequisites for the currently selected report defaults."""

@@ -3,7 +3,7 @@ from contextlib import closing
 
 import pytest
 
-from metis_lite import pipeline, report, scorecard, sec, writer
+from metis_lite import pipeline, publication, report, scorecard, sec, writer
 from metis_lite.reference_data import REPORT_LABELS
 
 CHECK = "every written sentence was read by the checker against what it cites"
@@ -28,9 +28,9 @@ def test_publication_rechecks_quoted_numbers_and_words_after_a_source_changes(qu
     }
     claim = dict(type="claim", status="kept", checker="reviewer", source="filing", passage=quoted)
     check = "every kept claim passed the passage check and the checker"
-    assert pipeline.acceptance(run, [claim], {}, "")[check]
+    assert publication.acceptance(run, [claim], {}, "")[check]
     source["content"] = changed
-    assert not pipeline.acceptance(run, [claim], {}, "")[check]
+    assert not publication.acceptance(run, [claim], {}, "")[check]
 
 
 def test_scorecard_history_rejects_a_foreign_report_under_the_local_cik(tmp_path):

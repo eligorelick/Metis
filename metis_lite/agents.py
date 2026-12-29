@@ -15,8 +15,6 @@ from pathlib import Path
 from typing import Any, TypeGuard
 
 from . import claude_transport, codex_auth, codex_transport, provider_auth, run_settings, web
-from .run_settings import FABLE as FABLE
-from .run_settings import OPUS as OPUS
 
 
 @dataclass
@@ -125,9 +123,7 @@ def require_history(run_dir: Path, *, resume: bool = False) -> list[dict[str, An
         reader_policy = saved.get("filing_reader") if row.get("validation_stage") == "filing_reader" else None
         role = "checker" if str(row.get("name", "")).endswith("checker") else "reader"
         if reader_policy and role in reader_policy:
-            from . import reader_provider
-
-            choice = {**reader_policy[role], "provider": reader_provider.role_provider(reader_policy, role)}
+            choice = {**reader_policy[role], "provider": run_settings.role_provider(reader_policy, role)}
         if choice.get("provider") == "codex":
             # a stage moved to another model after a usage limit keeps rows from each model it ran on
             allowed = (

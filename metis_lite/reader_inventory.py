@@ -214,13 +214,3 @@ def canonical(value: Any) -> str:
 def json_digest(value: Any) -> str:
     """Hash a canonical JSON record."""
     return hashlib.sha256(canonical(value).encode()).hexdigest()
-
-
-def corpus_digest(sources: Mapping[str, Mapping[str, Any]]) -> str:
-    """Bind manifest metadata and the verified content digests for the selected filings."""
-    return json_digest(
-        {
-            sid: {key: value for key, value in row.items() if key not in {"content", "cell_contexts"}}
-            for sid, row in sources.items()
-        }
-    )

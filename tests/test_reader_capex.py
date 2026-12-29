@@ -38,7 +38,7 @@ def review(filing, start, end, votes, *, tagged=False, supplement="", replacemen
     metrics = {m for role in votes for m in role}
     requests = [reader_statements._request({"cik": cik}, m, "USD", kind, start, end) for m in sorted(metrics)]
     packet = dict(source_id="filing", requests=requests, sections=reader_statements.sections(content, False))
-    batch = reader_provider._Batch(packet, run_settings.reader_default("claude"))
+    batch = reader_provider._Batch(packet, run_settings.reader_default())
     responses = {q["id"]: [] for q in requests}
     src = dict(accession=accession, filed=filed, cik=cik, content=content)
     for role, selections in zip(reader_provider.ROLES, votes, strict=True):

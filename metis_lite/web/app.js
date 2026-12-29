@@ -34,6 +34,19 @@ function toast(text) {
   toast.t = setTimeout(() => t.classList.remove("show"), 2600);
 }
 
+// Change a box's HTML only when it differs, and keep what was open and focused in it.
+function redraw(box, html, openFirst) {
+  if (box.dataset.rendered === html) return;
+  const open = [...box.querySelectorAll("details[open]")].map((d) => d.id);
+  if (openFirst && !box.dataset.rendered) open.push(openFirst);
+  const focused = box.contains(document.activeElement) && document.activeElement.closest("[id]").id;
+  box.innerHTML = box.dataset.rendered = html;
+  for (const id of open) document.getElementById(id)?.setAttribute("open", "");
+  if (!focused) return;
+  const target = document.getElementById(focused);
+  (target?.querySelector("summary") || target || main).focus({preventScroll: true});
+}
+
 const minutes = (s) => {
   if (s == null) return "Unknown";
   if (s < 60) return `${s} s`;
@@ -360,23 +373,13 @@ async function renderList() {
   document.getElementById("rep-count").textContent = runs.length ? `${runs.length} report${runs.length === 1 ? "" : "s"}` : "";
   const html = runs.length ? runs.map((r) => {
     const claims = r.checked ? `${r.kept} of ${r.claims} claims kept` : "";
-    return `<li class="record"><a class="entry columns" aria-label="${esc(r.name)}, ${esc(r.label)}" aria-description="${esc(r.reason || "")}" data-state="${esc(r.state)}" data-run="${esc(r.id)}" href="${runLink(r)}">
+    return `<li class="record"><a class="entry columns" id="open-${esc(r.id)}" aria-label="${esc(r.name)}, ${esc(r.label)}" aria-description="${esc(r.reason || "")}" data-state="${esc(r.state)}" href="${runLink(r)}">
       <span class="company">${esc(r.name)}<small>${[claims, esc(r.reason || "")].filter(Boolean).join(" · ")}</small></span><span class="ticker">${esc(r.ticker)}</span>
       <span class="date">${niceDate(r.date)}</span><span class="state" data-state="${esc(r.state)}"><i></i>${esc(r.label)}</span>
       <span class="row-action">${r.report ? "Open report" : "View run"} ${icon.back}</span></a>
-      <details class="row-details" name="run-preview" data-id="${esc(r.id)}"><summary aria-label="Run details for ${esc(r.name)}">${icon.back}</summary><div class="row-preview">Loading run details…</div></details></li>`;
+      <details class="row-details" name="run-preview" id="${esc(r.id)}"><summary aria-label="Run details for ${esc(r.name)}">${icon.back}</summary><div class="row-preview">Loading run details…</div></details></li>`;
   }).join("") : '<li class="empty"><strong>No reports yet.</strong> Enter a company name or ticker to start your first report.</li>';
-  if (ul.dataset.rendered !== html) {
-    const opened = ul.querySelector("details[open]")?.dataset.id || (!ul.dataset.rendered && runs.find((r) => r.state === "running")?.id);
-    const focus = ul.contains(document.activeElement) ? document.activeElement.closest("[data-run], [data-id]") : null;
-    ul.innerHTML = html;
-    ul.dataset.rendered = html;
-    if (opened) ul.querySelector(`details[data-id="${CSS.escape(opened)}"]`)?.setAttribute("open", "");
-    if (focus) {
-      const selector = focus.dataset.run ? `[data-run="${CSS.escape(focus.dataset.run)}"]` : `[data-id="${CSS.escape(focus.dataset.id)}"] summary`;
-      (ul.querySelector(selector) || main).focus({preventScroll: true});
-    }
-  }
+  redraw(ul, html, runs.find((r) => r.state === "running")?.id);
   const open = ul.querySelector("details[open]");
   if (open) updateSummary(open);
 }
@@ -384,7 +387,7 @@ async function renderList() {
 async function updateSummary(details) {
   if (details.dataset.loading) return;
   details.dataset.loading = "true";
-  const run = await api(`/api/runs/${encodeURIComponent(details.dataset.id)}`).catch(() => null);
+  const run = await api(`/api/runs/${encodeURIComponent(details.id)}`).catch(() => null);
   delete details.dataset.loading;
   if (!details.open || !details.isConnected) return;
   const index = run?.steps?.findIndex((s) => s.state === "active" || s.state === "stopped") ?? -1;
@@ -393,8 +396,7 @@ async function updateSummary(details) {
   const fact = (label, value) => `<div><small>${esc(label)}</small><strong>${esc(value)}</strong></div>`;
   const phase = index < 0 ? fact("Run status", run.label) : fact(`Step ${index + 1} of ${run.steps.length}`, run.steps[index].label);
   const latest = run.activity?.at(-1);
-  const html = phase + fact("Elapsed", minutes(run.elapsed)) + (latest ? fact("Latest update", activityText(latest)) : "");
-  if (panel.dataset.rendered !== html) { panel.innerHTML = html; panel.dataset.rendered = html; }
+  redraw(panel, phase + fact("Elapsed", minutes(run.elapsed)) + (latest ? fact("Latest update", activityText(latest)) : ""));
 }
 
 function setupForm() {
@@ -459,7 +461,7 @@ function progress(id) {
   const button = main.querySelector(".run-actions button"), link = main.querySelector(".run-actions a");
   const heading = main.querySelector("h1"), subtitle = main.querySelector(".sub");
   const path = `/api/runs/${encodeURIComponent(id)}`;
-  let timer, current, serial = 0, busy = false, online = false, lost = false, message = "", last = "";
+  let timer, current, serial = 0, busy = false, online = false, lost = false, message = "";
   function enable(connected) {
     online = connected;
     button.setAttribute("aria-disabled", String(!online || busy || current?.action === "starting"));
@@ -480,7 +482,7 @@ function progress(id) {
       if (!navigator.onLine) { offline(); return; }
       if (!r.id) {
         button.hidden = link.hidden = true;
-        heading.textContent = subtitle.textContent = box.textContent = last = "";
+        heading.textContent = subtitle.textContent = box.textContent = box.dataset.rendered = "";
         current = null;
         enable(true);
         status.className = "hint"; say(status, r.error);
@@ -491,15 +493,7 @@ function progress(id) {
       document.title = `${r.ticker} · ${r.label} | Metis Lite`;
       say(heading, r.name);
       say(subtitle, `${r.ticker} · Started ${niceDate(r.date)}`);
-      const html = renderRun(r);
-      if (html !== last) {
-        const open = [...box.querySelectorAll("details[open]")].map((d) => d.id);
-        const focused = box.contains(document.activeElement) && document.activeElement.closest("details")?.id;
-        box.innerHTML = html;
-        last = html;
-        for (const id of open) box.querySelector(`#${id}`)?.setAttribute("open", "");
-        if (focused) (box.querySelector(`#${focused} summary`) || main).focus({preventScroll: true});
-      }
+      redraw(box, renderRun(r));
       const focused = document.activeElement === button;
       button.hidden = !["resume", "cancel", "starting"].includes(r.action);
       link.hidden = r.action !== "open";

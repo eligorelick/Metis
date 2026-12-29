@@ -48,16 +48,14 @@ from . import figures as filing_figures
 from . import valuation as valuations
 from .agents import RunResult
 from .figures import Calc, Row
-from .publication import (  # noqa: F401 - public compatibility imports
+from .publication import (
     LEFT_OUT,
     PUBLICATION,
     _bind_layout_evidence,
     _layout_coverage,
     _publish_report,
-    acceptance,
     invalidate_publication,
     left_out,
-    print_acceptance,
     publication,
     rival_table,
 )
@@ -65,7 +63,6 @@ from .publication import VERSION as PUBLICATION_VERSION
 from .reference_data import FILING_REFERENCE, REPORT_LABELS, company_playbook
 from .report import shown_rivals
 from .report_inputs import read as _read
-from .writer_review import REVIEW_VERSION as REVIEW_VERSION
 from .writer_review import (
     _judgment_review_context,
     _names,
@@ -75,7 +72,6 @@ from .writer_review import (
     review_context,
     review_matches,
 )
-from .writer_review import review_digest as review_digest
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -312,7 +308,7 @@ def run_held(ticker: str, run_dir: Path, log: Any = print) -> Path:
             state["accounted_app_start"] = status["started"]
         _write(run_dir / "state.json", state)
     log("Step 6: laying out the finished report")
-    out = layout(run_dir, locked=True)
+    out = _layout_held(run_dir)
     total = agents.cost_label(agents.total_cost(usage))
     log("\nRuns (time, list-price cost):")
     for u in usage:
@@ -365,8 +361,7 @@ def financial_figures(
         company["reporting_currency"] = data.get("currency", "")
     filing_recovery.apply_report(run_dir, ROOT / "cache/sec", company, items)
     same_date_claims.apply_report(run_dir, ROOT / "cache/sec", company, items)
-    rivals = _read(run_dir / "rivals.json", [])
-    if rivals:
+    if rivals := _read(run_dir / "rivals.json", []):
         kept = (it for it in items if it["type"] == "claim" and it["status"] == "kept")
         named = report_inputs.named_rivals(company, (r for r in rivals if r.get("report")), kept)
         peer_rows = structured.peer_figures(run_dir, ROOT / "cache/sec", company, named)
@@ -419,8 +414,7 @@ def estimate(
 ) -> Row:
     """Build and return the run's valuation, including the source of any missing inputs."""
     bank = research.bank_method(company)
-    limitation = offered_method_limit(company)
-    if limitation:
+    if limitation := offered_method_limit(company):
         empty: Row = dict(assumptions={}, scenarios={}, calcs=[], problems=[])
         return dict(empty, method="Research only", research_only=limitation)
     filings = (s for s in sources.values() if not s.get("rival") and not s.get("reader_inventory"))
@@ -438,21 +432,18 @@ def estimate(
     auto = market.automatic_source(run_dir, company) == "yahoo"
     basis = scenario_model.model_basis(eligible, company, ends, quarter, sources)
     price: Row = {}
-    record: Row = {}
-    if auto:
+    record: Row = {"status": "unavailable", "reason": "The model-date share basis is unavailable."}
+    if auto and basis.header.get("shares"):
+        first_date = basis.header["valuation_date"]
+        if materialize:
+            price = get_price(run_dir, company, basis.header)
+        figs[:] = _assess(run_dir, company, figs, sources)
+        eligible = scenario_drivers.eligible([*figs, *extra], company, sources, comparatives=True)
+        basis = scenario_model.model_basis(eligible, company, ends, quarter, sources)
         if basis.header.get("shares"):
-            first_date = basis.header["valuation_date"]
-            if materialize:
+            if not materialize or first_date != basis.header["valuation_date"]:
                 price = get_price(run_dir, company, basis.header)
-            figs[:] = _assess(run_dir, company, figs, sources)
-            eligible = scenario_drivers.eligible([*figs, *extra], company, sources, comparatives=True)
-            basis = scenario_model.model_basis(eligible, company, ends, quarter, sources)
-            if basis.header.get("shares"):
-                if not materialize or first_date != basis.header["valuation_date"]:
-                    price = get_price(run_dir, company, basis.header)
-                record = estimate_market_rate(run_dir, company, eligible, hist, basis.header, price, materialize)
-        if not record:
-            record = {"status": "unavailable", "reason": "The model-date share basis is unavailable."}
+            record = estimate_market_rate(run_dir, company, eligible, hist, basis.header, price, materialize)
     if note := market.split_note(run_dir, basis.header, company):  # values per share would predate the split
         basis.header["problems"].append(note)
     rate = record.get("rate") and {**record["rate"], "risk_free": record["treasury"]}  # sets long-run growth
@@ -498,8 +489,7 @@ def _reader_figures(
     sources: Row,
     log: Any,
 ) -> tuple[list[Row], list[Calc], Row]:
-    settings = run_settings.snapshot(run_dir) or {}
-    policy = settings.get("filing_reader")
+    policy = (run_settings.snapshot(run_dir) or {}).get("filing_reader")
     if policy is None:
         return figs, hist, sources
     reader.prepare(run_dir, company, figs, ROOT / "cache/sec", policy)
@@ -588,12 +578,10 @@ REPAIRABLE = ("checker:", "the passage is not in the source word for word", "the
               "the cited source was not saved")  # fmt: skip
 
 
-def layout(run_dir: Path, *, locked: bool = False) -> Path:
+def layout(run_dir: Path) -> Path:
     """Lay out saved inputs under the same lock as a normal run. No AI call."""
     if not (run_dir / "company.json").is_file():
         raise ValueError("Choose a saved report folder containing company.json.")
-    if locked:
-        return _layout_held(run_dir)
     lock = runlock.RunLock(run_dir)
     if not lock.acquire(wait=2):
         raise RuntimeError("Report is already in use")
@@ -664,8 +652,7 @@ def _layout_held(run_dir: Path) -> Path:
     supplemental = inputs.grade_sources(saved_score) | scenario_model.bridge_authorities(val)
     ev.update(supplemental)
     table = rival_table(company, rivals, kept, calcs, figs)
-    shown = len(shown_rivals(table))
-    missing, has_key_metrics = _layout_coverage(run_dir, company, sources, figs, val, shown)
+    missing, has_key_metrics = _layout_coverage(run_dir, company, sources, figs, val, len(shown_rivals(table)))
     state = _read(run_dir / "state.json", {"wall_seconds": 0.0})
     report_data = {
         "company": company, "report": clean,
@@ -685,7 +672,6 @@ def _layout_held(run_dir: Path) -> Path:
 def _check_saved_draft(
     run_dir: Path, company: Row, ev: dict[str, Row], review_inputs: tuple[Any, ...]
 ) -> tuple[Row, list[dict[str, str]], Row | None]:
-    names = _names(company)
     draft = _read(run_dir / "writer.json", {})
     rv = _read(run_dir / "writer_review.json", {})
     review_ = rv if review_matches(rv, draft, *review_inputs) else None
@@ -693,6 +679,6 @@ def _check_saved_draft(
         raise RuntimeError("The checker has not read every written sentence of this draft yet. "
                            "Run the same command again (python -m metis_lite report TICKER RUN_DIR) to finish.")  # fmt: skip
     checked_draft = review_.get("repaired_draft", draft) if review_ else draft
-    clean, dropped = writer.check_report(checked_draft, ev, names, review_)
+    clean, dropped = writer.check_report(checked_draft, ev, _names(company), review_)
     _write(run_dir / "writer_checked.json", {"report": clean, "dropped": dropped})
     return clean, dropped, review_

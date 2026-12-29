@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from metis_lite import agents, report, scorecard, writer
+from metis_lite import agents, report, run_settings, scorecard, writer
 
 ISSUERS = [
     (
@@ -144,7 +144,7 @@ def test_draft_and_independent_review_receive_saved_judgment_evidence(tmp_path, 
         calls.append(prompt)
         assert all(s in prompt for s in (filed, fact, "2026-11-14", '"status": "withheld"', "grade:factor:moat"))
         assert all(f"scenario:{case}" in prompt for case in cases)
-        return agents.RunResult(stage, agents.OPUS, True, 0.0, 0.0, {"sections": sections})
+        return agents.RunResult(stage, run_settings.OPUS, True, 0.0, 0.0, {"sections": sections})
 
     monkeypatch.setattr(agents, "run_stage", write_stage)
     assert writer.write(tmp_path, company, claims, [], val, sources).ok

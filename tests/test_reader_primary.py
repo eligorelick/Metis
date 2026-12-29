@@ -321,10 +321,8 @@ def test_period_name_relaxation_withholds_amounts_in_two_distinct_periods():
 
 
 def test_pair_defaults():
-    assert run_settings.reader_default("both")["checker_provider"] == "codex"
-    fallback = run_settings.reader_default("claude")
+    fallback = run_settings.reader_default()
     assert [fallback[role]["model"] for role in ("reader", "checker")] == [run_settings.OPUS, run_settings.FABLE]
-    assert run_settings.reader_default("codex") is None
 
 
 def test_printed_share_exception_preserves_actual_share_counts():

@@ -121,7 +121,7 @@ else:
 @pytest.fixture
 def claude_reader_pair(monkeypatch):
     """Give pipeline fixtures a calibrated pair independent of the live scores."""
-    monkeypatch.setitem(run_settings.FILING_MODELS, "claude", (run_settings.OPUS, run_settings.FABLE))
+    monkeypatch.setattr(run_settings, "FILING_MODELS", (run_settings.OPUS, run_settings.FABLE))
     return run_settings.reader_default()
 
 
