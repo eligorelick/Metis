@@ -136,7 +136,7 @@ def _record(
     value = float(result.value)
     metric: str = q["metric"]
     components = q.get("components")
-    basis = "gross profit less operating expenses" if operands and not components else _BASIS.get(metric, metric)
+    basis = _BASIS.get(metric, metric)
     if result.footing_start:
         basis = "reconciled balance sheet presentation of " + metric
     formula = result.reason if components else basis
@@ -314,26 +314,6 @@ def _resolve_period_names(decisions: list[Row], claims: dict[str, Row]) -> None:
         row.update(status="withheld", reason=PERIOD_CONFLICT, amount=None, figure_ids=[])
 
 
-def _derive(decisions: list[Row], claims: dict[str, Row], inventory: dict[str, Row], requests: dict[str, Row]) -> None:
-    for decision in decisions:
-        if decision["metric"] != "operating_income" or decision["tagged_votes"]:
-            continue
-        if decision["reason"] != reader_acceptance.NO_VOTES or any(
-            row["status"] == "located" for row in decision["evidence"]
-        ):
-            continue
-        rid = decision["request_id"]
-        gross = claims.get(rid.replace("operating_income:", "gross_profit:", 1))
-        cost = claims.get(rid.replace("operating_income:", "operating_expenses:", 1))
-        if not gross or not cost or gross["source"] != cost["source"]:
-            continue
-        value = reader_acceptance.decimal(str(gross["number"])) - abs(reader_acceptance.decimal(str(cost["number"])))
-        result = Reading(value, passage=gross["passage"])
-        sid = gross["source"]
-        claim = claims[rid] = _record(requests[rid], sid, inventory[sid], result, [], operands=(gross, cost))
-        decision.update(status="accepted", reason=claim["definition"], amount=str(value), figure_ids=[claim["id"]])
-
-
 def _replay(run: Path, company: Row, *, generate: bool = False) -> tuple[list[Row], list[Row], dict[str, Row]]:
     policy, inventory, snapshot, packets = _load(run, company)
     saved = _read(run, DECISIONS) if (run / DECISIONS).exists() else None
@@ -350,7 +330,6 @@ def _replay(run: Path, company: Row, *, generate: bool = False) -> tuple[list[Ro
         decisions.extend(checked)
         claims.update(accepted)
     _resolve_period_names(decisions, claims)
-    _derive(decisions, claims, inventory, {q["id"]: q for p in packets for q in p["requests"]})
     receipt = {"attempted": bool(packets), "questions": decisions, "usage": usage}
     if saved is not None and receipt != saved:
         raise ValueError("The completed filing decisions differ from the sealed responses. Start a new report.")
