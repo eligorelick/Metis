@@ -270,26 +270,11 @@ def reconciled_groups(rows: list[Row], key: Callable[[Row], str] = itemgetter("m
     return selected if len(selected) == len(groups) else None
 
 
-class StructuredMatch(TypedDict):
-    """The reconciliation result for a figure compared with SEC fact rows."""
-
-    status: str
-    tag: NotRequired[str]
-
-
 class DerivationInput(TypedDict):
     """An identified filed fact used to derive a figure."""
 
     id: str
     authority: FigureAuthority
-
-
-class FigureDerivation(TypedDict):
-    """The formula and cited filing facts behind a derived figure."""
-
-    formula: str
-    inputs: list[str]
-    figures: list[DerivationInput]
 
 
 class FiledFigure(TypedDict):
@@ -321,9 +306,9 @@ class FiledFigure(TypedDict):
     checker: str
     check_reason: str
     text: NotRequired[str]
-    structured: NotRequired[StructuredMatch]
+    structured: NotRequired[dict[str, str]]
     authority: NotRequired[FigureAuthority]
-    derivation: NotRequired[FigureDerivation]
+    derivation: NotRequired[Row]
     decimals: NotRequired[str]
     share_classes: NotRequired[list[str]]
     common_listings: NotRequired[list[CommonListing]]
@@ -340,15 +325,6 @@ class BridgeTotal(TypedDict):
     formula: str
     cik: str
     currency: str
-
-
-class TrailingTotal(TypedDict):
-    """A trailing-twelve-month amount and its fiscal-year and interim inputs."""
-
-    value: float
-    period_end: str
-    basis: tuple[str, ...]
-    ids: list[str]
 
 
 def _result(parts: list[Row], end: str) -> BridgeTotal:
@@ -703,7 +679,7 @@ def trailing_parts(figs: list[Row], metric: str) -> list[Row]:
     return parts
 
 
-def trailing(figs: list[Row], metric: str) -> TrailingTotal | None:
+def trailing(figs: list[Row], metric: str) -> Row | None:
     """Return the trailing total of an additive flow where all three periods are available."""
     if not (parts := trailing_parts(figs, metric)):
         return None
