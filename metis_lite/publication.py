@@ -216,8 +216,7 @@ def _issuer_matches(run: Row, ev: Row, html: str) -> bool:
             return False
     fiscal_label = report.esc(report.fiscal_year_label(company, sources, run["figures"]))
     title, _, meta = html.partition('<p class="meta">')
-    names = (company_name(company), company["name"])  # a report laid out before display names shows the SEC name
-    named = any(f"<h1>{report.esc(n)}</h1>" in title for n in names)
+    named = f"<h1>{report.esc(company_name(company))}</h1>" in title
     return named and meta.partition("</p>")[0].endswith(fiscal_label)
 
 
