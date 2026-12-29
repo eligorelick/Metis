@@ -56,7 +56,7 @@ def evidence(claims: list[Row], calcs: list[Row], sources: SourceIndex | None = 
         if claim.get("type") == "figure":
             if cid not in facts:
                 continue
-            issuer = claim.get("company") or (company or {}).get("name") or f"CIK {facts[cid]['cik']}"
+            issuer = claim.get("company") or known.get("name") or f"CIK {facts[cid]['cik']}"
             item.update(atom=facts[cid], issuer=issuers.get(issuer, issuer))
         day = _iso_day({"web": source.get("published"), "sec": source.get("filed")}.get(source.get("kind", "")))
         if day:  # a page's publication or a filing's filed date may be named with the claim
@@ -287,7 +287,7 @@ def check_sentence(s: Row, ev: dict[str, Row], allow_empty: bool = False, label:
     is_quant = quantitative(remaining)
     if is_quant and (why := _check_bound_numbers(remaining, cited)):
         return why
-    currencies = {ev[c].get("currency", "") for c in s["cites"] if re.fullmatch("[A-Z]{3}", ev[c].get("currency", ""))}
+    currencies = {code for item in cited if re.fullmatch("[A-Z]{3}", code := item.get("currency", ""))}
     foreign = currencies - {"USD"}
     if foreign and (len(currencies) > 1 or COMPARISON.search(text)):
         return "not comparable: different reporting currencies"
@@ -437,8 +437,7 @@ class _DraftCheck:
                 why = check_sentence(s, self.ev)
                 unseen = self.verdicts is not None and not _verdict(self.verdicts, s)  # by a review of an older version
                 cites += [] if why or unseen else s["cites"]
-                why = why or _review_reason(self.verdicts, s)
-                if why:
+                if why := why or _review_reason(self.verdicts, s):
                     self.dropped.append({"kind": "sentence", "section": sec["key"], "text": s["text"], "reason": why})
                 else:
                     keep.append({**s, "text": style_amounts(s["text"])})
@@ -503,10 +502,8 @@ class _DraftCheck:
             ):
                 self.dropped.append({"section": sec["key"], "text": title, "reason": "unbound number in table heading"})
                 retained = []
-            retained_cells = [c for row in retained for c in row["cells"]]
-            table["rows"] = (
-                retained if sum(c.get("failed", False) for c in retained_cells) * 3 <= len(retained_cells) else []
-            )
+            failed = [cell.get("failed", False) for row in retained for cell in row["cells"]]
+            table["rows"] = retained if sum(failed) * 3 <= len(failed) else []
         sec["tables"] = [table for table in sec["tables"] if table["rows"]]
 
 
