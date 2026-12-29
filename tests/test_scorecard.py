@@ -1959,6 +1959,15 @@ def test_a_shared_adverse_finding_counts_in_every_area_it_was_filed_under():
     assert slots["controls_audit"]["score"] == 0 and slots["rights_related"]["score"] is None
 
 
+def test_one_moat_area_decides_the_moat_grade_in_neither_direction():
+    for stance in ("favorable", "adverse"):
+        slots, families = _findings(*[("cost_distribution", stance, event) for event in "ab"])
+        assert slots["cost_distribution"]["score"] == {"favorable": 100, "adverse": 0}[stance]
+        assert families["moat"] is None and len(slots["cost_distribution"]["findings"]) == 2  # shown, not graded
+    # One material weakness still decides leadership.
+    assert _findings(("controls_audit", "adverse", "a"))[1]["leadership"] == 0
+
+
 def test_one_web_page_is_one_moat_finding_per_area_and_direction():
     praise = [("pricing", "favorable", "a"), ("pricing", "favorable", "b")]
     assert _findings(*praise)[0]["pricing"]["score"] == 100

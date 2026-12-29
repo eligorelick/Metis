@@ -32,6 +32,7 @@
 - The balance sheet grade of a company that loses money and burns cash takes the years of cash left into account. With less than two years it cannot be above a C, and with less than one it cannot be above a D.
 - A good finding filed under two evidence areas now counts in one of them. Before, it left both areas without a grade. Several findings of one direction from one web page count as one in competitive advantage.
 - A share count filed at the wrong scale, such as 716.4 shares for 716.4 million, is no longer used in values, grades or tables.
+- One adverse evidence area no longer gives competitive advantage an F while the other two are unknown. Its findings are still shown.
 - The same operating margin earns the same profitability grade in every industry except general merchandise and food stores, and the report names the scale. Software, chip, machinery and car companies had scales of their own that similar companies under a neighboring industry code did not get.
 - Every report shows all of its sections. A section without checked text says so, and **Limits of this report** names each subject, such as debt or upcoming events, for which the report shows no checked fact.
 
