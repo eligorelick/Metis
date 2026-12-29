@@ -22,11 +22,15 @@ from .xbrl_facts import capital_direction
 History = dict[str, list[DriverObservation]]
 SHOWN_CONFLICTS = {*GROUPS["shares"], "long_term_investments"}  # the model says when these filed amounts disagree
 TAX_BASES: dict[str, list[str]] = REPORT_LABELS["tax_bases"]  # each basis with its metric and formula, best first
+PARTIAL_PROFIT = 2.0  # percent of pretax income that profit after tax may differ from consolidated profit
 RATE_CAPS = {**dict.fromkeys([*TAX_BASES, "tax_rate"], 40), "payout_rate": 100}  # percent; none can be negative
 
 
-def rejection(name: str, value: float) -> str:
+def rejection(name: str, row: DriverObservation) -> str:
     """State why a historical value cannot set a forecast input."""
+    value = row["value"]
+    if row.get("rejection"):
+        return row["rejection"]
     if not math.isfinite(value):
         return "The ratio must be finite."
     if name in RATE_CAPS and not 0 <= value <= RATE_CAPS[name]:
@@ -166,14 +170,19 @@ def _tax_rates(flow: dict[str, list[Row]], metric: str, end: str, out: History) 
     """Record a year's tax rate on each basis its filed figures support."""
     total = "statement_consolidated_pretax"
     scope = _compatible(flow, "pretax_income", "income_tax_expense", "consolidated_profit")
-    continuing_only = bool(scope and not _agrees([scope[0]], scope[1:]))
+    gap = abs(scope[0]["value"] - scope[1]["value"] - scope[2]["value"]) if scope else 0
+    partial = scope and not _agrees([scope[0]], scope[1:]) and gap > PARTIAL_PROFIT / 100 * abs(scope[0]["value"])
     for basis, (tax_metric, formula) in TAX_BASES.items():
         pretax = total if basis != "accrual" and total in flow else "pretax_income"
-        if basis != "accrual" and pretax != total and continuing_only:
-            continue
         taxes = _compatible(flow, metric, tax_metric, pretax)
-        if taxes and taxes[2]["value"] > 0:
-            _add(out, end, basis, 100 * taxes[1]["value"] / taxes[2]["value"], taxes[1:], formula)
+        if not taxes or taxes[2]["value"] <= 0:
+            continue
+        _add(out, end, basis, 100 * taxes[1]["value"] / taxes[2]["value"], taxes[1:], formula)
+        if basis != "accrual" and pretax != total and partial:  # such as a discontinued business
+            out[basis][-1]["rejection"] = (
+                f"Profit after tax differs from consolidated profit by more than {PARTIAL_PROFIT:g}% of pretax income, "
+                "so the cash taxes can cover other profit."
+            )
 
 
 def _new_capital(flow: dict[str, list[Row]], end: str, out: History) -> None:
@@ -244,12 +253,14 @@ def observations(figures: list[Row], anchor: str, bank: bool, company: Row | Non
             _add(out, end, "operating_margin", margin, parts, "operating profit / revenue")
         _tax_rates(flow, metric, end, out)
         _new_capital(flow, end, out)
-    samples = {basis: [row for row in out.get(basis, []) if not rejection(basis, row["value"])] for basis in TAX_BASES}
-    # Cash taxes first once three years support them. With fewer, the basis with the most years, and on a tie the
-    # filed effective rate, since one year's tax payments can fall in a different year from the profit they tax.
-    full = [basis for basis in TAX_BASES if len(samples[basis]) >= 3]
-    basis = full[0] if full else max(reversed(TAX_BASES), key=lambda name: len(samples[name]))
-    if samples[basis]:
+    samples = {basis: [row for row in out.get(basis, []) if not rejection(basis, row)] for basis in TAX_BASES}
+    # Cash taxes first when they cover the latest three years. Otherwise the basis with the most of those years, and on
+    # a tie the filed effective rate, since one year's tax payments can fall in a different year from the profit they tax.
+    latest = set(sorted({row["end"] for rows in samples.values() for row in rows})[-3:])
+    recent = {basis: len(latest & {row["end"] for row in rows}) for basis, rows in samples.items()}
+    full = [basis for basis in TAX_BASES if recent[basis] == 3]
+    basis = full[0] if full else max(reversed(TAX_BASES), key=lambda name: recent[name])
+    if samples[basis] and samples[basis][-1]["end"] >= ends[-3:][0]:  # an older rate says nothing about today's
         out["tax_rate"] = samples[basis]
     return out
 
@@ -320,7 +331,8 @@ def _company_cases(name: str, obs: list[DriverObservation]) -> tuple[tuple[float
         rule = f"All three cases take the median of the latest {span} of {obs[-1]['formula']}"
     if any("per week" in o["formula"] for o in obs):
         rule += ", comparing 52- and 53-week years per week"
-    rule += "." + (f" {USES[name]}." if name in USES else "")
+    use = USES.get("accrual" if obs[-1]["formula"].startswith("accrual") else name)
+    rule += "." + (f" {use}." if use else "")
     return ((high, middle, low) if worse else (low, middle, high)), rule
 
 
@@ -328,7 +340,7 @@ def scenario_assumptions(history: History, bank: bool, as_of: str, rate: Row | N
     """Choose each scenario driver from evidence, leaving out a driver that no filed or market year supports."""
     selected: dict[str, ScenarioAssumption] = {}
     for name in DRIVERS[bank]:
-        obs = [o for o in history.get(name, []) if not rejection(name, o["value"])][-3:]
+        obs = [o for o in history.get(name, []) if not rejection(name, o)][-3:]
         if rate and name == rate["name"] and rate.get("derived") and rate.get("evidence"):
             evidence = [DriverEvidence(inputs=rate["evidence"], value=rate["base"], end=rate.get("model_date", as_of))]
             selected[name] = parameter(name, (rate["base"],) * 3, "market", rate["reason"], as_of, evidence)
@@ -338,10 +350,10 @@ def scenario_assumptions(history: History, bank: bool, as_of: str, rate: Row | N
         else:
             continue
         if rejected := [
-            DriverObservation(**row, rejection=why)
+            cast(DriverObservation, {**row, "rejection": why})
             for basis in (TAX_BASES if name == "tax_rate" else (name,))
             for row in history.get(basis, [])
-            if (why := rejection(basis, row["value"]))
+            if (why := rejection(basis, row))
         ]:
             selected[name]["rejected_observations"] = rejected
     if ("cost_of_equity" if bank else "discount_rate") in selected and (treasury := (rate or {}).get("risk_free")):

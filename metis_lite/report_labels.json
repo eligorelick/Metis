@@ -632,7 +632,7 @@
   "driver_requirements": {
     "revenue_growth": "two consecutive years of comparable filed revenue",
     "operating_margin": "a year of filed operating profit and revenue for the same period",
-    "tax_rate": "a year of filed income tax, paid or expensed, on positive pretax income",
+    "tax_rate": "a year of filed income tax, paid or expensed, on positive pretax income among the latest three",
     "reinvestment_per_added_sales": "a year of filed capital spending, depreciation and working-capital changes, and comparable revenue growth for the same year",
     "discount_rate": "a dated Treasury yield, the share's beta and a comparable closing price",
     "cost_of_equity": "a dated Treasury yield, the share's beta and a comparable closing price",
@@ -651,6 +651,7 @@
     "return_on_equity": "The model varies the target around year five, then moves returns to the cost of equity by period ten. The share price alone cannot identify a standalone growth rate."
   },
   "driver_uses": {
+    "accrual": "Cash taxes do not give a usable rate for each of the latest three years, so the filed tax expense is used",
     "revenue_growth": "Growth beyond 20% either way is held at 20%, because such rates rarely last. Year-one growth then moves in equal steps to the long-run growth rate by year ten",
     "operating_margin": "The margin starts at the latest twelve months' and moves in equal steps to the case margin by year five, so a single unusual year neither sets the base case nor is ignored",
     "return_on_equity": "Return on equity starts at the latest year's and moves to the case value by year five, then to the cost of equity by year ten, as competition erodes returns above it",

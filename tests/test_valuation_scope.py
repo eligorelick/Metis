@@ -468,3 +468,34 @@ def test_a_53_week_year_adds_sales_at_its_weekly_rate():
     capital = drivers_from(years, "2025-08-31")["reinvestment_per_added_sales"]
     assert capital["base"] == pytest.approx(100 * (26 + 26) / (52 + 52))
     assert "did not grow" not in capital["reason"]
+
+
+def taxed_years(first, *flows):
+    """Consecutive calendar years of $1,000 sales and $100 pretax income taxed at 20, with each year's own amounts."""
+    usual = dict(revenue=1000, pretax_income=100, income_tax_expense=20)
+    return [(f"{y}-01-01", f"{y}-12-31", {**usual, **flow}) for y, flow in enumerate(flows, first)]
+
+
+def test_a_small_affiliate_result_keeps_the_cash_taxes_and_a_large_gap_says_why_not():
+    # Pretax income of 100 less tax of 20 leaves 80. An affiliate's 0.5 below the tax line is no other business, so cash
+    # taxes of 14, 15 and 16 give rates of 14% to 16%. A gap of 10 can be a discontinued business that paid some of them.
+    def tax_with(profit):
+        flows = [dict(cash_taxes=paid, consolidated_profit=profit) for paid in (14, 15, 16)]
+        return drivers_from(taxed_years(2023, *flows), "2025-12-31")["tax_rate"]
+
+    kept, dropped = tax_with(80.5), tax_with(70)
+    assert [kept[case] for case in ("lower", "base", "upper")] == [16, 15, 14] and "cash" in kept["reason"]
+    assert [dropped[case] for case in ("lower", "base", "upper")] == [20, 20, 20]
+    assert "Cash taxes do not give a usable rate for each of the latest three years" in dropped["reason"]
+    assert [round(row["value"]) for row in dropped["rejected_observations"]] == [14, 15, 16]
+    assert all("more than 2% of pretax income" in row["rejection"] for row in dropped["rejected_observations"])
+
+
+def test_the_tax_rate_comes_from_recent_years():
+    # The company renames its cash-tax line in 2025, so neither line covers 2023 to 2025. The filed tax expense does.
+    older = [dict(cash_taxes_paid=paid) for paid in (10, 11, 12, 13, 14)]
+    tax = drivers_from(taxed_years(2020, *older, dict(cash_taxes=15)), "2025-12-31")["tax_rate"]
+    assert tax["base"] == 20 and "2023-12-31, 2024-12-31 and 2025-12-31" in tax["reason"]
+    # After three years of losses the last tax rate is too old to use, and the valuation says what is missing.
+    lost = [dict(pretax_income=-50, income_tax_expense=1)] * 3
+    assert "tax_rate" not in drivers_from(taxed_years(2021, {}, {}, *lost), "2025-12-31")

@@ -118,7 +118,8 @@ def test_cash_tax_ratio_uses_consolidated_pretax(ticker, pretax, expense, profit
         rows.append(annual("statement_consolidated_pretax", consolidated, 2025))
     history = scenario_drivers.observations(rows, "2025-12-31", False)
     if ticker == "ESE_without_total":
-        assert "cash_paid" not in history
+        assert "more than 2% of pretax income" in history["cash_paid"][0]["rejection"]
+        assert history["tax_rate"] == history["accrual"]
         assert history["accrual"][0]["value"] == pytest.approx(100 * expense / pretax)
     else:
         assert history["cash_paid"][0]["value"] == pytest.approx(100 * cash / (consolidated or pretax))
