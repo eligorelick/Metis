@@ -10,6 +10,7 @@ from decimal import Decimal
 from functools import lru_cache
 
 from .figures import DEBT_METRICS, MAGNITUDES, Row
+from .filing_types import FILING_CONCEPTS
 from .same_date_claims import _ZERO_LINES
 from .text import normalize
 
@@ -28,19 +29,14 @@ _BALANCE_TOTAL = re.compile(r"^total liabilities and .*equity")
 # Amounts a filing prints in brackets where it subtracts them, such as "Less: current portion of long-term debt".
 _PAID = {"interest_expense", "statement_cash_interest", "income_tax_expense", "common_cash_dividends_declared"}
 _OUTFLOWS = MAGNITUDES | DEBT_METRICS | _PAID
-_GROSS_INTEREST = re.compile(
-    r"(?:total )?(?:gross )?interest (?:expense(?: on (?:borrowings|debt))?|on (?:borrowings|debt))"
-)
+_GROSS_INTEREST = re.compile(FILING_CONCEPTS["patterns"]["gross_interest"])
 NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+"
 _NUMERAL = re.compile(rf"(?<![\w.,])(?:\(\$?(?:{NUMBER})\)|[+-]?\$?(?:{NUMBER}))(?![\w,]|\.\d)")
 _DECLARATION = re.compile(r"(?:\bin\s+|^\(?)(whole units|units|thousands|millions|billions)\b")
 _SHARE_EXCEPTION = re.compile(r"\bexcept\b[^|]*(?<!per )\bshares?\b")
 _AFTER = re.compile(r"^\s*(%|thousand\b|million\b|billion\b)")
 _YEAR = re.compile(r"\b(?:19|20)\d{2}$")
-_MONTH_DAY = re.compile(
-    r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?"
-    r"|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.? \d{1,2}\b"
-)
+_MONTH_DAY = re.compile(FILING_CONCEPTS["patterns"]["month_day"])
 
 
 @dataclass(frozen=True)

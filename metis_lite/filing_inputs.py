@@ -23,14 +23,6 @@ from .text import html_to_text, parse_number
 COVER_SHARES = "dei:EntityCommonStockSharesOutstanding"
 SHARE_COUNTS = {COVER_SHARES, "us-gaap:CommonStockSharesOutstanding"}
 INLINE_FIELDS = ("column", "dimensions", "decimals", "printed", "exponent")
-SHARE_FIELDS = {
-    "security_class": "",
-    "share_classes": [],
-    "consolidated_treasury": "",
-    "share_components": [],
-    "segment_components": [],
-}
-
 CURRENCY_NAMES: dict[str, str] = FILING_REFERENCE["currency_names"]
 _CURRENCY_NAME = r"\b(?:" + "|".join(CURRENCY_NAMES) + r"|(?:u\.?s\.?|united states) dollars)\b"
 
@@ -235,7 +227,7 @@ def include_filed_statements(
                 start=r["period_start"], end=r["period_end"], val=r["signed"], common_listings=listings if is_share else [],
                 accn=src["accession"], filed=src["filed"], form=src["form"],
                 **{k: r[k] for k in (*INLINE_FIELDS, "cash_flow", "cash_label", "segment_assets") if k in r},
-                **{k: r.get(k, default) for k, default in SHARE_FIELDS.items()},
+                **{k: r.get(k, default) for k, default in FILING_REFERENCE["share_fields"].items()},
             ))  # fmt: skip
     _filter_operating_scope(raw, segment_operating, consolidated_operating)
     _recheck_vintages(raw, cache, cik, as_of, sources)

@@ -1,4 +1,5 @@
 {
+  "share_fields": {"security_class": "", "share_classes": [], "consolidated_treasury": "", "share_components": [], "segment_components": []},
   "bank_sics": [
     "6021",
     "6022",
