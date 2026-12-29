@@ -536,13 +536,6 @@ function progress(id) {
   refresh();
 }
 
-const stageLabels = {
-  "Downloading the company's filings from the SEC": "SEC filings", "Researching the company": "Company research",
-  "Reading rivals' annual reports": "Peer filings", "Checking every claim against its source": "Claim checks",
-  "Calculating growth, margins and the value range": "Financials", "Writing the report": "Writing",
-  "Reading every sentence against its sources": "Source review", "Laying out the finished report": "Layout",
-};
-
 // Keep the event's figure count and source when translating the structured-data log for readers.
 const activityText = (line) => line.replace(/^SEC structured data: ([\d,]+) filed figures added$/, "$1 figures added from SEC filings");
 
@@ -552,7 +545,7 @@ function renderRun(r) {
   const count = index < 0 ? `${r.steps.filter((s) => s.state === "done").length} of ${r.steps.length} steps complete` : `Step ${index + 1} of ${r.steps.length}`;
   const steps = r.steps.map((s) => `<li data-state="${esc(s.state)}"${s.state === "active" ? ' aria-current="step"' : ""}>
     <span class="station" aria-hidden="true">${s.state === "done" ? "✓" : s.state === "stopped" ? "!" : ""}</span>
-    <span>${esc(stageLabels[s.label] || s.label)}<span class="sr">, ${esc(s.state)}</span></span></li>`).join("");
+    <span>${esc(s.short)}<span class="sr">, ${esc(s.state)}</span></span></li>`).join("");
   const events = (r.activity || []).slice().reverse();
   const earlier = r.action === "open" ? events : events.slice(1);
   const done = r.agents.findLast((a) => a.state === "done");

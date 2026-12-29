@@ -51,7 +51,7 @@ for mark, text in {"<!-- brand lockup -->": brand.lockup_svg(), "/* shared palet
     PAGES["index.html"] = PAGES["index.html"].replace(mark.encode(), text.encode())
 
 AGENTS: list[tuple[str, str]] = list(REPORT_LABELS["research_agents"].items())
-STEPS = [(tuple(markers), text) for markers, text in REPORT_LABELS["progress_steps"]]
+STEPS = [(tuple(markers), text, short) for markers, text, short in REPORT_LABELS["progress_steps"]]
 
 
 def _permanent_reader_stop(d: Path) -> bool:
@@ -352,11 +352,14 @@ class App:
         if (elapsed is not None and started and running and status.get("state") in ("running", "starting")
                 and state.get("accounted_app_start") != started):  # fmt: skip
             elapsed += max(0.0, time.time() - started)
-        reached = [i for i, (markers, _) in enumerate(STEPS) if any(line.startswith(markers) for line in log)]
+        reached = [i for i, (markers, *_) in enumerate(STEPS) if any(line.startswith(markers) for line in log)]
         first_missing = next((i for i in range(len(STEPS)) if not _step_done(d, i)), len(STEPS) - 1)
         current = len(STEPS) if base["state"] == "finished" else max(reached, default=first_missing)
         states = ["done"] * current + ["active" if running else "stopped"] + ["waiting"] * len(STEPS)
-        steps = [{"label": label, "state": state} for (_, label), state in zip(STEPS, states, strict=False)]
+        steps = [
+            {"label": label, "short": short, "state": state}
+            for (_, label, short), state in zip(STEPS, states, strict=False)
+        ]
         attempts = {entry["name"]: entry for entry in usage or [] if isinstance(entry.get("name"), str)}
         latest_usage = _modified(d / "usage.json")
         rivals_list = _json(d / "rivals.json", list)

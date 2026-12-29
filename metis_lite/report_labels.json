@@ -273,51 +273,59 @@
       [
         "Step 1"
       ],
-      "Downloading the company's filings from the SEC"
+      "Downloading the company's filings from the SEC",
+      "SEC filings"
     ],
     [
       [
         "Step 2:"
       ],
-      "Researching the company"
+      "Researching the company",
+      "Company research"
     ],
     [
       [
         "Step 2b"
       ],
-      "Reading rivals' annual reports"
+      "Reading rivals' annual reports",
+      "Peer filings"
     ],
     [
       [
         "Step 3"
       ],
-      "Checking every claim against its source"
+      "Checking every claim against its source",
+      "Claim checks"
     ],
     [
       [
         "Step 4"
       ],
-      "Calculating growth, margins and the value range"
+      "Calculating growth, margins and the value range",
+      "Financials"
     ],
     [
       [
         "Step 5:"
       ],
-      "Writing the report"
+      "Writing the report",
+      "Writing"
     ],
     [
       [
         "Step 5b",
         "Resuming the saved writer review."
       ],
-      "Reading every sentence against its sources"
+      "Reading every sentence against its sources",
+      "Source review"
     ],
     [
       [
         "Step 6:",
         "Total:"
       ],
-      "Laying out the finished report"
+      "Laying out the finished report",
+      "Layout"
     ]
   ],
   "rate_labels": {
