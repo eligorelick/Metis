@@ -1,6 +1,7 @@
 """A valuation uses one date for its cash flows and net cash, and says what its bridge to equity leaves out."""
 
 import datetime as dt
+from pathlib import Path
 
 import pytest
 
@@ -194,6 +195,21 @@ def test_omitted_investments_are_added_before_a_negative_equity_counts_as_zero(d
     grade = card(result, 2.0)
     assert grade["letter"] == letter
     assert letter or "would be B instead of F" in grade["reason"]
+    page, cover = report_presentation._modeled_cases(result, {}), report._cover_data(scored(grade), result)
+    counted = [
+        report_presentation.amount(v, "usd_per_share") for v in result["equity_bridge"]["omitted"]["cases"].values()
+    ]
+    assert f"the bear, base and bull values would be {counted[0]}, {counted[1]} and {counted[2]}." in page
+    assert (f"with the investments that it leaves out, it would be {counted[0]}" in page) == (counted[0] != "$0.00")
+    assert ("leave out long-term investments of at least $7.00 a share" in cover) == bool(letter)
+    unnamed = {**result, "ticker": None, "report_date": None, "knowledge_cutoff": None}
+    told = writer.judgment_context(Path(), {}, unnamed, score=scored(grade))["scenario:lower"]["record"]["limitations"]
+    assert any("$7.00 a share" in line for line in told.get("estimates", [])) == bool(letter)
+
+
+def scored(card):
+    """The least that the report's cover needs of a scorecard."""
+    return dict(status="unbound", market=dict(valuation=card))
 
 
 def test_the_card_and_the_cases_give_the_date_the_values_are_discounted_to():

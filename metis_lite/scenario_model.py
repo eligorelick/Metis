@@ -359,7 +359,10 @@ def _publish_cases(
                             for case, row in resolved.items()}  # fmt: skip
         held, each = fmt(omitted["value"], "usd"), fmt(omitted["per_share"], "usd_per_share")
         less = NOTES["counted_securities"].format(fmt(omitted["counted"], "usd")) if omitted["counted"] else ""
-        note = NOTES["omitted_investments"].format(held=held, day=omitted["period_end"], less=less, each=each)
+        cases = drivers._listed([fmt(price, "usd_per_share") for price in omitted["cases"].values()])
+        note = NOTES["omitted_investments"].format(
+            held=held, day=omitted["period_end"], less=less, each=each, cases=cases
+        )
         omitted["note"] = note
         estimates.append(note)
     if estimates and not (bank and problems):  # a blocked bank model states only what blocks it

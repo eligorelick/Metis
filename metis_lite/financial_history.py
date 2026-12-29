@@ -217,8 +217,6 @@ def _balance_at(rows: list[Row], metric: str, end: str, sources: Row) -> Row | N
     if len(partial) == 1:
         floor = partial[0]["value"]
         face = claim_bound(rows, "Finance leases")
-        if partial[0]["metric"] == "finance_lease_noncurrent" and (current := claim_bound(rows, "Current finance lease")) is not None:  # fmt: skip
-            face = min(face, floor + current) if face is not None else floor + current
         receipt = dict(period_end=end, inputs=[partial[0]["id"]], evidence=f"Separately filed finance leases are at least {figures.fmt(floor, 'usd')} at {end}.")  # fmt: skip
         if face is None or face < floor:
             return dict(receipt, state="unresolved", value=None)

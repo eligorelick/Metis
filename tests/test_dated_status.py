@@ -47,6 +47,24 @@ def test_a_news_report_that_a_filed_matter_ended_is_shown_beside_the_finding_it_
     assert "published 2026-02-12" in card and "remains subject" in card
 
 
+@pytest.mark.parametrize(
+    "label", ["", "scorecard.delivery.mixed"], ids=["statement-only", "mixed-reading-that-does-not-count"]
+)
+def test_what_else_was_checked_about_the_same_event_stands_beside_the_finding(label):
+    sources, claims = evidence()
+    claims[1].update(question=label, label_refused=not label)  # overturned, but sent back to the regulator
+    result, slot = judged(sources, claims)
+    assert slot["score"] == 0 and [d["id"] for f in slot["adverse"] for d in f["developments"]] == ["end"]
+    leadership = factors(result)["leadership"]
+    shown = report_presentation.factor_block(leadership, sources, {})
+    for page in (shown, report_presentation.explain(result, COMPANY, sources, {})):
+        assert page.index("remains subject") < page.index("Also reported") < page.index("The OCC terminated its 2024")
+    for changes in ({"event": "a different order"}, {"published": "2026-01-15"}):  # another matter, an older page
+        sources, claims = evidence(**changes)
+        claims[1].update(question="", label_refused=True)
+        assert not any("developments" in f for f in judged(sources, claims)[1]["adverse"])
+
+
 def test_the_regulators_own_document_confirms_the_end():
     sources, claims = evidence(host="www.occ.gov")
     _, slot = judged(sources, claims)

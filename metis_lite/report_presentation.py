@@ -238,14 +238,17 @@ def filing(record: Mapping[str, Any], sources: dict[str, Row]) -> str:
 def finding(record: Row, sources: dict[str, Row], ev: dict[str, Row]) -> str:
     """Render a qualitative finding with its filing reference and excerpt."""
     inputs = record.get("inputs", [])
-    excerpt = detail(ev, "report:finding:" + record["fingerprint"], "Quoted passage", record["passage"], inputs)
+    key = record.get("fingerprint") or f"{record['id']}:{record['source']}"
+    excerpt = detail(ev, "report:finding:" + key, "Quoted passage", record["passage"], inputs)
     # The stance label already precedes the finding, so a leading "Adverse:" in its text is dropped.
     reason = re.sub(r"^(?:Adverse|Favorable|Mixed|Strength|Weakness)\s*:\s*", "", record["reason"])
     reason = esc(readable_text(reason[:1].upper() + reason[1:]))
     kind = "Calculated" if inputs else "AI judgment"
     page = sources.get(record.get("source", ""), {})
     where = link(record["url"], f"{page['host']}, published {record['filed']}") if page.get("kind") == "web" else ""
-    return f"<li>{label(kind)}{esc(record.get('stance', 'context').capitalize())} · {reason} ({where or filing(record, sources)} · {excerpt})</li>"
+    also = "".join(finding({**f, "stance": "also reported"}, sources, ev) for f in record.get("developments", []))
+    also = f"<ul>{also}</ul>" if also else ""
+    return f"<li>{label(kind)}{esc(record.get('stance', 'context').capitalize())} · {reason} ({where or filing(record, sources)} · {excerpt}){also}</li>"
 
 
 def items(values: list[str], heading: str = "") -> str:
@@ -303,7 +306,9 @@ def factor_block(factor: Factor, sources: dict[str, Row], ev: dict[str, Row]) ->
             reason = readable_text(reason) if slot["score"] is not None else _plain_reason([reason], grade=False)
             result.append(f"<p>{esc(reason)}</p>")
             reported = [{**f, "stance": _LABELS["reported_end"]} for f in slot.get("reported_ends", [])]
-            findings = _distinct([*slot["findings"], *slot["adverse"], *slot.get("checked_resolutions", []), *reported])
+            beside = [d["id"] for f in slot["adverse"] for d in f.get("developments", [])]  # shown under that finding
+            counted = [f for f in slot["findings"] if f["id"] not in beside]
+            findings = _distinct([*counted, *slot["adverse"], *slot.get("checked_resolutions", []), *reported])
             if findings:
                 result.append("<ul>" + "".join(finding(f, sources, ev) for f in findings) + "</ul>")
             result.append(items(slot["inventory_gaps"], "Evidence problems"))
@@ -677,23 +682,25 @@ def _cash_flow_checks(val: ScenarioResult, case: str, ev: dict[str, Row]) -> str
         share = calculated_cell(ev, f"calc:terminal_share_{case}", "Terminal share of operating value",
                                 100 * (later / enterprise), "percent", formula, [ref])  # fmt: skip
         text = f"<p>Cash flows after the forecast account for {share} of operating value.</p>"
-    checks = []
+    checks: list[tuple[str, dict[str, float]]] = []
     if case == "lower" and a["revenue_growth"] == a["terminal_growth"] < 0:
-        checks.append(("stable", "terminal_growth", 0.0))
+        checks.append(("stable", {"terminal_growth": 0.0}))
     elif a["terminal_growth"] > 0:
         rate = competitive_capital(a["operating_margin"], a["tax_rate"], a["discount_rate"])
-        checks.append(("competitive", LONG_RUN, rate))
+        checks.append(("competitive", {LONG_RUN: rate}))
     if case == "base" and a["tax_rate"] < FEDERAL_TAX_RATE:  # past losses or credits hold a rate down only for a time
-        checks.append(("taxed", "tax_rate", FEDERAL_TAX_RATE))
-    for key, driver, rate in checks:
-        if math.isclose(rate, a[driver]):
+        fair = competitive_capital(a["operating_margin"], FEDERAL_TAX_RATE, a["discount_rate"])
+        checks.append(("taxed", {"tax_rate": FEDERAL_TAX_RATE, LONG_RUN: min(a[LONG_RUN], fair)}))
+    for key, changes in checks:
+        if all(math.isclose(rate, a[driver]) for driver, rate in changes.items()):
             continue
         try:
-            price = case_price(val, case, **{driver: rate})
+            price = case_price(val, case, **changes)
         except (ArithmeticError, ValueError):
             continue
         question = _LABELS["case_tests"][key].format(amount(abs(a["revenue_growth"]), "percent"))
-        formula = f"Reprice the {CASE_NAMES[case].lower()} case changing only {driver.replace('_', ' ')} to {rate!r}%."
+        changed = " and ".join(f"{driver.replace('_', ' ')} to {rate!r}%" for driver, rate in changes.items())
+        formula = f"Reprice the {CASE_NAMES[case].lower()} case changing only {changed}."
         value = calculated_cell(ev, f"calc:{key}_{case}", question, price, "usd_per_share", formula, [ref])
         text += f"<p>{question}, the value is {value} per share.</p>"
     return text
@@ -743,7 +750,11 @@ def _modeled_cases(val: ScenarioResult, ev: dict[str, Row]) -> str:
             diff = f" · {rounded(delta / base * 100, 1, signed=True, grouping=False)}%" if base > 0 else ""
             out.append(f"<p>{'+' if delta > 0 else ''}{amount(delta, 'usd_per_share')} vs. base{diff}</p>")
         if (signed := row.get("enterprise_value", 0.0) + bridge.get("value", 0.0)) < 0 and row["per_share"] == 0:
-            out.append(f"<p>Senior claims leave a {amount(-signed, 'USD')} shortfall. Common equity is $0.</p>")
+            counted = bridge.get("omitted", {}).get("cases", {}).get(case)
+            more = f" With the investments that it leaves out, it would be {amount(counted, 'usd_per_share')}." if counted else ""  # fmt: skip
+            out.append(
+                f"<p>Debt and other claims exceed the value of the business by {amount(-signed, 'USD')}, so the model value is $0.{more}</p>"
+            )
         out.append(_projected_sales(row["rows"]) + _cash_flow_checks(val, case, ev))
         if row["rows"] and "period_return_on_opening_equity" in (first := row["rows"][0]) and first["duration"] < 1:
             out.append(f"<p>Return on opening equity for the remainder of the year {amount(first['period_return_on_opening_equity'], 'percent')}. "

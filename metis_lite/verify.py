@@ -8,7 +8,7 @@ import re
 import time
 import urllib.parse
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from functools import cache, partial
 from pathlib import Path
 from typing import Any
@@ -187,18 +187,21 @@ def filing_cover(head: str) -> str:
     return f"Form {form.group(1)} of {name.group(1).strip(' _')}{when}"
 
 
-def collect(run_dir: Path) -> list[dict[str, Any]]:
-    """Collect claims from saved agent outputs with unique identifiers."""
+def collect(run_dir: Path, unrepaired: Collection[str] = ()) -> list[dict[str, Any]]:
+    """Collect claims from saved agent outputs with unique identifiers, leaving the given ones as first written."""
     items: list[dict[str, Any]] = []
     seen: set[str] = set()
     repairs: dict[str, dict[str, Any] | None] = {}  # the agent's one repair of a claim the checker rejected
+    true_before: set[str] = set()  # repaired because only the scorecard label was refused
     for path in sorted((run_dir / "agents" / "repairs").glob("*.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
         answers = [(c["id"], c) for c in data.get("claims", [])] + [(cid, None) for cid in data.get("withdrawn", [])]
         for cid, answer in answers:  # only for the claims it was asked about
             own = cid if cid in data["asked"] else cid.removeprefix(f"{path.stem}.")
-            if own in data["asked"]:
-                repairs[f"{path.stem}.{own}"] = answer
+            if own in data["asked"] and (full := f"{path.stem}.{own}") not in unrepaired:
+                repairs[full] = answer
+                if own in data.get("true_statements", []):
+                    true_before.add(full)
     outputs = (path for path in (run_dir / "agents").glob("*.json") if path.name != "mcp.json")
     for path in sorted(outputs):
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -214,9 +217,10 @@ def collect(run_dir: Path) -> list[dict[str, Any]]:
             if fix := repairs.get(cid):
                 it.update((k, fix[k]) for k in ("text", "source", "passage", "context") if k in fix)
                 it["repaired"] = True
-                it["before_repair"] = {"text": claim["text"], "passage": claim["passage"]}
             elif cid in repairs:
                 it["withdrawn"] = True
+            if cid in true_before:
+                it["true_before"] = True
             items.append(it)
     return items
 
@@ -433,7 +437,8 @@ def run_checker(run_dir: Path, items: list[dict[str, Any]], sources: SourceIndex
             if it.get("question", "").startswith("scorecard."):
                 it["scorecard_verdict"] = scorecard_evidence.verdict_digest(it, sources[it["source"]])
         elif v["verdict"] == "statement only" and it.get("question", "").startswith("scorecard."):
-            it.update(status="kept", check_reason=v["reason"], question="", label_refused=True)  # ordinary research now
+            it.update(status="kept", check_reason=v["reason"])
+            scorecard_evidence.refuse_label(it, v["reason"])
         else:
             it["status"], it["reason"] = "dropped", f"checker: {v['verdict']} ({v['reason']})"
     return results
@@ -442,10 +447,11 @@ def run_checker(run_dir: Path, items: list[dict[str, Any]], sources: SourceIndex
 def verify(run_dir: Path, company: str, log: Any = print,
            on_done: Callable[[agents.RunResult], None] | None = None, *,
            scorecard_company: dict[str, Any] | None = None,
-           scorecard_history: dict[str, Any] | None = None) -> tuple[list[dict[str, Any]], list[agents.RunResult]]:  # fmt: skip
+           scorecard_history: dict[str, Any] | None = None,
+           unrepaired: frozenset[str] = frozenset()) -> tuple[list[dict[str, Any]], list[agents.RunResult]]:  # fmt: skip
     """Verify saved claims and return the annotated items and checker runs."""
     sources = load_sources(run_dir)
-    items = collect(run_dir)
+    items = collect(run_dir, unrepaired)
     code_check(items, sources, run_dir)
     if scorecard_company is not None:
         scorecard_evidence.bind_claims(items, scorecard_company, sources, scorecard_history or {})
@@ -457,6 +463,10 @@ def verify(run_dir: Path, company: str, log: Any = print,
     results = run_checker(run_dir, items, sources, company, log, on_done)
     while allow_quotations(items, sources):
         results += run_checker(run_dir, items, sources, company, log, on_done)
+    if lost := {it["id"] for it in items if it["status"] == "dropped" and it.get("true_before")}:
+        items, more = verify(run_dir, company, log, on_done, scorecard_company=scorecard_company,
+                             scorecard_history=scorecard_history, unrepaired=unrepaired | lost)  # fmt: skip
+        return items, results + more  # each of them stands as first written, true but without its label
     write_json(run_dir / "claims.json", items)
     count = Counter(it["status"] for it in items)
     waiting = f", {count['passage ok']} waiting for a verdict" if count["passage ok"] else ""

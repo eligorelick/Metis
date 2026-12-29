@@ -422,7 +422,6 @@ def save_report_rows(
 
 
 _GROSS_INTEREST = {"us-gaap:InterestExpense", "us-gaap:InterestExpenseNonoperating"}
-_INTEREST_COMPONENTS = {tuple(row) for row in FILING_CONCEPTS["interest_components"]}
 
 
 def _interest_from_net(filing: InlineFiling, facts: dict[meaning.FactKey, Any]) -> list[DatedFact]:
@@ -443,39 +442,30 @@ def _interest_from_net(filing: InlineFiling, facts: dict[meaning.FactKey, Any]) 
 
 
 def reported_interest(filing: InlineFiling, source: FilingSource, cik: int, currency: str) -> list[Row]:
-    """Use one consolidated expense or both operating and finance components from the same dated statement."""
+    """Use the one consolidated expense that the income statement prints for a period, or work it out from net interest."""
     facts = meaning.fact_index(f for f in filing.dated_facts(source["period"], currency) if f["period_start"])
     gross: dict[tuple[str, str], list[DatedFact]] = defaultdict(list)
-    split = {}
     for table in meaning.table_rows(filing.root):
         names = {n.get("name") for row in table for n in row.iterfind(".//{*}nonFraction")}
         income_statement = "us-gaap:IncomeTaxExpenseBenefit" in names and names & {
             "us-gaap:NetIncomeLoss",
             "us-gaap:ProfitLoss",
         }
-        paired: dict[tuple[str, str], list[DatedFact]] = defaultdict(list)
         for row in filter(len, table):
-            label = _text(row[0]).casefold()
+            if not income_statement or _text(row[0]).casefold() != "interest expense":
+                continue
             for f in meaning.row_facts(row, facts):
-                name = f["definition"]
-                tag = name.split(":")[-1]
-                members = tuple(v.split(":")[-1] for v in f["dimensions"].values())
-                if label == "interest expense" and income_statement and name in _GROSS_INTEREST and not members:
-                    group = gross
-                elif (label, tag, *members) in _INTEREST_COMPONENTS:
-                    group = paired
-                else:
-                    continue
-                start, end = f["period_start"], f["period_end"]
-                group[start, end].append(
-                    DatedFact(abs(f["signed"]), tag, end, f["column"], _row_text(row), start=start)
-                )
-        split.update({p: parts for p, parts in paired.items() if len(parts) == len({f.tag for f in parts}) == 2})
+                name, start, end = f["definition"], f["period_start"], f["period_end"]
+                if name in _GROSS_INTEREST and not f["dimensions"]:
+                    fact = DatedFact(
+                        abs(f["signed"]), name.split(":")[-1], end, f["column"], _row_text(row), start=start
+                    )
+                    gross[start, end].append(fact)
     candidates = {
         period: claim
-        for period, parts in (split or gross).items()
-        if (split or len({f.value for f in parts}) == 1)
-        and (claim := _claim(parts if split else parts[:1], "statement_interest", source, cik, currency))
+        for period, parts in gross.items()
+        if len({f.value for f in parts}) == 1
+        and (claim := _claim(parts[:1], "statement_interest", source, cik, currency))
     }
     for fact in _interest_from_net(filing, facts):
         if claim := _claim([fact], "statement_interest", source, cik, currency):

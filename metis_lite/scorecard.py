@@ -164,14 +164,6 @@ def _summary(slots: Sequence[WeightedScore], *, allowed: bool = True) -> Grade:
     )  # fmt: skip
 
 
-def _raw(row: Row) -> Row:
-    fields = (
-        "id", "metric", "value", "unit", "authority", "derivation", "confidence", "basis",
-        "confidence_reason", "period_start", "period_end", "cross_checks",
-    )  # fmt: skip
-    return {key: row[key] for key in fields if key in row}
-
-
 def _technical_grade(ticker: str | None, cutoff: date, history: list[Row], grade: MarketMeasure) -> None:
     groups: dict[tuple[str, str, str], dict[date, set[float]]] = {}
     for r in history:
@@ -382,7 +374,9 @@ def _financial_factor(
     if score is not None and value is not None and score != 50:
         notes = facts.positives if score > 50 else facts.negatives
         notes.append(f"{label} measured {value:.4g}% and earned {score:.4g} points before weighting.")
-    shown_inputs = [_raw(r) for r in facts.used.values()]
+    fields = ("id", "metric", "value", "unit", "authority", "derivation", "confidence", "basis",
+              "confidence_reason", "period_start", "period_end", "cross_checks")  # fmt: skip
+    shown_inputs = [{key: row[key] for key in fields if key in row} for row in facts.used.values()]
     confidence = input_confidence.weakest(r["confidence"] for r in shown_inputs)
     if key == "balance_sheet" and facts.balance_estimated:
         confidence = "Estimated"

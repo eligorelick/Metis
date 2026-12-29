@@ -51,6 +51,17 @@ def test_a_question_that_does_not_apply_is_open_only_without_a_reason(tmp_path):
     assert len(research.open_questions(tmp_path, None, kept)) == 2
 
 
+def test_a_question_answered_only_in_part_is_counted_and_an_important_one_is_named(tmp_path):
+    """Any kept claim once closed its question, so a report could hide the 52 gaps its own research had listed."""
+    listed = [said("G04.06", "not_disclosed"), said("G01.15", "not_found"), said("G09.06", "not_applicable")]
+    kept = answers(tmp_path, None, unanswered=listed)
+    outcomes = research.question_outcomes(tmp_path, None, kept)
+    assert [qid for qid, state in outcomes.items() if state != "answered"] == ["G01.15", "G04.06"]
+    count, named = research.open_questions(tmp_path, None, kept)
+    assert "2 " in count and "in part" in count and "unanswered" not in count
+    assert "the date of the next results" in named
+
+
 def test_question_ids_are_read_as_agents_write_them(tmp_path):
     kept = answers(tmp_path, "banks", skip=("G04.06", "G04.07", "G01.banks.1"))
     kept += [dict(id="risks.x", question="G04.06, G04.07 (next results)", status="kept"),
@@ -146,7 +157,8 @@ def test_every_record_an_evidence_panel_names_is_in_the_file(tmp_path):
 def test_a_cell_that_failed_its_check_does_not_look_like_missing_data():
     blank = report._text_cell(dict(text="not found in the sources", cites=[]))
     failed = report._text_cell(dict(text="not found in the sources", cites=[], failed=True))
-    assert "—" in blank and "—" not in failed and "check" in failed
+    assert "Not found" in blank and "Not found" not in failed and "check" in failed
+    assert "—" in report._text_cell(dict(text="not found in the sources", cites=[]), numeric=True)
 
 
 def test_a_question_closed_as_not_applicable_is_counted_in_the_report(tmp_path):

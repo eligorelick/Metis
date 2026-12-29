@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 from test_price_checks import evidence, model
 
-from metis_lite import report, report_presentation, scenario_model, scorecard
+from metis_lite import report, report_presentation, scenario_drivers, scenario_model, scorecard
+from metis_lite.assumptions import LONG_RUN
 
 
 def business(*scores):
@@ -59,7 +60,10 @@ def test_a_tax_rate_below_the_federal_rate_is_tested_at_the_federal_rate(tax, sh
     page = report_presentation.case_block(val, ev)
     assert ("calc:taxed_base" in ev) == shown and page.count("U.S. federal rate of 21%") == shown  # once, base only
     if shown:
-        assert ev["calc:taxed_base"]["value"] == pytest.approx(scenario_model.case_price(val, "base", tax_rate=21))
+        a = row["drivers"]
+        fair = scenario_drivers.competitive_capital(a["operating_margin"], 21, a["discount_rate"])
+        rules = {"tax_rate": 21, LONG_RUN: min(a[LONG_RUN], fair)}  # new capital still earns at least its cost
+        assert ev["calc:taxed_base"]["value"] == pytest.approx(scenario_model.case_price(val, "base", **rules))
         assert ev["calc:taxed_base"]["value"] < row["per_share"]
     assert "calc:competitive_base" in ev  # the other check still appears
 

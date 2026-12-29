@@ -8,6 +8,9 @@ Repair each once, using only the saved sources (Read and Grep them):
 - either give a better passage from the same or another saved source that supports the whole text (copied
   character for character: one to three whole consecutive sentences or one table row, at most 80 words from
   a filing and at most 20 from a web page; for an over-limit quote, a shorter passage or another publisher),
+- or, when only the classification was refused, show what it still needs in the passage or the context line, such as
+  how a paid party is linked to a director, or cite a dated page. If the sources do not support that classification,
+  withdraw the claim: its statement stays in the report as ordinary research,
 - or, when the reason is that the evidence does not show the period, the table, the units or whose numbers
   they are, add a "context" line: one line of at most 40 words copied character for character from the same
   source (filing or web page), standing above the passage and close to it, that says it (a table title, heading row or units line),

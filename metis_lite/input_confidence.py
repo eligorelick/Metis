@@ -167,13 +167,6 @@ def comparison_key(row: Row) -> tuple[Any, ...]:
     )
 
 
-def _revision_note(row: Row, observations: Iterable[str]) -> str:
-    metric = financial.METRICS.get(row["metric"], row["metric"].replace("_", " "))
-    return f"Restated history for {metric} ending {row['period_end']}. Using the latest eligible filing. " + "; ".join(
-        observations
-    )
-
-
 def _unproven_scale(peers: list[Row], latest: list[Row]) -> bool:
     """Company Facts alone cannot distinguish an unchanged numeral retagged in different units."""
     if any(_authority(r).get("source") != SOURCE_ID for r in latest):
@@ -205,12 +198,7 @@ def _reconcile_sources(rows: list[Row]) -> None:
         if key in scopes:
             row.setdefault("scope", scopes[key])
         groups[comparison_key(row)].append(row)
-        if history := (row.get("reader_evidence") or {}).get("restated_history"):
-            _note([row], RESTATED, "selected", _revision_note(row, history), [row["id"]])
-        if (row.get("reader_verification") and row.get("reader_evidence")) or (
-            row.get("agent") == "filing_reader"
-            and row.get("check_reason") == "Independent exact filing location and agreement"
-        ):
+        if row.get("reader_verification") and row.get("reader_evidence"):
             _note([row], "independent filing readers", "passed", reader_agreement(row), [row["id"]])
     for peers in groups.values():
         if len(peers) < 2:
@@ -245,7 +233,9 @@ def _reconcile_sources(rows: list[Row]) -> None:
         observations = dict.fromkeys(
             (_authority(r)["filed"], _authority(r)["accession"], r["value"], r["unit"]) for r in peers
         )
-        reason = _revision_note(peers[-1], (f"{day} ({acc}): {value} {unit}" for day, acc, value, unit in observations))
+        metric, end = peers[-1]["metric"], peers[-1]["period_end"]
+        reason = f"Restated history for {financial.METRICS.get(metric, metric.replace('_', ' '))} ending {end}. Using the latest eligible filing. "
+        reason += "; ".join(f"{day} ({acc}): {value} {unit}" for day, acc, value, unit in observations)
         _note(peers, RESTATED, "selected", reason, refs)
         superseded = [
             {"filed": _authority(r)["filed"], "value": r["value"]} for r in peers if _authority(r)["filed"] < latest

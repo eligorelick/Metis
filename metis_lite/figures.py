@@ -384,16 +384,7 @@ def debt_total(figs: list[Row]) -> BridgeTotal | None:
         if total and (short or not maturity) and not _agrees(combined, [total, *([short] if short else [])]):
             return None
         return _result(combined, end)
-    if not total or not maturity:
-        return None
-    if short:
-        return _result([total, short], end)
-    result = _result([total, current, maturity], end)
-    result["value"] = total["value"] + current["value"] - maturity["value"]
-    result["formula"] = result["what"] = (
-        "long-term debt including current maturities + total current borrowings - current portion of long-term debt"
-    )
-    return result
+    return None  # the current and noncurrent parts do not meet in one total
 
 
 def with_treasury_treatment(rows: list[Row], sources: Row, company: Row) -> list[Row]:

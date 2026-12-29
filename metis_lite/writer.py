@@ -71,7 +71,7 @@ def _grade_records(saved: Mapping[str, Any]) -> Iterator[tuple[str, str, Row]]:
         if "slots" in factor:
             record["slots"] = [
                 {**_selected(slot, "id", "reason"), "findings": [
-                    _selected(f, "id", "stance", "source", "filed", "passage", "reason")
+                    _selected(f, "id", "stance", "source", "filed", "passage", "reason", "developments")
                     for f in [*slot["findings"], *slot["adverse"]]]}
                 for slot in factor["slots"]
             ]  # fmt: skip
@@ -128,7 +128,9 @@ def judgment_context(
         record = {
             **(values if shown else {}),
             "assumptions": parameters,
-            "limitations": _selected(val, "method", "problems", "assumption_coverage", "market_status"),
+            "limitations": _selected(
+                val, "method", "problems", "assumption_coverage", "market_status", *["estimates"] * shown
+            ),
         }
         label = f"{case.title()} scenario"
         result[f"scenario:{case}"] = {"kind": "scenario", "case": case, "label": label, "record": record}

@@ -294,6 +294,11 @@ def _ends(r: Row, target: Row | None, known: list[Row]) -> bool:
     )
 
 
+def refuse_label(claim: Row, reason: str) -> None:
+    """Turn a scorecard finding into ordinary research, keeping the label and why it was refused for one repair."""
+    claim.update(label_refused=claim["question"], label_reason=reason, question="")
+
+
 def bind_claims(items: list[Row], company: Row, sources: Row, history: Row) -> None:
     """Attach code-derived evidence to the exact classification the checker will judge."""
     eligible = evidence_sources(company, sources)
@@ -310,7 +315,10 @@ def bind_claims(items: list[Row], company: Row, sources: Row, history: Row) -> N
         sid = claim.get("source")
         waiting = "quotation limit" in claim.get("reason", "")  # the checker can still free words for it
         if sid not in eligible and (waiting or claim.get("status") == "passage ok"):
-            claim.update(status="dropped", reason=INELIGIBLE)
+            if (page := sources.get(sid or "", {})).get("kind") == "web" and not page.get("published"):
+                refuse_label(claim, INELIGIBLE)  # an undated page can hold a true statement, but supports no grade
+            else:
+                claim.update(status="dropped", reason=INELIGIBLE)
             continue
         event = claim.get("score_event", "").strip().lower()
         if stance == "resolution" and sid in eligible:
@@ -597,10 +605,20 @@ def qualitative(
     inventory = checklist(company, sources)
     previous_slots = {s["id"]: s for f in previous.get("factors", []) for s in f.get("slots", [])}
     candidates = _classify_claims(company, claims, filed, inventory, previous_slots, history)
-    return {
+    slots = {
         slot: _assess_slot(slot, state, candidates[slot], filed, previous_slots.get(slot, {}), history)
         for slot, state in inventory.items()
     }
+    # Beside an adverse finding stands what else was checked about the same event, such as a fine that a court cut.
+    events = {c["id"]: c["score_event"].strip().lower() for c in claims if c.get("score_event", "").strip()}
+    for state in slots.values():
+        listed = {f["id"] for f in (*state["adverse"], *state["dispositions"])}
+        for finding in state["adverse"]:
+            same = [c for c in claims if c["id"] not in listed and events.get(c["id"], "") == events.get(finding["id"])]
+            rows = [{**_filed_finding(c, s), "url": s["url"]} for c in same if (s := _checked_source(c, filed))]
+            if later := [r for r in rows if r["filed"] >= finding["filed"]]:
+                finding["developments"] = later
+    return slots
 
 
 FACTOR_FEATURES: dict[str, list[str]] = SCORECARD_RUBRIC["factor_features"]

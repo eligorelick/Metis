@@ -376,7 +376,15 @@ def _panel_evidence(kept: list[Row], sources: Row, c: Row, calcs: list[Row], val
             if proof := x.get("reader_verification"):
                 entry["origin"] = reader.LABEL
                 entry["context"] += " " + reader_attribution(proof)
-                entry["locations"] = _reader_locations(x, sources)
+                entry["locations"] = [
+                    {
+                        "url": presentation.source_url(sources[loc["source_id"]]["url"]),
+                        "where": f"Archived line {loc['row_line'] + 1} ({role}, {loc['value']} {loc['unit']})",
+                        "text": loc["passage"],
+                    }
+                    for role in ("reader", "checker")
+                    for loc in x["reader_evidence"][role]["locators"]
+                ]
     record = val.get("market_rate", {})
     for key, field, amount in (("treasury", "date", "rate"), ("beta", "end", "raw"), ("quote", "date", "price")):
         if record.get("status") == "derived" and (row := record.get(key)):
@@ -400,18 +408,6 @@ def _restore_evidence_aliases(score: Row, kept: list[Row], ev: Row) -> None:
         for row in factor.get("inputs", []):
             if row["id"] not in ev and (ref := bound.get(json.dumps(row.get("authority"), sort_keys=True))) in ev:
                 ev[row["id"]] = ev[ref]
-
-
-def _reader_locations(claim: Row, sources: Row) -> list[dict[str, str]]:
-    return [
-        {
-            "url": presentation.source_url(sources[loc["source_id"]]["url"]),
-            "where": f"Archived line {loc['row_line'] + 1} ({role}, {loc['value']} {loc['unit']})",
-            "text": loc["passage"],
-        }
-        for role in ("reader", "checker")
-        for loc in claim["reader_evidence"][role]["locators"]
-    ]
 
 
 def _judgment_panel(judgments: Row) -> Row:
@@ -449,6 +445,7 @@ def _assessment(run: Row, ev: Row) -> str:
 
 def _text_cell(cell: Row, *, numeric: bool = False, narrative: bool = False, row_label: bool = False) -> str:
     text = cell.get("text", "")
+    missing = not numeric and text.strip().lower() == MISSING
     if (not numeric and not narrative and numbers_in(text)) or text.strip().lower() == MISSING:
         text = ""  # a number outside a figure column is not shown unchecked
     text = presentation.readable_text(text)
@@ -457,7 +454,7 @@ def _text_cell(cell: Row, *, numeric: bool = False, narrative: bool = False, row
     if cell.get("cites") and (text or narrative):
         button = f'<button type="button" class="s" data-c="{esc(" ".join(cell["cites"]))}">{esc(text)}</button>'
         return f'<{tag}{scope} class="{css}">{button}</{tag}>'
-    text = text or ("Failed its check" if cell.get("failed") else "—")
+    text = text or ("Failed its check" if cell.get("failed") else "Not found" if missing else "—")
     return f"<{tag}{scope} class='{css} note'>{esc(text)}</{tag}>"
 
 
@@ -614,9 +611,12 @@ def _cover_data(score: ScorecardView, val: Row) -> str:
         price, date = presentation.amount(trend[0]["closing"], "usd_per_share"), trend[0]["end"]
     close = f"<div><dt>Closing price</dt><dd>{esc(price or '—')}{f'<small> on {esc(date)}</small>' if price and date else ''}</dd></div>"  # fmt: skip
     when = f" · {model_dates(val)}" if cases and val.get("valuation_date") else ""
+    apart = ""
+    if cases and (held := val.get("equity_bridge", {}).get("omitted", {}).get("per_share")):
+        apart = f"<p class='small'>These values leave out long-term investments of at least {presentation.amount(held, 'usd_per_share')} a share.</p>"
     return ('<div class="cover-data"><div><dl class="cover-grades">' + "".join(cells[:3])
             + f'</dl>{insight}</div><div class="cover-values"><p class="cover-label">Model value per share{when}</p><dl>' + "".join(cells[3:])
-            + f'</dl><dl class="cover-price">{close}</dl></div></div>')  # fmt: skip
+            + f'</dl>{apart}<dl class="cover-price">{close}</dl></div></div>')  # fmt: skip
 
 
 def _print_header(name: str, ticker: str, date: str) -> str:

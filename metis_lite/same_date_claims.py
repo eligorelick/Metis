@@ -473,14 +473,6 @@ def _presentation_claims(
         claims[_DEBT] = replace(presentation_zero, row=borrowing_proof)
     possible = [(f, role) for f, role in roles if f.tag not in _SEPARATE and role != "redeemable_minority"]
     leases = [f for f, role in possible if not role]
-    current = {f.tag: f for f in index.values() if f.date == end and not f.dimensions}
-    split = [current[t] for t in ("ContractWithCustomerLiabilityCurrent", "OperatingLeaseLiabilityCurrent",
-             "StandardProductWarrantyAccrualCurrent", "OtherLiabilitiesCurrent") if t in current]  # fmt: skip
-    if len(split) == 4 and any(f.tag.endswith("Current") and "lease liabilities" in f.row.lower()
-                              and sum(c.value for c in split) == f.value for f in leases):  # fmt: skip
-        other = split[-1]
-        claims["Current finance lease upper bound"] = replace(other, value=other.value + other.rounding,
-            row="Reconciled other current liabilities after deferred revenue, operating leases and warranty")  # fmt: skip
     borrowings = [f for f, _ in possible if not f.tag.startswith("FinanceAndOperatingLeaseLiability")]
     preferred = [f for f in operands[2:] if _PREFERRED_LINE.match(f.row) or f.tag in _TEMPORARY]
     if not preferred:
@@ -618,7 +610,7 @@ def _statement_claims(
                 if metric == _STAKES and (owed := at.get("owed_to_others")):
                     claim["held_for_others"] = owed[0].row.partition(" | ")[0]
                 if metric in ("statement_cash", _DEBT):
-                    for name in (_LEASE_BOUND, "Current finance lease upper bound", "Carrying borrowings upper bound", "Preferred equity upper bound"):  # fmt: skip
+                    for name in (_LEASE_BOUND, "Carrying borrowings upper bound", "Preferred equity upper bound"):
                         if bound := at.get(name):
                             claim["context"] += f" [{name} {bound[0].value} {unit}: {bound[0].row}]"
                 claims.append(claim)

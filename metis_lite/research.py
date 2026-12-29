@@ -69,7 +69,7 @@ def schema_for(spec: Spec) -> dict[str, Any]:
         props["unanswered"] = array(
             object_schema(
                 question=STRING,
-                reason=choice([key for key in OPEN["reasons"] if key not in ("silent", "failed")]),
+                reason=choice([key for key in OPEN["reasons"] if key not in ("silent", "failed", "partly")]),
                 detail=STRING,
             )
         )
@@ -97,7 +97,7 @@ def questions_for(spec: Spec, playbook: str | None) -> list[list[str]]:
 
 
 def question_outcomes(run_dir: Path, playbook: str | None, kept: list[dict[str, Any]]) -> dict[str, str]:
-    """Each assigned question with "answered", "closed" by a reason why it does not apply, or why it is open."""
+    """Each assigned question with "answered", "partly", "closed" as one that does not apply, or why it is open."""
     files = [read(run_dir / "agents" / f"{spec.name}.json", {}) for spec in SPECS]
     if not any(files):
         return {}
@@ -105,6 +105,7 @@ def question_outcomes(run_dir: Path, playbook: str | None, kept: list[dict[str, 
     for label, qid in OPEN["rival_labels"].items():  # the rivals agent names a company in place of a question
         if any(claim.get("question", "").startswith(label) for claim in kept):
             answered.add(qid.casefold())
+    partly: set[str] = set()  # the agent that was asked says that a part is missing
     said = {qid.casefold(): "failed" for data in files for claim in data.get("claims", [])
             for qid in QUESTION_ID.findall(claim.get("question", ""))}  # fmt: skip
     for spec, data in zip(SPECS, files, strict=True):
@@ -113,17 +114,20 @@ def question_outcomes(run_dir: Path, playbook: str | None, kept: list[dict[str, 
             why = "closed" if row["reason"] == "not_applicable" and row["detail"].strip() else row["reason"]
             for qid in own.intersection(map(str.casefold, QUESTION_ID.findall(row["question"]))):
                 said.setdefault(qid, why)  # an answer that was dropped is not a missing answer
-    return {qid: "answered" if qid.casefold() in answered else said.get(qid.casefold(), "silent")
-            for spec in SPECS for qid, _ in questions_for(spec, playbook)}  # fmt: skip
+                partly.update({qid} if why != "closed" else ())
+    said |= {qid: "partly" if qid in partly else "answered" for qid in answered}
+    return {qid: said.get(qid.casefold(), "silent") for spec in SPECS for qid, _ in questions_for(spec, playbook)}
 
 
 def open_questions(run_dir: Path, playbook: str | None, kept: list[dict[str, Any]]) -> list[str]:
-    """Describe the assigned questions that no kept claim answers."""
+    """Describe the assigned questions that no kept claim answers, or that the research answered only in part."""
     outcomes = question_outcomes(run_dir, playbook, kept)
     still = {qid: why for qid, why in outcomes.items() if why not in ("answered", "closed")}
+    partly = list(still.values()).count("partly")
     named = [OPEN["named"].format(topic=topic, reason=OPEN["reasons"][still[qid]])
              for qid, topic in OPEN["important"].items() if qid in still]  # fmt: skip
-    count = [OPEN["count"].format(open=len(still), total=len(outcomes))] if still else []
+    count = [OPEN["count"].format(open=len(still) - partly, total=len(outcomes))] if len(still) > partly else []
+    count += [OPEN["partly"].format(partly=partly, total=len(outcomes))] if partly else []
     closed = list(outcomes.values()).count("closed")
     return [*count, *named, *([OPEN["closed"].format(closed=closed)] if closed else [])]
 
@@ -298,14 +302,17 @@ def repair(run_dir: Path, company: dict[str, Any], agent: str, failed: list[dict
     before = read(path)
     lines = [f"Company: {company['name']} ({company['ticker']}). Claims to repair:"]
     for it in failed:
-        lines += ["", f"id: {it['id'].split('.', 1)[1]}", f"question: {it.get('question', '')}", f"text: {it['text']}",
+        question = it.get("label_refused") or it.get("question", "")
+        lines += ["", f"id: {it['id'].split('.', 1)[1]}", f"question: {question}", f"text: {it['text']}",
                   f"source: {it['source']}", f"passage: {it['passage']}"]  # fmt: skip
         if line := it.get("context") or it.get("checker_context"):
             lines.append(f"context: {line}")
         elif line := it.get("context_refused"):
             lines.append(f"context: {line} (refused: {it['context_problem']})")
-        lines.append(f"checker's reason: {it.get('reason', '')}")
-        if guide := scorecard_evidence.GUIDES.get(it.get("question", "").removeprefix("scorecard.").partition(".")[0]):
+        if it.get("label_refused"):
+            lines.append("The statement passed. Only its classification was refused.")
+        lines.append(f"checker's reason: {it.get('label_reason') or it.get('reason', '')}")
+        if guide := scorecard_evidence.GUIDES.get(question.removeprefix("scorecard.").partition(".")[0]):
             lines.append(f"what this scorecard area accepts: {guide}")
     schema = object_schema(claims=array(_claim_schema()), withdrawn=array(STRING))
     name = f"repair-{agent}" + (f"-{before.get('rounds', 1) + 1}" if before else "")
@@ -329,6 +336,8 @@ def repair(run_dir: Path, company: dict[str, Any], agent: str, failed: list[dict
         old = before or {"rounds": 0, "asked": []}
         data = {"claims": old.get("claims", []) + [c for c in res.output["claims"] if c["id"] in named],
                 "withdrawn": old.get("withdrawn", []) + [cid for cid in res.output["withdrawn"] if cid in named],
+                "true_statements": old.get("true_statements", [])
+                + [cid for cid, it in zip(asked, failed, strict=True) if it.get("label_refused")],
                 "asked": old["asked"] + asked, "rounds": old.get("rounds", 1) + 1}  # fmt: skip
         run_settings.write(path, data, indent=1)
     return bool(res.ok)

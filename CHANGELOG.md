@@ -60,9 +60,9 @@
 - A bank that paid out more than it earned keeps that year in its payout rate, held at 100%. Before, an older year took its place and the report called it one of the latest.
 - An amount written with a currency code, such as “EUR 36.8 billion”, can no longer be restated in dollars. Before, the currency check read only symbols such as € and C$.
 - When an input for the values is missing, the report says that Métis could not establish it. It no longer says that no evidence supports it, because the filing can hold it in a form that code cannot read.
-- **Limits of this report** calls a question “not fully answered” instead of open, because another section can hold part of the answer.
+- **Limits of this report** calls a question “not fully answered” instead of open, because another section can hold part of the answer. It also counts the questions that the research answered only in part and names the important ones, such as the next results date and market shares. One checked fact no longer hides that the rest was not found.
 - Charts draw every bar after a year with a loss, and two dates in the same year get different labels.
-- A table no longer disappears because Métis rewrote an amount in another scale. A refused table heading or row label is named in the repair request instead of the cells under it. The “Next results release” row stays, with a dash when no date is supported.
+- A table no longer disappears because Métis rewrote an amount in another scale. A refused table heading or row label is named in the repair request instead of the cells under it. The “Next results release” row stays, with “Not found” when no date is supported.
 - Each rule that withholds a grade or value gives its own reason. When only the bear or bull case is missing, the report and the report list say so instead of calling the whole valuation unavailable.
 - The search of filings for leadership weaknesses also finds fines in other currencies, penalties, consent decrees, prosecution and integrity agreements, warning letters, votes written as words, shares without votes, staggered boards and controls that were not effective.
 - That search now also finds share classes with a small fraction of a vote and boards described as members divided into three classes.
@@ -107,7 +107,11 @@
 - When a web page and the company's own filings give the same large amount, the writer and the checker see what the filings say about it.
 - A web page is judged by the address it ends on after a redirect. An undated page saved more than a day after the report's date no longer supports the text.
 - A report needs four named rivals with at least one verified figure each to be Final. Rivals without figures no longer count.
-- A table cell that failed its check says so instead of looking like missing data.
+- A table cell that failed its check says so instead of looking like missing data, and a cell for which nothing was found says “Not found”.
+- Beside an adverse finding, the report shows what else was checked about the same event, such as a court ruling that cut or annulled a fine. Before, Amazon's two European fines appeared in the grades without the rulings that the report's own risk section gave.
+- A true finding whose grade label is refused goes back to its research agent once. If the label still fails, the statement stays as ordinary research. The same holds for a finding from an undated web page, which was lost before.
+- When the values leave out long-term investments, the cover says so and the report gives the bear, base and bull values with them. A bear value of $0 now says that debt and other claims exceed the value of the business, not that the equity is worth nothing.
+- The check of the base case at a 21% tax rate keeps the model's own rule that new capital after year ten earns at least its cost. The text on the bear case says that new capital can earn less than it costs.
 - A grade can draw on filings outside the narrative. The evidence panel now resolves those extra records, including bank capital, credit quality and payout figures, against the original filing data.
 - Source links open the specific SEC filing when the filing identifier is known. Web citations distinguish the publication date from the time the page was saved.
 - The report identifies assumptions calculated by the program, distinguishes ungraded evidence from a zero score, and avoids repeating the same filing under a calculation.

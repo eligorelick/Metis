@@ -7,7 +7,9 @@ When a fact needs a second passage, make it a second claim.
 context is one line of at most 40 words, copied character for character from above the passage and close to it in the
 same source (filing or web page): the heading, units line, segment, speaker, period or data provider that the passage
 lacks. Never write your own description there. Leave it empty if there is no such line, and then cut from the statement
-any name, date or period the passage does not give. Preserve issuer, reporting currency, fiscal
+any name, date or period the passage does not give. One exception: when a web page gives a day, month or quarter without
+its year, add the year that the page's publication date makes certain. When a source reports a change in a gap, share or
+rank, also say who is ahead. Preserve issuer, reporting currency, fiscal
 period, share class, and the distinction between reported results, guidance and subsequent events. No future evidence. When filings of different dates give the same
 measure or the status of the same matter, report the latest one with its date.
 For each lawsuit, order, deal, approval, target and guidance item, look for a later status up to today, first from

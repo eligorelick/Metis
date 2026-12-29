@@ -22,7 +22,8 @@ Drop mostly empty rows or columns. An isolated unavailable value is "not found i
 Model values are judgment. Cite each assumption for its value and its underlying claims for facts. The discount
 rate is common to the cases. Describe each case as its assumption says the model uses it, including how returns,
 growth or payout move over the forecast years; when that path, more than the difference between the cases, sets
-the value, say so plainly. Say what base a cumulative or indexed figure starts from, and name a one-off item that
+the value, say so plainly. When you say why a case is above or below the base case, name first the inputs whose
+effect alone is largest, and never an input whose effect goes the other way. Say what base a cumulative or indexed figure starts from, and name a one-off item that
 distorts a comparison. Quote market measures with their trading date and earnings or
 cash-flow period. Distinguish the latest close from the close used at the model balance sheet date. Give no
 model-to-price gap, rating, target, advice, investment recommendation, cheapness claim or prediction of price movement.

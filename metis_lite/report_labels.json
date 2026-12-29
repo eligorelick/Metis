@@ -213,7 +213,7 @@
   "capital_rules": {
     "rate_cap": "The ten-year Treasury yield of {0:g}% on {1}, the market's rate for a long-lived nominal investment, is the most a company can grow forever",
     "measured": "Net new capital (capital spending less depreciation plus the increase in working capital, counting no more than the sales added in the same period) per dollar of added sales over the periods in which sales grew, ended {0}{1}: the company's own record, used through year ten.",
-    "continuing": "After year ten new capital earns no more than the cost of capital in the bear case, as if competition removed the company's advantage, while the base and bull cases keep the company's own record, but earn no less than the cost of capital.",
+    "continuing": "After year ten each case takes either the company's own record or the level at which new capital only earns its cost: the bear case whichever needs more capital, the base and bull cases whichever needs less. Where the bear case keeps the record, new capital earns less than it costs.",
     "no_growth": "Sales did not grow over the periods ended {0}, so the company's own capital per added dollar of sales cannot be measured. New capital earns exactly the cost of capital: the case's after-tax margin divided by the discount rate."
   },
   "origin_notice": {
@@ -251,7 +251,7 @@
     "restricted_shares": "{restriction}. No filed economic common share count for the valuation was established at {anchor}.",
     "diluted_shares": "Value per share uses filed diluted weighted-average common shares for the period ended {day}.",
     "unchecked_shares": "Shares issued after {opened} could not be fully checked: the filings have no two comparable share counts that cover all the time since then.",
-    "omitted_investments": "These values leave out filed long-term investments of at least {held} at {day}{less}, carried at {each} a share before tax.",
+    "omitted_investments": "These values leave out filed long-term investments of at least {held} at {day}{less}, carried at {each} a share before tax. With them the bear, base and bull values would be {cases}. Other holdings, such as convertible notes or warrants, can come on top.",
     "counted_securities": ", after {0} of securities counted with cash",
     "unsettled_investments": "These values leave out long-term investments filed at {day}. Their amount could not be settled."
   },
@@ -364,7 +364,8 @@
   },
   "open_questions": {
     "rival_labels": {"sells:": "G08.03", "strategy:": "G08.04"},
-    "count": "{open} of {total} research questions are unanswered: no claim about them passed its checks. Others may be answered only in part.",
+    "count": "{open} of {total} research questions are unanswered: no claim about them passed its checks.",
+    "partly": "{partly} of {total} research questions are answered only in part: the research lists something that it could not find, open or bring up to date.",
     "closed": "Research questions that an agent closed as not applicable to this company, without a second check: {closed}.",
     "named": "Not fully answered: {topic} ({reason}).",
     "unopened": "Web pages that the research asked for and could not open: {count}. What they say is not in this report.",
@@ -375,13 +376,14 @@
       "not_disclosed": "the research found no disclosure of it",
       "not_applicable": "said not to apply, without a reason",
       "not_opened": "a source was found but could not be read",
-      "failed": "an answer did not pass its check"
+      "failed": "an answer did not pass its check",
+      "partly": "the research lists a part that it could not find, open or bring up to date"
     },
     "important": {
       "G02.04": "what changed in the latest interim period, and why",
       "G05.05": "the latest quarter as released",
       "G05.03": "changes to the company's guidance, with dates and reasons",
-      "G05.04": "the guidance now in force",
+      "G05.04": "the guidance now in force, and analysts' estimates",
       "G04.06": "the date of the next results",
       "G04.07": "pending regulatory and legal decisions, and when they are expected",
       "G09.06": "material legal proceedings and their next dates",
@@ -390,6 +392,7 @@
       "G04.02": "acquisitions, disposals and financings",
       "G04.05": "events since the annual report that no filing reflects",
       "G06.04": "changes of senior executives",
+      "G06.09": "who owns the shares, and short interest",
       "G08.08": "the company's and its rivals' market shares"
     }
   },

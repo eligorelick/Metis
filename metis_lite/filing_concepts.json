@@ -323,16 +323,8 @@
     "cet1_minimum": [
       "\\b(?:CET1|common equity tier 1)\\b.{0,100}\\b(?:minimum|required|requirement)\\b",
       "\\binclud(?:es|ing)\\b.{0,55}\\bbuffers?\\b"
-    ],
-    "cet1_stressed_ratio": [
-      "\\bstressed (?:CET1|common equity tier 1) (?:capital )?ratio\\b",
-      "\\b(?:unrealized|unrecognized)\\b"
     ]
   },
-  "interest_components": [
-    ["interest expense of financial products", "FinancingInterestExpense", "FinancialProductsMember"],
-    ["interest expense excluding financial products", "InterestExpenseNonoperating", "AllOtherExcludingFinancialProductsMember"]
-  ],
   "debt_note_components": {
     "DebtLongtermAndShorttermCombinedAmount": "statement_debt",
     "LongTermDebtCurrent": "maturity",

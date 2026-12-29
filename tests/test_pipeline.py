@@ -555,7 +555,7 @@ def test_a_table_row_with_nothing_found_is_removed() -> None:
     kept = clean["sections"][0]["tables"][0]["rows"]
     assert [[c["text"] for c in r["cells"]] for r in kept] == [["GAAP EPS", "Increased", writer.MISSING]]
     content = report._narrative({"company": {}, "calcs": [], "figures": []}, clean["sections"])
-    assert "—" in "".join(content) and writer.MISSING not in "".join(content)
+    assert "Not found" in "".join(content) and writer.MISSING not in "".join(content)
 
 
 def test_second_hand_sites_are_not_sources(tmp_path: Path) -> None:

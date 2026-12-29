@@ -198,12 +198,13 @@ def _check_research(run_dir: Path, company: Row, score_history: Row, log: Any, r
     if items is None:
         return None
     failed: dict[str, list[Row]] = {}
-    for it in items:  # once: a rejected claim goes back to its agent before it is dropped
-        if it["status"] == "dropped" and it.get("reason", "").startswith(REPAIRABLE) and not it.get("repaired"):
+    for it in items:  # once: a rejected claim or scorecard label goes back to its agent before it is dropped
+        rejected = it["status"] == "dropped" and it.get("reason", "").startswith(REPAIRABLE)
+        if (rejected or it["status"] == "kept" and it.get("label_refused")) and not it.get("repaired"):
             failed.setdefault(it["agent"], []).append(it)
     todo = {a: left for a, f in failed.items() if (left := research.repair_pending(run_dir, a, f)) and not gave_up(a)}
     if todo:
-        log(f"Step 3b: {sum(map(len, todo.values()))} rejected claims go back to their agents once")
+        log(f"Step 3b: {sum(map(len, todo.values()))} rejected claims or grade labels go back to their agents once")
         repair_failed = [
             agent
             for agent, claims in todo.items()

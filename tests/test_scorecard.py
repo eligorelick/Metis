@@ -417,7 +417,7 @@ def test_dated_attributed_web_research_can_fill_a_slot_and_pull_it_down(page, co
     found["text"] = "Churn doubled after a price rise, which shows weak retention."
     items = [{**found, "status": "passage ok"}]
     scorecard_evidence.bind_claims(items, COMPANY, sources, {})
-    assert (items[0]["status"] == "passage ok") is counted
+    assert bool(items[0]["question"] and items[0]["status"] == "passage ok") is counted  # an undated page has no label
     check_findings(sources, [filed, found])
     assert qualitative(COMPANY, sources, [filed], {})["retention"]["score"] is None  # one finding cannot decide
     slot = qualitative(COMPANY, sources, [filed, found], {})["retention"]
