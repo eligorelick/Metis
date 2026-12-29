@@ -490,13 +490,10 @@ def build(
 
 
 def load(run_dir: Path) -> Scorecard:
-    """Read a saved scorecard and restore financial finding identities for evidence replay."""
+    """Read a scorecard saved by the current rules."""
     saved = json.loads((run_dir / FILENAME).read_bytes())
     if (saved.get("status"), saved.get("schema_version"), saved.get("rubric_version")) != ("calculated", 1, VERSION):
         raise ValueError("Unsupported saved scorecard.")
-    for factor in saved["factors"]:
-        for record in factor.get("evidence", []):
-            scorecard_evidence.fingerprint_feature(record)
     return cast(Scorecard, saved)
 
 

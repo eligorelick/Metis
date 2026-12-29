@@ -219,7 +219,6 @@ def checklist(company: Row, sources: Row) -> dict[str, Row]:
         patterns = [(rule, re.compile(pattern, re.I)) for rule, pattern in TRIGGERS[slot].items()]
         for sid, src, excluded, sentences in texts:
             ref = {"source": sid, "accession": src["accession"], "filed": src["filed"]}
-            matches = []
             for line_number, sentence in sentences:
                 for rule, pattern in patterns:
                     for match in pattern.finditer(sentence):
@@ -233,7 +232,6 @@ def checklist(company: Row, sources: Row) -> dict[str, Row]:
                         passage = _excerpt(sentence, *match.span())
                         identifier = _hash(slot, rule, normalize(sentence))
                         sighting = {**ref, "line": line_number, "passage": passage, "trigger": match[0]}
-                        matches.append({"id": identifier, "passage": passage})
                         # A docket groups a proceeding without merging distinct candidate passages.
                         docket = ORDER_ID.search(sentence) if rule == "regulatory_order" else None
                         identity = _hash(slot, rule, docket[1].lower()) if docket else ""
@@ -241,10 +239,7 @@ def checklist(company: Row, sources: Row) -> dict[str, Row]:
                         event = events.setdefault(identifier, found)
                         if sighting not in event["sightings"]:
                             event["sightings"].append(sighting)
-            digest = _hash(src["content"])
-            searches.append(
-                {**ref, "sha256": digest, "hit_count": len(matches), "matches": matches, "generic_exclusions": excluded}
-            )
+            searches.append({**ref, "sha256": _hash(src["content"]), "generic_exclusions": excluded})
         output[slot] = {"searches": searches, "candidates": list(events.values())}
     return output
 
@@ -348,13 +343,12 @@ def bind_claims(items: list[Row], company: Row, sources: Row, history: Row) -> N
             claim["scorecard_binding"] = {"target": ordered[0]} | ({"also": ordered[1:]} if ordered[1:] else {})
 
 
-def verdict_digest(claim: Row, source: Mapping[str, Any], *, legacy_sec: bool = False) -> str:
+def verdict_digest(claim: Row, source: Mapping[str, Any]) -> str:
     """Hash the claim and source material that a qualitative verdict covers."""
     fields = ("id", "question", "source", "passage", "text", "score_event", "score_candidate", "scorecard_binding")
-    dates = ("url", "accession", "filed") + (() if legacy_sec else ("published",))
     evidence = {
         "claim": {key: claim.get(key) for key in fields},
-        "filing": {key: source.get(key) for key in dates},
+        "filing": {key: source.get(key) for key in ("url", "accession", "filed", "published")},
         "source_sha256": _hash(source["content"]),
     }
     return _hash(json.dumps(evidence, sort_keys=True))
@@ -366,11 +360,8 @@ def _checked_source(claim: Row, filed: Row) -> Row | None:
         return None
     if not claim.get("check_reason") or claim.get("checker") in (None, "", "none"):
         return None
-    verdict = claim.get("scorecard_verdict")
-    # Older SEC verdicts bound the filing date before web research added a publication date.
-    legacy = source.get("kind") == "sec" and "published" not in source
-    if (claim.get("question", "").startswith("scorecard.") and verdict != verdict_digest(claim, source)
-            and not (legacy and verdict == verdict_digest(claim, source, legacy_sec=True))):  # fmt: skip
+    graded = claim.get("question", "").startswith("scorecard.")
+    if graded and claim.get("scorecard_verdict") != verdict_digest(claim, source):
         return None
     return source if passage_found(claim.get("passage") or "", source["content"]) else None
 
@@ -387,12 +378,6 @@ def _open_finding(claim: Row, source: Row, slot: str, sightings: list[Any]) -> R
     passage, reason = finding["passage"].strip(), finding["reason"].strip()
     identity = claim["score_candidate"] if sightings else _hash(slot, normalize(passage))
     return {**finding, "passage": passage, "reason": reason, "url": source["url"], "resolution_id": identity}
-
-
-def fingerprint_feature(record: Row) -> Row:
-    """Add a stable identity to a financial finding without replacing a saved identity."""
-    record.setdefault("fingerprint", _hash(json.dumps(record, sort_keys=True)))
-    return record
 
 
 DELIVERY_MEASURES = {label: key for key, title in METRICS.items() for label in (title.lower(), key.replace("_", " "))}
@@ -629,7 +614,8 @@ def checked_features(company: Row, sources: Row, claims: list[Row]) -> dict[str,
     for claim in claims:
         kind = claim.get("question", "").removeprefix("scorecard.feature.")
         if kind in allowed and (source := _checked_source(claim, filed)):
-            record = fingerprint_feature(_filed_finding(claim, source))
+            record = _filed_finding(claim, source)
+            record["fingerprint"] = _hash(json.dumps(record, sort_keys=True))
             if kind == "acquisition":
                 record["event"] = claim.get("score_event", "").strip().lower()
             out.setdefault(kind, []).append(record)

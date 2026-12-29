@@ -85,36 +85,6 @@ def test_pricing_requires_distinct_findings_with_their_own_unchanged_verdict(cha
     assert qualitative(COMPANY, sources, claims, {}, {})["pricing"]["score"] is None
 
 
-def test_legacy_sec_verdict_still_binds_the_exact_filing_and_never_a_web_date():
-    # These pre-web verdicts hashed the accession and filing date, before "published" existed.
-    text = "Prices increased without a loss of sales volume."
-    source = dict(
-        kind="sec",
-        content=text,
-        accession="0000000001-26-000001",
-        filed="2026-01-30",
-        url="https://www.sec.gov/Archives/edgar/data/1/annual.htm",
-    )
-    claim = dict(
-        id="read",
-        question="scorecard.pricing.favorable",
-        source="file",
-        passage=text,
-        text="Prices held.",
-        checker="fixture",
-        check_reason="Matched.",
-        status="kept",
-        scorecard_verdict="3b9aab3d0e17797e4a81118e3df15bf5bcbc8bb7e4685ff2b64dbde81e3e82da",
-    )
-    checked = scorecard_evidence._checked_source
-    assert checked(claim, {"file": source}) == source
-    assert not checked({**claim, "text": "Changed."}, {"file": source})
-    assert not checked(claim, {"file": dict(source, filed="2026-01-31")})
-    web = dict(source, kind="web", url="https://example.com/article", published="2026-02-01")
-    claim["scorecard_verdict"] = "d4b9f1c4057001993ce48198f3bf852f4f6b525848f19574c354ecd35469997c"
-    assert not checked(claim, {"file": web})
-
-
 def test_checker_receives_proposed_scorecard_classification():
     source = {"kind": "sec", "form": "10-K", "filed": "2026-02-01"}
     finding = {
@@ -413,7 +383,7 @@ def test_dated_attributed_web_research_can_fill_a_slot_and_pull_it_down(page, co
         assert ">www.example-news.com, published 2026-01-15</a>" in html
 
 
-def test_checked_financial_finding_renders_from_new_and_legacy_scorecards(tmp_path):
+def test_checked_financial_finding_renders_from_the_saved_scorecard(tmp_path):
     company = {**COMPANY, "ticker": "COST", "cik": 909832}
     sid = "sources/sec/10-K_2026-10-07_item-7.txt"
     passage = (
@@ -457,7 +427,6 @@ def test_checked_financial_finding_renders_from_new_and_legacy_scorecards(tmp_pa
     assert fingerprint
     inputs = report_inputs.Inputs(tmp_path, company, rows, [], [claim], sources)
     assert inputs.score({})["status"] == "calculated"
-    record.pop("fingerprint")
     context_id = "grade:factor:cash_generation"
     prior_judgment = writer.judgment_context(tmp_path, company, {}, score=result)[context_id]
     archive = tmp_path / "scorecard.json"
