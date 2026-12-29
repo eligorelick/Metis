@@ -55,8 +55,8 @@
 - A checked passage is printed once under its factor. When the forecast years use more cash than they bring in, the report says that all of the value comes later instead of printing a share above 100%.
 - Capital spending printed in two tables of one filing is deducted once. Harley-Davidson's was deducted twice, which lowered its cash generation and business grades.
 - A one-time payment inside working capital, such as Coca-Cola's tax deposit, no longer counts as capital that sales growth needs. The increase counts up to the sales added in the same period.
-- A purchase in the first year compared no longer withholds the values, because the forecast uses no growth from that year. The amount paid for businesses follows the cash flow statement, and the report calls it a minimum.
-- When reported sales fell, the report says that losing the sales of a business the company sold counts as a decline.
+- A purchase in the first year compared no longer withholds the values, because the forecast uses no growth from that year. The amount paid for businesses follows the cash flow statement.
+- When reported sales fell, the report says that the lost sales of a business count as a decline if the company sold one.
 - A bank that paid out more than it earned keeps that year in its payout rate, held at 100%. Before, an older year took its place and the report called it one of the latest.
 - An amount written with a currency code, such as “EUR 36.8 billion”, can no longer be restated in dollars. Before, the currency check read only symbols such as € and C$.
 - When an input for the values is missing, the report says that Métis could not establish it. It no longer says that no evidence supports it, because the filing can hold it in a form that code cannot read.

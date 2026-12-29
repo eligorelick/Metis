@@ -165,7 +165,7 @@ def business_note(score: CalculatedScorecard) -> str:
     def why(part: Mapping[str, Any]) -> str:
         """The plain reason a factor or evidence area was not graded, lower-cased to follow a colon."""
         text = _plain_reason(part.get("unavailable") or [part["reason"]], grade=False).rstrip(".")
-        return text[:1].lower() + text[1:]
+        return text if text.startswith("Métis") else text[:1].lower() + text[1:]
 
     def said(within: str, reason: str, names: list[str]) -> str:
         """One plain sentence naming the parts left out for one reason."""

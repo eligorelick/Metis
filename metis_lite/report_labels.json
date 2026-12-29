@@ -429,7 +429,7 @@
     "quantity": "\\(?[+−-]?(?:[A-Z]{3} )?[$€£¥]?\\d[\\d,.]*(?: ?[%x×kKmMbBtT]| (?:thousand|million|billion|trillion|bps|percentage points|shares))?\\)?"
   },
   "tag_legend": "Tags: Verified, the same amount in a second filing, in a second independent reading or in a matching statement total; Calculated, a total of several filed lines; Estimated, rests on an approximation; Located by AI, found in the filing by an AI reader and checked; AI judgment, an assessment by the AI model that no filing states. Untagged figures are as filed or worked out from filed figures.",
-  "sold_businesses": "The company's reported sales fell in a period that the forecast uses, and the bear case at least carries that fall forward. Losing the sales of a business it sold counts as a fall too, so the values can be too low.",
+  "sold_businesses": "The company's reported sales fell in a period that the forecast uses, and the bear case at least carries that fall forward. If it sold a business, the loss of those sales counts as a fall too, and the values can then be too low.",
   "bought_growth": "The forecast's sales growth includes acquired sales, and its new capital leaves out what was paid for them, so the values can be too high. The growth grade is withheld for the same purchases.",
   "peer_comparison": "Pay peers are named in the proxy statement for pay comparison. P/E is the last close by the cutoff divided by the latest fiscal year's diluted earnings per share. A dash means the measure was unavailable. P/E requires a comparable closing price, positive US dollar earnings per share and no subsequent split, and there is none where the quoted share is a depositary share.",
   "rival_notes": {

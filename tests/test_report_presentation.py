@@ -126,6 +126,13 @@ def test_factor_evidence_preserves_zero_and_explains_missing_areas_as_text() -> 
     assert "Existing contracts renewed." in text and "[" not in text and "None" not in text
 
 
+def test_business_note_keeps_the_capital_of_a_name_after_a_colon() -> None:
+    reason = "Métis could not read the debt, cash and assets of the company without its financing business."
+    blank = {"id": "balance_sheet", "label": "Balance sheet", "score": None, "reason": reason, "unavailable": [reason]}
+    note = report_presentation.business_note({"business": {"status": "graded"}, "factors": [blank]})  # type: ignore
+    assert "Balance sheet was not graded: Métis could not read" in note
+
+
 def test_business_note_says_in_plain_sentences_what_could_not_be_graded() -> None:
     none, hit = "No substantiated economic finding.", "One or more adverse checklist candidates remain unclassified."
     moat = [_slot("retention", None, none), _slot("pricing", None, hit), _slot("cost_distribution", 100, "")]

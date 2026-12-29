@@ -177,9 +177,9 @@
     "cash_burn": "Three fiscal years together show an operating loss and negative free cash flow. At that yearly outflow, all cash and investments on the balance sheet of {end} last {years:.1f} years. Below two years this grade cannot be above a C, and below one year it cannot be above a D.",
     "general_scale": "This grade uses the general scale, where a C starts at a margin of {start:g}%.",
     "store_scale": "This grade uses the scale for {label}, where a C starts at the group's average margin of {average:g}% (NYU Stern, January 2026).",
-    "purchases": "The filings show purchases of other businesses worth at least {share:.1f}% of the latest year's revenue since the first year compared began.",
-    "purchases_kept": "Growth uses reported revenue. Taking that much off the latest year would not change this letter. A purchase paid for in shares can be missing from the amount.",
-    "sold_businesses": "Growth uses reported revenue, so losing the sales of a business that the company sold counts as a decline.",
+    "purchases": "The filings show purchases of other businesses worth about {share:.1f}% of the latest year's revenue since the first year compared began.",
+    "purchases_kept": "Growth uses reported revenue. Taking that much off the latest year would not change this letter. Part of a price, such as one paid in shares, can be missing from the amount.",
+    "sold_businesses": "Growth uses reported revenue. If the company sold a business, the loss of its sales counts as a decline.",
     "purchases_refused": "Without that much revenue the growth letter would be {low} instead of {letter}, and the passages cited do not settle how much the businesses added, so a rule withholds the growth grade.",
     "unsized_purchase": "The filings mention an acquisition, but not what it cost or that it was too small to matter, so a rule withholds the growth grade."
   },

@@ -80,7 +80,7 @@ def test_a_forecast_of_falling_sales_says_that_sold_businesses_count(lowest, gra
                      assumptions=dict(revenue_growth=dict(lower=lowest)))  # fmt: skip
     run = dict(company=dict(as_of="2026-12-02"), valuation=valuation,
                scorecard=dict(status="calculated", factors=[], market=dict(valuation=dict(status="graded" if graded else "unavailable"))))  # fmt: skip
-    assert any("business it sold" in line for line in report._report_limits(run)) == (lowest < 0 and graded)
+    assert any("If it sold a business" in line for line in report._report_limits(run)) == (lowest < 0 and graded)
 
 
 @pytest.mark.parametrize(
