@@ -21,10 +21,9 @@ CREDIT_TAGS, DECLARED_DIVIDEND_TAGS, REVENUE_TAGS, BORROWING_TAGS, CAPITAL_TAGS,
     for group in ("credit", "declared_dividend", "revenue", "borrowing", "capital", "additional", "acquisition")
 )
 REVENUE_TOTALS = ("Revenues", "RegulatedAndUnregulatedOperatingRevenue", "Revenue", "SalesRevenueNet")
-CAPEX_COMPONENTS = tuple(tuple(group) for group in FILING_CONCEPTS["capex_components"])
+CAPEX_COMPONENTS, CAPEX_TOTALS = FILING_CONCEPTS["capex_components"], FILING_CONCEPTS["capex_totals"]
 CAPEX_TAGS = {
-    tag: ("capital_expenditures", "Capital spending")
-    for tag in ("PaymentsToAcquireProductiveAssets", *(tag for group in CAPEX_COMPONENTS for tag in group))
+    tag: ("capital_expenditures", "Capital spending") for group in (CAPEX_TOTALS, *CAPEX_COMPONENTS) for tag in group
 }
 EXTRA_TAGS = REVENUE_TAGS | CREDIT_TAGS | DECLARED_DIVIDEND_TAGS | CAPITAL_TAGS | ADDITIONAL_TAGS
 SCORECARD_TAGS = EXTRA_TAGS | BORROWING_TAGS | CAPEX_TAGS | ACQUISITION_TAGS
@@ -78,10 +77,10 @@ def spending_groups(rows: list[Row]) -> list[list[Row]]:
         tag = row["authority"]["basis"].split(":")[-1]
         if tag == "PaymentsToAcquirePropertyAndEquipment":
             tag = "PaymentsToAcquirePropertyPlantAndEquipment"
-        if primary and tag != "PaymentsToAcquireProductiveAssets":
+        if primary and tag not in CAPEX_TOTALS:
             tag += f" {row['value']}"  # one filed fact can be printed in two tables
         tags.setdefault(tag, []).append(row)
-    if total := tags.get("PaymentsToAcquireProductiveAssets"):
+    if total := next((tags[tag] for tag in CAPEX_TOTALS if tag in tags), None):
         if primary and any(abs(r["value"]) > abs(total[0]["value"]) for r in rows):
             return []
         return [total]

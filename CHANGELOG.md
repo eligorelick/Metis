@@ -48,6 +48,11 @@
 - **Limits of this report** counts the web pages that the research could not open and names the official sites among them.
 - When a report shows no values, its text no longer describes bear, base and bull scenarios. The writer was given the unused assumptions, so a report on Deere described sales falling for ever although no valuation was made.
 - A segment total that an old filing tagged as the company's operating income is dropped once a later filing tags it as a segment total. Deere's operating margin, EBITDA and interest cover were built on such a total.
+- Foreign companies that file property and intangible purchases as one line, such as SAP, get a cash generation grade. Their report said that no capital spending was filed.
+- Companies that file one earnings per share for all their share classes, such as Alphabet, Meta and Nike, get a share count and values. Their report said that the filings lacked a complete share count.
+- A company whose share count is supported by its earnings per share can get a valuation letter. Those figures were never counted as evidence, so the letter stayed blank with an untrue reason.
+- When Métis could not work out a figure such as debt, cash or a bank's capital ratio, the reason under a blank grade says so. It no longer says that the filings lack it.
+- The amount paid for other businesses uses the goodwill that the filings say was acquired. Before, a rise caused by exchange rates counted as purchases, as for Equinix in 2025.
 - Growth and cash generation are graded only up to the latest fiscal year. When that year's sales were missing, they were graded on older years: Geron got an F for its sales of 2020 to 2023 while its new drug was selling. No value starts from an older year, and the table of rivals no longer calls one the latest.
 - Money a company received for a share of its future royalties or sales counts as debt, as U.S. accounting rules require. It was missing from net debt, and its cost made the rate on the other borrowings look twice as high.
 - A weakness that a company repaired no longer counts as open because later filings repeat both in their risk factors. Geron's leadership grade was F for a control weakness that its auditor had confirmed as repaired.

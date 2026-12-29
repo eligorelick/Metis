@@ -91,7 +91,7 @@ class Facts:
             _number(row.get("value"))
             and row.get("confidence_blocker") in (None, input_confidence.CONFLICT, input_confidence.SCALE_CONFLICT)
             and row.get("currency") in ("", self.currency)
-            and row.get("unit") in (self.currency, "shares", "percent", "ratio")
+            and row.get("unit") in (self.currency, f"{self.currency}/shares", "shares", "percent", "ratio")
             and not input_confidence.authority_error(row, company)
         )
 
@@ -426,14 +426,14 @@ class Facts:
         return best["value"]
 
     def purchases(self, ends: list[str]) -> dict[str, float]:
-        """Return what each year's filings show was paid for businesses: cash and shares, or goodwill when larger."""
+        """Return each year's price of bought businesses: cash and shares, or goodwill if larger (its rise if unfiled)."""
         paid, held = {}, None
         for end in ends:
             line = "acquisition_payments" if self.consolidated("acquisition_payments", end) else "acquisition_price"
             price = self.largest(line, end) + self.largest("acquisition_shares", end)
-            goodwill = self.largest("goodwill", end, annual=False)
+            acquired, goodwill = self.largest("goodwill_acquired", end), self.largest("goodwill", end, annual=False)
             rise = goodwill - held if goodwill and held is not None else 0
-            paid[end], held = max(price, self.largest("goodwill_acquired", end), rise), goodwill
+            paid[end], held = max(price, acquired or rise), goodwill
         return paid
 
     def diluted_change(self) -> float:

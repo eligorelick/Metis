@@ -203,6 +203,36 @@ def test_complete_disjoint_classes_and_filed_eps():
     assert input_confidence.standard_balance(input_confidence.assess([a, b], company), "shares", day) is None
 
 
+def _one_eps(share, average, **eps_by_class):
+    """One diluted EPS and one average for the whole company, with any figures filed for a single class."""
+    whole = {**share, "id": "eps", "authority": {**share["authority"], "security_class": "", "dimensions": {}}}
+    eps = _filed_eps(whole)[0]
+    count = {**eps, "id": "average", "metric": "diluted_shares", "value": average, "unit": "shares", "currency": ""}
+    count["authority"] = {**eps["authority"], "metric": "diluted_shares", "value": average, "unit": "shares"}
+    named = [{**eps, "id": f"eps-{name}", "value": value, "authority": {**eps["authority"], "security_class": name}}
+             for name, value in eps_by_class.items()]  # fmt: skip
+    return [eps, count, *named]
+
+
+@pytest.mark.parametrize(
+    ("average", "by_class", "counted"),
+    [
+        (126, {}, True),  # Meta, Nike: one diluted EPS for both classes, over an average of all their shares
+        (126, {"A": 2.01, "B": 2.0}, True),  # Alphabet: figures for each class that differ by a rounded cent
+        (126, {"A": 2.0, "B": 1.8}, False),  # one class earns a tenth less
+        (90, {}, False),  # the average leaves one class out, so that class may have votes only
+        (425, {}, False),  # one class counts for several shares
+    ],
+)
+def test_one_diluted_eps_over_all_shares_proves_that_classes_are_equal(average, by_class, counted):
+    day = "2026-10-03"
+    a, b = _class_row("A", 90), _class_row("B", 35)
+    shares = figures.common_shares([a, b, *_one_eps(a, average, **by_class)], day)
+    assert bool(shares) is counted
+    if counted:
+        assert shares["value"] == 125 and set(shares["ids"]) == {a["id"], b["id"], "eps-eps", "average"}
+
+
 def test_a_share_count_the_readers_confirmed_keeps_the_listing_on_its_filing_cover():
     # JPM, December 2026: once both readers confirmed a bank's share count, their row came first, had no listing, and
     # the price could no longer be matched to the shares, so the report lost its valuation.

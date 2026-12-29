@@ -405,7 +405,7 @@
     "Results-call transcripts are outside the source set. Market observations carry separate dates."
   ],
   "figure_checks": {
-    "share_classes": "The combined common share count at {end} is withheld. The filing needs dated counts and, for each outstanding class, diluted EPS that is equal or keeps one fixed whole-number ratio in every period it prints.",
+    "share_classes": "The combined common share count at {end} is withheld. The filing needs dated counts and either one diluted EPS for all classes together or, for each outstanding class, diluted EPS that is equal or keeps one fixed whole-number ratio in every period it prints.",
     "per_share": "{income} divided by diluted shares for the year to {end} is {implied}, but the diluted earnings per share figure is {filed}; one of the three figures may be in the wrong units or belong to another line.",
     "tax_rate": "The effective tax rate for the year to {end} works out at {rate}%, outside the usual range; the tax line may be a benefit, or may be printed with the opposite sign.",
     "fivefold": "{measure} changes more than fivefold between the years to {first} and {last}; the two figures may be in different units{split}.",
@@ -499,7 +499,7 @@
     "Leaving out the options, awards and convertibles ",
     "The valuation letter would be ",
     "The filing treats shares held by consolidated entities as treasury stock",
-    "The filings lack a complete dated share count ",
+    "Métis could not work out from the filings how many common shares to count ",
     "At this company's record, faster growth lowers value",
     "Values per share use the common share count at ",
     "This kind of company funds itself by issuing shares",
@@ -511,7 +511,7 @@
   "plain_reasons": [
     [
       "filed fiscal years (of consolidated revenue|with revenue)",
-      "The filings do not give a usable sales total for every year this measure needs"
+      "Métis could not match a sales total in the filings to every year this measure needs"
     ],
     [
       "restatements need comparable",
@@ -523,11 +523,11 @@
     ],
     [
       "carrying borrowings could not|no filed borrowing balance",
-      "The filings do not establish how much the company owed on{}"
+      "Métis could not work out from the filings how much the company owed on{}"
     ],
     [
       "overlap with carrying borrowings|finance leases and borrowings|overlap between current borrowings|finance lease liabilities cannot",
-      "The filings do not show how lease payments fit into the reported debt on{}"
+      "Métis could not tell from the filings how leases fit into the reported debt on{}"
     ],
     [
       "at different scales, such as units",
@@ -567,7 +567,7 @@
     ],
     [
       "common cash dividends|completed common buybacks",
-      "The filings lack the dividend or share buyback figures needed for this grade"
+      "Métis found no usable dividend or share buyback figures in the filings for this grade"
     ],
     [
       "same-period external industrial debt",
@@ -575,15 +575,15 @@
     ],
     [
       "no filed cash and equivalents|cash and (short-term investment balances|current liquid investments)",
-      "The filings lack usable cash and short-term investment figures for{}"
+      "Métis could not work out from the filings how much cash and short-term investments the company held on{}"
     ],
     [
       "common book equity|nonfinite common equity",
-      "The filings do not establish the net assets belonging to common shareholders on{}"
+      "Métis could not work out from the filings the net assets belonging to common shareholders on{}"
     ],
     [
       "filed .*could not be established|uncertainty in .*could move the base value",
-      "The filings lack a reliable balance for an item that affects share value on{}"
+      "Métis found no reliable balance in the filings for an item that affects share value on{}"
     ],
     [
       "binding cet1|same-approach stress",
@@ -591,11 +591,27 @@
     ],
     [
       "average loans require",
-      "The filings lack comparable loan balances"
+      "Métis found no comparable loan balances in the filings"
     ],
     [
       "no eligible operating.income",
       "The filings give no operating income for the whole company that can be used for{}"
+    ],
+    [
+      "no eligible cet1",
+      "Métis could not read the bank's CET1 capital ratio from the filings for{}"
+    ],
+    [
+      "no eligible common.cash.dividends",
+      "Métis could not read the dividends declared on common shares from the filings for{}"
+    ],
+    [
+      "no eligible gross.loans",
+      "Métis could not read the bank's total loans from the filings for{}"
+    ],
+    [
+      "no eligible filed capital spending",
+      "Métis could not read capital spending from the filings for{}"
     ],
     [
       "no eligible (?!observations)|changes accounting basis|conflicting (scope|or unsupported)|scope or amount",

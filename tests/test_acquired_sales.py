@@ -46,6 +46,7 @@ def growth(*filed, passages=(), company=COMPANY, sales=(100, 109, 118, 130), rep
         ([("goodwill_acquired", LAST, 8)], 8),
         ([("goodwill", FIRST, 10), ("goodwill", YEARS[1], 18), ("goodwill", YEARS[2], 18), ("goodwill", LAST, 3)], 8),
         ([("acquisition_payments", LAST, 5), ("goodwill_acquired", LAST, 3)], 5),  # goodwill is part of the price
+        ([("goodwill", YEARS[0], 18), ("goodwill", LAST, 28), ("goodwill_acquired", LAST, 3)], 3),  # exchange rates
         ([("acquisition_payments", LAST, -9), ("goodwill_acquired", LAST, 1)], 1),  # cash acquired with the business
     ],
 )

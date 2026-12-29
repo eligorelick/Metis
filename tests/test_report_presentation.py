@@ -260,6 +260,25 @@ def test_withheld_reasons_keep_the_saved_cause_and_read_as_sentences() -> None:
     assert undated == "The financial figures needed for this grade are missing or cannot be compared."
 
 
+@pytest.mark.parametrize(
+    ("reason", "printed"),
+    [
+        ("Filed carrying borrowings could not be established", "Métis could not work out from the filings how much the company owed"),
+        ("Filed cash and current liquid investments could not be established", "Métis could not work out from the filings how much cash and short-term investments the company held"),
+        ("Filed preferred equity could not be established", "Métis found no reliable balance in the filings for an item that affects share value"),
+        ("No eligible cet1_ratio for", "Métis could not read the bank's CET1 capital ratio from the filings for"),
+        ("No eligible common_cash_dividends_declared for", "Métis could not read the dividends declared on common shares from the filings for"),
+        ("No eligible gross_loans for", "Métis could not read the bank's total loans from the filings for"),
+        ("No eligible filed capital spending or zero for", "Métis could not read capital spending from the filings for"),
+        ("No eligible operating income for", "The filings give no operating income for the whole company that can be used for"),
+    ],
+)  # fmt: skip
+def test_a_figure_that_was_not_read_is_not_blamed_on_the_filings(reason: str, printed: str) -> None:
+    dated = reason if reason.endswith(" for") else reason + " at"
+    when = " December 31, 2025." if printed.endswith(" for") else " on December 31, 2025."
+    assert report_presentation._plain_reason([f"{dated} 2025-12-31."], grade=False) == printed + when
+
+
 def test_financial_inputs_show_each_dated_amount_once_and_label_reader_rows_plainly() -> None:
     authority = {"start": "2023-04-01", "end": "2024-03-31", "source": "reader-inventory/10-K.txt"}
     row = {"metric": "dividends_paid", "value": 35_298_000.0, "unit": "USD", "authority": authority}
@@ -379,7 +398,7 @@ def test_layout_withholds_per_share_values_on_research_routes(tmp_path: Path, is
                 "Filed carrying borrowings could not be established at 2026-09-30",
                 "Filed carrying borrowings could not be established at 2026-03-31",
             ],
-            "The filings do not establish how much the company owed on September 30, 2026 and March 31, 2026",
+            "Métis could not work out from the filings how much the company owed on September 30, 2026 and March 31, 2026",
         ),
         (
             "NWSA",

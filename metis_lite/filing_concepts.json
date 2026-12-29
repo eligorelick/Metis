@@ -54,6 +54,10 @@
       "Revenue from contracts with customers"
     ]
   },
+  "capex_totals": [
+    "PaymentsToAcquireProductiveAssets",
+    "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets"
+  ],
   "capex_components": [
     [
       "PaymentsToAcquirePropertyPlantAndEquipment",

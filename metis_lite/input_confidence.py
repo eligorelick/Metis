@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import re
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import date
@@ -518,27 +517,19 @@ def valuation_share_counts(figures: list[Row], anchor: str, *, bank: bool = Fals
     if valuation_share_restriction(figures):
         return None
     if multiple:
-        eps = [r for r in figures if r["metric"] == "diluted_eps"]
+        eps = [r for r in figures if r["metric"] in financial.SHARE_RIGHTS]
         return _filed_share_counts(multiple + eps, anchor, ticker)
     if (shares := _filed_share_counts(figures if bank else cover, anchor, ticker)) or bank:
         return shares
-    diluted = [r for r in figures if r["metric"] == "diluted_shares" and r["period_end"] <= anchor
-               and not r.get("confidence_blocker") and r["value"] > 0 and _authority(r).get("unit") == "shares"
-               and not _authority(r).get("dimensions") and not _authority(r).get("security_class")]  # fmt: skip
-    if not diluted:
-        return None
-
-    def key(row: Row) -> tuple[str, bool, str, str]:
-        """Order diluted counts by fiscal period and filing date."""
-        return (
-            row["period_end"],
-            row["period_type"] == "fiscal_year",
-            row.get("period_start", ""),
-            _authority(row)["filed"],
-        )
-
-    latest = max(map(key, diluted))
-    if selected := financial.same_value([r for r in diluted if key(r) == latest]):
+    periods: dict[tuple[str, bool, str, str], list[Row]] = defaultdict(list)
+    for r in figures:
+        a = _authority(r)
+        if (r["metric"] == "diluted_shares" and r["period_end"] <= anchor and not r.get("confidence_blocker")
+                and r["value"] > 0 and a.get("unit") == "shares" and not a.get("dimensions")
+                and not a.get("security_class")):  # fmt: skip
+            fiscal = r["period_type"] == "fiscal_year"
+            periods[r["period_end"], fiscal, r.get("period_start", ""), a["filed"]].append(r)
+    if periods and (selected := financial.same_value(periods[max(periods)])):
         end = selected["period_end"]
         known = _filed_share_counts(figures, anchor)
         comparisons = [known] if known and not split_between(figures, known["period_end"], end) else []
@@ -566,10 +557,6 @@ def split_between(rows: list[Row], first: str, last: str) -> bool:
     return any(low < day <= high for row in rows for day in row.get("share_split_dates", []))
 
 
-def _share_class(member: str) -> str:
-    return class_name(re.sub(r"(?:NoParValue|ParValue)(?=Member$)", "", member)) if member else ""
-
-
 def _filed_share_counts(figures: list[Row], anchor: str, ticker: str = "") -> Row | None:
     """Choose the latest complete filed count and collect alternatives relevant to the model date."""
     filings: dict[tuple[str, str, str, str], list[Row]] = defaultdict(list)
@@ -579,14 +566,14 @@ def _filed_share_counts(figures: list[Row], anchor: str, ticker: str = "") -> Ro
         if row["metric"] not in GROUPS["shares"] or a.get("unit") != "shares":
             continue
         member = next((v for k, v in a.get("dimensions", {}).items() if k.endswith("ClassOfStockAxis")), "")
-        security = _share_class(member or a.get("security_class", ""))
-        classes = sorted({_share_class(c) for c in row.get("share_classes", [])} - {""})
+        security = class_name(member or a.get("security_class", ""))
+        classes = sorted({class_name(c) for c in row.get("share_classes", [])} - {""})
         if security not in classes and "common" in classes and len(classes) > 1 and a.get("security_class") == "common":
             security = "common"
         elif security and security != "common" and classes == ["common"]:
             classes = []
         listings = [dict(entry, security_class=entry["security_class"] if entry["security_class"] in classes
-                         else _share_class(entry.get("class_member") or entry["security_class"]))
+                         else class_name(entry.get("class_member") or entry["security_class"]))
                     for entry in row.get("common_listings") or cover.get(a["accession"], [])]  # fmt: skip
         if a["basis"] == "dei:EntityCommonStockSharesOutstanding" and member and security not in classes:
             security = next((entry["security_class"] for entry in listings if entry.get("class_member") == member
@@ -596,7 +583,7 @@ def _filed_share_counts(figures: list[Row], anchor: str, ticker: str = "") -> Ro
             dict(row, authority=dict(a, security_class=security), share_classes=classes, common_listings=listings)
         )
     counts = []
-    eps = [r for r in figures if r["metric"] == "diluted_eps"]
+    eps = [r for r in figures if r["metric"] in financial.SHARE_RIGHTS]
     history = [r for rows in filings.values() for r in rows if len(r["share_classes"]) > 1]
     for (end, *_), group in sorted(filings.items(), reverse=True):
         evidence = [r for r in history if r["period_end"] != end]
@@ -653,7 +640,7 @@ def standard_balance(figures: list[Row], metric: str, anchor: str) -> Row | None
     if len(scopes) != 1 or any(r.get("confidence_blocker") for r in at):
         return None
     if metric == "shares":
-        choice = financial.common_shares(at + [r for r in figures if r["metric"] == "diluted_eps"], anchor)
+        choice = financial.common_shares(at + [r for r in figures if r["metric"] in financial.SHARE_RIGHTS], anchor)
     elif metric in ("debt", "cash"):
         total = (financial.debt_total if metric == "debt" else financial.cash_total)(at)
         choice = dict(total) if total else None

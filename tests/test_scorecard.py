@@ -984,6 +984,7 @@ def test_cash_margin_counts_total_or_disjoint_parts_and_requires_capex():
     "capex",
     [
         "ifrs-full:PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+        "ifrs-full:PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets",
         "issuer:PaymentsToAcquirePropertyAndEquipment",
     ],
 )
@@ -998,6 +999,15 @@ def test_accepts_preexisting_filed_property_purchases(capex):
         )
     ]
     assert factors(build(COMPANY, rows, []))["cash_generation"]["value"] == 10
+
+
+def test_a_combined_foreign_spending_line_is_a_total_and_not_another_part():
+    from metis_lite.scorecard_inputs import with_spending_totals
+
+    property_only = "ifrs-full:PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"
+    combined = "ifrs-full:PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets"
+    rows = [fig("capital_expenditures", YEARS[-1], value, basis=b) for value, b in ((6, property_only), (10, combined))]
+    assert [r["value"] for r in with_spending_totals(rows)] == [10]
 
 
 def _margin_grade(sic, margin, **company):
@@ -2420,6 +2430,13 @@ def test_saved_base_case_price_requires_same_date_currency_and_share_basis():
     for ratio, letter in ((1, "B"), (1.4, "D"), (2, "D"), (3, "F")):
         observed = build(COMPANY, [row], [], valuation=valuation, price={**price, "price": 100 * ratio})
         assert observed["market"]["valuation"]["letter"] == letter
+    # A share count proved by diluted earnings per share rests on a row in dollars a share.
+    eps = fig("diluted_eps", YEARS[-1], 5, unit="USD/shares")
+    counted = {**valuation, "calcs": [{"id": "value_per_share_base", "inputs": [row["id"], eps["id"]]}]}
+    assert build(COMPANY, [row, eps], [], valuation=counted, price=price)["market"]["valuation"]["letter"] == "B"
+    foreign = fig("diluted_eps", YEARS[-1], 5, unit="EUR/shares")
+    counted = {**valuation, "calcs": [{"id": "value_per_share_base", "inputs": [row["id"], foreign["id"]]}]}
+    assert build(COMPANY, [row, foreign], [], valuation=counted, price=price)["market"]["valuation"]["score"] is None
     for mismatch in (
         {"currency": "EUR"},
         {"basis": "split_adjusted"},

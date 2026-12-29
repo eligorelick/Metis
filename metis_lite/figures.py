@@ -417,22 +417,33 @@ def with_treasury_treatment(rows: list[Row], sources: Row, company: Row) -> list
     ]
 
 
-def common_shares(figs: list[Row], end: str) -> Row | None:
-    """Count disjoint filed common classes once and identify any economic-rights qualification."""
-    dated = [r for r in figs if r["period_end"] == end and r["period_type"] == "balance_sheet_date"]
-    parts = [r for r in dated if r["metric"] == "common_shares_outstanding"]
-    return _class_shares(parts, end, figs)
-
-
+SHARE_RIGHTS = ("diluted_eps", "diluted_shares")
 EPS_CENT = 0.005  # half a cent per reported EPS
 EPS_RATIO_SLACK = 0.005  # also require agreement within half a percent for inferred ratios
+ONE_EPS_SLACK = 0.05  # buybacks, new shares and options move a period's average away from a dated count
+
+
+def _one_eps(figures: list[Row], accession: str, count: float) -> list[str]:
+    """Prove that classes have equal rights: one filing gives one diluted EPS, over an average of about all shares."""
+    rows = [r for r in figures if r["metric"] in SHARE_RIGHTS and not r.get("confidence_blocker")
+            and (r.get("authority") or {}).get("accession") == accession]  # fmt: skip
+    rows = [r for r in rows if r["period_end"] == max(row["period_end"] for row in rows)]
+    whole = [r for r in rows if not r["authority"].get("security_class")]
+    averages = [r["value"] for r in whole if r["metric"] == "diluted_shares"]
+    eps = {r["period_start"]: r["value"] for r in whole if r["metric"] == "diluted_eps"}
+    same = [math.isclose(r["value"], eps[r["period_start"]], rel_tol=EPS_RATIO_SLACK, abs_tol=2 * EPS_CENT)
+            for r in rows if r["metric"] == "diluted_eps" and r["period_start"] in eps]  # fmt: skip
+    same += [math.isclose(average, count, rel_tol=ONE_EPS_SLACK) for average in averages]
+    return [r["id"] for r in whole] if averages and eps and all(same) else []
 
 
 def _class_rights(
-    figures: list[Row], source: Row, classes: set[str], end: str
+    figures: list[Row], source: Row, classes: dict[str, float], end: str
 ) -> tuple[dict[str, int], list[str], str] | None:
-    """Reconcile filed equivalents and same-filing EPS before combining classes."""
-    if (equivalent := _equivalent_ratios(figures, source["cik"], classes)) is None:
+    """Reconcile filed equivalents and same-filing EPS before combining classes, given each class's count."""
+    if same := _one_eps(figures, source["accession"], sum(classes.values())):
+        return {}, same, "equal"
+    if (equivalent := _equivalent_ratios(figures, source["cik"], set(classes))) is None:
         return None
     ratios, proof = equivalent
     filed = bool(ratios)
@@ -450,7 +461,7 @@ def _class_rights(
         selected = reconciled_groups(rows, lambda r: r["authority"]["security_class"])
         if not selected:
             return None
-        if set(selected) != classes:
+        if set(selected) != set(classes):
             continue
         if not filed and not seen and any(stop != (r.get("filing_period", stop) if cover else end) for r in rows):
             return None
@@ -527,7 +538,9 @@ def _equivalent_ratios(figs: list[Row], cik: str, active: set[str]) -> tuple[dic
     return {name: n if name == high else 1 for name in active}, proof
 
 
-def _class_shares(dated: list[Row], end: str, figs: list[Row]) -> Row | None:
+def common_shares(figs: list[Row], end: str) -> Row | None:
+    """Count disjoint filed common classes once and identify any economic-rights qualification."""
+    dated = [r for r in figs if r["period_end"] == end and r["period_type"] == "balance_sheet_date"]
     _, rows = _bridge_rows(dated, {"common_shares_outstanding"})
     if {f["authority"]["unit"] for f in rows} != {"shares"} or len({f["authority"]["accession"] for f in rows}) != 1:
         return None
@@ -546,7 +559,7 @@ def _class_shares(dated: list[Row], end: str, figs: list[Row]) -> Row | None:
     parts = list(selected.values())
     if len(classes) > 1 and set(selected) != classes:
         return None
-    active = {name for name, row in selected.items() if row["value"] > 0}
+    active = {name: row["value"] for name, row in selected.items() if row["value"] > 0}
     rights = _class_rights(figs, rows[0]["authority"], active, end) if len(active) > 1 else ({}, [], "")
     if not rights:
         return None

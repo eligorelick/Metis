@@ -197,10 +197,8 @@ def model_basis(figs: list[Row], company: Row, ends: list[dt.date], reported_qua
             reason = "No verified comparable fiscal year"
         elif restriction := valuation_share_restriction(figs):
             reason = NOTES["restricted_shares"].format(restriction=restriction, anchor=anchor)
-        elif any(len(r.get("share_classes", [])) > 1 for r in figs if r["metric"] in GROUPS["shares"]):
-            reason = f"The filings lack a complete dated share count supported by equal, nonzero diluted earnings per share for each outstanding class at {anchor}."
         else:
-            reason = f"No comparable common share count was available at {anchor}"
+            reason = f"Métis could not work out from the filings how many common shares to count at {anchor}."
         result.header["problems"].append(reason)
         return result
     if not bank and not shares.get("diluted") and (extra := dilution(figs)):

@@ -36,9 +36,9 @@ _HOLDER_TREASURY = re.compile(
 
 def class_name(member: str) -> str:
     """Canonicalize the SEC taxonomy's class A/B and generic common members."""
-    name = member.split(":")[-1]
-    letter = re.fullmatch(r"(?:Common)?Class([A-Z])(?:CommonStock)?Member", name)
-    return letter[1] if letter else "common" if name == "CommonStockMember" else member
+    name = re.sub(r"(?:(?:No)?ParValue)?Member$", "", member.split(":")[-1])
+    letter = re.fullmatch(r"(?:Common|Capital)?Class([A-Z])(?:(?:Non)?[Vv]oting)?(?:CommonStock)?", name)
+    return letter[1] if letter else "common" if name == "CommonStock" else member
 
 
 def consolidated_treasury(text: str) -> str:
