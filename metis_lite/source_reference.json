@@ -25,9 +25,16 @@
     "property=\"(?:article:published_time|og:published_time)\"[^>]{0,300}content=\"([^\"]{1,40})\"",
     "content=\"([^\"]{1,40})\"[^>]{0,300}property=\"(?:article:published_time|og:published_time)\"",
     "name=\"(?:date|pubdate|publish-date|parsely-pub-date|dc.date|DC.date.issued)\"[^>]{0,300}content=\"([^\"]{1,40})\"",
-    "\"datePublished\"\\s{0,5}:\\s{0,5}\"([^\"]{1,40})\"",
-    "<time[^>]{0,300}datetime=\"([^\"]{1,40})\""
+    "\"datePublished\"\\s{0,5}:\\s{0,5}\"([^\"]{1,40})\""
   ],
+  "written_dates": [
+    "(?<!\\d)(?P<y>20\\d\\d)[-/.](?P<m>\\d\\d)[-/.](?P<d>\\d\\d)",
+    "(?<![A-Za-z])(?P<m>Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?\\s+(?P<d>\\d{1,2})(?:st|nd|rd|th)?,?\\s+(?P<y>20\\d\\d)",
+    "(?<!\\d)(?P<d>\\d{1,2})(?:st|nd|rd|th)?\\s+(?P<m>Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?,?\\s+(?P<y>20\\d\\d)",
+    "(?<![\\d/.])(?P<m>0?[1-9]|1[0-2])[/.](?P<d>1[3-9]|2\\d|3[01]|(?P=m))[/.](?P<y>20\\d\\d)",
+    "(?<![\\d/.])(?P<d>1[3-9]|2\\d|3[01])[/.](?P<m>0?[1-9]|1[0-2])[/.](?P<y>20\\d\\d)"
+  ],
+  "date_line_words": "\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|published|updated|posted|modified|released?|date|first|last|on|at|by|(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?|[ap]\\.?m\\b\\.?|[ECMP][SD]?T|GMT|UTC|\\d*\\s?mins?|minutes?|read|views?)\\b",
   "web_tool": {
     "name": "fetch_page",
     "description": "Download a web page, save it as text in this run's sources, and return the saved text. Quote passages only from text returned by this tool or read from the saved file. Returns the source id to cite. Long pages are cut; read the saved file with Read for more.",
