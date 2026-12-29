@@ -196,7 +196,7 @@
     "history": "For historical rows, revenue comes from filings. Operating margin and free cash flow to the firm are calculated. Historical cash flow to the firm adds after-tax interest to operating cash flow less capital spending. Operating cash flow can add back noncash stock-based pay. The forecast treats that pay as an operating cost."
   },
   "case_tests": {
-    "stable": "If the initial {0} annualized sales decline eases to zero by the tenth period",
+    "stable": "If the initial {0} annualized sales decline eases to zero by the tenth year",
     "competitive": "If new investment after the forecast earns exactly the cost of capital",
     "taxed": "If profit were taxed at the U.S. federal rate of 21% throughout",
     "note": "The cases carry no assigned probabilities. These sensitivity checks leave the grades unchanged.",
@@ -212,28 +212,32 @@
   },
   "capital_rules": {
     "rate_cap": "The ten-year Treasury yield of {0:g}% on {1}, the market's rate for a long-lived nominal investment, is the most a company can grow forever",
-    "measured": "Net new capital (capital spending less depreciation plus the increase in working capital) per dollar of added sales over the years in which sales grew, ended {0}{1}: the company's own record, used through year ten.",
+    "measured": "Net new capital (capital spending less depreciation plus the increase in working capital) per dollar of added sales over the periods in which sales grew, ended {0}{1}: the company's own record, used through year ten.",
     "continuing": "After year ten new capital earns no more than the cost of capital in the bear case, as if competition removed the company's advantage, while the base and bull cases keep the company's own record, but earn no less than the cost of capital.",
-    "no_growth": "Sales did not grow over the years ended {0}, so the company's own capital per added dollar of sales cannot be measured. New capital earns exactly the cost of capital: the case's after-tax margin divided by the discount rate."
+    "no_growth": "Sales did not grow over the periods ended {0}, so the company's own capital per added dollar of sales cannot be measured. New capital earns exactly the cost of capital: the case's after-tax margin divided by the discount rate."
   },
   "origin_notice": {
     "agents": "It was researched and written by AI agents, and no person reviewed it. Statements can be wrong.",
     "filings": "This report contains filing figures and results calculated from them."
   },
   "missing_spy_closes": "SPY closes on the same dates were not saved, so the market comparison is left out.",
+  "borrowing_cost": {
+    "floor": "the ten-year Treasury yield, because {0} gives only {1:.2f}%",
+    "covered": "Interest over average filed borrowings gives {0:.2f}%, below the ten-year Treasury yield of {1:.2f}%. New debt costs more than older fixed coupons, so the cost of debt is set at that yield and tested up to {2:.2f}%, one point higher.",
+    "thin": "Interest over average filed borrowings gives {0:.2f}%, below the ten-year Treasury yield of {1:.2f}%. New debt costs more than older fixed coupons, so the cost of debt is set at that yield and tested up to {2:.2f}%, the cost of equity, because filed operating profit does not show interest covered {3} times.",
+    "mostly_cash": "Cash is more than half of the market value of the shares and borrowings, so a small change in the share price moves the rate for the business itself a lot.",
+    "unfiled": "the cost of equity, the top of the plausible range, because no comparable interest was filed",
+    "unfiled_note": "No comparable interest expense was filed for {0}, so the cost of debt is set at the cost of equity and tested down to the ten-year Treasury yield."
+  },
   "no_model_rate": {
-    "no_borrowing_cost": "A comparable recent interest expense and carrying borrowing balance are required to derive the cost of capital.",
+    "no_borrowing_cost": "The cost of capital needs a filed borrowing balance at the model date, and shares and borrowings worth more than the cash.",
     "out_of_range": "The derived discount rate falls outside the valuation model's supported range."
   },
   "primary_figure_source": "Primary-issuer figures require a filed observation or verified filing-reader answer.",
   "closed_program": "The program was closed while this report was being made. Press Resume to carry on.",
   "m4_notes": {
+    "unmeasured": "has an effect on the base value per share that cannot be measured",
     "carrying_basis": "Cash and securities outside operations add to enterprise value. Borrowings and senior equity claims reduce it. Operating leases remain in operating profit.",
-    "return_on_equity": "The bank model solves for near-term common ROE with payout and terminal assumptions held fixed. Earnings and book growth follow from ROE and retention, so the share price alone cannot identify a standalone growth rate.",
-    "revenue_growth": "The closing price assumes year-one sales growth of {0}%{1}, against {2}% in the base case, with every other base assumption unchanged.",
-    "above_cap": ", beyond the {0:g}% the forecast allows",
-    "unmatched": "No single {0} from {1:g}% to {2:g}% gives the closing price.",
-    "too_high": " The price assumes wider margins than the company has recorded, returns above the cost of capital beyond year ten, or a lower cost of capital.",
     "date_gap": "The forecast starts with the full fiscal year after {opened}, with net cash of that date, because comparable interim sales and operating profit were unavailable. The time from then to {measured}",
     "calendar": "Projected fiscal year ends use the month and day of the last filed fiscal close, {close}.",
     "unaligned": "Aligned operating profit and sales are unavailable for the fiscal year ended {end}.",
@@ -392,6 +396,7 @@
   },
   "short_price_history": "Less than a year of comparable closes, stale prices or a trading gap prevents a full-year return.",
   "valuation_limit": "Scenario values use dated common shares and assumptions measured from the company's filings and dated market data. The equity risk premium is a fixed convention.",
+  "range_record": "The cases use three years of history. In a test on past filings of 162 companies, operating profit ended inside the range of three such years 44%, 40% and 37% of the time after one, three and five years, and sales 34%, 38% and 38%. Failed companies are under-represented, so their real record is worse. This tests the growth and margin cases, not the value per share.",
   "filing_limits": {
     "derived_operating_income": "The income statement prints no operating income line. The report works it out from gross profit and the filed operating lines, which reconcile to income before income taxes.",
     "tax_signs_fixed": "Income tax shown in brackets was treated as an expense where it reconciles to filed net income."
@@ -646,8 +651,8 @@
   "driver_requirements": {
     "revenue_growth": "two consecutive years of comparable filed revenue",
     "operating_margin": "a year of filed operating profit and revenue for the same period",
-    "tax_rate": "a year of filed income tax, paid or expensed, on positive pretax income",
-    "reinvestment_per_added_sales": "a year of filed capital spending, depreciation and working-capital changes with positive after-tax operating profit, and comparable revenue growth for the same year",
+    "tax_rate": "a year of filed income tax, paid or expensed, on positive pretax income among the latest three",
+    "reinvestment_per_added_sales": "a year of filed capital spending, depreciation and working-capital changes, and comparable revenue growth for the same year",
     "discount_rate": "a dated Treasury yield, the share's beta and a comparable closing price",
     "cost_of_equity": "a dated Treasury yield, the share's beta and a comparable closing price",
     "terminal_growth": "a dated Treasury yield and the company's revenue growth",
@@ -660,12 +665,22 @@
     "valuation": "The grade compares the {price[date]} close of ${price[price]} with the unrounded case values on {model_date}. The price divided by the base value is ${price[price]} ÷ ${per_share}. The price came from {price[source]}.",
     "technicals": "The calculation uses {observations} split-adjusted closes from {source}. The calendar anniversary is {anniversary}. The return uses the close of {opening} on {start} and {closing} on {end}, in {currency}. Divide the ending price by the opening price, subtract one and multiply by 100. Dividends are excluded."
   },
+  "return_test": {
+    "title": "Yearly return the close gives if the base case comes true",
+    "how": "Vary only the discount rate until the base cash flows are worth the close.",
+    "on": ["on the whole business", "on the shares"],
+    "found": "At the {0} close, the yearly return {1}, if the base case came true, is {2}.",
+    "none": "The {0} close is {1} the base case gives at a yearly return {2} from {3} to {4}.",
+    "required": "The model requires {0}.",
+    "more": " The price assumes more than the base case."
+  },
   "price_test": {
-    "revenue_growth": "The model compounds the annual rate over the first forecast period. Growth then moves to the base long-run rate by period ten. Rates beyond the forecast cap are shown only for comparison.",
+    "revenue_growth": "The model compounds the annual rate over the first forecast period. Growth then moves with time to the base long-run rate, which applies from the tenth year. Rates beyond the forecast cap are shown only for comparison.",
     "return_on_equity": "The model varies the target around year five, then moves returns to the cost of equity by period ten. The share price alone cannot identify a standalone growth rate."
   },
   "driver_uses": {
-    "revenue_growth": "Growth beyond 20% either way is held at 20%, because such rates rarely last. Year-one growth then moves in equal steps to the long-run growth rate by year ten",
+    "accrual": "Cash taxes do not give a usable rate for each of the latest three years, so the filed tax expense is used",
+    "revenue_growth": "Growth beyond 20% either way is held at 20%, because such rates rarely last. Growth then moves evenly with time to the long-run rate, which applies from the tenth year",
     "operating_margin": "The margin starts at the latest twelve months' and moves in equal steps to the case margin by year five, so a single unusual year neither sets the base case nor is ignored",
     "return_on_equity": "Return on equity starts at the latest year's and moves to the case value by year five, then to the cost of equity by year ten, as competition erodes returns above it",
     "payout_rate": "Payout is a policy rather than a result, so the cases differ by return on equity instead"

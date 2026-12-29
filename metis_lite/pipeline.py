@@ -62,6 +62,7 @@ from .publication import VERSION as PUBLICATION_VERSION
 from .reference_data import FILING_REFERENCE, REPORT_LABELS, company_playbook
 from .report import shown_rivals
 from .report_inputs import read as _read
+from .scenario_model import ModelBasis
 from .writer_review import (
     _names,
     _resume_writer_review,
@@ -438,7 +439,7 @@ def estimate(
         if basis.header.get("shares"):
             if not materialize or first_date != basis.header["valuation_date"]:
                 price = get_price(run_dir, company, basis.header)
-            record = estimate_market_rate(run_dir, company, eligible, hist, basis.header, price, materialize)
+            record = estimate_market_rate(run_dir, company, eligible, hist, basis, price, materialize)
     if note := market.split_note(run_dir, basis.header, company):  # values per share would predate the split
         basis.header["problems"].append(note)
     rate = record.get("rate") and {**record["rate"], "risk_free": record["treasury"]}  # sets long-run growth
@@ -455,12 +456,12 @@ def estimate(
 
 
 def estimate_market_rate(
-    run_dir: Path, company: Row, figs: list[Row], hist: list[Calc], basis: Row, price: Row, materialize: bool
+    run_dir: Path, company: Row, figs: list[Row], hist: list[Calc], basis: ModelBasis, price: Row, materialize: bool
 ) -> Row:
     """Price the model's share and debt basis from a comparable quote and dated financing inputs."""
-    date = basis["valuation_date"]
+    date, bridge = basis.header["valuation_date"], basis.opening.bridge if basis.opening else {}
     if not price.get("error") and not (
-        company.get("reporting_currency", "USD") == "USD" and scenario_model.comparable_model_quote(basis, price)
+        company.get("reporting_currency", "USD") == "USD" and scenario_model.comparable_model_quote(basis.header, price)
     ):
         price = {"error": "A comparable USD as-traded close on the model's economic-share basis is required."}
     if price.get("error") == market.VENUE_MISMATCH:
@@ -471,7 +472,8 @@ def estimate_market_rate(
     if "raw" in beta and beta.get("estimator_version") != market.BETA_VERSION:
         beta = {"error": "The current estimator requires newly captured beta evidence in a new report directory."}
     rates = get_yield(run_dir, date) if not (price.get("error") or beta.get("error")) else {}
-    return market_metrics.model_capital(figs, hist, basis, price, rates, beta, research.bank_method(company))
+    bank = research.bank_method(company)
+    return market_metrics.model_capital(figs, hist, basis.header, price, rates, beta, bank, bridge)
 
 
 def _reader_figures(

@@ -125,9 +125,8 @@ def summarize(
                 key: valuation.get(key)
                 for key in (
                     "method",
-                    "measurement_date",
+                    "valuation_date",
                     "fiscal_anchor",
-                    "base_period",
                     "start_note",
                     "research_only",
                     "problems",

@@ -1150,8 +1150,8 @@ def test_cash_generation_sums_separately_filed_investing_lines(
     assert fcf.value == cfo[-1] * 1000 - capex and refs <= set(fcf.inputs)
     notes = []
     assert pipeline.contexts.checked([fcf], rows, notes) == [fcf], notes
-    [investment] = scenario_drivers.observations(rows, years[-1], False)["reinvestment_rate"]
-    assert investment["amount"] == capex - 2000 and refs <= set(investment["inputs"])
+    [investment] = scenario_drivers.observations(rows, years[-1], False)["new_capital"]
+    assert investment["value"] == capex - 2000 and refs <= set(investment["inputs"])
 
 
 @pytest.mark.parametrize(

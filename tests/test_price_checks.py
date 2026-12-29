@@ -63,6 +63,11 @@ def quote(price, day=CLOSE_DATE):
     )
 
 
+def implied(val, close):
+    """Solve the driver the report shows and return only the match."""
+    return scenario_model.price_match(val, close, *scenario_model.price_driver(val["scenarios"]["base"]))[0]
+
+
 def evidence():
     return {key: {} for key in ("calc:value_per_share_base", "calc:value_per_share_lower", "calc:fiscal_close_price")}
 
@@ -80,13 +85,13 @@ def test_implied_driver_reproduces_a_dated_stub_price_without_mutating_the_model
         rows = valuation.dcf_rows(100, 0.13, dict(drivers, revenue_growth=target), fraction, revenue_ytd=68)
         total = sum(valuation.present_value(rows, 9, 3, "fcff")) - 15
     assert total > 0
-    assert scenario_model.implied_driver(val, total / 10) == pytest.approx(target, abs=1e-8)
+    assert implied(val, total / 10) == pytest.approx(target, abs=1e-8)
     assert val == saved
 
 
 @pytest.mark.parametrize("price", [0, -1, float("inf"), float("nan"), 1e12])
 def test_an_unusable_or_unreachable_price_has_no_implied_driver(price):
-    assert scenario_model.implied_driver(model(), price) is None
+    assert implied(model(), price) is None
 
 
 def test_ambiguous_price_has_no_single_implied_driver(monkeypatch):
@@ -94,7 +99,8 @@ def test_ambiguous_price_has_no_single_implied_driver(monkeypatch):
         return 1 + changes["revenue_growth"] ** 2
 
     monkeypatch.setattr(scenario_model, "case_price", two_solutions)
-    assert scenario_model.implied_driver(model(), 5) is None
+    match, relation = scenario_model.price_match(model(), 5, "revenue_growth", -30.0, 60.0)
+    assert match is None and relation == "matched by no single value"
 
 
 def test_solver_rejects_discontinuities_and_accepts_endpoints():
@@ -108,7 +114,8 @@ def comparison(bank=False, latest_day=CLOSE_DATE):
     val = model(bank=bank)
     price = val["scenarios"]["base"]["per_share"]
     old = quote(price, DISCOUNT_DATE)
-    scenario_model.add_market_cross_checks(val, old)
+    val["market_rate"] = {"treasury": {"rate": 5.0}}
+    scenario_model.add_market_cross_checks(val, old, [])
     recent = quote(price if latest_day == DISCOUNT_DATE else 1.4 * price, latest_day)
     grade = dict(status="graded", inputs=[{"price": recent}], price_date=latest_day)
     return val, grade
@@ -297,13 +304,13 @@ def test_the_historical_price_reuses_the_verified_solution(monkeypatch):
     val, grade = comparison()
     ev = evidence()
     ev["calc:implied_revenue_growth"] = val["calcs"][-1]
-    real = scenario_model.implied_driver
+    real = scenario_model.price_match
 
-    def check(model, price):
+    def check(model, price, *tested):
         assert price == grade["inputs"][0]["price"]["price"]
-        return real(model, price)
+        return real(model, price, *tested)
 
-    monkeypatch.setattr(scenario_model, "implied_driver", check)
+    monkeypatch.setattr(scenario_model, "price_match", check)
     assert 'data-c="calc:implied_revenue_growth"' in report.market_block(val, grade, ev)
 
 
@@ -315,7 +322,8 @@ def test_duplicate_close_is_shown_once_and_missing_history_does_not_block_the_gr
 
 
 @pytest.mark.parametrize(
-    ("growth", "expected"), [(-24.0, "outside"), (22.5, "outside"), (8.0, ""), (72.0, "No single match")]
+    ("growth", "expected"),
+    [(-24.0, "outside"), (22.5, "outside"), (8.0, ""), (72.0, "above every value from -30% to 60%")],
 )
 def test_price_comparison_labels_extrapolation_and_does_not_invent_a_solution(growth, expected):
     val, grade = comparison()
@@ -326,6 +334,33 @@ def test_price_comparison_labels_extrapolation_and_does_not_invent_a_solution(gr
     assert ("outside" in page) == (expected == "outside")
     assert ("calc:grade_implied" in ev) == (growth <= 60)
     assert "assumes wider margins" not in page
+
+
+@pytest.mark.parametrize("bank", [False, True])
+@pytest.mark.parametrize(
+    ("rate", "expected"),
+    [(12.0, ""), (4.5, "assumes more than the base case"), (3.9, "above every value"), (55.0, "below every value")],
+)
+def test_the_required_return_stands_beside_the_one_the_price_implies(bank, rate, expected):
+    # The base case at another discount rate gives the price at which its own cash flows return that rate.
+    val, grade = comparison(bank)
+    name, growth, required = (
+        ("cost_of_equity", "long_term_growth", 10) if bank else ("discount_rate", "terminal_growth", 9)
+    )
+    if rate < 4:  # within one point of 3% long-run growth no value exists, so ask for more than the 4% value
+        price = 2 * scenario_model.case_price(val, "base", **{name: 4.0})
+    else:
+        price = scenario_model.case_price(val, "base", **{name: rate})
+    grade["inputs"][0]["price"]["price"] = price
+    ev = evidence()
+    page = report.market_block(val, grade, ev)
+    assert f"The model requires {required}.0%" in page and expected in page
+    assert ("on the shares" in page) == bank and ("on the whole business" in page) != bank
+    if 4 <= rate <= 50:
+        assert ev["calc:grade_return"]["value"] == pytest.approx(rate) and f"{rate:.1f}%" in page
+    else:
+        assert "calc:grade_return" not in ev
+    assert ("more than the base case" in page) == (rate < 5)
 
 
 def test_unbound_or_withheld_data_never_yield_a_price_test():
@@ -347,7 +382,7 @@ def test_operating_cases_show_terminal_dependence_and_isolate_one_change_at_a_ti
     ev = evidence()
     page = report_presentation.case_block(val, ev)
     assert "after the forecast" in page and "cost of capital" in page
-    assert "zero by the tenth period" in page
+    assert "zero by the tenth year" in page
     assert "probabilities" in page
     base, bear = (val["scenarios"][name] for name in ("base", "lower"))
     assert bear["per_share"] == 0
@@ -383,7 +418,7 @@ def test_display_rounding_does_not_change_the_side_of_the_grade_boundary(close, 
 def test_diagnostics_do_not_claim_an_operating_sensitivity_for_banks_missing_evidence_or_flat_sales():
     for val, ev in [(model(bank=True), evidence()), (model(), {}), (model(initial=0), evidence())]:
         page = report_presentation.case_block(val, ev)
-        assert "zero by the tenth period" not in page
+        assert "zero by the tenth year" not in page
         assert "calc:stable_lower" not in ev
         if "equity_bridge" not in val:
             assert "calc:terminal_share_base" not in ev and "calc:competitive_base" not in ev

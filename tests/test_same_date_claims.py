@@ -2,6 +2,7 @@ import hashlib
 import json
 
 import pytest
+from test_calc import a_beta
 from test_scorecard import COMPANY, factors, fig
 
 from metis_lite.binding import _bridge_amount
@@ -725,7 +726,7 @@ def test_bridge_binding_recomputes_parts_and_accepts_windows_newlines():
         assert _bridge_amount(dict(context=context), {**authority, "passage": passage}, source) == expected
 
 
-def test_cash_paid_for_interest_does_not_establish_accrual_borrowing_cost():
+def test_cash_paid_for_interest_sets_the_cost_of_debt_only_without_a_filed_expense():
     debt = dict(
         id="debt",
         metric="statement_debt",
@@ -747,9 +748,14 @@ def test_cash_paid_for_interest_does_not_establish_accrual_borrowing_cost():
     )
     cap = Calc("market_value", "Market equity", 100_000, "usd", "", [])
     rf = {"date": "2026-05-29", "rate": 4.3}
-    beta = {"raw": 1, "weeks": 52, "end": "2026-05-29"}
+    beta = a_beta(1, "2026-05-29")
     got = cost_of_capital([debt, cash], None, cap.value, rf, beta, False)
-    assert next(c for c in got if c.id == "cost_of_debt").formula.startswith("the cost of equity")
+    kd = next(c for c in got if c.id == "cost_of_debt")
+    # 323 paid on 7,942 owed is 4.07%, below the 4.3% yield, which is still nearer than the cost of equity.
+    assert kd.value == 4.3 and "4.07%" in kd.estimate and "cash interest paid" in kd.formula
+    expense = {**cash, "id": "interest", "metric": "interest_expense", "value": 400}
+    got = cost_of_capital([debt, cash, expense], None, cap.value, rf, beta, False)
+    assert next(c for c in got if c.id == "cost_of_debt").value == 400 / 7942 * 100
 
 
 def test_capital_cost_uses_comparable_trailing_interest_at_quarter():
@@ -785,11 +791,11 @@ def test_capital_cost_uses_comparable_trailing_interest_at_quarter():
     ]
     cap = Calc("market_value", "Market equity", 1000, "usd", "", [])
     rf = {"date": "2026-07-24", "rate": 4.3}
-    beta = {"raw": 1, "weeks": 52, "end": "2026-07-24"}
+    beta = a_beta(1, "2026-07-24")
     result = cost_of_capital(fs, None, cap.value, rf, beta, False)
     kd = next(c for c in result if c.id == "cost_of_debt")
-    assert kd.inputs == ["fy", "cur", "prev", "debt"]
-    assert kd.value == 464 / 33366 * 100
+    assert kd.inputs == ["calc:risk_free_rate", "fy", "cur", "prev", "debt"]
+    assert kd.value == 4.3 and f"{464 / 33366 * 100:.2f}%" in kd.estimate
     fs[2]["definition"] = "FinancingInterestExpense"
     financing = next(c for c in cost_of_capital(fs, None, cap.value, rf, beta, False) if c.id == "cost_of_debt")
     assert financing.formula.startswith("the cost of equity")
@@ -804,21 +810,23 @@ def test_capital_cost_uses_comparable_trailing_interest_at_quarter():
     ]
     result = cost_of_capital(fs + statement, None, cap.value, rf, beta, False)
     kd = next(c for c in result if c.id == "cost_of_debt")
-    assert kd.inputs == ["statement_fy", "statement_cur", "statement_prev", "debt"]
+    assert kd.inputs == ["calc:risk_free_rate", "statement_fy", "statement_cur", "statement_prev", "debt"]
 
 
 @pytest.mark.parametrize(
     ("fiscal", "anchor", "expense", "debt", "expected"),
     [
         # NKE FY2026 10-K 0000320187-26-000088 and 1Q 10-Q 0000320187-26-000193.
-        ("2026-05-31", "2026-08-31", 228, 7942, 228 / 7942 * 100),
+        ("2026-05-31", "2026-08-31", 228, 7942, 228 / ((7961 + 7942) / 2) * 100),
         # COST FY2026 10-K 0000909832-26-000093, a same-year control.
         ("2026-08-30", "2026-08-30", 145, 6162, 145 / 6162 * 100),
         # DIS FY2026 10-K 0001744489-26-000066, a dated gross-interest comparison.
         ("2026-10-03", "2026-10-03", 1906, 44473, 1906 / 44473 * 100),
     ],
 )
-def test_cost_of_debt_uses_latest_fiscal_closing_debt_as_quarter_fallback(fiscal, anchor, expense, debt, expected):
+def test_cost_of_debt_uses_the_borrowings_of_the_latest_fiscal_year_as_quarter_fallback(
+    fiscal, anchor, expense, debt, expected
+):
     from test_calc import fig as calc_fig
 
     from metis_lite.market_metrics import derived_rate
@@ -832,15 +840,13 @@ def test_cost_of_debt_uses_latest_fiscal_closing_debt_as_quarter_fallback(fiscal
         figs[1]["period_start"] = "2025-06-01"
         figs.extend([opening, calc_fig("statement_debt", anchor, 7893, "balance_sheet_date")])
     calcs = cost_of_capital(figs, None, 100_000, {"date": anchor, "rate": 4},
-                            {"raw": 1, "weeks": 52, "end": anchor}, False, model_date=anchor)  # fmt: skip
+                            a_beta(1, anchor), False, model_date=anchor)  # fmt: skip
     kd = next(c for c in calcs if c.id == "cost_of_debt")
-    assert kd.value == pytest.approx(expected)
+    assert kd.value == pytest.approx(max(expected, 4))
     rate = derived_rate(calcs, False)
-    if anchor != fiscal:
-        assert fiscal in rate["estimate"] and anchor in rate["estimate"]
-        assert rate["uncertainty"] > 0
-    elif expected < 4:  # COST's older fixed coupons sit below the 4% Treasury yield, so that range is tested.
-        assert "below the risk-free rate of 4.00%" in rate["estimate"] and rate["uncertainty"] > 0
+    assert fiscal in kd.formula
+    if expected < 4:  # older fixed coupons sit below the 4% Treasury yield
+        assert f"{expected:.2f}%" in rate["estimate"] and rate["uncertainty"] > 0
     else:
         assert "estimate" not in rate
 

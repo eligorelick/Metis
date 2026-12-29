@@ -1,6 +1,7 @@
 """Presentation-zero examples modeled on saved issuer filings."""
 
 import pytest
+from test_calc import a_beta
 from test_scorecard import COMPANY, factors, fig
 
 from metis_lite import scenario_model
@@ -264,7 +265,7 @@ def test_zero_revolver_with_prior_borrowing_family_facts(tmp_path, tag, value, s
     figures, bridge, _ = report(tmp_path, hidden=fact("LineOfCredit", 0), structured=rows)
     assert bridge["claims"]["carrying borrowings"]["state"] == state
     assert bridge["claims"]["finance leases"]["state"] == "bounded"
-    rates = cost_of_capital(figures, None, 1000, {"date": END, "rate": 4}, {"raw": 1, "weeks": 52, "end": END}, False)
+    rates = cost_of_capital(figures, None, 1000, {"date": END, "rate": 4}, a_beta(1, END), False)
     rate = next((r for r in rates if r.id == "cost_of_capital"), None)
     assert bool(rate) == (state == "established_zero")
     if rate:

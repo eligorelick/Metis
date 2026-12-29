@@ -284,7 +284,7 @@ def test_estimated_historical_balance_displays_sensitivity_beside_component() ->
         "equity_bridge": {"components": [row]},
         "scenarios": {k: case for k in ("lower", "base", "upper")},
         "assumptions": {},
-        "assumption_coverage": {"counts": {}, "fields": 0, "universe": "test"},
+        "assumption_coverage": {"counts": {}, "fields": 0},
     }
     rendered = report_presentation.case_block(val, {})
     assert "carrying borrowings $0 as of 2025-12-31." in rendered

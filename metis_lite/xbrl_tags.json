@@ -362,7 +362,8 @@
       "diluted_eps",
       "depreciation_amortization",
       "operating_cash_flow",
-      "capital_expenditures"
+      "capital_expenditures",
+      "working_capital_investment"
     ],
     "bank_part_year": [
       "net_interest_income",

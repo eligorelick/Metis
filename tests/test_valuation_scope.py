@@ -430,3 +430,145 @@ def test_a_single_count_at_the_close_is_not_called_missing():
         n for n in value([*rows, share_count("2025-12-31", 100)], "2026-03-31")["estimates"] if "Shares issued" in n
     ]
     assert "no two comparable share counts" in note and "or earlier" not in note
+
+
+def drivers_from(years, end):
+    """Forecast drivers from filed years, each a (start, end, metrics) triple, at a 9% rate and a 4.5% Treasury yield."""
+    rows = [
+        fig(metric, close, amount, start=start) for start, close, flows in years for metric, amount in flows.items()
+    ]
+    history = scenario_drivers.observations(scenario_drivers.eligible(rows, COMPANY), end, False, COMPANY)
+    rate = dict(name="discount_rate", base=9.0, derived=True, evidence=["calc:k"], reason="market",
+                risk_free=dict(rate=4.5, date=end))  # fmt: skip
+    return scenario_drivers.scenario_assumptions(history, False, "2026-12-02", rate)
+
+
+def filed_year(sales, capital, pretax=100, tax=21, profit=100):
+    """One year whose capital spending less depreciation, plus working capital, is the given net new capital."""
+    return dict(revenue=sales, operating_income=profit, pretax_income=pretax, income_tax_expense=tax,
+                capital_expenditures=capital + 30, depreciation_amortization=40, working_capital_investment=10)  # fmt: skip
+
+
+def test_new_capital_counts_every_growth_year_whatever_its_tax_or_profit():
+    # Sales grew 100 a year on new capital of 20, 50 and 80. One year made a loss and one paid half its profit in tax,
+    # and neither changes what was spent: 150 of capital for 300 of added sales is 50%.
+    flows = [filed_year(1000, 10), filed_year(1100, 20, pretax=-15, tax=2, profit=-5), filed_year(1200, 50, tax=50),
+             filed_year(1300, 80)]  # fmt: skip
+    years = [(f"{y}-01-01", f"{y}-12-31", row) for y, row in zip(range(2022, 2026), flows, strict=True)]
+    capital = drivers_from(years, "2025-12-31")["reinvestment_per_added_sales"]
+    assert [capital[case] for case in ("lower", "base", "upper")] == pytest.approx([50, 50, 50])
+    assert "ended 2023-12-31, 2024-12-31 and 2025-12-31" in capital["reason"]
+
+
+def test_a_53_week_year_adds_sales_at_its_weekly_rate():
+    # Sales of 100, 101 and 102 a week over 52, 53 and 52 weeks are filed as 5,200, 5,353 and 5,304. The last total is
+    # smaller only because its year is a week shorter. Each year adds 1 a week, 52 over a normal year, on capital of 26.
+    years = [("2022-08-29", "2023-08-27", filed_year(5200, 10)), ("2023-08-28", "2024-09-01", filed_year(5353, 26)),
+             ("2024-09-02", "2025-08-31", filed_year(5304, 26))]  # fmt: skip
+    capital = drivers_from(years, "2025-08-31")["reinvestment_per_added_sales"]
+    assert capital["base"] == pytest.approx(100 * (26 + 26) / (52 + 52))
+    assert "did not grow" not in capital["reason"]
+
+
+def taxed_years(first, *flows):
+    """Consecutive calendar years of $1,000 sales and $100 pretax income taxed at 20, with each year's own amounts."""
+    usual = dict(revenue=1000, pretax_income=100, income_tax_expense=20)
+    return [(f"{y}-01-01", f"{y}-12-31", {**usual, **flow}) for y, flow in enumerate(flows, first)]
+
+
+def test_a_small_affiliate_result_keeps_the_cash_taxes_and_a_large_gap_says_why_not():
+    # Pretax income of 100 less tax of 20 leaves 80. An affiliate's 0.5 below the tax line is no other business, so cash
+    # taxes of 14, 15 and 16 give rates of 14% to 16%. A gap of 10 can be a discontinued business that paid some of them.
+    def tax_with(profit):
+        flows = [dict(cash_taxes=paid, consolidated_profit=profit) for paid in (14, 15, 16)]
+        return drivers_from(taxed_years(2023, *flows), "2025-12-31")["tax_rate"]
+
+    kept, dropped = tax_with(80.5), tax_with(70)
+    assert [kept[case] for case in ("lower", "base", "upper")] == [16, 15, 14] and "cash" in kept["reason"]
+    assert [dropped[case] for case in ("lower", "base", "upper")] == [20, 20, 20]
+    assert "Cash taxes do not give a usable rate for each of the latest three years" in dropped["reason"]
+    assert [round(row["value"]) for row in dropped["rejected_observations"]] == [14, 15, 16]
+    assert all("more than 2% of pretax income" in row["rejection"] for row in dropped["rejected_observations"])
+
+
+def test_the_tax_rate_comes_from_recent_years():
+    # The company renames its cash-tax line in 2025, so neither line covers 2023 to 2025. The filed tax expense does.
+    older = [dict(cash_taxes_paid=paid) for paid in (10, 11, 12, 13, 14)]
+    tax = drivers_from(taxed_years(2020, *older, dict(cash_taxes=15)), "2025-12-31")["tax_rate"]
+    assert tax["base"] == 20 and "2023-12-31, 2024-12-31 and 2025-12-31" in tax["reason"]
+    # After three years of losses the last tax rate is too old to use, and the valuation says what is missing.
+    lost = [dict(pretax_income=-50, income_tax_expense=1)] * 3
+    assert "tax_rate" not in drivers_from(taxed_years(2021, {}, {}, *lost), "2025-12-31")
+
+
+def interim(year, close="09-30", **flows):
+    """Filed amounts from the fiscal opening to an interim close."""
+    return [fig(metric, f"{year}-{close}", amount, "year_to_date") for metric, amount in flows.items()]
+
+
+def test_growth_and_new_capital_both_count_the_months_since_the_fiscal_year():
+    # Sales of 1,010 against 925 grew 9.19% in nine months. Those months spent 90 against depreciation of 30, and working
+    # capital took 20 against 8 a year earlier and 0 in fiscal 2025: 12 over the trailing year, 12 x 273 / 365 = 8.98 of
+    # it in these months. Fiscal 2024 and 2025 spent 1% of sales, 11.7 and 12.6, to add 90 each. So the record is
+    # (11.7 + 12.6 + 60 + 8.98) / (90 + 90 + 85) = 35.2%.
+    now = interim(2026, capital_expenditures=90, depreciation_amortization=30, working_capital_investment=20)
+    before = interim(2025, working_capital_investment=8)
+    result = value(issuer(*now, *before))["assumptions"]
+    growth, capital = result["revenue_growth"], result["reinvestment_per_added_sales"]
+    assert [growth[case] for case in ("lower", "base", "upper")] == pytest.approx(
+        [100 * 90 / 1170, 100 / 12, 100 * 85 / 925]
+    )
+    assert capital["base"] == pytest.approx(100 * (11.7 + 12.6 + 60 + 12 * 273 / 365) / 265)
+    for reason in (growth["reason"], capital["reason"]):
+        assert "2024-12-31, 2025-12-31 and 2026-09-30 (year to date)" in reason
+    assert "fiscal-year revenue" in growth["reason"]
+
+
+@pytest.mark.parametrize("missing", ["capital_expenditures", "depreciation_amortization", "working_capital_investment"])
+def test_without_the_capital_of_the_newest_months_their_growth_is_left_out_too(missing):
+    flows = dict(capital_expenditures=90, depreciation_amortization=30, working_capital_investment=20)
+    now = interim(2026, **{metric: amount for metric, amount in flows.items() if metric != missing})
+    result = value(issuer(*now, *interim(2025, working_capital_investment=8)))["assumptions"]
+    assert result["revenue_growth"]["upper"] == pytest.approx(100 * 90 / 1080)
+    assert result["reinvestment_per_added_sales"]["base"] == pytest.approx(100 * (10.8 + 11.7 + 12.6) / (80 + 90 + 90))
+    assert "2026-09-30 (trailing twelve months)" in result["operating_margin"]["reason"]  # the margin needs no capital
+
+
+def test_one_quarter_is_too_short_to_measure_growth():
+    rows = issuer(interim=False)
+    for year, sales in ((2025, 300), (2026, 240)):
+        rows += interim(year, "03-31", revenue=sales, operating_income=sales * 0.15, capital_expenditures=20,
+                        depreciation_amortization=10, working_capital_investment=0)  # fmt: skip
+    rows += [*balance("2026-03-31", 240), fig("common_shares_outstanding", "2026-03-31", 100, "balance_sheet_date")]
+    rows = [r for r in rows if r["period_end"] != QUARTER]
+    growth = value(rows, "2026-03-31")["assumptions"]["revenue_growth"]
+    assert growth["lower"] > 0 and "year to date" not in growth["reason"]
+
+
+def value_at(rate, **extra):
+    """The issuer's valuation at another discount rate, with the 4.5% Treasury yield unchanged."""
+    capital = dict(capital_expenditures=90, depreciation_amortization=30, working_capital_investment=20)
+    rows = input_confidence.assess(
+        issuer(*interim(2026, **capital), *interim(2025, working_capital_investment=8)), COMPANY
+    )
+    usable = scenario_drivers.eligible(rows, COMPANY, None, comparatives=True)
+    rate = dict(name="discount_rate", base=rate, derived=True, evidence=["calc:k"], reason="market",
+                risk_free=dict(rate=4.5, date=QUARTER), **extra)  # fmt: skip
+    return scenario_model.build(scenario_model.model_basis(usable, COMPANY, [], QUARTER, None), COMPANY, rate)
+
+
+def test_a_doubtful_borrowing_cost_is_tested_one_way_with_the_capital_it_implies():
+    # The base record of new capital is held to what earns the cost of capital, so another rate moves that limit too.
+    # The model's own value at the tested rate is the answer to compare with.
+    middle, higher = base(value_at(9.0)), base(value_at(9.2))
+    result = value_at(9.0, estimate="Doubtful.", uncertainty=0.2)
+    (note,) = [n for n in result["estimates"] if "borrowing cost" in n]
+    assert f"up to {100 * (1 - higher / middle):.1f}%" in note
+    rates = dict(zip(result["sensitivity"]["rates"], result["sensitivity"]["per_share"], strict=True))
+    assert rates[10.0][1] == pytest.approx(base(value_at(10.0)))
+
+
+def test_a_test_without_a_value_is_reported_in_words():
+    # At 5.2% the rate is within one point of the 4.5% long-run growth, so no stable value exists to compare with.
+    (problem,) = value_at(9.0, estimate="Doubtful.", uncertainty=-3.8)["problems"]
+    assert "cannot be measured" in problem and "inf" not in problem

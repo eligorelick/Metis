@@ -306,13 +306,21 @@ def test_figure_checks_catch_figures_that_do_not_fit_together() -> None:
     assert len(notes) == 2 and "Net income divided by diluted shares" in notes[0] and "fivefold" in notes[1]
 
 
+def a_beta(raw: float, end: str) -> dict[str, Any]:
+    """A measured beta with the fields the pipeline always saves."""
+    return dict(
+        raw=raw, weeks=260, end=end, index="SPY", source="a price source", observations=[{"start_date": "2021-11-12"}]
+    )
+
+
 def cost(figs: list[dict[str, object]], bank: bool = False, **over: object) -> dict[str, filing_figures.Calc]:
     hist = financial_history.history(figs, bank)  # type: ignore[arg-type]
     cap = filing_figures.Calc("market_value", "Filed shares times price", 260.0, "usd", "10 Ã— 26", ["shares", "close"])
     rates = {"rate": 4.0, "date": "2026-11-17", "source": "a rates source", **over}
-    beta = {"raw": 1.5, "weeks": 260, "end": "2026-11-14", "index": "an index", "source": "a price source"}
     tax = max((c for c in hist if c.id.startswith("tax_rate_")), key=lambda c: c.id, default=None)
-    return {c.id: c for c in market_metrics.cost_of_capital(figs, tax, cap.value, rates, beta, bank)}  # type: ignore[arg-type]
+    return {
+        c.id: c for c in market_metrics.cost_of_capital(figs, tax, cap.value, rates, a_beta(1.5, "2026-11-14"), bank)
+    }  # type: ignore[arg-type]
 
 
 def test_cost_of_capital_from_market_data() -> None:
@@ -322,21 +330,21 @@ def test_cost_of_capital_from_market_data() -> None:
     beta = 0.67 * 1.5 + 0.33
     assert found["equity_beta"].value == pytest.approx(beta)
     assert found["cost_of_equity"].value == pytest.approx(4 + beta * 5)
-    assert found["cost_of_debt"].value == pytest.approx(5.0)  # interest of 1 on debt of 20
+    assert found["cost_of_debt"].value == pytest.approx(1 / 17.5 * 100)  # interest of 1 on debt of 15, then 20
     weight = 260 / 280  # market value of the shares over that plus the debt
-    assert found["cost_of_capital"].value == pytest.approx(weight * (4 + beta * 5) + (1 - weight) * 5 * 0.75)
+    assert found["cost_of_capital"].value == pytest.approx(weight * (4 + beta * 5) + (1 - weight) * 1 / 17.5 * 75)
     assert "cost of equity x 92.9% + cost of debt x (1 - tax rate) x 7.1%" in found["cost_of_capital"].formula  # 100%
     rate = market_metrics.derived_rate(list(found.values()), bank=False)
     assert rate and rate["name"] == "discount_rate" and rate["lower"] == rate["base"] == rate["upper"] == 10.2
     assert rate["derived"] and "calc:cost_of_capital" in rate["evidence"] and "calc:equity_beta" in rate["evidence"]
     no_interest = cost([f for f in figs if f["metric"] != "interest_expense"])
-    # Without comparable interest expense, the cost of debt sits at the top of its plausible range and the
-    # whole range from the risk-free rate to the cost of equity is carried to the materiality test.
+    # Without filed interest, the cost of debt sits at the cost of equity, the top of its plausible range, and the
+    # materiality test goes down from there to the risk-free rate.
     unfiled = no_interest["cost_of_debt"]
     assert unfiled.value == no_interest["cost_of_equity"].value and unfiled.estimate
-    assert unfiled.uncertainty == pytest.approx(no_interest["cost_of_equity"].value - 4)
+    assert unfiled.uncertainty == pytest.approx(4 - no_interest["cost_of_equity"].value)
     assert no_interest["cost_of_capital"].uncertainty == pytest.approx((1 - weight) * 0.75 * unfiled.uncertainty)
-    missing = market_metrics.model_capital([], [], {"valuation_date": "2025-12-31"}, {}, {}, {}, bank=False)
+    missing = market_metrics.model_capital([], [], {"valuation_date": "2025-12-31"}, {}, {}, {}, bank=False, bridge={})
     assert missing["status"] == "unavailable" and "Treasury" in missing["reason"]
     assert market_metrics.derived_rate([], bank=False) is None
     no_debt = cost([f for f in figs if f["metric"] != "long_term_debt"])
