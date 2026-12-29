@@ -22,7 +22,6 @@ from . import (
     input_confidence,
     market,
     market_metrics,
-    meaning,
     provider_auth,
     reader,
     reader_provider,
@@ -352,8 +351,6 @@ def financial_figures(
     bank = research.bank_method(company)
     items[:] = [it for it in items if not (it["type"] == "figure" and it.get("company"))]
     checks = structured.apply(run_dir, items, bank)
-    if bank:
-        meaning.reported_returns(run_dir, items)
     data = _read(run_dir / xbrl_facts.ROWS_FILE, {})
     if data or company.get("annual_form") == "20-F":
         company["reporting_currency"] = data.get("currency", "")

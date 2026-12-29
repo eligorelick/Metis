@@ -393,8 +393,6 @@ def test_bank_ratios_do_not_depend_on_the_order_of_conflicting_disclosures(metri
     for rows in ([*facts, conflict], [conflict, *facts]):
         result = by_id(financial_history.history(rows, True))
         assert {f"equity_growth_{end}", f"return_on_equity_{end}"}.isdisjoint(result)
-        reported = by_id(financial_history.history([*rows, fig("reported_roe", end, 15)], True))
-        assert reported[f"return_on_equity_{end}"] == 15
 
 
 def test_matching_equity_disclosures_keep_a_consistent_basis_across_years():

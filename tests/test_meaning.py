@@ -1,9 +1,7 @@
-from pathlib import Path
-
 import pytest
 
 from metis_lite import figures as filing_figures
-from metis_lite import financial_history, meaning, pipeline, writer
+from metis_lite import financial_history, meaning, writer
 
 
 def test_unp_rival_revenue_displays_cad_and_cannot_be_ranked_in_usd():
@@ -25,33 +23,6 @@ def test_unp_rival_revenue_displays_cad_and_cannot_be_ranked_in_usd():
     assert writer.check_sentence(
         {"text": "CP revenue exceeded CSX revenue.", "cites": ["calc:" + rev.id, "calc:csx"]}, ev
     )
-
-
-def test_cfr_reported_average_common_equity_precedes_fallback(tmp_path: Path):
-    sec = tmp_path / "sources/sec"
-    sec.mkdir(parents=True)
-    (sec / "10-K_2024-02-06_item-7.txt").write_text("2023 | 2022\nReturn on average common equity | 18.66 | 16.86")
-    items = [
-        dict(
-            id=str(y),
-            issuer="1",
-            company="",
-            period_type="fiscal_year",
-            period_start=f"{y}-01-01",
-            period_end=f"{y}-12-31",
-            metric="net_income",
-            number=90,
-            type="figure",
-            status="kept",
-        )
-        for y in (2022, 2023)
-    ]
-    meaning.reported_returns(tmp_path, items)
-    figs = pipeline.own_figures(items)
-    rows = {r.id: r for r in financial_history.history(figs, True)}
-    for year, expected in ((2022, 16.86), (2023, 18.66)):
-        row = rows[f"return_on_equity_{year}-12-31"]
-        assert row.value == expected and "reported" in row.formula
 
 
 def test_deere_style_unqualified_segment_does_not_establish_consolidated_income():

@@ -388,9 +388,7 @@ def _equity_history(figs: list[Row], fy: AnnualSeries, rev: dict[str, Row], bank
     equity = {d: book for d in sorted(dates) if (book := figures.book_equity(figs, d, common=bank, series=True))}
     for end, ni in sorted(fy["net_income"].items()):
         eq = equity.get(end)
-        if bank and (reported := fy["reported_roe"].get(end)):
-            out.append(_annual("reported_roe", end, reported["value"], reported["id"]))
-        elif bank and eq and (income := fy["common_income"].get(end)):
+        if bank and eq and (income := fy["common_income"].get(end)):
             prior = next((book for d, book in equity.items() if d < end and one_year_apart(d, end)), None)
             if prior:
                 average = (eq["value"] + prior["value"]) / 2

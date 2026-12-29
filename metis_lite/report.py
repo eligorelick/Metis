@@ -119,7 +119,7 @@ s.tabIndex=0;s.setAttribute('role','button');s.onkeydown=ev=>{if(ev.key==='Enter
 
 # The reader sees each concept once under its ordinary name; the model's statement-level lines stay in the panel.
 TABLE_METRICS = [*AGENT_METRICS, *EXTRA_METRICS, "finance_lease_total", "operating_lease_total", "common_shares_outstanding",
-                 "managed_net_interest_income", "ffo", "normalized_ffo", "reported_roe"]  # fmt: skip
+                 "managed_net_interest_income", "ffo", "normalized_ffo"]  # fmt: skip
 FALLBACK = {"cash_taxes": "cash_taxes_paid", "interest_expense": "statement_interest"}
 HISTORICAL_CALCS = REPORT_LABELS["historical_calcs"]
 

@@ -201,10 +201,10 @@ def test_scale_review_preserves_changed_balance_and_scoped_dimensionless_compari
         observation("revenue", 2025, 1e9),
         observation("diluted_eps", 2025, 2, "USD/shares"),
         observation("diluted_shares", 2025, 1e8, "shares"),
-        observation("reported_roe", 2025, 12, "percent"),
+        observation("cet1_ratio", 2025, 12, "percent"),
         observation("long_term_debt", 2024, 1e8, stock=True),
         observation("long_term_debt", 2025, 2e9, stock=True),
-        observation("reported_roe", 2024, 10, "percent"),
+        observation("cet1_ratio", 2024, 10, "percent"),
         observation("diluted_shares", 2024, 90, "shares", security_class="B"),
     ]
     assessed = input_confidence.assess(rows, company)
@@ -214,8 +214,8 @@ def test_scale_review_preserves_changed_balance_and_scoped_dimensionless_compari
     assert result["diluted_eps"]["scale vs revenue"]["detail"] == "Magnitude ratio 0.2."
     assert result["diluted_shares"]["scale vs revenue"]["detail"] == "Magnitude ratio 0.2."
     assert result["diluted_shares"]["scale vs prior year"]["status"] == "untested"
-    assert result["reported_roe"]["scale vs revenue"]["status"] == "untested"
-    assert result["reported_roe"]["scale vs prior year"]["status"] == "passed"
+    assert result["cet1_ratio"]["scale vs revenue"]["status"] == "untested"
+    assert result["cet1_ratio"]["scale vs prior year"]["status"] == "passed"
     debt = next(r for r in assessed if r["id"].startswith("long_term_debt-2025"))
     checks = result["long_term_debt"]
     assert checks["scale vs prior year"]["status"] == checks["filed scale"]["status"] == "review"

@@ -20,12 +20,6 @@
       "unit": "percent",
       "formula": "noninterest expense / (net interest income + noninterest income)"
     },
-    "reported_roe": {
-      "label": "Reported return on average common equity",
-      "unit": "percent",
-      "formula": "reported by the bank",
-      "id": "return_on_equity"
-    },
     "bank_roe": {
       "label": "Calculated return on average common equity",
       "unit": "percent",
