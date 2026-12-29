@@ -72,12 +72,6 @@ def earnings_filing(source: Mapping[str, Any], cik: str) -> bool:
         return False
     title = re.match(_PATTERNS["results_index_title"], source.get("title", ""), re.I)
     items = source.get("items") or (title[1] if title else "")
-    if not items:
-        # Legacy frozen inventories retained the primary text but omitted the SEC items field.
-        content = source.get("content", "")
-        form = re.search(_PATTERNS["form_8k"], content[:2500], re.I | re.M)
-        if form and re.search(_PATTERNS["item_2_02"], content, re.I | re.M):
-            items = "2.02"
     return "2.02" in re.split(r"[,\s]+", items) and bool(
         re.fullmatch(
             rf"https://www\.sec\.gov/Archives/edgar/data/0*{re.escape(cik.lstrip('0'))}/{accession.replace('-', '')}/[^/?#]+",

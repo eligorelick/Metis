@@ -136,13 +136,6 @@ def _omitted_investments(figures: list[Row], year: str, end: str, claims: Row, s
     return dict(value=total - counted, counted=counted, inputs=inputs, period_end=end) if total > counted else None
 
 
-def bridge_authorities(valuation: Row) -> dict[str, Row]:
-    """Return supplemental numeric leaves from a freshly built or independently matched model."""
-    if valuation.get("schema_version") == POLICY_VERSION:
-        return dict(valuation.get("shares", {}).get("filed_inputs", {}))
-    return {}
-
-
 def _start_general(figures: list[Row], end: str, fiscal: str) -> Row | None:
     metrics = ("revenue", "operating_income")
     if end == fiscal:

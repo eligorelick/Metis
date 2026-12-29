@@ -34,39 +34,6 @@ def _annual_series(figs: list[Row]) -> AnnualSeries:
     return series
 
 
-def _trailing_diluted_eps(figs: list[Row]) -> Calc | None:
-    income, shares = (figures.trailing_parts(figs, metric) for metric in ("diluted_common_income", "diluted_shares"))
-    if not income or not shares:
-        return None
-    periods = [(f.get("period_start"), f["period_end"], _scope(f)[0]) for f in shares]
-    if periods != [(f.get("period_start"), f["period_end"], _scope(f)[0]) for f in income]:
-        return None
-    # A filing presents weighted shares on one split basis. Separate filings need a basis reconciliation.
-    accessions = {(f.get("authority") or {}).get("accession") for f in shares}
-    if len(accessions) != 1 or not all(accessions) or any(not start or not issuer for start, _, issuer in periods):
-        return None
-    fiscal, current, prior = (scorecard_inputs.period_days(str(start), end) for start, end, _ in periods)
-    days = fiscal + current - prior
-    full, new, old = (f["value"] for f in income)
-    if (
-        not 350 <= days <= 380
-        or not 0 < min(prior, current) <= max(prior, current) < fiscal
-        or min(new, old, full - old) <= 0
-        or any(f["value"] <= 0 for f in shares)
-    ):
-        return None
-    annual_days, current_days, prior_days = (
-        row["value"] * span for row, span in zip(shares, (fiscal, current, prior), strict=True)
-    )
-    weighted = (annual_days + current_days - prior_days) / days
-    if annual_days <= prior_days:
-        return None
-    end = periods[1][1]
-    return Calc("ttm_diluted_eps", f"Diluted earnings per share, twelve months to {end}", (full + new - old) / weighted,
-                "usd_per_share", "trailing diluted common earnings / day-weighted diluted shares on one filed split basis",
-                [f["id"] for f in [*income, *shares]])  # fmt: skip
-
-
 def _trailing_calcs(figs: list[Row], bank: bool) -> list[Calc]:
     """The latest twelve months, where the quarterly report gives a period after the latest fiscal year."""
     out: list[Calc] = []
@@ -75,8 +42,6 @@ def _trailing_calcs(figs: list[Row], bank: bool) -> list[Calc]:
     for metric, actual in got.items():
         title = f"{METRICS[metric]}, twelve months to {actual['period_end']}"
         out.append(Calc(f"ttm_{metric}", title, actual["value"], "usd", TRAILING_FORMULA, actual["ids"]))
-    if eps := _trailing_diluted_eps(figs):
-        out.append(eps)
     if bank:
         return out
     rev, op = got.get("revenue"), got.get("operating_income")

@@ -418,7 +418,7 @@ def estimate(
     filings = (s for s in sources.values() if not s.get("rival") and not s.get("reader_inventory"))
     quarter = max((s.get("period", "") for s in filings if s.get("form") == "10-Q"), default="")
     inputs = scorecard_inputs.saved_inputs(run_dir, sources)
-    extra = [row for row in inputs if row["metric"] in ("economic_common_shares", captive_finance.SCOPE)]
+    extra = [row for row in inputs if row["metric"] == captive_finance.SCOPE]
     extra = input_confidence.assess(extra, company, sources=sources)
     eligible = scenario_drivers.eligible([*figs, *extra], company, sources, comparatives=True)
     fiscal = valuations.fiscal_anchor(eligible, bank)
@@ -450,7 +450,7 @@ def estimate(
         if record.get("rate"):
             scenario_model.add_market_cross_checks(val, price, record["calculations"])
         val["market_rate"] = record
-    contexts.trace([*calcs, *val["calcs"]], eligible, scenario_model.bridge_authorities(val))
+    contexts.trace([*calcs, *val["calcs"]], eligible)
     if materialize:
         saved = {"schema_version": val["schema_version"], "assumptions": list(val["assumptions"].values())}
         _write(run_dir / "assumptions.json", {**saved, "coverage": val["assumption_coverage"]})
@@ -549,7 +549,7 @@ def finish(
     figs = _assess_figures(run_dir, company, items, sources)
     kept = [row for row in kept if not row.get("confidence_blocker") or input_confidence.revenue_comparative(row)]
     _write(run_dir / "claims.json", items)
-    contexts.trace(calcs + val["calcs"], figs + rival_figs, scenario_model.bridge_authorities(val))
+    contexts.trace(calcs + val["calcs"], figs + rival_figs)
     price = market.scorecard_price(run_dir, company, val)
     calcs += _price_calcs(run_dir, price, val, items, company, rivals)
     _write(run_dir / "calcs.json", calcs)
@@ -647,7 +647,7 @@ def _layout_held(run_dir: Path) -> Path:
     clean, _, review_ = _check_saved_draft(run_dir, company, ev, review_inputs)
     invalidate_publication(run_dir)  # only now: a refused layout keeps the report the reader already has
     ev.update(market_metrics.market_authorities(val, company) | {i: leaf for k in calcs for i, leaf in k.get("market", {}).items()})  # fmt: skip
-    supplemental = inputs.grade_sources(saved_score) | scenario_model.bridge_authorities(val)
+    supplemental = inputs.grade_sources(saved_score)
     ev.update(supplemental)
     table = rival_table(company, rivals, kept, calcs, figs)
     missing, has_key_metrics = _layout_coverage(run_dir, company, sources, figs, val, len(shown_rivals(table)))

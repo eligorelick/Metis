@@ -88,9 +88,9 @@ def checked(calcs: list[Calc], figs: list[Row], notes: list[str]) -> list[Calc]:
     return out
 
 
-def trace(calcs: list[Row], figs: list[Row], extra: Row | None = None) -> None:
+def trace(calcs: list[Row], figs: list[Row]) -> None:
     """Store the source context once per leaf and refer to it by ID at every arithmetic step."""
-    leaves = {i: {i} for i in (*(f["id"] for f in figs), *(extra or {}))}
+    leaves = {f["id"]: {f["id"]} for f in figs}
     for k in calcs:
         refs = set().union(*(leaves.get(i, set()) for i in k["inputs"]))
         k["figure_inputs"] = sorted(refs)

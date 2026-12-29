@@ -24,7 +24,7 @@ RESTATED = "Restated history"
 SUPERSEDED = "Superseded by a later comparable filing."
 LEVELS = ("Estimated", "Standard", "Verified")
 GROUPS = {
-    "shares": {"common_shares_outstanding", "economic_common_shares"},
+    "shares": {"common_shares_outstanding"},
     "cash": financial.CASH_METRICS | {"statement_cash"},
     "debt": financial.DEBT_METRICS | {"statement_debt", "line_of_credit"},
     "preferred": {"statement_preferred", "preferred_equity"},
@@ -512,12 +512,7 @@ def valuation_share_counts(figures: list[Row], anchor: str, *, bank: bool = Fals
     cover = [r for r in figures if _authority(r).get("basis") == "dei:EntityCommonStockSharesOutstanding"]
     multiple = [r for r in figures if r["metric"] in GROUPS["shares"] and len(r.get("share_classes", [])) > 1]
     if valuation_share_restriction(figures):
-        listings = {a["accession"]: row["common_listings"] for row in figures
-                    if row.get("common_listings") and (a := _authority(row))}  # fmt: skip
-        net = [dict(r, common_listings=r.get("common_listings") or listings.get(_authority(r).get("accession"), []))
-               for r in figures if r["metric"] == "economic_common_shares" and r["period_end"] == anchor
-               and r.get("consolidated_treasury")]  # fmt: skip
-        return _filed_share_counts(net, anchor, ticker)
+        return None
     if multiple:
         eps = [r for r in figures if r["metric"] == "diluted_eps"]
         return _filed_share_counts(multiple + eps, anchor, ticker)
@@ -633,8 +628,6 @@ def _filed_share_counts(figures: list[Row], anchor: str, ticker: str = "") -> Ro
                             and not split_between(group + alternative, c["period_end"], end)]  # fmt: skip
     if end != anchor or any(c["value"] != shares["value"] for c in shares["comparisons"]):
         shares["confidence"] = "Estimated"
-    shares["filed_inputs"] = {r["id"]: dict(_authority(r), period_type=r["period_type"])
-                              for r in figures if r["metric"] == "economic_common_shares" and r["id"] in shares["inputs"]}  # fmt: skip
     return shares
 
 

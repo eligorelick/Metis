@@ -353,7 +353,7 @@ class Facts:
         if len(ends) < 4:
             return self.diluted_change()
         first, last = ends[0], ends[-1]
-        metrics = {"common_shares_outstanding", "economic_common_shares", "diluted_eps"}
+        metrics = {"common_shares_outstanding", "diluted_eps"}
         rows = [r for r in self.rows if r["metric"] in metrics and first <= r["period_end"] <= last]
         a, b = (figures.common_shares(rows, day) for day in (first, last))
         if a and b and self.one_class:  # a count without a label is the single common class

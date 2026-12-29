@@ -383,29 +383,6 @@ def split_disclosure(text: str) -> tuple[str, int, str] | None:
     return _day(match[3]), ratio, match[0]
 
 
-def economic_share_balances(text: str, facts: list[dict[str, Any]]) -> list[tuple[str, int, str]]:
-    """Return dated common and Class B balances and their filing passages."""
-    table = re.search(_PATTERNS["class_b_equity_table"], text, re.M | re.S)
-    if not table:
-        return []
-    eps: dict[tuple[str, str, str], dict[str, set[float]]] = defaultdict(lambda: defaultdict(set))
-    for fact in facts:
-        dims = fact["dimensions"]
-        if set(dims) == {share_reconciliation.CLASS_AXIS} and fact["definition"] == "us-gaap:EarningsPerShareDiluted":
-            security = share_reconciliation.class_name(dims[share_reconciliation.CLASS_AXIS])
-            eps[fact["period_end"], fact["period_start"], fact["unit"]][security].add(fact["signed"])
-    equal = {end for (end, start, unit), rows in eps.items() if unit.endswith("/shares")
-             and 349 <= xbrl_facts.period_days(start, end) <= 380 and set(rows) == {"common", "B"}
-             and rows["common"] == rows["B"] and len(rows["B"]) == 1 and 0 not in rows["B"]}  # fmt: skip
-    out = []
-    for row in re.finditer(_PATTERNS["class_b_balance"].replace("{date}", FILED_DATE), table[1], re.M):
-        common, class_b, treasury = (int(row[i].replace(",", "")) for i in (2, 3, 4))
-        day = _day(row[1])
-        if day in equal and (total := common + class_b - treasury):
-            out.append((day, total, f"{table[0].splitlines()[0]}. {row[0]}"))
-    return out
-
-
 def binding_cet1(text: str, end: str, *, quarterly: bool = False) -> tuple[str, float, float, str] | None:
     """Read the binding approach, actual ratio and buffered minimum from its two dated columns."""
     current = date.fromisoformat(end)
@@ -504,15 +481,6 @@ def _annual_scorecard_disclosures(text: str, end: str, facts: list[dict[str, Any
     if split := split_disclosure(text):
         day, ratio, passage = split
         add("share_split", "filing:issued common stock split", passage, (day, ratio, "ratio"))
-    for day, shares, passage in economic_share_balances(text, facts):
-        if shares > 0 and day <= end:
-            add(
-                "economic_common_shares",
-                "filing:issued common and Class B less treasury",
-                passage,
-                (day, shares, "shares"),
-                classes=("common", "B"),
-            )
     for row in _filed_basic_eps_numerators(facts, end):
         add("common_income_eps", "filing:parent income in the basic EPS reconciliation", row["eps_passage"], row)
 

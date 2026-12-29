@@ -28,30 +28,6 @@ def test_apple_style_split_disclosure_matches_ratio_to_distribution():
     assert filing_inputs.split_disclosure(text)[:2] == ("2020-08-28", 4)
 
 
-def test_all_class_equity_shares_subtract_treasury_once():
-    text = """CONSOLIDATED STATEMENTS OF CHANGES IN STOCKHOLDERS’ EQUITY
-Common stock | Class B common stock | Additional paid-in capital | Treasury stock - Common and Class B | Retained earnings
-Shares | Amount | Shares | Amount | Shares | Amount
-Balance as of December 31, 2022 | 278,264,235 | — | 12,799,999 | — | 14,795 | 137,783,429 | (10,869)
-"""
-    eps = [
-        dict(
-            definition="us-gaap:EarningsPerShareDiluted",
-            unit="USD/shares",
-            period_start="2022-01-01",
-            period_end="2022-12-31",
-            signed=2,
-            dimensions={"us-gaap:StatementClassOfStockAxis": "us-gaap:" + member},
-        )
-        for member in ("CommonStockMember", "CommonClassBMember")
-    ]
-    assert filing_inputs.economic_share_balances(text, eps)[0][:2] == ("2022-12-31", 153280805)
-    assert not filing_inputs.economic_share_balances(text, eps[:1])
-    assert not filing_inputs.economic_share_balances(
-        text.replace("Treasury stock - Common and Class B", "Treasury stock"), eps
-    )
-
-
 def test_bank_buffer_follows_the_binding_approach_and_buffered_requirement():
     text = """As of December 31, 2025, the Advanced risk-based ratios became more binding on the Firm than the Standardized risk-based ratios.
 The following tables present the Firm’s risk-based capital metrics under both the Standardized and Advanced approaches and leverage-based capital metrics.

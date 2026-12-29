@@ -447,8 +447,7 @@ def _source_title(src: Row, fallback: str) -> str:
 
 def _panel_evidence(kept: list[Row], sources: Row, c: Row, calcs: list[Row], val: Row, filed: Row | None = None) -> Row:
     ev: Row = {}
-    if filed is None:
-        filed = scenario_model.bridge_authorities(val)
+    filed = filed or {}
     for ref, x in ({x["id"]: x for x in kept} | filed).items():
         src = sources.get(x["source"], {})
         entry = ev[ref] = {"t": "claim", "text": x.get("text", ""), "passage": x["passage"], "context": "\n".join(t for t in (x.get("near", ""), x.get("context", "")) if t),

@@ -12,12 +12,8 @@
     "excise_tag": "^(?!.*(?:exclud|except|otherthan).*excise).*(?:excise.*(?:tax|dut)|(?:tax|dut).*excise)",
     "eps_class": "\\b(?:per (equivalent )?class ([A-Z]) (?:common )?shares?|per share of class ([A-Z]) common stock)\\b|^class ([A-Z])(?: common (?:stock|shares?))?$",
     "results_index_title": "^(?:Current report \\(8-K\\)|Amended current report \\(8-K/A\\)) filed [\\d-]+ \\(items ([0-9., ]+)\\)",
-    "form_8k": "^FORM 8-K(?:/A)?[ \\t]*$",
-    "item_2_02": "^Item 2\\.02[.| \\t]*\\s*Results of Operations and Financial Condition[. \\t]*$",
     "declared_currency": "(?:presentation currency (?:of (?:the |these )?consolidated financial statements )?(?:are both|is)|consolidated financial statements (?:are (?:presented|expressed) )?in)\\s+({currency})",
-    "stock_split": "\\b([a-z]+|\\d+)-for-(?:one|1) stock split(?:, or the Stock Split,)? (?:of|in) (?:our |the (?:company['\u2019]s )?)?(?:issued (?:and outstanding )?)?common stock.{0,720}?received ([a-z]+|\\d+) additional shares?(?: of common stock)?, (?:which (?:were|was) )?distributed (?:after the close of (?:the )?market )?on ({date})",
-    "class_b_equity_table": "^Common stock \\| Class B common stock \\| Additional paid-in capital \\| Treasury stock - Common and Class B \\| Retained earnings[^\\n]*\\nShares \\| Amount \\| Shares \\| Amount \\| Shares \\| Amount\\n(.*?)(?=^The accompanying notes|^CONSOLIDATED|\\Z)",
-    "class_b_balance": "^Balance as of ({date}) \\| ([\\d,]+) \\| [^|\\n]+ \\| ([\\d,]+) \\| [^|\\n]+ \\| [^|\\n]+ \\| ([\\d,]+) \\| "
+    "stock_split": "\\b([a-z]+|\\d+)-for-(?:one|1) stock split(?:, or the Stock Split,)? (?:of|in) (?:our |the (?:company['\u2019]s )?)?(?:issued (?:and outstanding )?)?common stock.{0,720}?received ([a-z]+|\\d+) additional shares?(?: of common stock)?, (?:which (?:were|was) )?distributed (?:after the close of (?:the )?market )?on ({date})"
   },
   "primary_fields": ["scope", "share_classes", "common_listings", "eps_equivalent", "consolidated_treasury", "gross_sales", "gross_sales_basis", "unreconciled_excise", "decimals"],
   "credit_tags": {

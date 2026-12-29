@@ -5,7 +5,7 @@ from __future__ import annotations
 from hashlib import sha256
 from pathlib import Path
 
-from . import binding, market_metrics, reader, report, research, scenario_model, scorecard_evidence, verify, writer
+from . import binding, market_metrics, reader, report, research, scorecard_evidence, verify, writer
 from . import figures as filing_figures
 from .figures import Row
 from .filing_types import archive_cik
@@ -154,8 +154,7 @@ def _bind_layout_evidence(
 ) -> tuple[list[Row], Row]:
     market_facts = market_metrics.market_authorities(val, company)
     # The caller discarded the saved model if its independent rebuild disagreed.
-    bridge_facts = scenario_model.bridge_authorities(val)
-    usable = binding.calc_authorities(calcs + val.get("calcs", []), {**facts, **market_facts, **bridge_facts})
+    usable = binding.calc_authorities(calcs + val.get("calcs", []), {**facts, **market_facts})
     calcs = [k for k in calcs if "calc:" + k["id"] in usable and "calc:" + k["id"] in historical]
     if limitation:
         val = {"method": "Research only", "research_only": limitation, "calcs": [], "assumptions": {}, "scenarios": {}}

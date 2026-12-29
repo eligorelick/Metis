@@ -446,7 +446,7 @@ def debt_total(figs: list[Row]) -> BridgeTotal | None:
 
 def with_treasury_treatment(rows: list[Row], sources: Row, company: Row) -> list[Row]:
     """Bind consolidated treasury treatment to its own eligible filing."""
-    if not sources or not any(r["metric"] in {"common_shares_outstanding", "economic_common_shares"} for r in rows):
+    if not sources or not any(r["metric"] == "common_shares_outstanding" for r in rows):
         return rows
     treasury = {}
     issuer, excluded = cik(company.get("cik")), excluded_accessions(company)
@@ -467,7 +467,7 @@ def with_treasury_treatment(rows: list[Row], sources: Row, company: Row) -> list
             treasury[accession] = treatment
     return [
         dict(r, consolidated_treasury=matched)
-        if r["metric"] in {"common_shares_outstanding", "economic_common_shares"}
+        if r["metric"] == "common_shares_outstanding"
         and (matched := treasury.get(((r.get("authority") or r).get("accession") or "").replace("-", "")))
         else r
         for r in rows
@@ -478,29 +478,7 @@ def common_shares(figs: list[Row], end: str) -> Row | None:
     """Count disjoint filed common classes once and identify any economic-rights qualification."""
     dated = [r for r in figs if r["period_end"] == end and r["period_type"] == "balance_sheet_date"]
     parts = [r for r in dated if r["metric"] == "common_shares_outstanding"]
-    components = _class_shares(parts, end, figs)
-    reported = [r for r in dated if r["metric"] == "economic_common_shares"]
-    if not reported:
-        return components
-    if any((r.get("authority") or {}).get("unit") != "shares" or not r.get("share_classes") for r in reported):
-        return None
-    scopes = {(_scope(r), tuple(sorted(r["share_classes"]))) for r in reported}
-    total = same_value(reported)
-    if not total or total["value"] <= 0 or len(scopes) != 1:
-        return None
-    if parts and (
-        not components
-        or set(total["share_classes"]) != set(components["classes"])
-        or any(_scope(total) != _scope(r) for r in parts)
-        or not _agrees([total], [{"value": components["value"], "decimals": components.get("decimals", "")}])
-    ):
-        return None
-    result = {**(components or {}), **_share_count([total], end, total["share_classes"])}
-    if components:
-        result["formula"] += ". " + components["formula"]
-    if total.get("common_listings"):
-        result["common_listings"] = total["common_listings"]
-    return result
+    return _class_shares(parts, end, figs)
 
 
 EPS_CENT = 0.005  # half a cent per reported EPS

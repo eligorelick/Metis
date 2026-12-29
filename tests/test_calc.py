@@ -256,7 +256,6 @@ def test_the_latest_twelve_months() -> None:
     assert v["ttm_revenue"] == pytest.approx(110 + 96 - 80)  # the year, plus this year to date, less last year's
     assert v["ttm_operating_income"] == pytest.approx(22 + 20 - 16)
     assert v["ttm_operating_margin"] == pytest.approx(26 / 126 * 100)
-    assert "ttm_diluted_eps" not in v
     assert v["ttm_free_cash_flow"] == pytest.approx((30 + 27 - 21) - (5 + 4 - 3))  # spending counted as an outflow
     assert v["ttm_ebitda"] == pytest.approx(26 + 4 + 3.5 - 3)
     assert v["ebitda_2025-12-31"] == pytest.approx(26.0)
@@ -266,8 +265,7 @@ def test_the_latest_twelve_months() -> None:
     old = [f for f in TTM_FIGS if f["period_end"] != "2026-09-30"]
     # the only year to date is from before the fiscal year end
     assert filing_figures.trailing(old, "revenue") is None  # type: ignore[arg-type]
-    assert not [k for k in by_id(financial_history.history(TTM_FIGS, bank=True)) if k.startswith("ttm_") and k != "ttm_net_income"
-                and k != "ttm_diluted_eps"]  # type: ignore[arg-type]  # fmt: skip
+    assert not [k for k in by_id(financial_history.history(TTM_FIGS, bank=True)) if k.startswith("ttm_") and k != "ttm_net_income"]  # type: ignore[arg-type]  # fmt: skip
 
 
 def test_cover_stock_pay_and_cash_returned_needs_both_cash_flow_lines() -> None:
@@ -487,32 +485,6 @@ def test_depreciation_alone_stands_for_d_and_a_only_without_separate_amortizatio
 
 def test_cash_interest_label_states_that_capitalized_interest_is_excluded() -> None:
     assert "net of capitalized interest" in filing_figures.METRICS["statement_cash_interest"]
-
-
-def test_trailing_diluted_eps_weights_dated_diluted_shares():
-    rows = [
-        {
-            **fig(metric, end, amount, kind),
-            "period_start": start,
-            "issuer": "1",
-            "authority": {"accession": "one-filing", "cik": "1"},
-            "unit": unit,
-        }
-        for end, start, kind, income, shares, eps in (
-            ("2025-12-31", "2025-01-01", "fiscal_year", 100, 10, 10),
-            ("2026-06-30", "2026-01-01", "year_to_date", 50, 20, 2.5),
-            ("2025-06-30", "2025-01-01", "year_to_date", 50, 10, 5),
-        )
-        for metric, amount, unit in (
-            ("diluted_common_income", income, "USD"),
-            ("diluted_shares", shares, "shares"),
-            ("diluted_eps", eps, "USD/shares"),
-        )
-    ]
-    assert by_id(financial_history.history(rows, bank=False))["ttm_diluted_eps"] == pytest.approx(100 / (5460 / 365))
-    assert "ttm_diluted_eps" not in by_id(financial_history.history(rows[:-2], bank=False))
-    rows[1]["authority"] = {"accession": "earlier-unreconciled-filing", "cik": "1"}
-    assert "ttm_diluted_eps" not in by_id(financial_history.history(rows, bank=False))
 
 
 def test_growth_between_a_53_week_and_a_52_week_year_says_so():

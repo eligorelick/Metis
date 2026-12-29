@@ -488,7 +488,7 @@ def build(
         r["id"]
         for r in facts.rows
         if r.get("confidence") in ("Verified", "Standard") and not r.get("confidence_blocker")
-    } | scenario_model.bridge_authorities(valuation or {}).keys()
+    }
     return Scorecard(
         schema_version=1, rubric_version=VERSION, status="calculated",
         cik=facts.cik, ticker=company.get("ticker"), as_of=company["as_of"], cutoff=company.get("cutoff") or company["as_of"],
