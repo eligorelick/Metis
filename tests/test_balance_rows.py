@@ -3,7 +3,8 @@
 import pytest
 
 from metis_lite.binding import _bridge_amount
-from metis_lite.same_date_claims import _statement_claims
+from metis_lite.financial_history import dated_balance
+from metis_lite.same_date_claims import _statement_claims, claim_bound
 
 DAY = "2026-09-30"
 SOURCE = dict(id="sources/sec/balance.txt", period=DAY, filed="2026-10-30", accession="0000000001-26-000001")
@@ -18,18 +19,19 @@ def face(current_assets, other_assets, current, noncurrent, classified=True, unr
         *current_assets,
         *([("Total current assets", "AssetsCurrent", 5000)] if classified else []),
         *other_assets,
-        ("Total assets", "Assets", 9000),
+        ("Total assets", "Assets", total + unread + 1000),
         ("Accounts payable", "AccountsPayableCurrent", 10),
         *current,
         *([("Total current liabilities", "LiabilitiesCurrent", 3000)] if classified else []),
         *noncurrent,
         ("Total liabilities", "Liabilities", total + unread),
+        ("Common stock", "CommonStockValue", 1000),
         ("Total equity", "StockholdersEquity", 1000),
-        ("Total liabilities and equity", "LiabilitiesAndStockholdersEquity", 9000),
+        ("Total liabilities and equity", "LiabilitiesAndStockholdersEquity", total + unread + 1000),
     ]
 
 
-def read(rows):
+def read(rows, saved=None):
     """Read the claims of a filing with these face rows: caption, tag, millions and an optional axis and member."""
     contexts, cells = {"c": ""}, []
     for label, tag, value, *dimension in rows:
@@ -47,8 +49,8 @@ def read(rows):
         for ref, segment in contexts.items()
     )
     raw = f'<html>{raw}<unit id="u"><measure>iso4217:USD</measure></unit><table>{"".join(cells)}</table></html>'
-    found = _statement_claims(raw.encode(), SOURCE, 1, "USD", False)
-    for claim in found:
+    found = _statement_claims(raw.encode(), SOURCE, 1, "USD", False, saved)
+    for claim in found if saved is None else ():
         saved_table = {**SOURCE, "bridge_table": True, "content": claim["passage"] + "\n" + claim["context"]}
         assert _bridge_amount(claim, claim["authority"], saved_table) == claim["number"], claim["metric"]
     return found
@@ -296,3 +298,86 @@ def test_stakes_beside_money_owed_to_policyholders_or_clients_stay_unsettled():
     (stake,) = [r for r in read(face([CASH], securities, [], owed)) if r["metric"] == OTHERS]
     assert stake["held_for_others"] == "Insurance liabilities and annuity benefits"
     assert "held_for_others" not in next(r for r in read(face([CASH], securities, [], [])) if r["metric"] == OTHERS)
+
+
+def lease_state(rows):
+    """Place the finance leases of these face rows beside the borrowings, as the valuation does."""
+    found = [{**c, "value": c["number"], "confidence": "Standard", "basis": c["definition"]} for c in read(rows)]
+    lease = dated_balance(found, "finance_lease_total", "finance leases", DAY)
+    return lease["state"], lease["value"] and lease["value"] / 1e6
+
+
+NOTES = [("Long-term debt", "LongTermDebtNoncurrent", 1326)]
+
+
+@pytest.mark.parametrize(
+    ("current", "noncurrent", "note", "debt", "lease"),
+    [
+        pytest.param(  # The leases have their own lines, so they sit outside the borrowings.
+            [("Short-term finance lease liabilities", "FinanceLeaseLiabilityCurrent", 4.4)],
+            [
+                ("2030 Notes, net", "ConvertibleDebtNoncurrent", 313.9),
+                ("Finance lease liabilities", "FinanceLeaseLiabilityNoncurrent", 51.6),
+            ],
+            [],
+            313.9,
+            ("measured", 56),
+            id="BYND",
+        ),
+        pytest.param(  # The tag for leases covers only a part of the printed line.
+            [("Finance leases and financing obligations", "abc:LeaseAndFinancingObligationCurrent", 86)],
+            [*NOTES, ("Finance leases and financing obligations", "abc:LeaseAndFinancingObligationNoncurrent", 2253)],
+            [("Finance leases", "FinanceLeaseLiability", 1889)],
+            1326,
+            ("measured", 2339),
+            id="KSS",
+        ),
+        pytest.param(  # The tag for leases carries the total of the financing obligations.
+            [
+                ("Finance lease liabilities", "FinanceLeaseLiabilityCurrent", 16.4),
+                ("Finance obligations", "abc:FinanceObligationCurrent", 56.6),
+            ],
+            [
+                *NOTES,
+                ("Finance lease liabilities", "FinanceLeaseLiabilityNoncurrent", 17.3),
+                ("Finance obligations", "abc:FinanceObligationNoncurrent", 138.1),
+            ],
+            [("Total finance obligations", "FinanceLeaseLiability", 194.7)],
+            1520.7,
+            ("measured", 33.7),
+            id="PLUG",
+        ),
+        pytest.param(  # Two captions name the leases, although the company uses its own tags.
+            [("Current portion of long-term debt including finance leases", "abc:DebtAndFinanceLeaseCurrent", 1802)],
+            [("Long-term debt including obligations under finance leases", "abc:DebtAndFinanceLease", 15764)],
+            [("Finance leases", "FinanceLeaseLiability", 1691)],
+            17566,
+            ("included", 0),
+            id="KR",
+        ),
+        pytest.param(  # One line covers current and long-term debt with its leases.
+            [("Short-term debt", "ShortTermBorrowings", 731)],
+            [("Long-term debt", "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities", 32803)],
+            [],
+            33534,
+            ("included", 0),
+            id="CVX",
+        ),
+    ],
+)
+def test_finance_leases_and_financing_obligations_count_once(current, noncurrent, note, debt, lease):
+    rows = [*face([CASH], [], current, noncurrent), *note]
+    assert claims(rows)["statement_debt"] == debt
+    state, value = lease_state(rows)
+    assert (state, round(value, 1)) == lease
+
+
+def test_lines_that_cannot_hold_leases_do_not_widen_their_upper_bound():
+    current = [
+        ("Income taxes payable", "AccruedIncomeTaxesCurrent", 400),
+        ("Dividends payable", "DividendsPayableCurrent", 50),
+        ("Settlement obligations", "abc:SettlementObligations", 300),
+        ("Other accrued liabilities", "OtherAccruedLiabilitiesCurrent", 70),
+    ]
+    found = read(face([CASH], [], current, NOTES, classified=False), saved="")
+    assert claim_bound(found, "Finance leases") == 70e6  # only the other liabilities

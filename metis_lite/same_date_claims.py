@@ -127,13 +127,12 @@ def finance_lease_scope(debt: list[Row], leases: dict[str, Row], filing: str = "
     if placement:
         targets = {re.split(r"[#:]", target)[-1] for _, value in placement for target in value.split() or [""]}
         carrying = tags | ({"LongTermDebtCurrent"} if "DebtCurrent" in tags else set())
-        if {term for term, _ in placement} != {"Current", "Noncurrent"}:
-            return "unknown", []
-        if targets <= carrying:
+        both = {term for term, _ in placement} == {"Current", "Noncurrent"}
+        if both and targets <= carrying:
             scopes.add("within debt")
-        elif not targets & carrying and all(
+        elif (both or scopes) and not targets & carrying and all(
             re.search(r"(?:Other|Accrued|Lease).*Liabilit", tag) and "Debt" not in tag for tag in targets
-        ):
+        ):  # fmt: skip
             scopes.add("outside debt")
         else:
             return "unknown", []
@@ -141,7 +140,9 @@ def finance_lease_scope(debt: list[Row], leases: dict[str, Row], filing: str = "
     current = leases.get("finance_lease_current", {})
     accession = current.get("authority", {}).get("accession")
     inputs = []
-    if {_COMBINED, _COMBINED + "Current"} <= tags:
+    named = {line[1] for line in lines if re.match(r"(?!.*(?:exclud|except))[^|]*lease", line[3].lower())}
+    named |= {tag for tag in tags if re.search(r"Debt\w*Lease", tag)}
+    if len(named) > 1 or any(re.match(r"DebtAnd|\w+IncludingCurrentMaturities", tag) for tag in named):
         scopes.add("within debt")
     elif accession and _COMBINED in tags and {r.get("authority", {}).get("accession") for r in debt} == {accession}:
         values = [float(line[2].split()[0]) for line in lines if line[1] == "DebtCurrent"]
@@ -221,8 +222,8 @@ def _groups(statement: Statement) -> dict[str, Components]:
         group = [f for f in group if "FairValue" not in f.tag] or group
         for f in group:
             role = classify(label, f.tag, side)
-            if not role and re.search(r"\b(?:finance|capital) lease (?:liabilit|obligation)", label):
-                role = "separate_lease_line"
+            if side in _OWED and not role and re.search(r"\b(?:finance|capital) leases?\b", label):
+                role = f"lease_{side}" if "LiabilitiesCurrent" in printed else "lease_total"
             if preferred_fact(label, f.tag) or (_PREFERRED_LINE.match(label) and f.tag in _TEMPORARY):
                 role = "preferred"
             if side not in _ASSET_SIDES.get(role or "", side):
@@ -253,6 +254,7 @@ def _groups(statement: Statement) -> dict[str, Components]:
         _place_split(by_date[day], role, parts)
     for at in by_date.values():
         _drop_printed_totals(at)
+        at["lease_lines"] = at.get("lease_total", []) + at.get("lease_current", []) + at.get("lease_noncurrent", [])
     return by_date
 
 
@@ -291,7 +293,7 @@ def _drop_printed_totals(at: Components) -> None:
 _PRESENTATION = "BalanceSheetPresentationZero"
 _DISPLAYED_ZERO = "DisplayedPreferredStockZero"
 _LEASE_ZERO = "FinanceLeaseTaggingZero"
-_FINANCE_LEASE = re.compile(r"FinanceLease|CapitalLease", re.I)
+_FINANCE_LEASE = re.compile(r"(?!.*(?:Debt|TextBlock|BusinessCombination)).*(?:FinanceLease|CapitalLease)", re.I)
 _OPERATING_LEASE = {"OperatingLeaseLiability", "OperatingLeaseLiabilityCurrent", "OperatingLeaseLiabilityNoncurrent"}
 _DEBT, _MINORITY = "statement_debt", "minority_interest"
 _PREFERRED, _STAKES = "statement_preferred", "long_term_investments"
@@ -299,7 +301,8 @@ _ZERO_TAGS = {key: re.compile("|".join(tags), re.I) for key, tags in FILING_CONC
 _ZERO_LINES = {
     _DEBT: re.compile(r"\b(?:debt(?! securities)|borrowings?|notes? payable|commercial paper|lines? of credit|"
                       r"credit facilit\w+|revolv\w*|loans?(?! receivable)|credit agreement|indebtedness|debentures?|"
-                      r"(?:senior|convertible|subordinated|secured) notes)\b", re.I),
+                      r"(?:senior|convertible|subordinated|secured) notes|"
+                      r"(?<!lease )(?<!leases and )financ(?:e|ing) obligations?)\b", re.I),
     "preferred": re.compile(_PREFERRED_LINE.pattern, re.I | re.M),
 }  # fmt: skip
 _CAPACITY = re.compile(r"Availab|Un(?:used|drawn|utilized|amortized)|Capacity|Commitment|Expir|Covenant|Maximum|Dividends|Waiver|TextBlock|Threshold|FairValue|Maturities|IssuanceCosts|Warrant|Derivative", re.I)  # fmt: skip
@@ -599,11 +602,13 @@ def _statement_claims(
             proposed[_DEBT] = at.get(_DEBT, [])
             if not proposed[_DEBT] and "unresolved_debt" not in at:
                 proposed[_DEBT] = debt_parts(at) or at.get("noncurrent", []) + at.get("short", [])
-            lease = at.get("lease_total") or at.get("lease_current", []) + at.get("lease_noncurrent", [])
+            leases = {term: at.get("lease_" + term, []) for term in ("total", "current", "noncurrent")}
+            if leases["current"] and leases["noncurrent"]:
+                leases["total"] = leases["current"] + leases["noncurrent"]
+            lease = next((term for term, rows in leases.items() if rows), "")
             combined = any("Lease" in f.tag and "financing obligation" not in f.row.lower() for f in proposed[_DEBT])
             if lease and not combined:
-                term = lease[0].tag.removeprefix("FinanceLeaseLiability").lower() if len(lease) == 1 else ""
-                proposed["finance_lease_" + (term or "total")] = lease
+                proposed["finance_lease_" + lease] = leases[lease]
         for metric, parts in proposed.items():
             if parts and (claim := _claim(parts, metric, src, cik, unit)):
                 if metric == _DEBT and (note := at.get("other_liability_note")):
@@ -611,7 +616,9 @@ def _statement_claims(
                     proof = " + ".join(terms[:-1]) + " = " + terms[-1]
                     claim["lease_placement"] = [("outside debt", proof)]
                     claim["context"] += f" [{proof}]"
-                if metric == _DEBT and not lease and not at.get("separate_lease_line") and _includes_leases(parts):
+                if metric.startswith("finance_lease_") and at.get("lease_lines"):
+                    claim["lease_placement"] = [("outside debt", "Separate balance-sheet lines")]
+                if metric == _DEBT and not lease and _includes_leases(parts):
                     claim["lease_placement"] = [("within debt", f"DebtCurrent and {_COMBINED}")]
                 if metric == _STAKES and (owed := at.get("owed_to_others")):
                     claim["held_for_others"] = owed[0].row.partition(" | ")[0]
@@ -652,6 +659,14 @@ def _saved_statements(
         yield {**source, "title": f"Form {source['form']} for {source['period']}"}, text, doc
 
 
+def _replaced(row: Row, claims: dict[tuple[str, str, str], Row]) -> bool:
+    """Whether a balance-sheet line takes the place of this row: stakes and leases that have lines win over notes."""
+    metric, period = row.get("metric", ""), (row.get("period_start", ""), row.get("period_end", ""))
+    if metric.startswith("finance_lease_") and claims.get(("finance_lease_total", *period), {}).get("lease_placement"):
+        return True
+    return (metric, *period) in claims and (metric == _STAKES or row["id"].startswith("sec_data.bridge_"))
+
+
 def apply_report(run: Path, cache: Path, company: Row, items: list[Row]) -> None:
     """Append primary-statement claims and save the matching rows as report sources."""
     currency, cik = company.get("reporting_currency"), company.get("cik")
@@ -666,8 +681,7 @@ def apply_report(run: Path, cache: Path, company: Row, items: list[Row]) -> None
     fiscal_ends.update(data.get("fiscal_years", []))
     tags = {r["tag"].split(":")[-1] for r in rows}
     tags.update(n.get("name", "").split(":")[-1] for _, _, doc in statements if doc for n in doc.root.iter())
-    lease_tags = tags - {_COMBINED, _COMBINED + "Current", "LongTermDebtAndFinanceLeasesNoncurrent"}
-    lease_zero = bool(lease_tags & _OPERATING_LEASE) and not any(_FINANCE_LEASE.search(tag) for tag in lease_tags)
+    lease_zero = bool(tags & _OPERATING_LEASE) and not any(_FINANCE_LEASE.match(tag) for tag in tags)
     funded = {r["end"] for r in rows if r.get("unit") == currency and not r.get("start")
               and r["val"] and _borrowing_tag(r["tag"])}  # fmt: skip
     present = {r["id"] for r in items}
@@ -706,8 +720,7 @@ def apply_report(run: Path, cache: Path, company: Row, items: list[Row]) -> None
         by_key.update({(c["metric"], c["period_start"], c["period_end"]): c for c in claims})
     ids = {r["id"] for r in by_key.values()}
     items[:] = [*by_key.values(), *(r for r in items if r["id"] not in ids and not presentation_evidence(r)
-               and (not (r["id"].startswith("sec_data.bridge_") or r.get("metric") == _STAKES)
-                    or (r["metric"], r["period_start"], r["period_end"]) not in by_key))]  # fmt: skip
+                                    and not _replaced(r, by_key))]  # fmt: skip
     for row in items:
         key = (row.get("authority", {}).get("accession", ""), row.get("period_end", ""))
         if key in placement and not (row.get("reader_evidence") or row.get("reader_verification")):

@@ -10,6 +10,7 @@ LIQUIDITY = "industrial_available_liquidity"
 ASSETS = "industrial_assets_after_eliminations"
 
 COLUMNS = r"^Consolidated \| ([^|\n]+) \| ([^|\n]+) \| Consolidating Adjustments$"
+_FINANCE_ARM = re.compile(r"(?:(?<!Non)Financ(?:e|ial)(?:Services|Products)?|FS|Credit)(?:Segment)?Member$")
 AMOUNT = r"(?:\d[\d,]*|\(\d[\d,]*\)|—)"
 
 
@@ -52,15 +53,11 @@ def segment_scope(facts: list[dict[str, Any]], end: str) -> str:
     for f in facts:
         if f["definition"] != "us-gaap:Assets" or f["period_start"] or f["period_end"] != end:
             continue
-        dims = f["dimensions"]
-        member = dims.get("us-gaap:StatementBusinessSegmentsAxis", "").split(":")[-1]
-        if not dims:
+        dims = {k.split(":")[-1]: v.split(":")[-1] for k, v in f["dimensions"].items()}
+        member = dims.pop("StatementBusinessSegmentsAxis", "")
+        if not f["dimensions"]:
             totals.add((f["unit"], f["signed"]))
-        elif (
-            len(dims) == 2
-            and dims.get("srt:ConsolidationItemsAxis") == "us-gaap:OperatingSegmentsMember"
-            and re.fullmatch(r"(?:Financial(?:Services|Products)|CaptiveFinance)SegmentMember", member)
-        ):
+        elif dims in ({}, {"ConsolidationItemsAxis": "OperatingSegmentsMember"}) and _FINANCE_ARM.search(member):
             finance.add((f["unit"], f["signed"]))
     if len(totals) == len(finance) == 1:
         (unit, assets), (finance_unit, segment) = next(iter(totals)), next(iter(finance))
