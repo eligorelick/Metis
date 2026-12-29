@@ -17,6 +17,7 @@ from typing import Any
 
 from . import share_reconciliation
 from .figures import MAGNITUDES, METRICS, _precision, cik, one_year_apart
+from .filing_types import FILING_CONCEPTS
 from .reference_data import FILING_REFERENCE
 
 AGENT = "sec_data"  # the "agent" named on figures code read from the structured data
@@ -31,6 +32,7 @@ DA_SUM = "Depreciation and amortization from separate cash flow lines"
 # already matched the agents' figures for that metric, so a filled series stays on the company's own line.
 _CATALOG = json.loads(Path(__file__).with_name("xbrl_tags.json").read_bytes())
 TAGS: dict[str, list[str]] = _CATALOG["tags"]
+_PATTERNS: dict[str, str] = FILING_CONCEPTS["patterns"]
 
 # The cash effect of an increase in each operating asset (-1) or liability (+1) of a filed cash-flow statement.
 OPERATING_CAPITAL_COMPONENTS: dict[str, int] = _CATALOG["operating_capital_components"]
@@ -68,18 +70,13 @@ def earnings_filing(source: Mapping[str, Any], cik: str) -> bool:
     accession = source.get("accession", "")
     if source.get("form", "").removesuffix("/A") != "8-K" or not re.fullmatch(r"\d{10}-\d{2}-\d{6}", accession):
         return False
-    title = re.match(
-        r"^(?:Current report \(8-K\)|Amended current report \(8-K/A\)) filed [\d-]+ \(items ([0-9., ]+)\)",
-        source.get("title", ""),
-        re.I,
-    )
+    title = re.match(_PATTERNS["results_index_title"], source.get("title", ""), re.I)
     items = source.get("items") or (title[1] if title else "")
     if not items:
         # Legacy frozen inventories retained the primary text but omitted the SEC items field.
         content = source.get("content", "")
-        if re.search(r"^FORM 8-K(?:/A)?[ \t]*$", content[:2500], re.I | re.M) and re.search(
-            r"^Item 2\.02[.| \t]*\s*Results of Operations and Financial Condition[. \t]*$", content, re.I | re.M
-        ):
+        form = re.search(_PATTERNS["form_8k"], content[:2500], re.I | re.M)
+        if form and re.search(_PATTERNS["item_2_02"], content, re.I | re.M):
             items = "2.02"
     return "2.02" in re.split(r"[,\s]+", items) and bool(
         re.fullmatch(

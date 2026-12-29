@@ -15,7 +15,7 @@ from typing import Any
 
 from . import captive_finance, meaning, sec, share_reconciliation, storage, xbrl_facts
 from .figures import Row
-from .filing_types import FilingSource
+from .filing_types import FILING_CONCEPTS, FilingSource
 from .reference_data import FILING_REFERENCE
 from .share_reconciliation import CommonListing
 from .text import html_to_text, parse_number
@@ -24,19 +24,14 @@ COVER_SHARES = "dei:EntityCommonStockSharesOutstanding"
 SHARE_COUNTS = {COVER_SHARES, "us-gaap:CommonStockSharesOutstanding"}
 INLINE_FIELDS = ("column", "dimensions", "decimals", "printed", "exponent")
 CURRENCY_NAMES: dict[str, str] = FILING_REFERENCE["currency_names"]
+_PATTERNS: dict[str, str] = FILING_CONCEPTS["patterns"]
 _CURRENCY_NAME = r"\b(?:" + "|".join(CURRENCY_NAMES) + r"|(?:u\.?s\.?|united states) dollars)\b"
 
 
 def declared_currency(text: str) -> str:
     """Return the ISO code of the currency declared in the filing text, or an empty string."""
     words = " ".join(text.split())
-    m = re.search(
-        r"(?:presentation currency (?:of (?:the |these )?consolidated financial statements )?(?:are both|is)|consolidated financial statements (?:are (?:presented|expressed) )?in)\s+("
-        + _CURRENCY_NAME
-        + r")",
-        words,
-        re.I,
-    )
+    m = re.search(_PATTERNS["declared_currency"].replace("{currency}", _CURRENCY_NAME), words, re.I)
     return CURRENCY_NAMES.get(m[1].casefold(), "USD") if m else ""
 
 
@@ -368,7 +363,6 @@ def _filter_operating_scope(
 
 
 FILED_DATE = r"(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}"
-INTEGER = r"[\d,]+"
 
 
 def _day(printed: str) -> str:
@@ -378,16 +372,7 @@ def _day(printed: str) -> str:
 def split_disclosure(text: str) -> tuple[str, int, str] | None:
     """Return the split date, ratio and passage from the filing text when disclosed."""
     words = " ".join(text.split())
-    matches = list(
-        re.finditer(
-            rf"\b([a-z]+|\d+)-for-(?:one|1) stock split(?:, or the Stock Split,)? (?:of|in) "
-            rf"(?:our |the (?:company['’]s )?)?(?:issued (?:and outstanding )?)?common stock"
-            rf".{{0,720}}?received ([a-z]+|\d+) additional shares?(?: of common stock)?, "
-            rf"(?:which (?:were|was) )?distributed (?:after the close of (?:the )?market )?on ({FILED_DATE})",
-            words,
-            re.I,
-        )
-    )
+    matches = list(re.finditer(_PATTERNS["stock_split"].replace("{date}", FILED_DATE), words, re.I))
     if len(matches) != 1:
         return None
     match = matches[0]
@@ -400,14 +385,7 @@ def split_disclosure(text: str) -> tuple[str, int, str] | None:
 
 def economic_share_balances(text: str, facts: list[dict[str, Any]]) -> list[tuple[str, int, str]]:
     """Return dated common and Class B balances and their filing passages."""
-    table = re.search(
-        r"^Common stock \| Class B common stock \| Additional paid-in capital \| "
-        r"Treasury stock - Common and Class B \| Retained earnings[^\n]*\n"
-        r"Shares \| Amount \| Shares \| Amount \| Shares \| Amount\n"
-        r"(.*?)(?=^The accompanying notes|^CONSOLIDATED|\Z)",
-        text,
-        re.M | re.S,
-    )
+    table = re.search(_PATTERNS["class_b_equity_table"], text, re.M | re.S)
     if not table:
         return []
     eps: dict[tuple[str, str, str], dict[str, set[float]]] = defaultdict(lambda: defaultdict(set))
@@ -420,12 +398,7 @@ def economic_share_balances(text: str, facts: list[dict[str, Any]]) -> list[tupl
              and 349 <= xbrl_facts.period_days(start, end) <= 380 and set(rows) == {"common", "B"}
              and rows["common"] == rows["B"] and len(rows["B"]) == 1 and 0 not in rows["B"]}  # fmt: skip
     out = []
-    for row in re.finditer(
-        rf"^Balance as of ({FILED_DATE}) \| ({INTEGER}) \| [^|\n]+ \| ({INTEGER}) \| [^|\n]+"
-        rf" \| [^|\n]+ \| ({INTEGER}) \| ",
-        table[1],
-        re.M,
-    ):
+    for row in re.finditer(_PATTERNS["class_b_balance"].replace("{date}", FILED_DATE), table[1], re.M):
         common, class_b, treasury = (int(row[i].replace(",", "")) for i in (2, 3, 4))
         day = _day(row[1])
         if day in equal and (total := common + class_b - treasury):
