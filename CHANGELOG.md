@@ -34,6 +34,9 @@
 - Each rule that withholds a grade or value gives its own reason. When only the bear or bull case is missing, the report and the report list say so instead of calling the whole valuation unavailable.
 - The search of filings for leadership weaknesses also finds fines in other currencies, penalties, consent decrees, prosecution and integrity agreements, warning letters, votes written as words, shares without votes, staggered boards and controls that were not effective.
 - A true statement stays in the research when the checker refuses only its scorecard label. It cannot support a grade.
+- The checker now sees the line a web claim quotes from above its passage, when code finds it there. The report does not print it.
+- A web page is dated only from its own article. A promoted story's date is no longer used, and a page with conflicting dates is undated.
+- A repair request gives the true reason a context line was refused, and the log counts refused lines.
 - A company whose fiscal year ends near February 29, such as Rite Aid, no longer stops the report with a date error.
 - On Windows, two reports that download filings at the same moment no longer stop with a permission error.
 - Updating Métis while it is open no longer empties the model lists in Settings. The running app keeps the page it started with, and opening Métis again replaces it with the new version. Open pages then reload, and a report in progress keeps running. An app that was updated but not opened again asks for that before it starts a report.
