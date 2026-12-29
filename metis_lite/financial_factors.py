@@ -262,7 +262,7 @@ class Facts:
         """Sum dividends or buybacks. A year without an amount is zero only if its whole filed statement prints none."""
         name, words = PAYOUT_LINES[metric]
         filed = [day for day in years if self.consolidated(metric, day)]
-        for day in set(years).difference(filed):
+        for day in sorted(set(years).difference(filed), reverse=True):
             statements = [rows for s in own_sources(self.company, self.sources, annual=True).values()
                           if s["period"] == day for rows, _ in statement_sections(s["content"], *FINANCING)]  # fmt: skip
             if not statements or any(re.search(words, label, re.I) for rows in statements for label, _ in rows):

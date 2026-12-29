@@ -9,6 +9,7 @@ from metis_lite import (
     agents,
     binding,
     filing_recovery,
+    financial_factors,
     financial_history,
     meaning,
     pipeline,
@@ -1957,6 +1958,13 @@ def test_a_shared_adverse_finding_counts_in_every_area_it_was_filed_under():
     # Praise for the same matter in another area is no credit, whichever of the two was found first.
     slots, _ = _findings(("rights_related", "favorable", "fraud"), ("controls_audit", "adverse", "fraud"))
     assert slots["controls_audit"]["score"] == 0 and slots["rights_related"]["score"] is None
+
+
+def test_an_unread_dividend_names_the_same_year_every_time():
+    # Layout works the grades out again in another process, so a reason may not depend on the order of a set.
+    years = [f"{year}-12-31" for year in range(1990, 2026)]
+    with pytest.raises(financial_factors.Unavailable, match="year ended 2025-12-31"):
+        financial_factors.Facts(COMPANY, [], years, {}).paid_out("dividends_paid", years)
 
 
 def test_one_moat_area_decides_the_moat_grade_in_neither_direction():
