@@ -9,7 +9,7 @@ import time
 import urllib.parse
 from collections import Counter
 from collections.abc import Callable, Mapping
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -256,7 +256,7 @@ def allow_quotations(items: list[dict[str, Any]], sources: SourceIndex) -> bool:
 
 def code_check(items: list[dict[str, Any]], sources: SourceIndex, run_dir: Path) -> None:
     """Update claim status after checking passages, source rules and quotation limits."""
-    texts: dict[str, str] = {}
+    saved_text = cache(lambda sid: (run_dir / sid).read_text(encoding="utf-8"))
     for it in items:
         if (sid := str(it.get("source", "")).split(" ")[0]) in sources:  # a model may append a description
             it["source"] = sid
@@ -271,9 +271,7 @@ def code_check(items: list[dict[str, Any]], sources: SourceIndex, run_dir: Path)
         if src["kind"] != "sec" and second_hand(host):
             it["status"], it["reason"] = "dropped", SECOND_HAND
             continue
-        if src["id"] not in texts:
-            texts[src["id"]] = (run_dir / src["id"]).read_text(encoding="utf-8")
-        text = texts[src["id"]]
+        text = saved_text(src["id"])
         it["source_kind"] = src["kind"]
         web = src["kind"] != "sec"
         if line := it.get("context"):  # kept only when it stands above the passage
@@ -358,47 +356,40 @@ def judge(check_dir: Path, jobs: list[dict[str, str]], rules: str, header: str, 
     (check_dir / "empty").mkdir(parents=True, exist_ok=True)
     results: list[agents.RunResult] = []
 
-    def one(n: int, batch: list[dict[str, str]]) -> None:
-        """Check a batch with the selected route and record its successful verdicts."""
-        name = f"{tag}-{int(time.time())}-{n:02d}"
-        prompt = header + "\n\n" + "\n\n".join(j["block"] for j in batch) + "\n"
-        allowance = budget(name, 0.50) if budget else 0.50
-        if allowance < 0.02:
-            return
-        res = agents.run_stage(
-            check_dir.parent,
-            "checking",
-            name,
-            prompt=prompt,
-            system_prompt=rules,
-            schema=VERDICT_SCHEMA,
-            cwd=check_dir / "empty",
-            log_dir=check_dir / "logs",
-            tools=[],
-            max_turns=4,
-            max_budget=allowance,
-            timeout=900,
-        )
-        log("  " + res.line())
-        results.append(res)
-        agents.require_meter(res, on_done)
-        if res.ok:
-            answers = res.output.get("verdicts", [])  # of two answers for one item, a rejection counts
-            by_id = {v["id"]: v for v in sorted(answers, key=lambda v: v["verdict"] != "supported")}
-            for j in batch:
-                if j["id"] in by_id:
-                    cache[j["key"]] = {**by_id[j["id"]], "model": res.model}
-            if cache_file:
-                write_json(cache_file, cache)
-
     for attempt in range(2):
         todo = [j for j in jobs if j["key"] not in cache]
-        if not todo:
-            break
-        if attempt:
+        if attempt and todo:
             log(f"  Retrying {len(todo)} items that have no verdict.")
         for start in range(0, len(todo), BATCH):
-            one(start // BATCH, todo[start : start + BATCH])
+            batch = todo[start : start + BATCH]
+            name = f"{tag}-{int(time.time())}-{start // BATCH:02d}"
+            allowance = budget(name, 0.50) if budget else 0.50
+            if allowance < 0.02:
+                continue
+            res = agents.run_stage(
+                check_dir.parent,
+                "checking",
+                name,
+                prompt=header + "\n\n" + "\n\n".join(j["block"] for j in batch) + "\n",
+                system_prompt=rules,
+                schema=VERDICT_SCHEMA,
+                cwd=check_dir / "empty",
+                log_dir=check_dir / "logs",
+                tools=[],
+                max_turns=4,
+                max_budget=allowance,
+                timeout=900,
+            )
+            log("  " + res.line())
+            results.append(res)
+            agents.require_meter(res, on_done)
+            if res.ok:
+                answers = res.output.get("verdicts", [])  # of two answers for one item, a rejection counts
+                by_id = {v["id"]: v for v in sorted(answers, key=lambda v: v["verdict"] != "supported")}
+                answered = [j for j in batch if j["id"] in by_id]
+                cache.update({j["key"]: {**by_id[j["id"]], "model": res.model} for j in answered})
+                if cache_file:
+                    write_json(cache_file, cache)
     return results
 
 
