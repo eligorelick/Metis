@@ -168,7 +168,8 @@ class SecClient:
                 break
             except (OSError, http.client.BadStatusLine, zlib.error, json.JSONDecodeError, UnicodeError) as exc:
                 code = getattr(exc, "code", 599)  # no HTTP status: the connection failed or the body was damaged
-                if code in (403, 429, 503):
+                # The SEC also answers 403 for one address it does not serve, such as one an agent guessed.
+                if code in (429, 503) or code == 403 and self.waits:
                     raise SecRefused(f"HTTP {code}") from exc
                 if code < 500 or not wait:  # a download failure, told apart from an error in a local file
                     raise ConnectionError(f"The SEC could not provide {url} ({exc!r})") from exc

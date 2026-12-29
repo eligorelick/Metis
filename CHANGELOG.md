@@ -46,6 +46,7 @@
 - True statements are no longer refused for naming a credit rating with its agency and debt, a month whose day the source prints, or two figures of one foreign company.
 - A report whose filing reader was stopped by a usage limit under version 0.3.0 or earlier can't be resumed. Start a new one.
 - **Limits of this report** counts the web pages that the research could not open and names the official sites among them.
+- An SEC address that does not exist no longer stops a report. The SEC answers some with “403”, as it does when asked too often, and Métis then paused all its SEC requests for 10 to 70 minutes. A research agent now hears at once that the page could not be opened.
 - Reports on drug makers now research what happened to sales after earlier products lost protection. That question was never given to an agent.
 - Debt and cash read every balance-sheet line that its caption or tag identifies, such as Beyond Meat's three borrowing lines, Delta's fuel card obligation and Boeing's short-term investments. A borrowing line that cannot be placed withholds the whole amount instead of leaving a partial one.
 - Withdrawn accounts (Form 8-K, Item 4.02) withhold the financial grades and the values, a bankruptcy (Item 1.03) withholds the values, and a signed cash purchase of the company withholds the valuation letter. The report gives the date and the reason.

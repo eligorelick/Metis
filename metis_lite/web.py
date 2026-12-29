@@ -191,19 +191,19 @@ def fetch_page(url: str, run_dir: Path, cache_dir: Path) -> dict[str, Any]:
     if meta_path.exists():
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         return {**meta, "text": (run_dir / meta["id"]).read_text(encoding="utf-8")}
-    if is_sec:
-        raw = SecClient(cache_dir / "sec", log=lambda m: print(m, file=sys.stderr)).get(url)  # stdout is the protocol
-        ctype, final = "text/html", url
-    else:
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip, deflate"})
-        try:
+    try:
+        if is_sec:  # an agent has minutes, so it hears of a refusal at once instead of waiting it out
+            raw = SecClient(cache_dir / "sec", waits=()).get(url)
+            ctype, final = "text/html", url
+        else:
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip, deflate"})
             opener = urllib.request.build_opener(_CheckedRedirect)
             with opener.open(req, timeout=40) as resp:
                 raw = response_body(resp, MAX_BYTES)
                 ctype = resp.headers.get("Content-Type", "")
                 final = resp.geturl()
-        except Exception as exc:  # network errors are reported to the agent, not raised
-            return _unopened(meta_path, url, f"Could not fetch the page: {exc}")
+    except Exception as exc:  # network errors are reported to the agent, not raised
+        return _unopened(meta_path, url, f"Could not fetch the page: {exc}")
     if "pdf" in ctype.lower() or raw[:4] == b"%PDF":
         return _unopened(meta_path, url, "PDF documents are not supported; find an HTML page instead.")
     body = raw.decode("utf-8", errors="replace")

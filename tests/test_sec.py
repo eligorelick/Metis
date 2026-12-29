@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from metis_lite import sec
+from metis_lite import research, sec, web
 from metis_lite.sec import Filing, parse_index, select_filings, split_sections
 
 
@@ -382,6 +382,23 @@ def test_interactive_refusal_keeps_the_shared_pause_without_blocking_the_interfa
     assert clock.now == start and len(calls) == 1
     client.get("https://data.sec.gov/fixture.json")
     assert clock.now - start == sec.REFUSAL_WAITS[0] and len(calls) == 2
+
+
+def test_a_refused_address_that_an_agent_chose_stops_no_other_request(tmp_path, monkeypatch):
+    monkeypatch.setenv("EDGAR_CONTACT", "Test test@example.com")
+    monkeypatch.setattr(web, "public_host", lambda _: True)
+    page = EncodedReply(b"<html><title>Exhibit 99.1</title><p>" + b"Net sales rose. " * 40 + b"</p></html>")
+    client, clock, (calls, _) = flaky_sec(tmp_path / "sec", monkeypatch, [server_error(403), page, server_error(429)])
+    start, base = clock.now, "https://www.sec.gov/Archives/edgar/data/1/"
+    assert "403" in web.fetch_page(base + "000000000126000002.txt", tmp_path, tmp_path)["error"]
+    assert web.fetch_page(base + "000000000126000003/ex99.htm", tmp_path, tmp_path)["title"] == "Exhibit 99.1"
+    assert clock.now - start < 5 and "could not open: 1." in research.unopened_pages(tmp_path)
+    # A limit on all requests still pauses every process, but the agent hears of it at once.
+    for name in ("000000000126000004/a.htm", "000000000126000004/b.htm"):
+        assert "error" in web.fetch_page(base + name, tmp_path, tmp_path)
+    assert clock.now - start < 5 and len(calls) == 3
+    client.get(base + "000000000126000005/c.htm")
+    assert clock.now - start >= sec.REFUSAL_WAITS[0]
 
 
 def test_an_html_block_page_with_http_success_is_never_cached_as_filing_data(tmp_path, monkeypatch):
