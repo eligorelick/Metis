@@ -540,8 +540,7 @@ def _equivalent_ratios(figs: list[Row], cik: str, active: set[str]) -> tuple[dic
 
 def common_shares(figs: list[Row], end: str) -> Row | None:
     """Count disjoint filed common classes once and identify any economic-rights qualification."""
-    dated = [r for r in figs if r["period_end"] == end and r["period_type"] == "balance_sheet_date"]
-    _, rows = _bridge_rows(dated, {"common_shares_outstanding"})
+    _, rows = _bridge_rows([r for r in figs if r["period_end"] == end], {"common_shares_outstanding"})
     if {f["authority"]["unit"] for f in rows} != {"shares"} or len({f["authority"]["accession"] for f in rows}) != 1:
         return None
     classes = {c for f in rows for c in f.get("share_classes", [])}

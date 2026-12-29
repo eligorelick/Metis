@@ -20,9 +20,7 @@ from .financial_factors import (
     NOTES,
     Facts,
     Unavailable,
-    _date,
     _measure,
-    _number,
     growth_without_purchases,
     margin_scale,
     others_money,
@@ -31,6 +29,7 @@ from .market import TECHNICAL_HISTORY_DAYS, accepted_snapshot, annual_window, re
 from .market_yahoo import MarketError
 from .reader import primary_rows
 from .reference_data import REPORT_LABELS, SCORECARD_RUBRIC, bank_method
+from .scorecard_inputs import finite_number, iso_day
 from .scorecard_types import (
     BusinessGrade,
     FinancialFactor,
@@ -171,12 +170,12 @@ def _technical_grade(ticker: str | None, cutoff: date, history: list[Row], grade
             r.get("ticker") != ticker
             or r.get("basis") != "split_adjusted_close"
             or not all(r.get(k) for k in ("source", "adjustment_basis", "currency"))
-            or not _number(r.get("price"))
+            or not finite_number(r.get("price"))
             or r["price"] <= 0
         ):
             continue
         try:
-            day = _date(r.get("date"))
+            day = iso_day(r.get("date"))
         except ValueError:
             continue
         if 0 <= (cutoff - day).days <= TECHNICAL_HISTORY_DAYS:
@@ -241,7 +240,7 @@ def _market_score(
     historical_shares = valuation.get("shares") or {}
     measured = [historical_shares, *bridge.get("components", [])]
     confidence = input_confidence.weakest(r.get("confidence", "Estimated") for r in measured)
-    comparable = scenario_model.comparable_model_quote(valuation, price) and _date(quote_date) <= cutoff
+    comparable = scenario_model.comparable_model_quote(valuation, price) and iso_day(quote_date) <= cutoff
     market = _market_measures(price)
     card = market["valuation"]
     card["bought_growth"] = bought_growth
@@ -252,9 +251,9 @@ def _market_score(
         and not problems
         and refs
         and set(refs) <= fact_ids
-        and _number(cases.get("base"))
+        and finite_number(cases.get("base"))
         and bool(anchor)
-        and _date(anchor) <= cutoff
+        and iso_day(anchor) <= cutoff
     )
     bear, middle, bull = _case_range(cases)
     omitted = bridge.get("omitted", {})  # filed investments that the values leave out
@@ -277,7 +276,7 @@ def _market_score(
     elif measured_base and bought_growth and letter != "F":  # the values can only be too high, so an F stands
         reasons = [REPORT_LABELS["bought_growth"]]
     elif measured_base:
-        days = abs((_date(quote_date) - _date(anchor)).days)
+        days = abs((iso_day(quote_date) - iso_day(anchor)).days)
         reason = VALUATION_RULE
         stale_bridge = days > 120 or historical_shares.get("confidence") == "Estimated"
         inputs = dict(price=price, per_share=middle, bear=bear, bull=bull, model_date=anchor, raised=[*raised],
@@ -352,7 +351,7 @@ def _financial_factor(
             first, *_, last = facts.dates(4)
             label = label.replace("Three-year ", "").replace("three-year ", "")
             label = f"{label[:1].upper() + label[1:]} ({first} to {last}, annualized)"
-        if not _number(value):
+        if not finite_number(value):
             raise Unavailable("Arithmetic falls outside the supported range.")
         estimated = key == "balance_sheet" and facts.balance_estimated
         if estimated and len({_band(interpolate(x, knots, anchors)) for x in facts.balance_range}) > 1:

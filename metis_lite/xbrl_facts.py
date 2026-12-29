@@ -32,7 +32,6 @@ DA_SUM = "Depreciation and amortization from separate cash flow lines"
 # already matched the agents' figures for that metric, so a filled series stays on the company's own line.
 _CATALOG = json.loads(Path(__file__).with_name("xbrl_tags.json").read_bytes())
 TAGS: dict[str, list[str]] = _CATALOG["tags"]
-_PATTERNS: dict[str, str] = FILING_CONCEPTS["patterns"]
 
 # The cash effect of an increase in each operating asset (-1) or liability (+1) of a filed cash-flow statement.
 OPERATING_CAPITAL_COMPONENTS: dict[str, int] = _CATALOG["operating_capital_components"]
@@ -70,7 +69,7 @@ def earnings_filing(source: Mapping[str, Any], cik: str) -> bool:
     accession = source.get("accession", "")
     if source.get("form", "").removesuffix("/A") != "8-K" or not re.fullmatch(r"\d{10}-\d{2}-\d{6}", accession):
         return False
-    title = re.match(_PATTERNS["results_index_title"], source.get("title", ""), re.I)
+    title = re.match(FILING_CONCEPTS["patterns"]["results_index_title"], source.get("title", ""), re.I)
     items = source.get("items") or (title[1] if title else "")
     return "2.02" in re.split(r"[,\s]+", items) and bool(
         re.fullmatch(

@@ -13,9 +13,7 @@ from .filing_inputs import COVER_SHARES
 from .financial_history import BRIDGE_BALANCES, dated_balance, primary_revenue, revenue_pair
 from .reference_data import SCORECARD_RUBRIC
 from .scorecard_evidence import SENTENCE_BOUNDARY, own_sources, statement_sections
-from .scorecard_inputs import FULL_FISCAL_YEAR_DAYS, period_days
-from .scorecard_inputs import finite_number as _number
-from .scorecard_inputs import iso_day as _date
+from .scorecard_inputs import FULL_FISCAL_YEAR_DAYS, finite_number, iso_day, period_days
 from .scorecard_inputs import perimeter as _perimeter
 
 # Stores resell goods at thin margins, so they get their own scale, by the first two digits of the industry code.
@@ -89,7 +87,7 @@ class Facts:
     def eligible(self, row: Row, company: Row) -> bool:
         """Check whether a financial row can be used for this company and cutoff."""
         return (
-            _number(row.get("value"))
+            finite_number(row.get("value"))
             and row.get("confidence_blocker") in (None, input_confidence.CONFLICT, input_confidence.SCALE_CONFLICT)
             and row.get("currency") in ("", self.currency)
             and row.get("unit") in (self.currency, f"{self.currency}/shares", "shares", "percent", "ratio")
@@ -200,7 +198,7 @@ class Facts:
 
     def elapsed(self, ends: list[str]) -> float:
         """Use elapsed calendar time if a reported transition separates full fiscal years."""
-        days = (_date(ends[-1]) - _date(ends[0])).days
+        days = (iso_day(ends[-1]) - iso_day(ends[0])).days
         return 3 if 3 * 350 <= days <= 3 * 378 else days / 365.2425
 
     def transition(self, previous: str, end: str) -> bool:
@@ -211,9 +209,9 @@ class Facts:
                 row["period_type"] == "part_year"
                 and row.get("period_start")
                 and not row.get("confidence_blocker")
-                and (_date(row["period_start"]) - _date(previous)).days == 1
-                and 0 < (_date(row["period_end"]) - _date(row["period_start"])).days < 349
-                and any((_date(start) - _date(row["period_end"])).days == 1 for start in starts)
+                and (iso_day(row["period_start"]) - iso_day(previous)).days == 1
+                and 0 < (iso_day(row["period_end"]) - iso_day(row["period_start"])).days < 349
+                and any((iso_day(start) - iso_day(row["period_end"])).days == 1 for start in starts)
             ):
                 note = f"Full-year observations exclude the filed transition period {row['period_start']} to {row['period_end']}."
                 if note not in self.notes:
@@ -236,14 +234,14 @@ class Facts:
             if check_anchors and spans and spans != {start}:
                 raise Unavailable(f"Conflicting fiscal-year start dates for {end}.")
             previous = max((e for e in self.annual if e < end), default="")
-            if previous and (_date(start) - _date(previous)).days != 1 and not self.transition(previous, end):
+            if previous and (iso_day(start) - iso_day(previous)).days != 1 and not self.transition(previous, end):
                 raise Unavailable(f"Fiscal-year gap or overlap before {end}.")
 
     def dates(self, count: int) -> list[str]:
         """Return the requested number of completed fiscal year ends."""
         ends = self.annual[-count:]
         if len(ends) != count or any(
-            (_date(b) - _date(a)).days not in FULL_FISCAL_YEAR_DAYS and not self.transition(a, b)
+            (iso_day(b) - iso_day(a)).days not in FULL_FISCAL_YEAR_DAYS and not self.transition(a, b)
             for a, b in pairwise(ends)
         ):
             raise Unavailable(f"Need {count} consecutive filed fiscal year ends.")
