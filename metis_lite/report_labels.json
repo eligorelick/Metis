@@ -480,6 +480,8 @@
     "At this company's record, faster growth lowers value",
     "Values per share use the common share count at ",
     "This kind of company funds itself by issuing shares",
+    "The balance sheet shows ",
+    "The filed liabilities could not be read line by line",
     "The filings show purchases of other businesses worth ",
     "The filings mention an acquisition, but not what it cost "
   ],
@@ -585,7 +587,7 @@
       "Evidence that could change this grade is missing or conflicts with other findings"
     ],
     [
-      "financial rubric|business rubric|valuation route|insurance equity valuation|outside the supported routes|valuation not supported",
+      "different grading method|business rubric|valuation route|insurance equity valuation|outside the supported routes|valuation not supported",
       "This type of company needs a different grading method"
     ],
     [

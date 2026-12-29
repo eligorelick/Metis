@@ -118,6 +118,39 @@ def own_sources(company: Row, sources: Row, *, annual: bool = False) -> Row:
     }
 
 
+def statement_sections(
+    text: str, heading: str, total: str
+) -> Iterator[tuple[list[tuple[str, list[float]]], list[float]]]:
+    """Yield the rows and the printed total of each statement section whose rows add up to that total in every column.
+
+    A row keeps the sub-heading printed above it. A section that does not add up was not read whole and is left out.
+    """
+    rows: list[tuple[str, list[float]]] = []
+    above = ""
+    for line in text.splitlines():
+        label, *cells = (cell.strip(" \u200b") for cell in line.split("|"))
+        amounts = [
+            a
+            for c in cells
+            if (a := 0.0 if c.strip("$ ") in ("\u2014", "\u2013", "-") else parse_number(c)) is not None
+        ]
+        if re.fullmatch(heading, label, re.I) and not amounts:
+            rows, above = [], ""
+        elif amounts and re.fullmatch(total, label, re.I):
+            columns = [*zip(*(row for _, row in rows), strict=True)] if len({len(row) for _, row in rows}) == 1 else []
+            if len(columns) == len(amounts) and all(
+                abs(sum(c) - t) <= 2 for c, t in zip(columns, amounts, strict=True)
+            ):
+                yield rows, amounts
+            rows = []
+        elif not amounts:
+            above = label or above
+        elif label.lower().startswith("total "):
+            above = ""
+        else:
+            rows.append((f"{above}: {label}" if above else label, amounts))
+
+
 def evidence_sources(company: Row, sources: Row) -> Row:
     """Add web pages that name their publisher and carry a publication date within the cutoff to own filings."""
     web = {}

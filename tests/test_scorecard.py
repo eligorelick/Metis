@@ -2860,8 +2860,72 @@ def test_growth_is_graded_on_the_research_only_route():
     result = build({**COMPANY, "sic": "6331"}, rows, [], fiscal_years=YEARS)
     graded = factors(result)
     assert result["route"] == "research_only" and graded["growth"]["grade"]["letter"]
-    assert graded["profitability"]["score"] is None and "sector-specific" in graded["profitability"]["reason"]
+    assert graded["profitability"]["score"] is None and "different grading" in graded["profitability"]["reason"]
     assert result["business"]["letter"] is None
+
+
+def _fee_business(*lines, total=900, sic="6211"):
+    """Four profitable years of a company with the filed liabilities given as (label, amount) rows, or none."""
+    rows = [fig(metric, day, value) for day in YEARS for metric, value in
+            (("revenue", 100), ("operating_income", 30), ("operating_cash_flow", 25), ("capital_expenditures", 5))]  # fmt: skip
+    balances = {
+        "total_assets": 1000,
+        "total_liabilities": total,
+        "long_term_debt_total": 20,
+        "cash_and_equivalents": 30,
+    }
+    rows += [fig(metric, YEARS[-1], value, stock=True) for metric, value in balances.items()]
+    printed = [
+        "Total assets | $ 1,000 | $ 950",
+        "Liabilities and equity",
+        "Liabilities:",
+        *(f"{label} | {amount} | {amount}" if amount else label for label, amount in lines),
+        "Total liabilities | $ 900 | $ 900",
+        "Total equity | 100 | 50",
+    ]
+    filing = {"_item-8.txt": source("_item-8.txt", "\n".join(printed))} if lines else {}
+    return build({**COMPANY, "sic": sic}, rows, [], fiscal_years=YEARS, sources=filing)
+
+
+def test_a_fee_business_is_graded_like_other_companies_unless_it_holds_other_peoples_money():
+    # BlackRock: pension contracts stand on both sides of its balance sheet and never enter its income or cash flow.
+    adviser = _fee_business(("Accrued pay", 80), ("Borrowings", 20), ("Separate account liabilities", 780),
+                            ("Separate account collateral liabilities", 10), ("Client deposits", 10))  # fmt: skip
+    assert adviser["route"] == "general" and factors(adviser)["profitability"]["score"] is not None
+    assert factors(adviser)["cash_generation"]["score"] is not None
+    # Schwab, under the same code: clients' money would count as its own cash flow and leave its balance sheet spotless.
+    broker = _fee_business(("Bank deposits", 500), ("Payables to brokerage clients", 300), ("Borrowings", 100))
+    held = factors(broker)
+    assert broker["route"] == "research_only" and broker["business"]["letter"] is None
+    assert held["growth"]["score"] is not None  # growth means the same for every company
+    for reason in (broker["business"]["reason"], *(held[k]["reason"] for k in ("profitability", "cash_generation", "balance_sheet"))):  # fmt: skip
+        assert "“Bank deposits”, $500" in reason
+
+
+def test_a_sub_heading_names_the_money_of_a_consolidated_fund():
+    # Franklin Templeton prints the debt of the funds it consolidates as "Debt", under a heading of its own.
+    funds = _fee_business(("Debt", 100), ("Liabilities of consolidated investment products", 0), ("Debt ", 800))
+    assert funds["route"] == "research_only" and "consolidated investment products: Debt" in funds["business"]["reason"]
+
+
+def test_a_fee_business_whose_liabilities_were_not_read_whole_stays_ungraded():
+    for filed in (
+        _fee_business(),
+        _fee_business(("Accrued pay", 700)),  # 200 of the filed total is missing from the rows
+        _fee_business(("Accrued pay", 900), total=600),  # another balance sheet than the one the figures come from
+    ):
+        assert filed["route"] == "research_only" and "could not be read" in filed["business"]["reason"]
+        assert factors(filed)["profitability"]["score"] is None and factors(filed)["growth"]["score"] is not None
+
+
+@pytest.mark.parametrize("sic", ["6153", "6331", "6726", "6770", "6798", "6199"])
+def test_lenders_insurers_funds_and_unlisted_codes_keep_the_block(sic):
+    assert _fee_business(("Accrued pay", 900), sic=sic)["route"] == "research_only"
+
+
+def test_a_graded_fee_business_still_gets_no_valuation():
+    assert _fee_business(("Accrued pay", 900))["route"] == "general"
+    assert pipeline.offered_method_limit({**COMPANY, "sic": "6211"})
 
 
 def test_share_growth_is_not_graded_for_companies_that_fund_themselves_with_stock():

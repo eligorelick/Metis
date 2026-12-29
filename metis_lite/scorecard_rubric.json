@@ -167,6 +167,8 @@
     "industrial_debt": "Uses external industrial debt and industrial cash and liquid investments. Assets equal consolidated assets less gross captive-finance assets. All net consolidation adjustments are assigned to industrial assets.",
     "bank_payout": "Consult the separate binding CET1 requirement and buffer before interpreting payout capacity.",
     "latest_margin": "The operating margin of the year ended {end} alone was {margin:.1f}%.",
+    "others_money": "The balance sheet shows more than 5% of total assets as money held for or owed to others. The largest such line is “{label}”, {amount}. The general grades do not fit such a company, because that money can pass for its own cash flow.",
+    "liabilities_unread": "The filed liabilities could not be read line by line, so it is not known whether this company holds other people's money.",
     "general_scale": "This grade uses the general scale, where a C starts at a margin of {start:g}%.",
     "store_scale": "This grade uses the scale for {label}, where a C starts at the group's average margin of {average:g}% (NYU Stern, January 2026).",
     "purchases": "The filings show purchases of other businesses worth {share:.1f}% of the latest year's revenue since the first year compared began.",
@@ -174,6 +176,16 @@
     "purchases_refused": "Without that much revenue the growth letter would be {low} instead of {letter}, and the passages cited do not settle how much the businesses added, so a rule withholds the growth grade.",
     "unsized_purchase": "The filings mention an acquisition, but not what it cost or that it was too small to matter, so a rule withholds the growth grade."
   },
+  "fee_businesses": {
+    "6200": "exchanges and other security and commodity services",
+    "6211": "security brokers and dealers",
+    "6282": "investment advice",
+    "6411": "insurance agents and brokers",
+    "6531": "real estate agents and managers",
+    "6794": "patent owners and franchisors"
+  },
+  "others_money": "^(?!separate account).*\\b(?:deposits?|clients?|customers?|members?|policy|policyholders?|insurance|fiduciary|clearing|performance bonds?|collateral|repurchase|loaned|(?:securities|instruments) sold|consolidated)\\b",
+  "others_money_limit": 5,
   "store_margin_scales": {
     "53": {
       "label": "general merchandise stores",

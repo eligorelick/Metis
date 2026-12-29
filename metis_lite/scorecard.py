@@ -24,6 +24,7 @@ from .financial_factors import (
     _number,
     growth_without_purchases,
     margin_scale,
+    others_money,
 )
 from .market import TECHNICAL_HISTORY_DAYS, accepted_snapshot, annual_window, report_day
 from .market_yahoo import MarketError
@@ -81,10 +82,11 @@ ROUTE_NEUTRAL = frozenset({"growth", "capital_allocation"})
 # REITs (6798), investment funds and BDCs (6722, 6726) and blank checks (6770) fund themselves by issuing shares, so
 # share growth there is the business model, not dilution, and is not graded.
 EQUITY_FUNDED_SIC = frozenset({"6722", "6726", "6770", "6798"})
+FEE_BUSINESS_SIC = frozenset(SCORECARD_RUBRIC["fee_businesses"])
 
 
 def route(company: Row) -> str:
-    """Choose the financial rubric for the company profile."""
+    """Choose the method for the company profile. A fee business starts as research only, and `build` can grade it."""
     if bank_method(company):
         return "bank"
     sic = str(company.get("sic", ""))
@@ -335,8 +337,8 @@ def _financial_factor(
     refusal = ""
     anchors = PAYOUT_POINTS if bank and key == "capital_allocation" else POINTS
     try:
-        if route_name == "research_only" and key not in ROUTE_NEUTRAL:
-            raise Unavailable("An applicable sector-specific financial rubric is unavailable.")
+        if facts.other_method and key not in ROUTE_NEUTRAL:
+            raise Unavailable(facts.other_method)
         if key == "capital_allocation" and str(facts.company.get("sic", "")) in EQUITY_FUNDED_SIC:
             raise Unavailable("This kind of company funds itself by issuing shares, so share growth isn't dilution.")
         value, cap = _measure(key, bank, facts, features)
@@ -395,9 +397,7 @@ def _financial_factor(
         positive=facts.positives, negative=facts.negatives, unavailable=[reason] if score is None else [],
         inputs=shown_inputs, evidence=evidence, calculation_ids=calculations,
     )  # fmt: skip
-    return FinancialFactor(
-        **factor, grade=_summary([factor], allowed=route_name != "research_only" or key in ROUTE_NEUTRAL)
-    )
+    return FinancialFactor(**factor, grade=_summary([factor], allowed=not facts.other_method or key in ROUTE_NEUTRAL))
 
 
 FAMILY_TOO_FEW = "Fewer than two of its three evidence areas could be graded."
@@ -447,6 +447,12 @@ def build(
     facts = Facts(company, assessed, fiscal_years or [], sources or {})
     facts.valuation = valuation or {}
     route_name = route(company)
+    if route_name == "research_only":
+        fee_business = str(company["sic"]) in FEE_BUSINESS_SIC
+        facts.other_method = (
+            others_money(facts) if fee_business else "This type of company needs a different grading method."
+        )
+        route_name = "research_only" if facts.other_method else "general"
     bank = route_name == "bank"
     rubric = BANK if bank else GENERAL
     features = scorecard_evidence.checked_features(company, sources or {}, claims or [])
@@ -466,10 +472,10 @@ def build(
     method = SCORECARD_RUBRIC["method"]
     required = method["minimum_observed_fundamentals"]
     sufficient = observed_fundamentals >= required
-    aggregate = _summary([*financial, *slots], allowed=route_name != "research_only" and sufficient)
+    aggregate = _summary([*financial, *slots], allowed=not facts.other_method and sufficient)
     reason = "Scored on the factors and evidence areas that could be graded, over the weight they cover."
-    if route_name == "research_only":
-        reason = "This type of company needs a different grading method."
+    if facts.other_method:
+        reason = facts.other_method
     elif not sufficient:
         reason = f"Only {observed_fundamentals} of the {len(financial)} financial factors could be measured, and a business grade needs at least {required}."
     business = BusinessGrade(**aggregate, reason=reason)

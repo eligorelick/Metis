@@ -12,7 +12,7 @@ from .figures import Row, cik
 from .filing_inputs import COVER_SHARES
 from .financial_history import BRIDGE_BALANCES, dated_balance, primary_revenue, revenue_pair
 from .reference_data import SCORECARD_RUBRIC
-from .scorecard_evidence import SENTENCE_BOUNDARY
+from .scorecard_evidence import SENTENCE_BOUNDARY, own_sources, statement_sections
 from .scorecard_inputs import FULL_FISCAL_YEAR_DAYS, period_days
 from .scorecard_inputs import finite_number as _number
 from .scorecard_inputs import iso_day as _date
@@ -20,6 +20,8 @@ from .scorecard_inputs import perimeter as _perimeter
 
 # Stores resell goods at thin margins, so they get their own scale, by the first two digits of the industry code.
 STORE_MARGINS: dict[str, Row] = SCORECARD_RUBRIC["store_margin_scales"]
+LIABILITIES = r"(?:current )?liabilities(?:(?:,| and) .*)?:?", r"total liabilities"  # the heading and the total
+OTHERS_MONEY = re.compile(SCORECARD_RUBRIC["others_money"], re.I)
 NOTES: dict[str, str] = SCORECARD_RUBRIC["factor_notes"]
 ANNUAL_FORMS = {"10-K", "20-F", "40-F"}
 BOUGHT_GROWTH = NOTES["purchases"].partition("{")[0]  # opens the reason when growth may have been bought
@@ -72,6 +74,7 @@ class Facts:
         self.negatives: list[str] = []
         self.alternate_label = ""
         self.valuation: Row = {}
+        self.other_method = ""  # why margins, cash flow and leverage cannot be graded for this type of company
         self.balance_estimated = False
         self.balance_range = (0.0, 0.0)
 
@@ -511,6 +514,25 @@ def _operating_profitability(facts: Facts) -> float:
     facts.notes.append(NOTES["latest_margin"].format(end=ends[-1], margin=last))
     facts.alternate_label = f"Operating margin (fiscal years ended {', '.join(ends)})"
     return value
+
+
+def others_money(f: Facts) -> str:
+    """Say why a fee business cannot be graded like other companies, or "" when it holds little of others' money."""
+    end = f.financial_end
+    try:
+        assets, owed = (f.latest(f.consolidated(metric, end, False), metric.replace("_", " "), end)["value"]
+                        for metric in ("total_assets", "total_liabilities"))  # fmt: skip
+    except Unavailable:
+        return NOTES["liabilities_unread"]
+    filings = sorted(own_sources(f.company, f.sources).values(), key=lambda s: s["filed"], reverse=True)
+    for rows, totals in (found for s in filings for found in statement_sections(s["content"], *LIABILITIES)):
+        if unit := next((u for u in (1, 1e3, 1e6) if abs(totals[0] * u - owed) <= u), 0):
+            held = {label: amounts[0] * unit for label, amounts in rows if OTHERS_MONEY.search(label)}
+            if _ratio(sum(held.values()), assets) <= SCORECARD_RUBRIC["others_money_limit"]:
+                return ""
+            label, amount = max(held.items(), key=lambda row: row[1])
+            return NOTES["others_money"].format(label=label, amount=figures.fmt(amount, f.currency))
+    return NOTES["liabilities_unread"]
 
 
 def margin_scale(facts: Facts, general: tuple[float, ...]) -> tuple[float, ...]:
