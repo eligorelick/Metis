@@ -322,6 +322,16 @@ def test_competitor_margins_follow_the_financial_method(sic, playbook, bank):
     assert row["revenue"]["text"] == ("$145 million" if bank else "")
 
 
+def test_the_rival_table_never_calls_an_older_year_the_latest_one():
+    sales, loss = (dict(id=f"s.{metric}", metric=metric, period_type="fiscal_year", period_end=end, value=value)
+                   for metric, end, value in (("revenue", "2023-12-31", 237), ("net_income", "2025-12-31", -83)))  # fmt: skip
+    company = dict(name="Example", ticker="EXM", sic="2834")
+    [row] = pipeline.rival_table(company, [], [], [], [sales])
+    assert (row["year"], row["revenue"]["cites"]) == ("2023-12-31", ["s.revenue"])
+    [row] = pipeline.rival_table(company, [], [], [], [sales, loss])
+    assert (row["year"], row["revenue"]["cites"]) == ("2025-12-31", [])
+
+
 @pytest.mark.parametrize(
     ("playbook", "codes"),
     [

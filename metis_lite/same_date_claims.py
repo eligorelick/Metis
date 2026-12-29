@@ -296,7 +296,7 @@ _ZERO_TAGS = {key: re.compile("|".join(tags), re.I) for key, tags in FILING_CONC
 _ZERO_LINES = {
     _DEBT: re.compile(r"\b(?:debt(?! securities)|borrowings?|notes? payable|commercial paper|lines? of credit|"
                       r"credit facilit\w+|revolv\w*|loans?(?! receivable)|credit agreement|indebtedness|debentures?|"
-                      r"(?:senior|convertible|subordinated|secured) notes|"
+                      r"(?:senior|convertible|subordinated|secured) notes|sale of future (?:royalties|revenues?)|"
                       r"(?<!lease )(?<!leases and )financ(?:e|ing) obligations?)\b", re.I),
     "preferred": re.compile(_PREFERRED_LINE.pattern, re.I | re.M),
 }  # fmt: skip

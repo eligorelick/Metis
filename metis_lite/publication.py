@@ -6,7 +6,7 @@ import re
 from hashlib import sha256
 from pathlib import Path
 
-from . import binding, market_metrics, reader, report, research, scorecard_evidence, verify, writer
+from . import binding, market_metrics, reader, report, research, scorecard_evidence, valuation, verify, writer
 from . import figures as filing_figures
 from .figures import Row
 from .filing_types import archive_cik
@@ -37,8 +37,8 @@ def rival_table(company: Row, rivals: list[Row], kept: list[Row], calcs: list[Ro
     bank = research.bank_method(company)  # a bank: revenue is net interest plus noninterest income
     margin = "net_margin" if bank else "operating_margin"
     annual = filing_figures._series(figs, "revenue", "fiscal_year")
-    periods = (k.rsplit("_", 1)[1] for k in by_calc if k.startswith("total_revenue_2")) if bank else annual
-    last = max(periods, default="")
+    periods = (k.rsplit("_", 1)[1] for k in by_calc if k.startswith("total_revenue_2"))
+    last = max(periods, default="") if bank else valuation.fiscal_anchor(figs, False)
     own_rev = annual.get(last)
     rows = [{"name": company_name(company), "basis": {"text": "the company", "cites": []},
              "revenue": calc_cell(f"total_revenue_{last}") if bank or not own_rev

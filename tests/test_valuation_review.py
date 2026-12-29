@@ -186,6 +186,16 @@ def test_unaligned_start_forecasts_full_years_from_the_last_filed_close(ticker, 
         assert result["scenarios"]["base"]["rows"][0]["duration"] == 1
 
 
+def test_a_latest_fiscal_year_without_sales_gives_no_value_from_an_older_one():
+    # The filings give the loss for 2025 but no total sales: a value must not rest on the sales of 2024.
+    rows = _forecast_fixture("2024-12-31", "2025-12-31", aligned=False)
+    assert scenario_model.build(scenario_model.model_basis(rows, COMPANY, [], ""), COMPANY, None)["starting_state"]
+    loss = {**fig("net_income", "2025-12-31", -83), "authority": {"start": "2025-01-01"}}
+    result = scenario_model.build(scenario_model.model_basis([*rows, loss], COMPANY, [], ""), COMPANY, None)
+    assert result["fiscal_anchor"] == "2025-12-31" and not result["scenarios"]
+    assert "operating profit and sales are unavailable for the fiscal year ended 2025-12-31" in result["problems"][0]
+
+
 @pytest.mark.parametrize(
     ("ticker", "claim", "bound", "material"),
     [

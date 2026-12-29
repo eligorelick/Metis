@@ -279,33 +279,21 @@ class Facts:
         return [self.latest(rows, "capital spending", end) for rows in groups]
 
     def revenue_growth(self) -> float:
-        """Measure CAGR across the latest four filed revenue observations."""
-        ends = [day for day in self.annual if self.consolidated("revenue", day)][-4:]
+        """Measure CAGR across the latest four filed revenue observations, ending with the latest fiscal year."""
+        ends = [day for day in self.annual if self.consolidated("revenue", day) or day == self.annual[-1]][-4:]
         revenue = self.comparable_revenue(ends, minimum=4)
         if ends != self.annual[-4:]:
             self.alternate_label = f"Revenue CAGR ({ends[0]} to {ends[-1]}, annualized)"
         return self.revenue_cagr(revenue)
 
     def cash_generation(self) -> float:
-        """Measure free cash flow margin from the latest three complete annual observations."""
-        years, total, sales = [], 0.0, 0.0
-        for day in reversed(self.annual):
-            used, notes = self.used.copy(), self.notes.copy()
-            try:
-                flow = self.filed("operating_cash_flow", day)
-                [revenue] = self.comparable_revenue([day], perimeter=_perimeter(flow))
-                cash = self.cash([day], [revenue])
-            except Unavailable:
-                self.used, self.notes = used, notes
-                continue
-            years.append(day)
-            total, sales = total + cash, sales + revenue["value"]
-            if len(years) == 3:
-                if years[::-1] != self.annual[-3:]:
-                    self.alternate_label = f"Free cash flow margin (fiscal years ended {', '.join(years[::-1])})"
-                self.used = {key: self.used[key] for key in sorted(self.used, key=lambda k: self.used[k]["period_end"])}
-                return _ratio(total, sales)
-        raise Unavailable("Need three filed fiscal years with revenue, cash flow and spending on one perimeter.")
+        """Measure free cash flow margin across the latest three fiscal years."""
+        total = sales = 0.0
+        for day in self.dates(3):
+            flow = self.filed("operating_cash_flow", day)
+            [revenue] = self.comparable_revenue([day], perimeter=_perimeter(flow))
+            total, sales = total + self.cash([day], [revenue]), sales + revenue["value"]
+        return _ratio(total, sales)
 
     def board_allocations(self, ends: list[str]) -> float:
         """Sum board-approved common dividends and executed common buybacks for the selected years."""

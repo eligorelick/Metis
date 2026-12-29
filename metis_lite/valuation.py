@@ -55,9 +55,9 @@ def sensitivity(
 
 
 def fiscal_anchor(figs: list[dict[str, Any]], bank: bool) -> str:
-    """Return the latest annual measurement date supported by the issuer's figures."""
-    for metric in ("net_income", "diluted_shares", "common_income") if bank else ("revenue",):
-        if dates := _series(figs, metric, "fiscal_year"):
+    """Return the latest fiscal year in the issuer's figures, also when its sales are not known."""
+    for metrics in (("net_income",), ("diluted_shares",), ("common_income",)) if bank else (("revenue", "net_income"),):
+        if dates := [day for metric in metrics for day in _series(figs, metric, "fiscal_year")]:
             return max(dates)
     return ""
 

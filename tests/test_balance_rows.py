@@ -117,6 +117,16 @@ def claims(rows):
             id="BIG-company-tag",
         ),
         pytest.param(
+            [("Liability related to sale of future royalties", "abc:SaleOfFutureRoyaltiesCurrent", 23.3)],
+            [
+                ("Long-term debt", "LongTermDebtNoncurrent", 120.4),
+                ("Noncurrent liability related to sale of future royalties", "abc:SaleOfFutureRoyalties", 105.7),
+            ],
+            True,
+            249.4,
+            id="GERN-royalty-financing",
+        ),
+        pytest.param(
             [("Current portion of long-term debt", "LongTermDebtCurrent", 5)],
             [
                 ("Senior notes", "SeniorNotesNoncurrent", 100),

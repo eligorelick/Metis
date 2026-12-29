@@ -1103,14 +1103,16 @@ def test_supplemental_flows_exclude_rolling_twelve_months(tmp_path):
     assert [r["period_end"] for r in supplemental] == [YEARS[-1]]
 
 
-def test_cash_generation_preserves_a_missing_year_and_requires_three_complete_years():
-    revenue = [fig("revenue", end, 100) for end in YEARS]
-    flow = [fig("operating_cash_flow", end, 20) for end in YEARS]
-    capex = [fig("capital_expenditures", end, 10) for end in (YEARS[0], YEARS[1], YEARS[3])]
-    factor = factors(build(COMPANY, revenue + flow + capex, []))["cash_generation"]
-    assert factor["value"] == 10
-    assert all(YEARS[2] != row["period_end"] for row in factor["inputs"])
-    assert factors(build(COMPANY, revenue + flow + capex[1:], []))["cash_generation"]["score"] is None
+def test_growth_and_cash_generation_are_never_graded_on_years_before_the_latest_one():
+    # Geron's annual reports for 2024 and 2025 file no total revenue: 2020 to 2023 say nothing about it now.
+    ends = ["2020-12-31", "2021-12-31", *YEARS]
+    complete = [fig(metric, end, value) for end in ends for metric, value in
+                (("revenue", 100), ("operating_cash_flow", 20), ("capital_expenditures", 10))]  # fmt: skip
+    graded = factors(build(COMPANY, complete, []))
+    assert (graded["growth"]["value"], graded["cash_generation"]["value"]) == (0, 10)
+    unknown = [row for row in complete if (row["metric"], row["period_end"]) != ("revenue", YEARS[-1])]
+    for key in ("growth", "cash_generation"):
+        assert factors(build(COMPANY, unknown, []))[key]["score"] is None
 
 
 @pytest.mark.parametrize(

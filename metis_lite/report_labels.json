@@ -510,7 +510,7 @@
   "plain_reasons": [
     [
       "filed fiscal years (of consolidated revenue|with revenue)",
-      "The filings do not give enough comparable years for this measure"
+      "The filings do not give a usable sales total for every year this measure needs"
     ],
     [
       "restatements need comparable",

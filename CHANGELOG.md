@@ -48,6 +48,8 @@
 - **Limits of this report** counts the web pages that the research could not open and names the official sites among them.
 - When a report shows no values, its text no longer describes bear, base and bull scenarios. The writer was given the unused assumptions, so a report on Deere described sales falling for ever although no valuation was made.
 - A segment total that an old filing tagged as the company's operating income is dropped once a later filing tags it as a segment total. Deere's operating margin, EBITDA and interest cover were built on such a total.
+- Growth and cash generation are graded only up to the latest fiscal year. When that year's sales were missing, they were graded on older years: Geron got an F for its sales of 2020 to 2023 while its new drug was selling. No value starts from an older year, and the table of rivals no longer calls one the latest.
+- Money a company received for a share of its future royalties or sales counts as debt, as U.S. accounting rules require. It was missing from net debt, and its cost made the rate on the other borrowings look twice as high.
 - For a company with a large finance arm, the report gives that arm as the reason for the missing valuation, and the grades that rest on free cash flow say that it is included.
 - A result that met a stated plan is printed with the plan. When no enterprise value can be worked out, the report no longer says that the share count is missing. A report whose cost is not fully known says so in words.
 - An SEC address that does not exist no longer stops a report. The SEC answers some with “403”, as it does when asked too often, and Métis then paused all its SEC requests for 10 to 70 minutes. A research agent now hears at once that the page could not be opened.
