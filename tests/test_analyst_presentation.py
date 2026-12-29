@@ -76,8 +76,8 @@ def test_repeated_paragraph_headings_show_once(head, text):
 @pytest.mark.parametrize(
     ("label", "unit"),
     [
-        ("Sector-normalized operating margin", "Operating margin"),
-        ("Sector-normalized operating margin (general anchors)", "Operating margin"),
+        ("Operating margin (fiscal years ended 2024-12-31)", "Operating margin (fiscal years ended 2024-12-31)"),
+        ("Three-year free cash flow margin (general anchors)", "Three-year free cash flow as a share of revenue"),
     ],
 )
 def test_margin_label_describes_the_measure_not_the_grade_thresholds(label, unit):

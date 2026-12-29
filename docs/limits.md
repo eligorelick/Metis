@@ -52,6 +52,8 @@ The report can still miss a disclosure that a company has no finance leases or h
 
 Deposit-taking banks use a method based on common book value and future earnings. Valuation is unavailable for real estate investment trusts, insurers, regulated utilities, companies that report in a currency other than U.S. dollars, and foreign filers that use annual Form 20-F or 40-F. Some other financial intermediaries also require a method Métis does not offer. Their reports can still show research and supported grades. For a company filing in IFRS, the balance sheet grade is usually withheld: Métis reads IFRS cash but not yet IFRS current investments, bonds or bank loans, which such a filer reports as several lines without a U.S.-style total (Taiwan Semiconductor in December 2026). The report names every balance it could not establish. A company that is losing money can have a blank valuation when its filings give too little evidence of a path to positive cash flow.
 
+Growth, profitability, cash generation and the share count use full fiscal years. Results filed since the last annual report do not count in them, although the balance sheet grade and the valuation use the latest quarter. Profitability is the margin of three fiscal years together, so a recent change in the business shows slowly.
+
 The cash generation grade uses one scale across industries. The scorecard has no separate grade for return on the capital used to run the business.
 
 ## What the forecasts can miss

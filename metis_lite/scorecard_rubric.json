@@ -165,6 +165,7 @@
     "lease_floor": "The displayed net debt ratio is a lower bound because additional finance leases may be owed.",
     "industrial_debt": "Uses external industrial debt and industrial cash and liquid investments. Assets equal consolidated assets less gross captive-finance assets. All net consolidation adjustments are assigned to industrial assets.",
     "bank_payout": "Consult the separate binding CET1 requirement and buffer before interpreting payout capacity.",
+    "latest_margin": "The operating margin of the year ended {end} alone was {margin:.1f}%.",
     "purchases": "The filings show purchases of other businesses worth {share:.1f}% of the latest year's revenue since the first year compared began.",
     "purchases_kept": "Growth uses reported revenue. Taking that much off the latest year would not change this letter.",
     "purchases_refused": "Without that much revenue the growth letter would be {low} instead of {letter}, and the passages cited do not settle how much the businesses added, so a rule withholds the growth grade.",

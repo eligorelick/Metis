@@ -498,15 +498,22 @@ def _every_deal_small(passage: str) -> bool:
 
 
 def _operating_profitability(facts: Facts) -> tuple[float, str, tuple[float, ...], Row]:
-    end = facts.dates(1)[0]
-    revenue = facts.comparable_revenue([end])[0]
-    operating = facts.latest(facts.consolidated("operating_income", end), "operating income", end)
-    _match_flows([operating, revenue])
-    value = _ratio(operating["value"], revenue["value"])
-    details: Row = {"method": "reported_operating_margin", "period_end": end}
+    """Pool three fiscal years, so that one unusual year does not decide the letter."""
+    ends = facts.dates(3)
+    revenue = facts.comparable_revenue(ends)
+    operating = [
+        facts.latest(facts.consolidated("operating_income", end), "operating income", end) for end in reversed(ends)
+    ][::-1]  # newest first, so that a missing line is named at its latest year
+    for pair in zip(operating, revenue, strict=True):
+        _match_flows([*pair])
+    value = _ratio(sum(r["value"] for r in operating), sum(r["value"] for r in revenue))
+    last = _ratio(operating[-1]["value"], revenue[-1]["value"])
+    facts.notes.append(NOTES["latest_margin"].format(end=ends[-1], margin=last))
+    years = f" (fiscal years ended {', '.join(ends)})"
+    details: Row = {"method": "reported_operating_margin", "period_end": ends[-1]}
     cohort = SECTOR_NORMS.get(str(facts.company.get("sic", "")))
     if not cohort or facts.company["as_of"][:10] < "2026-02-01":
-        return value, "Reported operating margin (general anchors)", (-10, 0, 8, 18, 55), details
+        return value, "Operating margin" + years, (-10, 0, 8, 18, 55), details
     m = cohort["margin"]
     details.update(
         method="operating_margin",
@@ -516,7 +523,7 @@ def _operating_profitability(facts: Facts) -> tuple[float, str, tuple[float, ...
         benchmark_percent=m,
     )
     anchors = (-max(5, m / 2), 0, m, m + max(2, m / 4), m + max(5, 0.75 * m))
-    return value, "Sector-normalized operating margin", anchors, details
+    return value, "Operating margin" + years, anchors, details
 
 
 def _measure(key: str, bank: bool, f: Facts, features: Row) -> tuple[float, float | None]:

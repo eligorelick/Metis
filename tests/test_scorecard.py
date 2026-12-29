@@ -885,6 +885,10 @@ def fig(
     }
 
 
+def _years_of(metric, values):
+    return [fig(metric, day, value) for day, value in zip(YEARS[-len(values) :], values, strict=True)]
+
+
 def factors(result):
     return {f["id"]: f for f in result["factors"]}
 
@@ -895,13 +899,14 @@ def test_selects_one_total_revenue_concept_before_filing_dates():
         fig("revenue", y, 85, basis="us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax") for y in YEARS
     ]
     revision = fig("revenue", YEARS[-2], 119, basis="us-gaap:Revenues", filed="2026-02-10", accession="revision")
-    result = build(COMPANY, total + contracts + [revision, fig("operating_income", YEARS[-1], 13)], [])
+    income = _years_of("operating_income", (10.9, 11.9, 13))
+    result = build(COMPANY, total + contracts + [revision, *income], [])
     growth = factors(result)["growth"]
     assert result["rubric_version"] == "1.0"
     assert growth["value"] == pytest.approx(100 * (1.3 ** (1 / 3) - 1))
     assert [row["value"] for row in growth["inputs"]] == [100, 109, 119, 130]
     assert "revision" in " ".join(growth["notes"])
-    assert factors(result)["profitability"]["value"] == 10
+    assert factors(result)["profitability"]["value"] == pytest.approx(100 * 35.8 / 358)
 
 
 @pytest.mark.parametrize(("opening", "ending", "expected"), [(100, 0, -100), (100, -1, None), (0, 120, None)])
@@ -961,12 +966,12 @@ def test_accepts_preexisting_filed_property_purchases(capex):
 
 
 def test_profitability_uses_sector_margin_and_grades_an_operating_loss():
-    rows = [fig("revenue", YEARS[-1], 100), fig("operating_income", YEARS[-1], -5)]
+    rows = [*_years_of("revenue", [100] * 3), *_years_of("operating_income", [-5] * 3)]
     margin = factors(build(COMPANY, rows, []))["profitability"]
     assert margin["value"] == -5 and margin["score"] == 0
     assert margin["knots"] == [(-5, 0), (0, 25), (6.8, 50), (8.8, 75), (11.899999999999999, 100)]
     general = factors(build({**COMPANY, "sic": ""}, rows, []))["profitability"]
-    assert general["score"] == 12.5 and "general" in general["label"].lower()
+    assert general["score"] == 12.5
 
 
 def test_exposes_borrowing_and_capex_concepts_from_saved_facts():
@@ -1489,14 +1494,31 @@ def test_payout_cannot_replace_share_counts():
     assert "diluted share counts" in measured["reason"]
 
 
+def test_profitability_pools_three_fiscal_years_so_one_charge_does_not_decide_it():
+    company = {**COMPANY, "sic": "3021"}
+    sales = _years_of("revenue", (90, 100, 110))
+    steady, charged = (
+        factors(build(company, [*sales, *_years_of("operating_income", income)], []))["profitability"]
+        for income in ((18, 20, 22), (18, 20, 4))
+    )
+    assert steady["value"] == pytest.approx(20) and charged["value"] == pytest.approx(14)
+    assert all(day in charged["label"] for day in YEARS[-3:])
+    assert "3.6%" in " ".join(charged["notes"]) and YEARS[-1] in " ".join(charged["notes"])  # the last year is shown
+    # One good or bad year is not a record: without three years the grade is withheld, and the reason names the gap.
+    short = factors(build(company, [*sales, *_years_of("operating_income", (20, 22))], []))["profitability"]
+    assert short["score"] is None and YEARS[1] in short["reason"]
+    new = factors(build(company, [*sales[1:], *_years_of("operating_income", (20, 22))], []))["profitability"]
+    assert new["score"] is None and "Need 3 consecutive" in new["reason"]
+
+
 def test_profitability_uses_only_matched_operating_income_and_revenue():
     day = YEARS[-1]
-    rows = [fig("operating_income", day, 20), fig("revenue", day, 200)]
+    rows = [*_years_of("operating_income", [20] * 3), *_years_of("revenue", [200] * 3)]
     profit = factors(build(COMPANY, rows, []))["profitability"]
     assert profit["value"] == 10
     assert profit["measurement"]["method"] == "operating_margin"
     assert profit["measurement"]["benchmark_field"] == "Pre-tax Unadjusted Operating Margin"
-    assert len(profit["inputs"]) == 2
+    assert len(profit["inputs"]) == 6
     assert profit == factors(build(COMPANY, [*rows, fig("long_term_debt", day, 30, stock=True)], []))["profitability"]
     conflict = fig("operating_income", day, 21, accession="different")
     result = build(COMPANY, rows + [conflict], [])
@@ -1505,7 +1527,7 @@ def test_profitability_uses_only_matched_operating_income_and_revenue():
 
 
 def test_business_grade_needs_four_financial_factors_and_an_applicable_route():
-    rows = [fig("operating_income", YEARS[-1], 12), fig("revenue", YEARS[-1], 100)]
+    rows = [*_years_of("operating_income", [12] * 3), *_years_of("revenue", [100] * 3)]
     grade = build(COMPANY, rows, [])["business"]
     assert grade["coverage"] == 15 and grade["score"] is not None
     assert grade["status"] == "withheld" and grade["letter"] is None
@@ -1565,7 +1587,7 @@ def test_general_growth_and_margin_keep_upper_range(factor, knot, observations):
         revenue = [100, 100, 100, 100 * (1 + value / 100) ** 3] if factor == "growth" else [100] * 4
         rows = [fig("revenue", y, rev) for y, rev in zip(YEARS, revenue, strict=True)]
         if factor == "profitability":
-            rows.append(fig("operating_income", YEARS[-1], value))
+            rows += _years_of("operating_income", [value] * 3)
         result = build(COMPANY, rows, [])
         entries.append(factors(result)[factor])
 
@@ -1584,21 +1606,22 @@ def test_costco_growth_and_profitability_scores():
     filed = "2026-10-07"
     start = "2022-08-29"
     rows = []
-    for end, revenue in zip(
+    for end, revenue, income in zip(
         ("2023-09-03", "2024-09-01", "2025-08-31", "2026-08-30"),
         (242290, 254453, 275235, 303154),
+        (8114, 9285, 10383, 11685),
         strict=True,
     ):
         rows.append(fig("revenue", end, revenue, start=start, filed=filed))
+        rows.append(fig("operating_income", end, income, start=start, filed=filed))
         start = (date.fromisoformat(end) + timedelta(days=1)).isoformat()
-    rows.append(fig("operating_income", "2026-08-30", 11685, start="2025-09-01", filed=filed))
     entries = factors(build({**COMPANY, "as_of": "2026-10-08"}, rows, []))
     growth = entries["growth"]
     assert growth["value"] == pytest.approx(8.442648)
     assert growth["score"] == pytest.approx(72.677699)
     assert [row["value"] for row in growth["inputs"]] == [242290, 254453, 275235, 303154]
     assert "52/53" in " ".join(growth["notes"])
-    assert entries["profitability"]["score"] == pytest.approx(39.171, abs=0.001)
+    assert entries["profitability"]["value"] == pytest.approx(100 * (9285 + 10383 + 11685) / (254453 + 275235 + 303154))
 
 
 @pytest.mark.parametrize(
@@ -1635,7 +1658,7 @@ def test_dispersion_check_requires_enough_observations_and_strict_ceiling_limit(
 
 
 def test_dispersion_tool_replays_operating_companies(tmp_path, monkeypatch, capsys):
-    rows = [fig("revenue", YEARS[-1], 100), fig("operating_income", YEARS[-1], 12)]
+    rows = [*_years_of("revenue", [100] * 3), *_years_of("operating_income", [12] * 3)]
     monkeypatch.setattr(check_score_dispersion, "replay_inputs", lambda *_: (COMPANY, rows, [], {}))
     monkeypatch.setattr(
         "sys.argv", ["tool", str(tmp_path), "--additional-runs", str(tmp_path), "--sec-cache", str(tmp_path)]
@@ -1663,7 +1686,7 @@ def test_fixed_weights_and_consecutive_years():
     assert entries["cash_generation"]["value"] == pytest.approx(cash_margin)
     assert entries["cash_generation"]["score"] == pytest.approx(75 + 25 * (cash_margin - 10) / 15)
     assert entries["growth"]["value"] == pytest.approx(100 * (1.2 ** (1 / 3) - 1))
-    assert entries["profitability"]["value"] == 10
+    assert entries["profitability"]["value"] == pytest.approx(100 * 36 / 335)
     grade = result["business"]
     assert grade["observed_weight"] == 45
     assert grade["letter"] is None and grade["status"] == "withheld"
@@ -1841,8 +1864,8 @@ def test_economic_event_cannot_score_in_two_families(ticker, cik):
 def test_utility_method_boundary_preserves_other_scores(tmp_path, ticker, sic):
     company = {**COMPANY, "ticker": ticker, "sic": sic}
     rows = [
-        fig("revenue", YEARS[-1], 100),
-        fig("operating_income", YEARS[-1], 12),
+        *_years_of("revenue", [100] * 3),
+        *_years_of("operating_income", [12] * 3),
         fig("operating_cash_flow", YEARS[-1], -10),
         fig("capital_expenditures", YEARS[-1], 20),
     ]
@@ -1979,7 +2002,7 @@ def test_synthetic_research_grades_reach_published_report(tmp_path, monkeypatch,
     raw = {"cik": 1, "facts": {"us-gaap": {}}}
     flows = (
         ("Revenues", [100, 110, 120, 135]),
-        ("OperatingIncomeLoss", [5, 5, 6, 16]),
+        ("OperatingIncomeLoss", [5, 13, 14, 16]),
         ("NetIncomeLoss", [4, 4, 5, 7]),
         ("NetIncomeLossAvailableToCommonStockholdersBasic", [4, 4, 5, 7]),
         ("NetCashProvidedByUsedInOperatingActivities", [8, 8, 9, 11]),
