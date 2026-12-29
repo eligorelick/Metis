@@ -125,6 +125,27 @@ def test_a_filing_carried_from_an_earlier_report_ends_the_same_way(tmp_path, mon
         assert bool(slot["adverse"]) == active
 
 
+def test_a_result_that_met_a_plan_is_shown_with_that_plan():
+    texts = {"plan": "In February the bank forecast net income of $4 billion to $5 billion for 2025.",
+             "other": "The bank plans to open 40 branches by 2028.", "result": "Net income was $4.8 billion in 2025."}  # fmt: skip
+    items = dict(zip(texts, ("_item-8.txt", "_item-9A.txt", "_item-9.txt"), strict=True))
+    sources = {
+        sid: source(sid, texts[name], "2026-02-01" if name == "result" else "2025-02-01") for name, sid in items.items()
+    }
+    sources["_item-1A.txt"] = source("_item-1A.txt", "Annual filing.")
+    claims = [
+        dict(id=name, type="claim", status="passage ok", source=items[name], passage=text, text=text,
+             score_event="branches" if name == "other" else "net income 2025",
+             question="scorecard.delivery." + ("favorable" if name == "result" else "screened"))
+        for name, text in texts.items()
+    ]  # fmt: skip
+    result, slot = judged(sources, claims, kept=tuple(texts))
+    assert slot["score"] == 100
+    card = report_presentation.factor_block(factors(result)["leadership"], sources, {})
+    assert f"Earlier plan · {texts['plan']}" in card and card.index(texts["plan"]) < card.index(texts["result"])
+    assert texts["other"] not in card  # a plan without a result shows nothing
+
+
 FILED = "The bank expects adjusted expense of about $105 billion in 2026."
 OTHER = "Long-term debt due in 2031 totals $105 billion."
 

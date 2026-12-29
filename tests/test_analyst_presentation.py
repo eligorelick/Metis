@@ -131,7 +131,7 @@ def test_all_debt_due_within_a_year_is_shown_when_the_filing_gives_only_that_tot
     )
     sales = dict(id="s", metric="revenue", period_type="fiscal_year", period_end="2025-12-31", unit="USD", value=9e9)
     table = report.figures_table([sales, {**row, "value": 304.7e6}], [])
-    assert "Total current borrowings" in table and "$304.7 million" in table
+    assert "Current borrowings" in table and "$304.7 million" in table
 
 
 @pytest.mark.parametrize("sic, noted", [("6200", True), ("6211", True), ("3711", False), ("6021", False)])
@@ -336,7 +336,7 @@ def test_annual_base_forecast_and_dated_multiples(ticker):
         ev.copy(),
     )
     assert "Diluted earnings per share must be positive" in withheld
-    assert "The bridge could not be used for this dated market comparison" in withheld
+    assert "Enterprise value needs the debt, cash and other claims at this date, which were not established" in withheld
     unmatched = view.analyst_tables(
         {**val, "shares": {**val["shares"], "period_end": "2000-01-01"}}, figs, calcs, ev.copy()
     )
@@ -431,17 +431,19 @@ def test_untitled_web_source_is_listed_by_its_page_address():
     assert report._source_title({}, "sources/web/4256a61bf7d9.txt") == "sources/web/4256a61bf7d9.txt"
 
 
-def test_issuer_multiples_leave_out_enterprise_value_when_the_bridge_has_no_value():
+@pytest.mark.parametrize("counted", ["2026-09-30", "2026-11-05"])  # the cover of the filing dates its count later
+def test_issuer_multiples_leave_out_enterprise_value_when_the_bridge_has_no_value(counted):
     quote = dict(price=50.0, date="2026-09-30", ticker="EXM", currency="USD", as_of="2026-09-30", source="s",
-                 share_basis="EXM:economic-common:2026-09-30", basis="as_traded_close", security_type="common_share",
+                 share_basis=f"EXM:economic-common:{counted}", basis="as_traded_close", security_type="common_share",
                  instrument="XNYS:EXM", equivalence_source="e")  # fmt: skip
     val = dict(ticker="EXM", currency="USD", valuation_date="2026-09-30", fiscal_anchor="2025-12-31", scenarios={},
                knowledge_cutoff="2026-11-17", share_basis=quote["share_basis"],
-               shares=dict(value=1e8, period_end="2026-09-30", inputs=["shares"]),
+               shares=dict(value=1e8, period_end=counted, inputs=["shares"]),
                equity_bridge=dict(value=None, period_end="2026-09-30", inputs=["cash"], problems=["No filed debt."]),
                market_rate=dict(status="derived", quote=quote))  # fmt: skip
     ev: dict = {"calc:fiscal_close_price": {}, "shares": {}, "cash": {}}
-    assert "Issuer trading multiples" in view._issuer_multiples(val, {}, {}, ev)
+    page = view._issuer_multiples(val, {}, {}, ev)
+    assert "Enterprise value needs the debt" in page and "Dated common shares are unavailable" not in page
     assert "calc:issuer_equity" in ev and "calc:issuer_enterprise" not in ev
 
 

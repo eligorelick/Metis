@@ -347,6 +347,7 @@
     "cost_of_capital": "Weighted cost of capital"
   },
   "reported_end": "Reported ended, not yet confirmed in a company filing or by the regulator",
+  "earlier_plan": "Earlier plan",
   "empty_section": "No checked statement on this subject is available.",
   "uncovered": "No checked fact is shown about: {parts}.",
   "covered_by": {
@@ -369,7 +370,7 @@
     "closed": "Research questions that an agent closed as not applicable to this company, without a second check: {closed}.",
     "named": "Not fully answered: {topic} ({reason}).",
     "unopened": "Web pages that the research asked for and could not open: {count}. What they say is not in this report.",
-    "official": "Official sites among them: {hosts}.",
+    "official": "Some of them are pages of official sites: {hosts}.",
     "reasons": {
       "silent": "no answer was given",
       "not_found": "no source was found",
@@ -590,6 +591,10 @@
     [
       "average loans require",
       "The filings lack comparable loan balances"
+    ],
+    [
+      "no eligible operating.income",
+      "The filings give no operating income for the whole company that can be used for{}"
     ],
     [
       "no eligible (?!observations)|changes accounting basis|conflicting (scope|or unsupported)|scope or amount",

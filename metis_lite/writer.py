@@ -26,10 +26,10 @@ from .narrative_checks import (
     check_sentence,
     evidence,
     repeats,
+    scenarios_shown,
     style_amounts,
     typed_statement,
     unit_key,
-    values_withheld,
 )
 from .narrative_checks import MISSING as MISSING
 from .narrative_checks import check_report as check_report
@@ -101,9 +101,9 @@ def judgment_context(
         for name, label, record in _grade_records(saved):
             result["grade:" + name] = {"kind": "grade", "label": label, "record": record}
     letter = (saved.get("market") or {}).get("valuation") or {}
-    shown = letter.get("status") == "graded"  # the report hides the values when it withholds the letter
     expected = {"ticker": ticker, "report_date": as_of, "knowledge_cutoff": cutoff}
-    if any(val.get(key, value) != value for key, value in expected.items()):
+    # The report shows no scenario when it withholds the valuation letter.
+    if letter.get("status") != "graded" or any(val.get(key, value) != value for key, value in expected.items()):
         return result
     for case in ("lower", "base", "upper"):
         if not (outcome := (val.get("scenarios") or {}).get(case)):
@@ -121,16 +121,11 @@ def judgment_context(
             for name, effect in outcome.get("value_effects", {}).items()
             if abs(effect) >= 0.005
         }
-        values = {
+        record = {
             "per_share": fmt(outcome["per_share"], "usd_per_share"),
             "each_input_alone_against_the_base_value": effects,
-        }
-        record = {
-            **(values if shown else {}),
             "assumptions": parameters,
-            "limitations": _selected(
-                val, "method", "problems", "assumption_coverage", "market_status", *["estimates"] * shown
-            ),
+            "limitations": _selected(val, "method", "problems", "assumption_coverage", "market_status", "estimates"),
         }
         label = f"{case.title()} scenario"
         result[f"scenario:{case}"] = {"kind": "scenario", "case": case, "label": label, "record": record}
@@ -363,13 +358,11 @@ def task(company: Row, claims: list[Row], calcs: list[Row],
         lines.append("Named rivals (ticker | name | how named | claim):")
         lines.extend(f"- {r['ticker'] or '-'} | {r['name']} | {r['basis']} | {r['claim']}" for r in rivals)
     lines.append(f"Valuation method (judgment): {val.get('method', '')}.")
-    if val.get("research_only"):
+    if not scenarios_shown(judgments):
+        reasons = val.get("problems") or [val.get("research_only") or "the valuation letter is withheld."]
         lines.append(
-            "Research-only report. Discuss verified operating evidence without a per-share valuation. "
-            + val["research_only"]
+            "Valuation not available, so describe no scenario and state no value per share: " + "; ".join(reasons)
         )
-    if reasons := val.get("problems") or values_withheld(judgments) and ["the valuation letter is withheld."]:
-        lines.append("Valuation not available, so state no value per share: " + "; ".join(reasons))
     return "\n".join(lines) + "\n"
 
 

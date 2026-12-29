@@ -190,7 +190,7 @@ def _layout_coverage(
         if _read(run_dir / "agents" / f"{spec.name}.json", {}).get("failed"):
             missing.append(f"the {spec.title.lower()} research (the agent failed)")
     if val.get("problems"):
-        missing.append(("the valuation letter (" if val.get("scenarios") else "the valuation range (") + "; ".join((p[:1].lower() + p[1:] if p[1:2].islower() else p).rstrip(".") for p in val["problems"]) + ")")  # fmt: skip
+        missing.append(("the valuation letter (" if val.get("scenarios") else "the valuation range (") + "; ".join((p if p.startswith("Métis") or not p[1:2].islower() else p[:1].lower() + p[1:]).rstrip(".") for p in val["problems"]) + ")")  # fmt: skip
     if comparable_rows < 5:
         missing.append("a comparison table of at least five rows")
     return missing, set(key) <= have

@@ -47,10 +47,12 @@ Follow this section order, covering each topic as far as the evidence permits.
   ownership and short interest with their dates.
 - Financials: explain growth, margins and causes year by year, quarterly and trailing results, capital allocation,
   cash flow before and after stock compensation, with any customers' money or one-off that a period's cash flow holds, borrowings, maturities, coverage, accounting changes, one-offs,
-  audit opinion and guidance versus results. Tabulate only segment or other non-statement detail.
+  audit opinion and guidance versus results. Tabulate only segment or other non-statement detail. When the company has a
+  financing arm, say how much of its borrowings, cash and interest belongs to that arm. When a quarter has a week more or
+  less than the one it is compared with, say so in the same sentence.
 - Outlook: guidance table (measure, guidance, period, date given) and revisions; reported consensus for the next
   quarter and fiscal year with its data provider, publisher and date; the first forecast period against guidance
-  and consensus; each scenario in business terms; market cross-checks.
+  and consensus; each supplied scenario in business terms; market cross-checks.
 - Risks: the mechanisms, exposures, responses and status of legal, regulatory and tax matters and of material
   non-financial factors (workforce, environment, data privacy, product safety). Tabulate events within twelve
   months after the report date: first a row labelled exactly "Next results release" (its announced date, or

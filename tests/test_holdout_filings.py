@@ -11,13 +11,16 @@ from metis_lite.financial_history import figure_checks
 from metis_lite.same_date_claims import classify, debt_parts
 
 
-def test_segment_totals_do_not_backfill_consolidated_operating_profit(tmp_path: Path) -> None:
+@pytest.mark.parametrize("earlier", [False, True], ids=["one-filing", "corrected-by-a-later-filing"])
+def test_segment_totals_do_not_backfill_consolidated_operating_profit(tmp_path, earlier: Path) -> None:
+    """A segment total is not the company's operating income, even where an earlier filing tagged it as that."""
     url = "https://www.sec.gov/Archives/annual.htm"
     cache = tmp_path / "cache"
     cache.mkdir()
     (tmp_path / "sources").mkdir()
     src = dict(url=url, accession="annual", filed="2025-12-18", form="10-K", period="2025-11-02")
-    sec._write_index(tmp_path, [src])
+    older = dict(src, url=url + "?2024", accession="older", filed="2024-12-12", period="2024-10-27")
+    sec._write_index(tmp_path, [older, src] if earlier else [src])
     raw = {
         "cik": 1,
         "facts": {
@@ -40,20 +43,19 @@ def test_segment_totals_do_not_backfill_consolidated_operating_profit(tmp_path: 
         }
     }
     periods = [("2023-10-30", "2024-10-27", 9039), ("2022-10-31", "2023-10-29", 12958)]
-    inline = "".join(
-        f'<context id="c{i}"><identifier>1</identifier><segment>'
-        '<explicitMember dimension="srt:ConsolidationItemsAxis">us-gaap:OperatingSegmentsMember</explicitMember>'
-        f"</segment><startDate>{start}</startDate><endDate>{end}</endDate></context>"
-        f'<nonFraction name="us-gaap:OperatingIncomeLoss" contextRef="c{i}" unitRef="u">{value}</nonFraction>'
-        for i, (start, end, value) in enumerate(periods)
-    )
-    (cache / hashlib.sha256(url.encode()).hexdigest()[:32]).write_text(
-        f'<html><unit id="u"><measure>iso4217:USD</measure></unit>{inline}</html>', encoding="utf8"
-    )
+    axis = '<explicitMember dimension="srt:ConsolidationItemsAxis">us-gaap:OperatingSegmentsMember</explicitMember>'
+    for page, segment in ((url, f"<segment>{axis}</segment>"), (older["url"], "")):
+        inline = "".join(
+            f'<context id="c{i}"><identifier>1</identifier>{segment}'
+            f"<startDate>{start}</startDate><endDate>{end}</endDate></context>"
+            f'<nonFraction name="us-gaap:OperatingIncomeLoss" contextRef="c{i}" unitRef="u">{value}</nonFraction>'
+            for i, (start, end, value) in enumerate(periods)
+        )
+        (cache / hashlib.sha256(page.encode()).hexdigest()[:32]).write_text(
+            f'<html><unit id="u"><measure>iso4217:USD</measure></unit>{inline}</html>', encoding="utf8"
+        )
     filing_inputs.include_filed_statements(raw, tmp_path, cache, 1, "2026-11-25")
-    assert [
-        r["val"] for r in xbrl_facts.extract(raw, "2026-11-25", "USD")["rows"] if r["tag"] == "OperatingIncomeLoss"
-    ] == []
+    assert not any(xbrl_facts.fact_units(raw, "OperatingIncomeLoss").values())
 
 
 @pytest.mark.parametrize("confirmed_consolidated", [False, True])

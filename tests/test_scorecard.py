@@ -1566,6 +1566,19 @@ def test_buyback_credit_grows_from_ninety_percent_cover_to_full():
     assert "covered 98% of" in " ".join(_buybacks(80 / 0.985 - 10, 10)["notes"])  # never rounded up to full cover
 
 
+def test_grades_on_cash_flow_say_that_they_include_a_large_financing_business():
+    flows = dict(revenue=1000, operating_cash_flow=100, capital_expenditures=20, dividends_paid=0, share_repurchases=90)
+    rows = [fig(metric, end, value) for end in YEARS[-3:] for metric, value in flows.items()]
+    rows += [fig("common_shares_outstanding", day, count, stock=True, unit="shares")
+             for day, count in ((YEARS[0], 100), (YEARS[-1], 90))]  # fmt: skip
+    for scope in (1, 0):
+        arm = fig("captive_finance_scope", YEARS[-1], scope, stock=True, basis="filing:scope", unit="ratio")
+        graded = factors(build(COMPANY, [*rows, arm], [], fiscal_years=YEARS))
+        for name in ("cash_generation", "share_count_change"):
+            assert graded[name]["score"] is not None
+            assert ("financing business" in " ".join(graded[name]["notes"])) == bool(scope)
+
+
 def test_a_missing_payout_line_counts_as_zero_only_when_the_filed_statement_prints_none():
     none_printed = _buybacks(30, None, ("Repurchases of common stock", 30), ("Repayment of debt", 5), ("Other", 1))
     assert none_printed["score_cap"] is None and none_printed["score"] > 80

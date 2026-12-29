@@ -179,7 +179,7 @@ def test_uncited_cells_and_amount_sizes() -> None:
 
 def test_assumption_reasons_are_not_a_source_of_numbers() -> None:
     a = {"operating_margin": {"lower": 10, "base": 12, "upper": 14, "reason": "An implied margin of 11.8%."}}
-    ev = writer.evidence([], [], None, a)
+    ev = writer.evidence([], [], None, a, judgments={"scenario:base": {"kind": "scenario", "label": "Base scenario"}})
     assert "typed" in writer.check_sentence(
         {"text": "The base case uses 12%.", "cites": ["assumption:operating_margin"]}, ev
     )

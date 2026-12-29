@@ -189,14 +189,14 @@ def include_filed_statements(
     eligible = sorted((s for s in sources.values() if xbrl_facts.statement_source(raw, s)), key=lambda s: s["filed"])
     for src, filing in cached_filings(run, cache, cik, eligible):
         rows = filing.facts
-        for r in rows:
-            if r["definition"] != "us-gaap:OperatingIncomeLoss":
-                continue
-            identity = r["unit"], r["period_start"], r["period_end"], r["signed"]
-            if not r["dimensions"]:
-                consolidated_operating.add(identity)
-            elif r["dimensions"] == {"srt:ConsolidationItemsAxis": "us-gaap:OperatingSegmentsMember"}:
-                segment_operating.add(identity)
+        company, segments = (
+            {(r["unit"], r["period_start"], r["period_end"], r["signed"]) for r in rows
+             if r["definition"] == "us-gaap:OperatingIncomeLoss" and r["dimensions"] == scope}
+            for scope in ({}, {"srt:ConsolidationItemsAxis": "us-gaap:OperatingSegmentsMember"})
+        )  # fmt: skip
+        if company or segments:  # the latest filing decides, as an earlier one may tag a segment total as the company's
+            segment_operating = (segment_operating | segments) - company
+            consolidated_operating = company
         text = html_to_text(filing.raw.decode("utf8", errors="replace"))
         if scorecard_rows is not None:
             scorecard_rows.extend(scorecard_disclosures(src, text, cik, facts=rows))
@@ -349,11 +349,10 @@ def _filter_operating_scope(
     consolidated_operating: set[tuple[str, str, str, float]],
 ) -> None:
     """Reject feed observations contradicted by the filing's dimensional scope."""
-    segment_only = segment_operating - consolidated_operating
     operating = xbrl_facts.fact_units(raw, "OperatingIncomeLoss")
     for unit, candidates in operating.items():
         # A feed value proved only for a segment cannot establish consolidated operating income.
-        kept = [r for r in candidates if (unit, r.get("start", ""), r["end"], r["val"]) not in segment_only]
+        kept = [r for r in candidates if (unit, r.get("start", ""), r["end"], r["val"]) not in segment_operating]
         # A flattened segment series needs consolidated evidence before any of its older numbers are used.
         if not consolidated_operating and len(kept) != len(candidates):
             for key in operating:

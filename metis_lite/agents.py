@@ -47,7 +47,7 @@ class RunResult:
         """Format this stage's elapsed time, model, metered cost and result for the log."""
         state = "ok" if self.ok else f"FAILED ({self.error[:120]})"
         price = cost_label(self.cost_usd)
-        return f"{self.name}: {self.seconds / 60:.1f} min, {price} list price, {self.model}, {state}"
+        return f"{self.name}: {self.seconds / 60:.1f} min, {price} at list prices, {self.model}, {state}"
 
     def to_json(self) -> dict[str, Any]:
         """Return this stage's usage record without its structured output."""
@@ -59,7 +59,7 @@ MISSING_USAGE = "Provider usage is unknown."
 
 def cost_label(cost: float | None) -> str:
     """Format the USD cost for display, including an unknown cost."""
-    return "Unknown" if cost is None else f"${cost:.2f}"
+    return "an unknown amount" if cost is None else f"${cost:.2f}"
 
 
 def total_cost(entries: list[dict[str, Any]]) -> float | None:

@@ -421,7 +421,9 @@ def test_a_saved_model_that_no_longer_matches_lays_out_as_partial(tmp_path, monk
         ],
     }
     pipeline._write(run / "writer.json", draft)
-    monkeypatch.setattr(writer.scorecard, "load", lambda run_dir: {})  # no saved grades in this fixture
+    graded = {"market": {"valuation": {"status": "graded"}}}  # the only saved grade in this fixture
+    pipeline._write(run / writer.scorecard.FILENAME, graded)
+    monkeypatch.setattr(writer.scorecard, "load", lambda run_dir: graded)
     val = pipeline._read(run / "valuation.json")
     judgments = writer.judgment_context(run, company, val)
     inputs = pipeline.review_context(company, [], val.get("calcs", []), val, verify.load_sources(run), [], judgments)

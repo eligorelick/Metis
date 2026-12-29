@@ -46,6 +46,10 @@
 - True statements are no longer refused for naming a credit rating with its agency and debt, a month whose day the source prints, or two figures of one foreign company.
 - A report whose filing reader was stopped by a usage limit under version 0.3.0 or earlier can't be resumed. Start a new one.
 - **Limits of this report** counts the web pages that the research could not open and names the official sites among them.
+- When a report shows no values, its text no longer describes bear, base and bull scenarios. The writer was given the unused assumptions, so a report on Deere described sales falling for ever although no valuation was made.
+- A segment total that an old filing tagged as the company's operating income is dropped once a later filing tags it as a segment total. Deere's operating margin, EBITDA and interest cover were built on such a total.
+- For a company with a large finance arm, the report gives that arm as the reason for the missing valuation, and the grades that rest on free cash flow say that it is included.
+- A result that met a stated plan is printed with the plan. When no enterprise value can be worked out, the report no longer says that the share count is missing. A report whose cost is not fully known says so in words.
 - An SEC address that does not exist no longer stops a report. The SEC answers some with “403”, as it does when asked too often, and Métis then paused all its SEC requests for 10 to 70 minutes. A research agent now hears at once that the page could not be opened.
 - Reports on drug makers now research what happened to sales after earlier products lost protection. That question was never given to an agent.
 - Debt and cash read every balance-sheet line that its caption or tag identifies, such as Beyond Meat's three borrowing lines, Delta's fuel card obligation and Boeing's short-term investments. A borrowing line that cannot be placed withholds the whole amount instead of leaving a partial one.
@@ -113,7 +117,7 @@
 - On a computer screen, the price, key figures and quarterly tables no longer hide their last columns.
 - A date printed as 03/31/2026, as in ownership filings, supports the same date in words. A date with two readings, such as 03/04/2026, still supports neither.
 - Exchanges, brokers, asset managers and similar companies get a note under their key figures and rival table: cash flow can include customers' money, and revenue and margins can include fees passed on to others. Research agents are asked for such money in the latest year to date too.
-- The key figures show total current borrowings when a filing gives them, not only the current part of long-term debt.
+- The key figures show current borrowings when a filing gives them, not only the current part of long-term debt.
 - An old order or fine counts against leadership only when the passage shows its year or that it is still open.
 - A report without a valuation no longer prints a table of missing multiples, and it names a strongest and a weakest factor only when their scores differ.
 - **Limits of this report** says that part of an answer is missing, and its topics name analysts' estimates and refinancing, which it had left out.

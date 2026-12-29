@@ -1,6 +1,7 @@
 """A valuation uses one date for its cash flows and net cash, and says what its bridge to equity leaves out."""
 
 import datetime as dt
+import json
 from pathlib import Path
 
 import pytest
@@ -203,8 +204,8 @@ def test_omitted_investments_are_added_before_a_negative_equity_counts_as_zero(d
     assert (f"with the investments that it leaves out, it would be {counted[0]}" in page) == (counted[0] != "$0.00")
     assert ("leave out long-term investments of at least $7.00 a share" in cover) == bool(letter)
     unnamed = {**result, "ticker": None, "report_date": None, "knowledge_cutoff": None}
-    told = writer.judgment_context(Path(), {}, unnamed, score=scored(grade))["scenario:lower"]["record"]["limitations"]
-    assert any("$7.00 a share" in line for line in told.get("estimates", [])) == bool(letter)
+    told = writer.judgment_context(Path(), {}, unnamed, score=scored(grade))
+    assert ("$7.00 a share" in json.dumps(told)) == ("scenario:lower" in told) == bool(letter)
 
 
 def scored(card):
@@ -232,7 +233,10 @@ def test_the_card_gives_the_reason_for_each_withheld_value():
 
 @pytest.mark.parametrize("scope", [1, 0], ids=["material-finance-arm", "immaterial"])
 def test_a_finance_arms_debt_is_not_charged_whole_to_shareholders(scope):
-    result = value(issuer(fig("captive_finance_scope", QUARTER, scope, "balance_sheet_date"), debt=800))
+    arm = fig("captive_finance_scope", QUARTER, scope, "balance_sheet_date")
+    unfiled = value([r for r in issuer(arm) if r["metric"] != "operating_income"])  # such companies often file none
+    assert ("large finance arm" in unfiled["problems"][0]) == bool(scope)
+    result = value(issuer(arm, debt=800))
     if scope:
         (problem,) = result["problems"]
         assert "large finance arm" in problem and "mixed" not in problem and not result["scenarios"]
@@ -407,7 +411,7 @@ def _context(result, grade):
 
 
 @pytest.mark.parametrize("withheld", [True, False])
-def test_the_writer_never_receives_values_that_the_report_withholds(withheld):
+def test_the_writer_never_receives_scenarios_that_the_report_withholds(withheld):
     rows = issuer(investments(700))
     result = value(rows)
     grade = card(result, result["scenarios"]["upper"]["per_share"] * (1.05 if withheld else 1.7))
@@ -416,14 +420,24 @@ def test_the_writer_never_receives_values_that_the_report_withholds(withheld):
     prompt = writer.task(company, [], dated["calcs"], dated, {}, judgments=judgments)
     shown = [figures.fmt(row["per_share"], "usd_per_share") for row in result["scenarios"].values()]
     assert [amount in prompt for amount in shown] == [not withheld] * 3
-    assert ("state no value per share" in prompt) == withheld
+    assert ("describe no scenario and state no value per share" in prompt) == withheld
+    assert ("scenario:base" in judgments) != withheld and ("assumption:revenue_growth" in prompt) != withheld
     facts = {row["id"]: {**row["authority"], "period_type": row["period_type"]} for row in rows}
     facts |= dict.fromkeys(("calc:k", "calc:risk_free_rate"), facts[rows[0]["id"]])  # the market inputs of each value
-    ev = writer.evidence([], dated["calcs"], {}, None, company=company, judgments=judgments, facts=facts)
+    ev = writer.evidence(
+        [], dated["calcs"], {}, dated["assumptions"], company=company, judgments=judgments, facts=facts
+    )
+    assert ("assumption:revenue_growth" in ev) != withheld
     assert ("calc:value_per_share_base" in ev) != withheld
     text = f"In the base scenario a share is worth {shown[1]}."
     assert bool(writer.check_sentence({"text": text, "cites": ["scenario:base"]}, ev)) == withheld
     assert (shown[1] in str(report._judgment_panel(judgments))) != withheld
+
+
+def test_a_report_without_values_describes_no_scenario():
+    result = {**value(issuer(investments(700))), "scenarios": {}, "problems": ["Operating profit is unavailable."]}
+    company, dated, judgments = _context(result, card(result, 2.0))
+    assert dated["assumptions"] and "assumption:" not in writer.task(company, [], [], dated, {}, judgments=judgments)
 
 
 @pytest.mark.parametrize("filings", [1, 2])

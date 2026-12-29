@@ -358,14 +358,16 @@ def test_each_case_states_what_every_changed_input_alone_does_to_the_base_value(
 
     score = {"status": "calculated", "factors": [], "business": {}, "fundamentals": {}, "market": {}}
     shown = {**score, "market": {"valuation": {"status": "graded"}}}
-    records = [writer.judgment_context(tmp_path, company, val, score=s)["scenario:lower"] for s in (shown, score)]
+    assert "scenario:lower" not in writer.judgment_context(
+        tmp_path, company, val, score=score
+    )  # the letter is withheld
+    told = writer.judgment_context(tmp_path, company, val, score=shown)["scenario:lower"]
     amount = fmt(-lower["value_effects"]["operating_margin"], "usd_per_share") + " per share"
-    each = records[0]["record"]["each_input_alone_against_the_base_value"]
+    each = told["record"]["each_input_alone_against_the_base_value"]
     assert each["operating_margin"] == "removes " + amount
-    assert "each_input_alone_against_the_base_value" not in records[1]["record"]  # the report hides the values too
     sentence = {"text": f"In the bear case, the thinner operating margin alone removes {amount} from the base value.",
                 "cites": ["scenario:lower"]}  # fmt: skip
-    evidence = {"scenario:lower": records[0]}
+    evidence = {"scenario:lower": told}
     assert not writer.check_sentence(sentence, evidence)
     assert writer.check_sentence({**sentence, "text": sentence["text"].replace("$", "$9")}, evidence)
 

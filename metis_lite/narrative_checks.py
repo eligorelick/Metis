@@ -27,9 +27,9 @@ BANNED = re.compile(WORDING["banned"], re.I)  # advice and dealing words
 VALUE_CALCS = ("calc:value_per_share_", "calc:implied_")
 
 
-def values_withheld(judgments: dict[str, Row] | None) -> bool:
-    """Return whether the report hides its case values, so that its text may not state them either."""
-    return any(j["kind"] == "scenario" and "per_share" not in j["record"] for j in (judgments or {}).values())
+def scenarios_shown(judgments: dict[str, Row] | None) -> bool:
+    """Return whether the report shows its bear, base and bull cases, so that its text may describe them too."""
+    return any(j["kind"] == "scenario" for j in (judgments or {}).values())
 
 
 def evidence(claims: list[Row], calcs: list[Row], sources: SourceIndex | None = None,
@@ -81,9 +81,9 @@ def evidence(claims: list[Row], calcs: list[Row], sources: SourceIndex | None = 
     for cid, item in ev.items():
         if origin[cid].get("kind") == "web" and (amounts := _large_amounts(item["text"])):
             item["filed_as"] = " ".join(text for text, own in filed.items() if own & amounts)
-    hidden = VALUE_CALCS if values_withheld(judgments) else ()
+    shown = scenarios_shown(judgments)
     for cid, calc in binding.calc_authorities(calcs, facts).items():
-        if cid.startswith(hidden):
+        if cid.startswith(VALUE_CALCS) and not shown:
             continue
         ev[cid] = {
             "kind": "calc",
@@ -92,10 +92,10 @@ def evidence(claims: list[Row], calcs: list[Row], sources: SourceIndex | None = 
             "issuer": binding.calc_scope(calc)[0],
             "currency": binding.output_currency(calc["unit"]),
         }
-    for name, assumption in (assumptions or {}).items():
-        shown = {case: fmt(assumption[case], "percent") for case in ("lower", "base", "upper") if case in assumption}
+    for name, assumption in (assumptions or {} if shown else {}).items():
+        values = {case: fmt(assumption[case], "percent") for case in ("lower", "base", "upper") if case in assumption}
         ev["assumption:" + name] = {"kind": "assumption", "text": name.replace("_", " "), "record": assumption,
-                                    "shown": shown}  # fmt: skip
+                                    "shown": values}  # fmt: skip
     return ev | {cid: {**judgment, "text": judgment["label"]} for cid, judgment in (judgments or {}).items()}
 
 

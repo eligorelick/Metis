@@ -101,8 +101,7 @@ def _bridge(figures: list[Row], end: str, sources: Row | None = None) -> Row:
         if state not in ("unresolved", "bounded", "included"):
             components.append({"name": name, "value": sign * claim["value"]}
                               | {k: claim[k] for k in ("inputs", "period_end", "confidence", "basis")})  # fmt: skip
-    year = fiscal_anchor(figures, False)  # a finance arm last reported before this year end may have been sold
-    if any(f["metric"] == captive_finance.SCOPE and f["value"] == 1 and f["period_end"] >= year for f in figures):
+    if finance_arm(figures, year := fiscal_anchor(figures, False)):
         problems.append(NOTES["finance_arm"].format(end=end))
     if assumptions:
         treatments["unreported_adjustments"] = "Estimated: no separate adjustment for " + ", ".join(assumptions) + "."
@@ -116,6 +115,11 @@ def _bridge(figures: list[Row], end: str, sources: Row | None = None) -> Row:
         inputs=list(dict.fromkeys(i for c in claims.values() for i in c["inputs"])),
         formula="signed sum of separately filed carrying balances",
     )  # fmt: skip
+
+
+def finance_arm(figures: list[Row], year: str) -> bool:
+    """Say whether a large finance arm is still reported; one last reported before this year end may have been sold."""
+    return any(f["metric"] == captive_finance.SCOPE and f["value"] == 1 and f["period_end"] >= year for f in figures)
 
 
 def _omitted_investments(figures: list[Row], year: str, end: str, claims: Row, sources: Row | None) -> Row | None:
@@ -276,7 +280,8 @@ def _dated_opening(
     else:
         start = _start_general(figs, anchor, fiscal) or _start_general(figs, fiscal, fiscal)
         if start is None:
-            raise ValueError(NOTES["unaligned"].format(end=fiscal or anchor))
+            reason = "finance_arm" if finance_arm(figs, fiscal) else "unaligned"
+            raise ValueError(NOTES[reason].format(end=fiscal or anchor))
         bridge = _bridge(figs, start["end"], sources)  # net cash of the day the forecast starts from
     periods, fraction = fiscal_periods(start["end"], fiscal or anchor, ends)
     return OpeningModel(bank, periods, fraction, shares, start, bridge)

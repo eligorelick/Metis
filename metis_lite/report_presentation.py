@@ -308,7 +308,10 @@ def factor_block(factor: Factor, sources: dict[str, Row], ev: dict[str, Row]) ->
             reported = [{**f, "stance": _LABELS["reported_end"]} for f in slot.get("reported_ends", [])]
             beside = [d["id"] for f in slot["adverse"] for d in f.get("developments", [])]  # shown under that finding
             counted = [f for f in slot["findings"] if f["id"] not in beside]
-            findings = _distinct([*counted, *slot["adverse"], *slot.get("checked_resolutions", []), *reported])
+            results = {f["event"]: f["filed"] for f in slot["findings"]} if slot["id"] == "delivery" else {}
+            plans = [{**d, "stance": _LABELS["earlier_plan"]} for d in slot.get("dispositions", [])
+                     if not d["candidate"] and d["filed"] < results.get(d["event"], "")]  # fmt: skip
+            findings = _distinct([*plans, *counted, *slot["adverse"], *slot.get("checked_resolutions", []), *reported])
             if findings:
                 result.append("<ul>" + "".join(finding(f, sources, ev) for f in findings) + "</ul>")
             result.append(items(slot["inventory_gaps"], "Evidence problems"))
@@ -570,7 +573,7 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
     shares_bound = (
         quote_bound
         and shares.get("value", 0) > 0
-        and (shares.get("period_end") == anchor or (val.get("scenarios") and val.get("share_basis") == filed_basis))
+        and (shares.get("period_end") == anchor or val.get("share_basis") == filed_basis)
     )
     equity = close * shares["value"] if shares_bound and share_ids and all(i in ev for i in share_ids) else None
     if equity is not None:
@@ -611,7 +614,7 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
         elif top is None and equity is None:
             reason = "Dated common shares are unavailable."
         elif top is None:
-            reason = "The bridge could not be used for this dated market comparison."
+            reason = "Enterprise value needs the debt, cash and other claims at this date, which were not established."
         elif not bottom or bottom_id not in ev:
             reason = f"{measure} is unavailable for the comparable fiscal year."
         elif not is_yield and bottom["value"] <= 0:

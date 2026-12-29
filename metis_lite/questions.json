@@ -74,7 +74,7 @@
   ],
   [
    "G02.04",
-   "For the latest interim period: what changed against the same period a year earlier, and why?"
+   "For the latest quarter and interim period: what changed against the same period a year earlier, and why? Does either have an extra week?"
   ],
   [
    "G02.05",
@@ -138,7 +138,7 @@
   ],
   [
    "G03.08",
-   "Borrowings: each instrument with amount, rate and maturity; repayments due by year; covenants; undrawn facilities"
+   "Borrowings: each instrument with amount, rate and maturity; repayments due by year; covenants; undrawn facilities; with a finance arm, the borrowings, cash and interest expense of that arm and of the rest"
   ],
   [
    "G03.09",
@@ -354,7 +354,7 @@
   ],
   [
    "G07.10",
-   "The cost and supply of the main inputs: the official price series and its latest value"
+   "The cost and supply of the main inputs: the official price series, named in words and not only by its code, and its latest value"
   ],
   [
    "G07.11",

@@ -267,3 +267,12 @@ def test_any_agent_may_cite_a_rivals_own_filing_about_that_rival():
     assert not publication._issuer_matches(
         run, cited("peers", "sources/sec/own.txt"), page
     )  # filed as the company's own
+
+
+def test_a_reason_inside_a_sentence_keeps_the_name_metis(tmp_path):
+    problems = ["The company has a large finance arm.", "Métis could not establish the operating margin."]
+    company = {"as_of": "2026-12-29", "sic": "3523"}
+    missing, _ = publication._layout_coverage(tmp_path, company, {}, [], {"problems": problems}, 5)
+    assert missing[-1] == (
+        "the valuation range (the company has a large finance arm; Métis could not establish the operating margin)"
+    )

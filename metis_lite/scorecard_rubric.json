@@ -165,6 +165,7 @@
     "fifty_three_weeks": "Compared revenue on a 52-week basis over three fiscal years. Multiplied the filed 53-week revenue for {end} by 52/53. The other endpoint spans 52 weeks.",
     "lease_floor": "The displayed net debt ratio is a lower bound because additional finance leases may be owed.",
     "industrial_debt": "Uses external industrial debt and industrial cash and liquid investments. Assets equal consolidated assets less gross captive-finance assets. All net consolidation adjustments are assigned to industrial assets.",
+    "financing_included": "Free cash flow includes the company's financing business. Equipment bought to lease to customers can count as capital spending, which lowers it.",
     "bank_payout": "Consult the separate binding CET1 requirement and buffer before interpreting payout capacity.",
     "latest_margin": "The operating margin of the year ended {end} alone was {margin:.1f}%.",
     "others_money": "The balance sheet shows more than 5% of total assets as money held for or owed to others. The largest such line is “{label}”, {amount}. The general grades for profit, cash and debt do not fit such a company: that money enters its assets, debts and cash flow, and its revenue can include fees that it passes on.",

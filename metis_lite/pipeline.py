@@ -322,7 +322,7 @@ def run_held(ticker: str, run_dir: Path, log: Any = print) -> Path:
             f"  {u['name']}: {u['seconds'] / 60:.1f} min, {agents.cost_label(u['cost_usd'])}, {u['model']}"
             + ("" if u["ok"] else " FAILED")
         )
-    log(f"Total: {state['wall_seconds'] / 60:.1f} min elapsed, {total} list price.")
+    log(f"Total: {state['wall_seconds'] / 60:.1f} min elapsed, {total} at list prices.")
     log(f"Report: {out}")
     return run_dir
 

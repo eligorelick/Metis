@@ -365,6 +365,9 @@ def _financial_factor(
             facts.notes.append(f"A change within {FLAT_SHARE_CHANGE:g}% a year counts as a flat share count.")
         if cap is not None:
             score = min(cap, score)
+        on_cash_flow = key == "cash_generation" or key == "share_count_change" and cap is not None
+        if on_cash_flow and scenario_model.finance_arm(facts.rows, facts.annual[-1]):
+            facts.notes.append(scorecard_evidence.SCORECARD_RUBRIC["factor_notes"]["financing_included"])
     except Unavailable as exc:
         refusal = str(exc)
     if any(r["metric"] == captive_finance.SCOPE and r["value"] == 1 for r in facts.used.values()):

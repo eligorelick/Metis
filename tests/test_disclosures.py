@@ -106,6 +106,7 @@ def test_a_report_without_values_does_not_warn_that_its_values_are_too_high(valu
                    status="unavailable", unavailable=["No values."], bought_growth=True))))  # fmt: skip
     limits = report._report_limits(run)
     assert not any("acquired sales" in line for line in limits) and "No values." not in limits
+    assert not any("Scenario values" in line for line in limits)
     run["scorecard"]["market"]["valuation"] = {}  # an older scorecard without a valuation letter
     assert not any("acquired sales" in line for line in report._report_limits(run))
 

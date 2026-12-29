@@ -532,8 +532,6 @@ def _verification_strip(run: Row) -> str:
 def _report_limits(run: Row) -> list[str]:
     checks = run.get("data_checks") or {}
     limits = [*REPORT_LABELS["report_limits"], f"The filing cutoff is {esc(run['company']['as_of'][:10])}."]
-    if run["valuation"].get("schema_version"):
-        limits.append(REPORT_LABELS["valuation_limit"])
     if checks and "filled" not in checks:
         limits.append("Structured filing data was not read for this report.")
     limits.extend(text for key, text in REPORT_LABELS["filing_limits"].items() if checks.get(key))
@@ -541,6 +539,7 @@ def _report_limits(run: Row) -> list[str]:
     score = run.get("scorecard", {})
     letter = score.get("market", {}).get("valuation", {})
     if run["valuation"].get("scenarios"):  # without values there is nothing to qualify
+        limits.append(REPORT_LABELS["valuation_limit"])
         hidden = letter.get("status") != "graded"  # the values are hidden with the letter
         reasons = letter.get("unavailable", []) if hidden else []
         limits.extend(map(esc, dict.fromkeys([*reasons, *run["valuation"].get("case_problems", {}).values()])))

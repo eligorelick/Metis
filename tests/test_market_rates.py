@@ -388,7 +388,7 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
     assert "Valuation range unavailable." in page.split('<h2 id="model">')[0]
     assert 'href="#limits"' in page
     prompt = pipeline.writer.task(company, [], [], gated_val, {}, [])
-    assert "Valuation not available, so state no value per share: " + growth in prompt
+    assert "Valuation not available, so describe no scenario and state no value per share: " + growth in prompt
     down = tmp_path / "DOWN"  # AMZN, December 2026: the Treasury feed was down, and no later step can repeat its error
     down.mkdir()
     pipeline._write(down / "company.json", company)
