@@ -1,6 +1,8 @@
 """Presentation and publication tests for the saved M5 records."""
 
+import re
 from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
 from test_report_integrity import saved_run
@@ -467,7 +469,7 @@ def test_charts_deduplicate_fiscal_years_across_issuer_cik_padding():
         {"id": "free_cash_flow_2025-12-31", "value": 22.0, "unit": "usd"},
     ]
     html = report.charts(figs, calcs)
-    assert html.count(">2024</text>") == 3 and html.count(">2025</text>") == 3
+    assert html.count(">2024-12</text>") == 3 and html.count(">2025-12</text>") == 3
 
 
 def test_verification_strip_excludes_filing_figures():
@@ -488,3 +490,28 @@ def test_verification_strip_excludes_filing_figures():
     strip = report._verification_strip(run)
     assert "1 research claims checked, 0 dropped." in strip
     assert "filing row" not in strip
+
+
+@pytest.mark.parametrize("values", [(-5.0, 7.0, 9.0), (5.0, -7.0, 9.0), (5.0, 7.0, -9.0), (-5.0, -7.0, -9.0)])
+def test_a_negative_year_does_not_hide_the_bars_after_it(values: tuple[float, ...]) -> None:
+    years = ("2023-12-31", "2024-12-31", "2025-12-31")
+    figs = [
+        {"metric": "revenue", "period_type": "fiscal_year", "period_end": end, "value": 100.0 + i, "currency": "USD"}
+        for i, end in enumerate(years)
+    ]
+    calcs = [
+        {"id": f"free_cash_flow_{end}", "value": v, "unit": "usd"} for end, v in zip(years, values, strict=True)
+    ]
+    for drawing in re.findall(r"<svg.*?</svg>", report.charts(figs, calcs)):
+        # A browser drops everything after an attribute value that runs into the closing slash.
+        ElementTree.fromstring(drawing)
+        assert drawing.count("<rect") == 3
+
+
+def test_two_fiscal_years_ending_in_one_calendar_year_are_labelled_apart() -> None:
+    figs = [
+        {"metric": "revenue", "period_type": "fiscal_year", "period_end": end, "value": value, "currency": "USD"}
+        for end, value in (("2022-01-01", 90.0), ("2022-12-31", 95.0), ("2023-12-30", 99.0))
+    ]
+    html = report.charts(figs, [])
+    assert ">2022-01</text>" in html and ">2022-12</text>" in html and ">2023-12</text>" in html

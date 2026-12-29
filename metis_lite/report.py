@@ -393,7 +393,7 @@ def _bars(points: list[tuple[str, float, str]], title: str, line: bool = False) 
         else:
             top, bottom = sorted((y(v), y(0)))
             parts.append(f'<rect x="{cx - step * 0.3:.1f}" y="{top:.1f}" width="{step * 0.6:.1f}" '
-                         f'height="{max(bottom - top, 1):.1f}" fill="{"#1f5fa8" if v >= 0 else "#b4462f"}"{"" if v >= 0 else " class=neg"}/>')  # fmt: skip
+                         f'height="{max(bottom - top, 1):.1f}" fill="{"#1f5fa8" if v >= 0 else "#b4462f"}" class="{"" if v >= 0 else "neg"}"/>')  # fmt: skip
         parts.append(f'<text x="{cx:.1f}" y="{(y(v) - 6) if v >= 0 else (y(v) + 14):.1f}" text-anchor="middle" '
                      f'font-size="11">{esc(disp)}</text>')  # fmt: skip
         parts.append(
@@ -421,12 +421,12 @@ def charts(figs: list[Row], calcs: list[Row], bank: bool = False) -> str:
     margin = [(e, by_id[f"operating_margin_{e}"]) for e, _ in rev if f"operating_margin_{e}" in by_id]
     fcf = [(e, by_id[f"free_cash_flow_{e}"]) for e, _ in rev if f"free_cash_flow_{e}" in by_id]
     currency = next((f["currency"] for f in figs if f["metric"] == "revenue" and f.get("currency")), "usd")
-    out = [_bars([(e[:4], v, fmt(v, currency).replace(" billion", "bn").replace(" million", "m")) for e, v in rev],
-                 "Revenue by fiscal year (from the filings)"),
-           _bars([(e[:4], k["value"], presentation.amount(k["value"], k["unit"])) for e, k in margin], "Operating margin (calculated)",
+    out = [_bars([(e[:7], v, fmt(v, currency).replace(" billion", "bn").replace(" million", "m")) for e, v in rev],
+                 "Revenue by fiscal year end (from the filings)"),
+           _bars([(e[:7], k["value"], presentation.amount(k["value"], k["unit"])) for e, k in margin], "Operating margin by fiscal year end (calculated)",
                  line=True),
-           _bars([(e[:4], k["value"], fmt(k["value"], k["unit"]).replace(" billion", "bn").replace(" million", "m"))
-                  for e, k in fcf], "Free cash flow (calculated)")]  # fmt: skip
+           _bars([(e[:7], k["value"], fmt(k["value"], k["unit"]).replace(" billion", "bn").replace(" million", "m"))
+                  for e, k in fcf], "Free cash flow by fiscal year end (calculated)")]  # fmt: skip
     got = "".join(out)
     return f"<div class='charts'>{got}</div>" if got else ""
 
