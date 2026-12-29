@@ -220,6 +220,11 @@
     "agents": "It was researched and written by AI agents, and no person reviewed it. Statements can be wrong.",
     "filings": "This report contains filing figures and results calculated from them."
   },
+  "filed_events": {
+    "withdrawn": "On {date} the company reported that filed financial statements should no longer be relied on (Form 8-K, Item 4.02), and no saved report with new statements has replaced them.",
+    "bankruptcy": "On {date} the company reported a bankruptcy or receivership (Form 8-K, Item 1.03), and no later saved filing says that it has emerged. A forecast of the business does not show what shareholders would keep.",
+    "merger": "The company agreed to be bought for ${price} a share in cash (Form {form} filed {date}). The price now follows that offer, so a letter that compares it with the case values would mislead."
+  },
   "missing_spy_closes": "SPY closes on the same dates were not saved, so the market comparison is left out.",
   "borrowing_cost": {
     "floor": "the ten-year Treasury yield, because {0} gives only {1:.2f}%",
@@ -245,7 +250,7 @@
     "restricted_shares": "{restriction}. No filed economic common share count for the valuation was established at {anchor}.",
     "diluted_shares": "Value per share uses filed diluted weighted-average common shares for the period ended {day}.",
     "unchecked_shares": "Shares issued after {opened} could not be fully checked: the filings have no two comparable share counts that cover all the time since then.",
-    "omitted_investments": "These values leave out filed long-term investments of {held} at {day}{less}, carried at {each} a share before tax.",
+    "omitted_investments": "These values leave out filed long-term investments of at least {held} at {day}{less}, carried at {each} a share before tax.",
     "counted_securities": ", after {0} of securities counted with cash",
     "unsettled_investments": "These values leave out long-term investments filed at {day}. Their amount could not be settled."
   },

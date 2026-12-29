@@ -1,6 +1,7 @@
 """Regressions for filing scope and presentation in the M7 holdouts."""
 
 import hashlib
+from collections import defaultdict
 from pathlib import Path
 
 import pytest
@@ -89,7 +90,10 @@ def test_separately_filed_securitization_and_current_debt_are_disjoint() -> None
         ("Long-term borrowings", "LongTermDebtAndFinanceLeasesNoncurrent", 40_626),
     ]
     assert classify("Secured long-term borrowings", "SecuredDebt") is None
-    assert sum(debt_parts({str(classify(label, tag)): [amount] for label, tag, amount in rows})) == 63_836
+    found = defaultdict(list)
+    for label, tag, amount in rows:
+        found[classify(label, tag, "noncurrent")].append(amount)
+    assert sum(debt_parts(found)) == 63_836
 
 
 def test_eps_reconciliation_binds_filed_parent_numerator() -> None:
@@ -176,7 +180,18 @@ def test_chart_collapses_equivalent_observations_only(duplicate: int, count: int
     assert len(figs) == 3
 
 
-def test_finance_segment_assets_flag_consolidated_leverage_scope() -> None:
+@pytest.mark.parametrize(
+    ("member", "axes", "assets", "segment", "flagged"),
+    [
+        ("FinancialServicesSegmentMember", 2, 107_607, 70_300, True),  # Deere
+        ("HDFSSegmentMember", 1, 7_297, 3_484, True),  # Harley-Davidson Financial Services
+        ("FordCreditMember", 2, 292_484, 160_807, True),
+        ("GMFinancialSegmentMember", 2, 289_183, 139_296, True),
+        ("FinancialServicesMember", 1, 34_818, 3_251, False),  # D.R. Horton's mortgage arm is a tenth of its assets
+        ("GMNorthAmericaMember", 2, 289_183, 174_746, False),
+    ],
+)
+def test_finance_segment_assets_flag_consolidated_leverage_scope(member, axes, assets, segment, flagged) -> None:
     src = dict(accession="quarter", filed="2026-08-27", form="10-Q", period="2026-08-02", url="https://example.com")
     total = dict(
         definition="us-gaap:Assets",
@@ -184,21 +199,16 @@ def test_finance_segment_assets_flag_consolidated_leverage_scope() -> None:
         period_start="",
         period_end="2026-08-02",
         unit="USD",
-        signed=107_607_000_000,
+        signed=assets,
         dimensions={},
         column="consolidated",
     )
-    finance = dict(
-        total,
-        signed=70_300_000_000,
-        column="finance",
-        dimensions={
-            "srt:ConsolidationItemsAxis": "us-gaap:OperatingSegmentsMember",
-            "us-gaap:StatementBusinessSegmentsAxis": "ext:FinancialServicesSegmentMember",
-        },
-    )
+    dimensions = {"us-gaap:StatementBusinessSegmentsAxis": "ext:" + member}
+    if axes == 2:
+        dimensions["srt:ConsolidationItemsAxis"] = "us-gaap:OperatingSegmentsMember"
+    finance = dict(total, signed=segment, column="finance", dimensions=dimensions)
     rows = filing_inputs.scorecard_disclosures(src, "", 1, facts=[total, finance])
-    assert [(r["scorecard_revision_metric"], r["val"]) for r in rows] == [("captive_finance_scope", 1)]
+    assert [(r["scorecard_revision_metric"], r["val"]) for r in rows] == [("captive_finance_scope", 1)] * flagged
 
 
 def test_cover_facts_feed_without_a_verified_inline_context_is_ignored() -> None:

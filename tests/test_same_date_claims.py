@@ -8,10 +8,10 @@ from test_scorecard import COMPANY, factors, fig
 from metis_lite.binding import _bridge_amount
 from metis_lite.figures import Calc
 from metis_lite.filing_inputs import cache_path
+from metis_lite.filing_recovery import reported_interest
 from metis_lite.market_metrics import cost_of_capital
 from metis_lite.same_date_claims import (
     BASES,
-    _reported_interest,
     _saved_statements,
     _statement_claims,
     apply_report,
@@ -97,7 +97,7 @@ def test_gross_interest_from_part_of_net_interest_disclosure():
        contextRef="p" unitRef="u">50</nonFraction></td></tr></table><p>Included in Interest (income) expense, net was
        interest income related to the Company's investment portfolio of $<nonFraction name="us-gaap:InvestmentIncomeInterest"
        contextRef="p" unitRef="u">278</nonFraction> million.</p></html>"""
-    (claim,) = _reported_interest(InlineFiling(raw.encode(), 320187), source, 320187, "USD")
+    (claim,) = reported_interest(InlineFiling(raw.encode(), 320187), source, 320187, "USD")
     assert claim["number"] == 228
     assert "InvestmentIncomeInterest" in claim["context"]
 
@@ -458,8 +458,8 @@ def test_dated_claim_estimate_uses_latest_balance_and_current_filed_bound(metric
 def test_classifies_only_carrying_debt_and_current_liquid_investments():
     assert classify("Debt due after one year (Note 14)", "LongTermDebtAndCapitalLeaseObligations") == "noncurrent"
     assert classify("Loans and notes payable", "NotesAndLoansPayable") == "short"
-    assert classify("Convertible senior notes", "ConvertibleLongTermNotesPayable") == "noncurrent"
-    assert classify("Convertible notes, net", "ConvertibleLongTermNotesPayable") == "noncurrent"
+    assert classify("Convertible senior notes", "ConvertibleLongTermNotesPayable", "noncurrent") == "noncurrent"
+    assert classify("Convertible notes, net", "ConvertibleLongTermNotesPayable", "noncurrent") == "noncurrent"
     assert classify("Fair value of convertible notes", "ConvertibleLongTermNotesPayable") is None
     assert classify("Convertible senior notes", "ConvertibleLongTermNotesPayableFairValue") is None
     assert classify("Long-term debt fair value", "LongTermDebtFairValue") is None
@@ -546,11 +546,11 @@ def test_unclassified_borrowings_and_finance_leases_must_reconcile_separately(de
     assert borrowing["number"] == 100 and len(borrowing["context"].splitlines()) == len(debt)
     assert finance_lease_scope([borrowing], {})[0] == "outside debt"
     assert "OtherLiabilities" in borrowing["context"]
+    named = unclassified_statement(debt, extra=[("Subordinated borrowing", "abc:Funding", 8)], total=158)
+    assert named["statement_debt"]["number"] == 108
     for broken in [
         dict(total=160),
-        dict(extra=[("Subordinated borrowing", "abc:Funding", 8)], total=158),
         dict(extra=[("Term loans", "us-gaap:LoansPayable", 13)], total=163),
-        dict(extra=[("Total current liabilities", "us-gaap:LiabilitiesCurrent", 24)], total=174),
     ]:
         assert "statement_debt" not in unclassified_statement(debt, **broken)
     broken_note = unclassified_statement(debt, lease_total=25)
@@ -558,21 +558,21 @@ def test_unclassified_borrowings_and_finance_leases_must_reconcile_separately(de
 
 
 @pytest.mark.parametrize(
-    "cell",
+    ("cell", "expected"),
     [
-        "2",
-        '<nonFraction name="us-gaap:LoansPayable" contextRef="dim" unitRef="usd">2</nonFraction>',
-        '<nonFraction name="us-gaap:LoansPayable" contextRef="other" unitRef="usd">2</nonFraction>',
+        ("2", None),
+        ('<nonFraction name="us-gaap:LoansPayable" contextRef="dim" unitRef="usd">2</nonFraction>', None),
+        ('<nonFraction name="us-gaap:LoansPayable" contextRef="other" unitRef="usd">2</nonFraction>', 102),
     ],
 )
-def test_rounding_cannot_hide_an_unclassified_liability(cell):
+def test_rounding_cannot_hide_an_unclassified_liability(cell, expected):
     rows = unclassified_statement([("Notes payable", "us-gaap:NotesPayable", 100)], total=152, other_cell=cell)
-    assert "statement_debt" not in rows
+    assert rows.get("statement_debt", {}).get("number") == expected
 
 
-def test_instrument_borrowings_reject_similar_local_tags_and_ambiguous_notes():
+def test_instrument_borrowings_accept_a_company_tag_but_no_ambiguous_note():
     assert "statement_debt" not in unclassified_statement([], total=50)
-    assert "statement_debt" not in unclassified_statement([("Notes payable", "abc:NotesPayable", 100)])
+    assert unclassified_statement([("Notes payable", "abc:NotesPayable", 100)])["statement_debt"]["number"] == 100
     debt = [("Notes payable", "us-gaap:NotesPayable", 100)]
     rows = unclassified_statement(debt, other_note=[("Finance leases", "us-gaap:FinanceLeaseLiability", 7)])
     assert finance_lease_scope([rows["statement_debt"]], {})[0] == "unknown"

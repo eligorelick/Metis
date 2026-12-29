@@ -173,8 +173,7 @@
       "NonredeemableNoncontrollingInterest"
     ],
     "long_term_investments": [
-      "LongTermInvestments",
-      "EquityMethodInvestments"
+      "LongTermInvestments"
     ],
     "convertible_debt": [
       "ConvertibleDebt",

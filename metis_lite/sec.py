@@ -279,7 +279,9 @@ def select_filings(filings: list[Filing], as_of: str = "") -> list[Filing]:
     annual = next((f for f in by_date if f.form in (*FORM_10K, "20-F", "40-F")), None)
     # An unsupported annual form cannot anchor a current report under the available filing methods.
     if annual is None or annual.form == "40-F":
-        raise RuntimeError("No supported annual report on Form 10-K or 20-F was found.")
+        moved = max((f.filed for f in by_date if f.form == "8-K12B" and not annual), default="")
+        note = f" The company moved to a new SEC number on {moved} and has filed none under it yet." if moved else ""
+        raise RuntimeError(f"No supported annual report on Form 10-K or 20-F was found.{note}")
     # A foreign annual anchors a separate series of amendments and interim reports.
     if annual.form == "20-F":
         return [
@@ -294,7 +296,8 @@ def select_filings(filings: list[Filing], as_of: str = "") -> list[Filing]:
     chosen += [
         f
         for f in reversed(by_date)
-        if f.filed >= annual.filed and f.accession not in have and f.form in (*FORM_8K, *FORM_10Q, "10-K/A", "10-Q/A")
+        if f.accession not in have
+        and (f.filed >= annual.filed and f.form in (*FORM_8K, *FORM_10Q, "10-K/A", "10-Q/A") or "1.03" in f.items)
     ]
     return chosen
 

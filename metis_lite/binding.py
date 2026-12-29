@@ -285,7 +285,7 @@ def _bridge_amount(claim: Row, authority: Row, source: Mapping[str, Any]) -> flo
         return None
     if metric == "statement_cash" and {*NONCURRENT_MARKETABLE_TAGS, "EquitySecuritiesFvNi"}.intersection(tags):
         return None
-    if metric == "statement_marketable_debt" and (len(tags) != 1 or tags[0] not in NONCURRENT_MARKETABLE_TAGS):
+    if metric == "statement_marketable_debt" and not NONCURRENT_MARKETABLE_TAGS.issuperset(tags):
         return None
     values = [
         parse_number(part[2].removesuffix(" " + unit))

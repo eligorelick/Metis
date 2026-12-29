@@ -139,7 +139,7 @@ def test_the_report_gives_the_true_reason_and_warns_of_high_values_only_for_file
 )
 def test_the_valuation_letter_is_told_when_the_growth_may_have_been_bought(monkeypatch, percent, company, told):
     seen = []
-    monkeypatch.setattr(scorecard, "_market_score", lambda *a, bought_growth: seen.append(bought_growth) or {})
+    monkeypatch.setattr(scorecard, "_market_score", lambda *a, bought_growth, **k: seen.append(bought_growth) or {})
     extra = [fig("noninterest_income", LAST, 130e9)] if company is BANK else []
     growth(*extra, paid("acquisition_payments", LAST, percent), company=company)
     assert seen == [told]

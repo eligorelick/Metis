@@ -15,6 +15,7 @@ from typing import Any, cast
 from . import captive_finance, input_confidence, run_settings, scenario_model, scorecard_evidence, scorecard_inputs
 from .binding import authorities
 from .figures import Row, cik
+from .filed_events import notices
 from .financial_factors import (
     BOUGHT_GROWTH,
     NOTES,
@@ -225,7 +226,7 @@ def _market_measures(price: Row) -> dict[str, MarketMeasure]:
 
 def _market_score(
     company: Row, valuation: Row, price: Row, history: list[Row], route_name: str, fact_ids: set[str],
-    *, bought_growth: bool = False,
+    *, merger: str = "", bought_growth: bool = False,
 ) -> dict[str, MarketGrade]:  # fmt: skip
     try:
         cutoff = report_day(company)
@@ -268,12 +269,14 @@ def _market_score(
     reasons: list[str] = []
     if route_name == "research_only" or valuation.get("research_only"):
         reasons = [valuation.get("research_only") or "Research-only valuation route."]
+    elif merger:
+        reasons = [merger]
     elif usable_base and middle <= 0 and (raised[1] <= 0 or other == "F"):
         reason = "The base-case common equity value is zero or less, which earns an F."
         card.update({"status": "graded", "letter": "F", "reason": reason, "negative": [reason], "unavailable": []})
     elif measured_base and letter != other:
         reasons = [
-            f"The valuation letter would be {other} instead of {letter} if filed long-term investments that the model leaves out, carried at ${omitted['per_share']:,.2f} a share before tax, were added."
+            f"The valuation letter would be {other} instead of {letter} if the filed long-term investments that the model leaves out, carried at ${omitted['per_share']:,.2f} a share or more before tax, were added."
         ]
     elif measured_base and bought_growth and letter != "F":  # the values can only be too high, so an F stands
         reasons = [REPORT_LABELS["bought_growth"]]
@@ -330,6 +333,7 @@ def _financial_factor(
     label: str,
     knots: tuple[float, ...],
     weight: int,
+    withdrawn: str = "",
 ) -> FinancialFactor:
     bank = route_name == "bank"
     facts.used, facts.notes, facts.positives, facts.negatives, facts.alternate_label = {}, [], [], [], ""
@@ -337,6 +341,8 @@ def _financial_factor(
     refusal = ""
     anchors = PAYOUT_POINTS if key == "capital_allocation" else POINTS
     try:
+        if withdrawn:
+            raise Unavailable(withdrawn)
         if facts.other_method and key not in ROUTE_NEUTRAL:
             raise Unavailable(facts.other_method)
         if key == "share_count_change" and str(facts.company.get("sic", "")) in EQUITY_FUNDED_SIC:
@@ -442,6 +448,7 @@ def build(
     )
     facts = Facts(company, assessed, fiscal_years or [], sources or {})
     facts.valuation = valuation or {}
+    events = notices(company, sources or {})
     route_name = route(company)
     if route_name == "research_only":
         fee_business = str(company["sic"]) in FEE_BUSINESS_SIC
@@ -457,7 +464,7 @@ def build(
         prior = {}
     qual = scorecard_evidence.qualitative(company, sources or {}, claims or [], prior, evidence_history)
     financial = [
-        _financial_factor(facts, calcs, features, route_name, key, label, knots, weight)
+        _financial_factor(facts, calcs, features, route_name, key, label, knots, weight, events.get("withdrawn", ""))
         for (key, (label, knots)), weight in zip(rubric.items(), FINANCIAL_WEIGHTS, strict=True)
     ]
     families = _qualitative_families(qual)
@@ -485,7 +492,7 @@ def build(
         business=business, qualitative_history=(evidence_history or {}).get("coverage", {}),
         fundamentals=_summary(financial, allowed=sufficient), factors=[*financial, *families],
         market=_market_score(company, valuation or {}, price or {}, market_history or [], route_name, fact_ids,
-                             bought_growth=bought),
+                             merger=events.get("merger", ""), bought_growth=bought),
         rubric={"bands": BANDS, **method, "reuse": method["reuse"].copy()},
     )  # fmt: skip
 

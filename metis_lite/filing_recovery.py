@@ -6,17 +6,20 @@ import hashlib
 import math
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import date, timedelta
 from itertools import chain
 from pathlib import Path
 from typing import Any
 
 from . import filing_inputs, meaning, scorecard_inputs, sec, share_reconciliation, xbrl_facts
-from .figures import METRICS, SCALES
+from .figures import METRICS, SCALES, Row
 from .filing_inputs import cell_text as _text
-from .filing_types import FILING_CONCEPTS, FilingSource, filed_figure, row_authority
+from .filing_types import FILING_CONCEPTS, DatedFact, FilingSource, filed_figure, row_authority
+from .meaning import InlineFiling
 from .reference_data import FILING_REFERENCE, bank_method
+from .same_date_claims import _claim, _row_text
 
 TABLE_PREFIX = "sources/sec/dated-table-"
 REPORT_BASES: dict[str, str] = FILING_REFERENCE["report_bases"]
@@ -418,6 +421,89 @@ def save_report_rows(
         filing_inputs.save_excerpt(run, excerpt, "\n".join(lines) + "\n")
         by_id = {r["id"]: r for r in recovered}
         items[:] = [*by_id.values(), *(r for r in items if r["id"] not in by_id)]
+
+
+_GROSS_INTEREST = {"us-gaap:InterestExpense", "us-gaap:InterestExpenseNonoperating"}
+_INTEREST_COMPONENTS = {tuple(row) for row in FILING_CONCEPTS["interest_components"]}
+
+
+def _interest_from_net(filing: InlineFiling, facts: dict[meaning.FactKey, Any]) -> list[DatedFact]:
+    net_tag, income_tag = "us-gaap:InterestIncomeExpenseNonoperatingNet", "us-gaap:InvestmentIncomeInterest"
+    incomes = {
+        (f["period_start"], f["period_end"], f["column"]): (f["signed"], _text(node))
+        for node in filing.root.iter() if node.tag.endswith(("}p", "}div", "}tr", "p", "div", "tr"))
+        and re.match(r"Included in Interest .*?\bnet was interest income\b", _text(node), re.I)
+        for f in meaning.row_facts(node, facts) if f["definition"] == income_tag and not f["dimensions"]
+    }  # fmt: skip
+    return [
+        DatedFact(income - f["signed"], "InvestmentIncomeInterest less InterestIncomeExpenseNonoperatingNet",
+                  f["period_end"], f["column"], f"{note} / Net interest income: {f['signed']:g}", start=f["period_start"])
+        for f in facts.values() if f["definition"] == net_tag and not f["dimensions"]
+        and (pair := incomes.get((f["period_start"], f["period_end"], f["column"])))
+        and (income := pair[0]) > f["signed"] and (note := pair[1])
+    ]  # fmt: skip
+
+
+def reported_interest(filing: InlineFiling, source: FilingSource, cik: int, currency: str) -> list[Row]:
+    """Use one consolidated expense or both operating and finance components from the same dated statement."""
+    facts = meaning.fact_index(f for f in filing.dated_facts(source["period"], currency) if f["period_start"])
+    gross: dict[tuple[str, str], list[DatedFact]] = defaultdict(list)
+    split = {}
+    for table in meaning.table_rows(filing.root):
+        names = {n.get("name") for row in table for n in row.iterfind(".//{*}nonFraction")}
+        income_statement = "us-gaap:IncomeTaxExpenseBenefit" in names and names & {
+            "us-gaap:NetIncomeLoss",
+            "us-gaap:ProfitLoss",
+        }
+        paired: dict[tuple[str, str], list[DatedFact]] = defaultdict(list)
+        for row in filter(len, table):
+            label = _text(row[0]).casefold()
+            for f in meaning.row_facts(row, facts):
+                name = f["definition"]
+                tag = name.split(":")[-1]
+                members = tuple(v.split(":")[-1] for v in f["dimensions"].values())
+                if label == "interest expense" and income_statement and name in _GROSS_INTEREST and not members:
+                    group = gross
+                elif (label, tag, *members) in _INTEREST_COMPONENTS:
+                    group = paired
+                else:
+                    continue
+                start, end = f["period_start"], f["period_end"]
+                group[start, end].append(
+                    DatedFact(abs(f["signed"]), tag, end, f["column"], _row_text(row), start=start)
+                )
+        split.update({p: parts for p, parts in paired.items() if len(parts) == len({f.tag for f in parts}) == 2})
+    candidates = {
+        period: claim
+        for period, parts in (split or gross).items()
+        if (split or len({f.value for f in parts}) == 1)
+        and (claim := _claim(parts if split else parts[:1], "statement_interest", source, cik, currency))
+    }
+    for fact in _interest_from_net(filing, facts):
+        if claim := _claim([fact], "statement_interest", source, cik, currency):
+            candidates.setdefault((fact.start, fact.date), claim)
+    return [
+        candidates[min(p for p in candidates if p[1] == end)] for end in dict.fromkeys(day for _, day in candidates)
+    ]
+
+
+def consolidated_pretax(document: InlineFiling, source: FilingSource, cik: int, currency: str) -> Iterator[Row]:
+    """Add the filed income tax to consolidated net income when one filing gives both for the same year."""
+    tags = (
+        "us-gaap:ProfitLoss",
+        "us-gaap:IncomeTaxExpenseBenefitContinuingOperationsDiscontinuedOperationsExtraordinaryItems",
+    )
+    periods: dict[tuple[str, str], dict[str, dict[float, DatedFact]]] = defaultdict(lambda: defaultdict(dict))
+    for f in document.dated_facts(source["period"], currency):
+        start, end, tag = f["period_start"], f["period_end"], f["definition"]
+        if tag not in tags or f["dimensions"] or not 349 <= xbrl_facts.period_days(start, end) <= 379:
+            continue
+        citation = f["row_text"] or f["printed"]
+        periods[start, end][tag][f["signed"]] = DatedFact(f["signed"], tag, end, f["column"], citation, start=start)
+    for rows in periods.values():
+        parts = [next(iter(rows[tag].values())) for tag in tags if len(rows[tag]) == 1]
+        if len(parts) == len(tags) and (claim := _claim(parts, "statement_consolidated_pretax", source, cik, currency)):
+            yield claim
 
 
 def apply_report(run: Path, cache: Path, company: dict[str, Any], items: list[dict[str, Any]]) -> None:
