@@ -34,6 +34,7 @@
 - Each rule that withholds a grade or value gives its own reason. When only the bear or bull case is missing, the report and the report list say so instead of calling the whole valuation unavailable.
 - The search of filings for leadership weaknesses also finds fines in other currencies, penalties, consent decrees, prosecution and integrity agreements, warning letters, votes written as words, shares without votes, staggered boards and controls that were not effective.
 - That search no longer leaves an area blank for an order the company says it has not received, an order told only as history from eight or more years ago, or a fine that is very small for the company. It now finds share classes with a small fraction of a vote and boards described as members divided into three classes.
+- Dilution is no longer measured on a share count rounded to figures such as 1.8 billion, or on one that includes shares the company bought back and holds. Boeing showed no dilution for that reason.
 - One sentence dropped as a repeat no longer costs its paragraph the heading or the report a repair request. A claim with an empty passage is refused instead of stopping the run.
 - The checker now sees the line a web claim quotes from above its passage, when code finds it there. The report does not print it.
 - A web page is dated only from its own article. A promoted story's date is no longer used, and a page with conflicting dates is undated.

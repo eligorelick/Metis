@@ -42,6 +42,8 @@ Métis withholds the price-trend grade when Yahoo Finance’s exchange differs f
 
 After a stock split, values per share stay on the share count filed before the split until a later filing reports the new count. The report says so and leaves the valuation letter blank. Yahoo Finance can also return no closing prices for the sessions just after a split, which leaves the price trend blank.
 
+The yearly change in the share count is checked against the next filing’s cover only at its closing date. A count from the start of the three years that includes shares the company bought back and holds is not recognized. When Métis uses diluted counts instead, they are averages over each year, so a large issue or buyback shows later and smaller than it was.
+
 Extremely small nonzero percentages can be rounded by more than 2%. The report preserves a nonzero digit.
 
 Bank analysis was limited in v0.2: Métis marked its one JPMorgan Chase report Partial, with all five bank financial factors and the valuation withheld. After the fixes of December 2, 2026 a new JPMorgan Chase report graded all seven business factors, gave a valuation and passed every publication check. One bank is not a test of the method, and a bank's total loans are not a required figure, because banks file that line gross, net or partly at fair value. [JPMorgan Chase results](results.md#jpmorgan-chase)
