@@ -2972,6 +2972,48 @@ def test_share_growth_is_not_graded_for_companies_that_fund_themselves_with_stoc
     assert insurer["score"] is not None and insurer["score"] < 50
 
 
+def _cash_left(cash, operating=(-90, -100, -110), flow=-90, debt=0, long_term=0, readable=True):
+    """Grade the balance sheet of a company that spends 10 a year beside its operating cash flow."""
+    rows = [fig(metric, end, value) for end, profit in zip(YEARS[-3:], operating, strict=True)
+            for metric, value in (("operating_income", profit), ("operating_cash_flow", flow), ("capital_expenditures", 10))
+            if value is not None]  # fmt: skip
+    balances = {
+        "total_assets": 1000,
+        "cash_investments_total": 10,
+        "finance_lease_total": 0,
+        "long_term_debt_total": debt,
+    }
+    rows += [fig(metric, YEARS[-1], value, stock=True) for metric, value in balances.items() if value is not None]
+    printed = ["Assets", "Current assets:", "Cash and cash equivalents | 5 | 1", f"Investments | {long_term} | {cash - 1}",
+               "Total current assets | 9 | 9", f"Investments, non-current | {cash - 5} | {long_term}",
+               f"Restricted cash and plant | {1000 - cash - long_term} | {1000 - cash - long_term}",
+               "Total assets | $ 1,000 | $ 1,000"]  # fmt: skip
+    sources = {"_item-1.txt": source("_item-1.txt", "\n".join(printed))} if readable else {}
+    return factors(build(COMPANY, rows, [], fiscal_years=YEARS, sources=sources))["balance_sheet"]
+
+
+@pytest.mark.parametrize("cash,score", [(1, 35.15), (50, 42.5), (100, 50), (150, 57.5), (199, 64.85)])
+def test_the_years_of_cash_left_limit_the_balance_sheet_grade_of_a_company_that_burns_cash(cash, score):
+    # Free cash flow is -100 a year. Without debt the ratio alone earned an A or a B with weeks of cash left.
+    burning = _cash_left(cash)
+    assert burning["score"] == pytest.approx(score)
+    assert f"{cash / 100:.1f} years" in " ".join(burning["notes"])
+
+
+def test_the_cash_left_never_raises_a_grade_and_needs_losses_and_cash_burn_together():
+    assert _cash_left(300)["score_cap"] is None and "3.0 years" in " ".join(_cash_left(300)["notes"])
+    indebted = _cash_left(150, debt=900)
+    assert indebted["score"] < 57.5 and indebted["score"] == _cash_left(150, (10, 10, 10), debt=900)["score"]
+    for other in (_cash_left(50, (90, 100, -110)), _cash_left(50, flow=20), _cash_left(50, (None, -100, -110))):
+        assert other["score_cap"] is None and other["score"] > 65 and "years" not in " ".join(other["notes"])
+        assert not {r["metric"] for r in other["inputs"]} & {"operating_income", "operating_cash_flow"}
+    assert _cash_left(50, readable=False)["score_cap"] is None  # an unread balance sheet proves no shortage
+    # Moderna: the ratio does not see its non-current investments, and they are part of the money it can spend.
+    assert _cash_left(150, long_term=90)["score_cap"] is None
+    withheld = _cash_left(50, debt=None)
+    assert withheld["score"] is None and "0.5 years" in " ".join(withheld["notes"])
+
+
 def test_a_withheld_balance_sheet_names_every_missing_balance():
     # Taiwan Semiconductor, December 2026: only the first missing balance was named, hiding the borrowings gap.
     rows = [fig("total_assets", YEARS[-1], 1000, stock=True)]

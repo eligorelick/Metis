@@ -54,6 +54,8 @@ Deposit-taking banks use a method based on common book value and future earnings
 
 Growth, profitability, cash generation and the share count use full fiscal years. Results filed since the last annual report do not count in them, although the balance sheet grade and the valuation use the latest quarter. Profitability is the margin of three fiscal years together, so a recent change in the business shows slowly.
 
+The years of cash left use the average outflow of the last three fiscal years. They do not count unused credit lines, money raised since the balance sheet date or cuts already made. Some counted investments cannot be sold quickly, so the real time can be shorter.
+
 The check for other people's money reads the names of the filed liabilities. A fee business that names such money in words Métis does not know is graded like other companies, and one that prints no total for its liabilities stays ungraded.
 
 Outside general merchandise and food stores, profitability is graded on one scale. Other businesses with thin margins, such as distributors, drugstores and car makers, score low on it even when they are well run for their industry, and businesses that need little capital score high. The cash generation grade uses one scale across industries. The scorecard has no separate grade for return on the capital used to run the business.

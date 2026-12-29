@@ -168,11 +168,13 @@
     "bank_payout": "Consult the separate binding CET1 requirement and buffer before interpreting payout capacity.",
     "latest_margin": "The operating margin of the year ended {end} alone was {margin:.1f}%.",
     "others_money": "The balance sheet shows more than 5% of total assets as money held for or owed to others. The largest such line is “{label}”, {amount}. The general grades do not fit such a company, because that money can pass for its own cash flow.",
-    "liabilities_unread": "The filed liabilities could not be read line by line, so it is not known whether this company holds other people's money.",
+    "section_unread": "The lines behind the filed {name} could not be read.",
+    "others_money_unknown": " So it is not known whether this company holds other people's money.",
     "no_buyback_credit": "Buybacks earn no extra credit, so this grade cannot be above a C. {reason}",
     "buyback_cover": "Free cash flow covered {cover}% of the dividends and buybacks of these years. Below 100% this grade cannot be above a B, and at 90% or less it cannot be above a C.",
     "nothing_paid": "The filed cash flow statements show no dividends or buybacks.",
     "payout_unread": "The filed cash flow statement does not settle the {name} of the year ended {end}.",
+    "cash_burn": "Three fiscal years together show an operating loss and negative free cash flow. At that yearly outflow, all cash and investments on the balance sheet of {end} last {years:.1f} years. Below two years this grade cannot be above a C, and below one year it cannot be above a D.",
     "general_scale": "This grade uses the general scale, where a C starts at a margin of {start:g}%.",
     "store_scale": "This grade uses the scale for {label}, where a C starts at the group's average margin of {average:g}% (NYU Stern, January 2026).",
     "purchases": "The filings show purchases of other businesses worth {share:.1f}% of the latest year's revenue since the first year compared began.",
@@ -190,6 +192,7 @@
   },
   "others_money": "^(?!separate account).*\\b(?:deposits?|clients?|customers?|members?|policy|policyholders?|insurance|fiduciary|clearing|performance bonds?|collateral|repurchase|loaned|(?:securities|instruments) sold|consolidated)\\b",
   "others_money_limit": 5,
+  "cash_and_investments": "^(?!.*\\brestricted\\b).*\\b(?:cash|investments?|marketable|securities|treasury bills|time deposits)\\b",
   "payout_lines": {
     "dividends_paid": ["dividends", "dividend|distribution"],
     "share_repurchases": ["buybacks", "treasury|buyback|(?:repurchase|purchase|buy|acqui|retire|redemption|redeem)\\w*\\b.*\\b(?:shares?|stock|units?)\\b|\\b(?:shares?|stock|units?)\\b.*(?:repurchase|acqui|retire|redeem)"]

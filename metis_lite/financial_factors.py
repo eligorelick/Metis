@@ -26,6 +26,8 @@ FINANCING = (
     r"(?:net|total|cash)\b.*financing activities.*|financing activities",
 )
 PAYOUT_LINES: dict[str, tuple[str, str]] = SCORECARD_RUBRIC["payout_lines"]
+ASSETS = r"(?:current )?assets(?:(?:,| and) .*)?:?", r"total assets"
+LIQUID = re.compile(SCORECARD_RUBRIC["cash_and_investments"], re.I)
 OTHERS_MONEY = re.compile(SCORECARD_RUBRIC["others_money"], re.I)
 NOTES: dict[str, str] = SCORECARD_RUBRIC["factor_notes"]
 ANNUAL_FORMS = {"10-K", "20-F", "40-F"}
@@ -316,6 +318,33 @@ class Facts:
             raise Unavailable("The board allocation measure requires completed common buybacks.")
         return sum(abs(r["value"]) for r in dividends + buybacks)
 
+    def filed_lines(self, heading: str, total: str, metric: str, end: str) -> list[tuple[str, float]]:
+        """Return the lines of the newest filed statement section that adds up to this company's figure for its total."""
+        amount = self.latest(self.consolidated(metric, end, False), metric.replace("_", " "), end)["value"]
+        filings = sorted(own_sources(self.company, self.sources).values(), key=lambda s: s["filed"], reverse=True)
+        for rows, totals in (found for s in filings for found in statement_sections(s["content"], heading, total)):
+            for unit in (1, 1e3, 1e6):
+                for column, printed in enumerate(totals):
+                    if abs(printed * unit - amount) <= unit:
+                        return [(label, amounts[column] * unit) for label, amounts in rows]
+        raise Unavailable(NOTES["section_unread"].format(name=metric.replace("_", " ")))
+
+    def burn_cap(self, end: str) -> float | None:
+        """Limit the balance sheet grade of a company with operating losses and cash burn by the years its cash lasts."""
+        with suppress(Unavailable):
+            years = self.dates(3)
+            operating = sum(self.latest(self.consolidated("operating_income", day), "operating income", day)["value"]
+                            for day in years)  # fmt: skip
+            burn = -self.cash(years) / 3
+            if operating < 0 < burn:
+                left = (
+                    sum(v for name, v in self.filed_lines(*ASSETS, "total_assets", end) if LIQUID.search(name)) / burn
+                )
+                self.notes.append(NOTES["cash_burn"].format(years=left, end=end))
+                return 35 + 15 * left if left < 2 else None  # D below one year, C below two
+        self.used, self.notes = {}, []  # the rule does not apply, so its figures are no evidence for the grade
+        return None
+
     def net_debt(self, assets: Row) -> float:
         """Use the dated inputs of the equity bridge for the net financial debt measure."""
         end = assets["period_end"]
@@ -534,21 +563,16 @@ def _operating_profitability(facts: Facts) -> float:
 
 def others_money(f: Facts) -> str:
     """Say why a fee business cannot be graded like other companies, or "" when it holds little of others' money."""
-    end = f.financial_end
     try:
-        assets, owed = (f.latest(f.consolidated(metric, end, False), metric.replace("_", " "), end)["value"]
-                        for metric in ("total_assets", "total_liabilities"))  # fmt: skip
+        lines = f.filed_lines(*LIABILITIES, "total_liabilities", f.financial_end)
+        assets = f.latest(f.consolidated("total_assets", f.financial_end, False), "total assets", f.financial_end)
     except Unavailable:
-        return NOTES["liabilities_unread"]
-    filings = sorted(own_sources(f.company, f.sources).values(), key=lambda s: s["filed"], reverse=True)
-    for rows, totals in (found for s in filings for found in statement_sections(s["content"], *LIABILITIES)):
-        if unit := next((u for u in (1, 1e3, 1e6) if abs(totals[0] * u - owed) <= u), 0):
-            held = {label: amounts[0] * unit for label, amounts in rows if OTHERS_MONEY.search(label)}
-            if _ratio(sum(held.values()), assets) <= SCORECARD_RUBRIC["others_money_limit"]:
-                return ""
-            label, amount = max(held.items(), key=lambda row: row[1])
-            return NOTES["others_money"].format(label=label, amount=figures.fmt(amount, f.currency))
-    return NOTES["liabilities_unread"]
+        return NOTES["section_unread"].format(name="total liabilities") + NOTES["others_money_unknown"]
+    held = [(amount, label) for label, amount in lines if OTHERS_MONEY.search(label)]
+    if _ratio(sum(amount for amount, _ in held), assets["value"]) <= SCORECARD_RUBRIC["others_money_limit"]:
+        return ""
+    amount, label = max(held)
+    return NOTES["others_money"].format(label=label, amount=figures.fmt(amount, f.currency))
 
 
 def margin_scale(facts: Facts, general: tuple[float, ...]) -> tuple[float, ...]:
@@ -599,8 +623,9 @@ def _measure(key: str, bank: bool, f: Facts, features: Row) -> tuple[float, floa
     if key == "balance_sheet":
         end = f.financial_end
         if not bank:
+            cap = f.burn_cap(end)
             net, assets = f.leverage(end)
-            return _ratio(net, assets), None
+            return _ratio(net, assets), cap
         actual, minimum = (f.pick(metric, end, False) for metric in ("cet1_ratio", "cet1_minimum"))
         approach = actual.get("regulatory_approach")
         if not approach or approach != minimum.get("regulatory_approach"):
