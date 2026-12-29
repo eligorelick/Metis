@@ -42,21 +42,23 @@ def check_findings(sources, claims, company=COMPANY, history=None):
 @pytest.mark.parametrize("change", ["duplicate", "verdict", "text", "checker", "source"])
 def test_pricing_requires_distinct_findings_with_their_own_unchanged_verdict(change):
     passages = ["Unit prices rose 5% without a drop in orders.", "Gross margin held through higher input costs."]
-    sid = "sources/web/prices.txt"
+    pages = ["sources/web/prices.txt", "sources/web/margins.txt"]
+    sid = pages[0]
     sources = {
-        sid: dict(
+        page: dict(
             kind="web",
             host="example.org",
             published="2026-01-16",
-            url="https://example.org/prices",
+            url="https://example.org/" + page,
             content=" ".join(passages),
-            id=sid,
+            id=page,
         )
+        for page in pages
     }
     claims = [
         dict(
             id=str(i),
-            source=sid,
+            source=pages[i],
             status="kept",
             question="scorecard.pricing.favorable",
             passage=p,
@@ -1894,26 +1896,48 @@ def test_a_withdrawn_adverse_finding_stays_in_the_balance_and_a_removed_source_l
     assert gone["score"] is None and "Previously checked source" in " ".join(gone["inventory_gaps"])
 
 
-@pytest.mark.parametrize(("ticker", "cik"), [("TEST", 1), ("WMT", 104169)])
-def test_economic_event_cannot_score_in_two_families(ticker, cik):
-    sources = {f"_item-{i}.txt": source(f"_item-{i}.txt", "Supplier terms support low costs.") for i in (1, 7, "1A")}
-    for filing in sources.values():
-        filing["url"] = f"https://www.sec.gov/Archives/edgar/data/{cik}/f"
-    quote = {
-        "source": "_item-1.txt",
-        "passage": "Supplier terms support low costs.",
-        "score_event": "supplier",
-        "text": "Supplier terms support low costs.",
-        "status": "kept",
-    }
-    claims = [
-        {**quote, "id": str(i), "question": f"scorecard.{key}.favorable"}
-        for i, key in enumerate(("cost_distribution", "retention"))
-    ]
-    check_findings(sources, claims, {**COMPANY, "cik": cik})
-    out = qualitative({**COMPANY, "cik": cik, "ticker": ticker}, sources, claims, {})
-    assert all(out[key]["score"] is None for key in ("cost_distribution", "retention"))
-    assert "same economic evidence" in " ".join(out["cost_distribution"]["inventory_gaps"])
+def _findings(*filed, page=False):
+    """Grade (slot, stance, event) findings: one filing or web page each, or all from one web page."""
+    sources, claims = {}, []
+    for i, (slot, stance, event) in enumerate(filed):
+        sid = "sources/web/0.txt" if page else f"sources/web/{i}.txt"
+        text = f"Statement {i} about {event}."
+        site = dict(kind="web", host="example.org", published="2026-01-16", url=f"https://example.org/{sid}", id=sid, content="")  # fmt: skip
+        sources.setdefault(sid, site)["content"] += text + " "
+        claims.append(dict(id=str(i), source=sid, status="kept", question=f"scorecard.{slot}.{stance}", passage=text,
+                           text=text, score_event=event))  # fmt: skip
+    check_findings(sources, claims)
+    slots = qualitative(COMPANY, sources, claims, {})
+    return slots, {f["id"]: f["score"] for f in scorecard._qualitative_families(slots)}
+
+
+def test_a_shared_good_finding_counts_in_one_area_and_leaves_the_other_findings_alone():
+    # One supplier contract filed under two areas used to blank both, although each had two findings of its own.
+    own = [("cost_distribution", "favorable", e) for e in "ab"] + [("retention", "favorable", e) for e in "cd"]
+    slots, _ = _findings(*own, ("cost_distribution", "favorable", "contract"), ("retention", "favorable", "contract"))
+    assert slots["cost_distribution"]["score"] == slots["retention"]["score"] == 100
+    assert [len(slots[key]["findings"]) for key in ("cost_distribution", "retention")] == [3, 2]
+    slots, _ = _findings(("cost_distribution", "favorable", "contract"), ("retention", "favorable", "contract"), own[2])
+    assert slots["cost_distribution"]["score"] is None and slots["retention"]["score"] is None  # one finding each
+
+
+def test_a_shared_adverse_finding_counts_in_every_area_it_was_filed_under():
+    fraud = [("controls_audit", "adverse", "fraud"), ("rights_related", "adverse", "fraud")]
+    good = [(slot, "favorable", slot) for slot in ("controls_audit", "rights_related", "delivery")]
+    slots, families = _findings(*fraud, *good)
+    assert [slots[key]["score"] for key in ("controls_audit", "rights_related")] == [0, 0]
+    assert scorecard._band(families["leadership"]) == "F"
+    # Praise for the same matter in another area is no credit, whichever of the two was found first.
+    slots, _ = _findings(("rights_related", "favorable", "fraud"), ("controls_audit", "adverse", "fraud"))
+    assert slots["controls_audit"]["score"] == 0 and slots["rights_related"]["score"] is None
+
+
+def test_one_web_page_is_one_moat_finding_per_area_and_direction():
+    praise = [("pricing", "favorable", "a"), ("pricing", "favorable", "b")]
+    assert _findings(*praise)[0]["pricing"]["score"] == 100
+    assert _findings(*praise, page=True)[0]["pricing"]["score"] is None
+    mixed = _findings(*praise, ("pricing", "adverse", "c"), page=True)[0]["pricing"]
+    assert mixed["score"] == 50  # the page's good and bad statements are two findings, not one bad against two good
 
 
 @pytest.mark.parametrize(("ticker", "sic"), [("IDA", "4911"), ("DUK", "4931"), ("RIVN", "3711")])

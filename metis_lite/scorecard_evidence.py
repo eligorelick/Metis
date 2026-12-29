@@ -459,9 +459,8 @@ def _classify_claims(
     inventory: dict[str, Row],
     previous_slots: Row,
     history: Row | None,
-) -> tuple[dict[str, list[Row]], set[str]]:
+) -> dict[str, list[Row]]:
     assigned: dict[str, str] = {}
-    blocked: set[str] = set()
     carried_by_slot = (history or {}).get("adverse", {})
     for slot in SLOTS:
         inventory[slot]["candidate_dispositions"] = {e["id"]: [] for e in inventory[slot]["candidates"]}
@@ -472,7 +471,8 @@ def _classify_claims(
     candidates: dict[str, list[Row]] = {slot: [] for slot in SLOTS}
     passages: dict[str, str] = {}
     reviewed = [c for c in claims if _checked_source(c, filed)]
-    for claim in sorted([*reviewed, *_paired_delivery(reviewed, filed)], key=lambda c: c["id"]):
+    found = [*reviewed, *_paired_delivery(reviewed, filed)]
+    for claim in sorted(found, key=lambda c: (not c.get("question", "").endswith("adverse"), c["id"])):  # adverse first
         match = QUESTION.fullmatch(claim.get("question", ""))
         if not match or match[1] not in SLOTS:
             continue
@@ -491,11 +491,14 @@ def _classify_claims(
         if checked and stance != "resolution":
             inventory[slot]["candidate_dispositions"][candidate_id].append(claim["id"])
         if stance not in ("screened", "resolution"):
+            # A good or mixed finding counts in one area, an adverse one in every area it was filed under.
+            if stance != "adverse" and any(assigned.get(identity, slot) != slot for identity in (event, passage_id)):
+                continue
             for identity in (event, passage_id):
-                other = assigned.setdefault(identity, slot)
-                if other != slot:
-                    blocked.update((slot, other))
+                assigned.setdefault(identity, slot)
             event = passages.setdefault(passage_id, event)
+            if SLOTS[slot] == "moat" and source["kind"] == "web":  # one page is one finding per area and direction
+                event = passages.setdefault(_hash(slot, stance, source["url"]), event)
         verified, target = eligible_filing(source, company), binding.get("target")
         official = source.get("host", "").endswith(".gov") and not archive_cik(source["url"])
         ended = target if verified or official else None
@@ -521,7 +524,7 @@ def _classify_claims(
                 **({"inputs": binding["pair"]} if binding.get("pair") else {}),
             }
         )
-    return candidates, blocked
+    return candidates
 
 
 def retirement_dates(prior: dict[str, str], resolutions: Iterable[Row]) -> dict[str, str]:
@@ -539,7 +542,6 @@ def _assess_slot(
     candidates: list[Row],
     filed: Row,
     old: Row,
-    blocked: bool,
     history: Row | None,
 ) -> QualitativeSlot:
     gaps: list[str] = []
@@ -562,9 +564,6 @@ def _assess_slot(
         for f in [*prior, *carried, *findings.values()]
         if f["stance"] == "adverse" and f["filed"] < retired.get(f.get("resolution_id"), "")
     }
-    if blocked:
-        # One economic event cannot supply credit or a penalty in more than one score slot.
-        gaps.append("The same economic evidence was classified in more than one slot.")
     if slot == "delivery":
         findings = {
             k: f
@@ -576,7 +575,7 @@ def _assess_slot(
     current = [f for k, f in findings.items() if k not in resolved]
     incomplete = ""
     if gaps:
-        incomplete = "Previously checked findings or sources changed, or one event was classified in two slots."
+        incomplete = "Previously checked findings or sources changed."
     elif unresolved:
         incomplete = "One or more adverse checklist candidates remain unclassified."
     result = assess(current, prior, incomplete, resolved, carried=carried, balance=SLOTS[slot] == "moat")
@@ -619,9 +618,9 @@ def qualitative(
     filed = evidence_sources(company, sources)
     inventory = checklist(company, sources)
     previous_slots = {s["id"]: s for f in previous.get("factors", []) for s in f.get("slots", [])}
-    candidates, blocked = _classify_claims(company, claims, filed, inventory, previous_slots, history)
+    candidates = _classify_claims(company, claims, filed, inventory, previous_slots, history)
     return {
-        slot: _assess_slot(slot, state, candidates[slot], filed, previous_slots.get(slot, {}), slot in blocked, history)
+        slot: _assess_slot(slot, state, candidates[slot], filed, previous_slots.get(slot, {}), history)
         for slot, state in inventory.items()
     }
 
