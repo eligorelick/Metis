@@ -266,12 +266,8 @@ def reconciled_groups(rows: list[Row], key: Callable[[Row], str] = itemgetter("m
     groups: dict[str, list[Row]] = {}
     for row in rows:
         groups.setdefault(key(row), []).append(row)
-    selected = {}
-    for name, group in groups.items():
-        if not (first := same_value(group)):
-            return None
-        selected[name] = first
-    return selected
+    selected = {name: first for name, group in groups.items() if (first := same_value(group))}
+    return selected if len(selected) == len(groups) else None
 
 
 class StructuredMatch(TypedDict):
@@ -398,11 +394,8 @@ def cash_total(figs: list[Row]) -> BridgeTotal | None:
         if len(context) == 1 and context[0].split(" | ")[1:2] == ["CashAndCashEquivalentsAtCarryingValue"]:
             claim = statement["authority"]
             peers = [f for f in at if f["authority"].get("accession") == claim.get("accession")]
-            if claim.get("accession") and any(
-                f["metric"] == "short_term_investments"
-                and f["authority"].get("basis") == "us-gaap:ShortTermInvestments"
-                for f in peers
-            ):
+            lines = {(f["metric"], f["authority"].get("basis")) for f in peers}
+            if claim.get("accession") and ("short_term_investments", "us-gaap:ShortTermInvestments") in lines:
                 rows = reconciled_groups([f for f in peers if f["metric"] != "statement_cash"])
                 if not rows or "cash_and_equivalents" not in rows:
                     return None
