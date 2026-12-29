@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping, Sequence
-from datetime import date
 from itertools import count
 from typing import Any
 
@@ -13,7 +12,7 @@ from . import binding, brand, input_confidence, reader, scenario_model, scorecar
 from . import report_presentation as presentation
 from .agents import cost_label, total_cost
 from .assumptions import REVENUE_GROWTH_CAP
-from .figures import AGENT_METRICS, EXTRA_METRICS, METRICS, Row, common_shares, fmt
+from .figures import AGENT_METRICS, EXTRA_METRICS, METRICS, Row, common_shares, fmt, one_year_apart
 from .filing_types import filing_index
 from .financial_factors import BOUGHT_GROWTH
 from .market_metrics import price_gap
@@ -224,7 +223,7 @@ def _latest_interim(figs: list[Row], last_year: str) -> list[tuple[str, str]]:
         latest = {(end, f.get("period_start") or "") for f in rows if f["period_end"] == end}
         if end > last_year and not latest <= quarter:  # a first-quarter year to date is that quarter
             ends = sorted({f["period_end"] for f in rows})
-            prior = [e for e in ends if 350 <= (date.fromisoformat(end) - date.fromisoformat(e)).days <= 380]
+            prior = [e for e in ends if one_year_apart(e, end)]
             columns += [(kind, e) for e in [*prior[-1:], end]]
         quarter = latest
     return columns

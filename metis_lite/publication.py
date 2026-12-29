@@ -289,6 +289,10 @@ def acceptance(run: Row, items: list[Row], ev: Row, html: str) -> dict[str, bool
     }
     for (page, _), passage in passages.items():
         web_words[page] = web_words.get(page, 0) + word_count(passage)
+    valued = {"valuation range computed in three scenarios": len(val.get("scenarios", {})) == 3}
+    if limitation := val.get("research_only"):
+        explained = not val.get("scenarios") and report.esc(limitation) in html.partition("<script")[0]
+        valued = {"research-only valuation explains the limitation": explained}
     return {
         "every section is present": keys & shown == required,
         "every sentence cites kept evidence": all(x["cites"] and all(c in ev for c in x["cites"]) for x, _ in units),
@@ -308,18 +312,10 @@ def acceptance(run: Row, items: list[Row], ev: Row, html: str) -> dict[str, bool
         "every written sentence was read by the checker against what it cites": all(
             verdicts.get(writer.unit_key(x, where), {}).get("verdict") == "supported" for x, where in units
         ),
-        **(
-            {
-                "research-only valuation explains the limitation": bool(val["research_only"])
-                and not val.get("scenarios")
-                and report.esc(val["research_only"]) in html.partition("<script")[0]
-            }
-            if val.get("research_only")
-            else {"valuation range computed in three scenarios": len(val.get("scenarios", {})) == 3}
+        **valued,
+        "counts, checker and notice shown": all(
+            text in html for text in ("claims checked", "Checker:", "Not investment advice")
         ),
-        "counts, checker and notice shown": "claims checked" in html
-        and "Checker:" in html
-        and "Not investment advice" in html,  # fmt: skip
     }
 
 
