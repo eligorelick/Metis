@@ -46,11 +46,15 @@ SPECS = [Spec(name=name, **entry) for name, entry in _catalog.items()]
 RULES = stage_instructions("research")
 
 
+CONTEXT_LINE = {**STRING, "description": "one line of at most 40 words, copied character for character from above the "
+                "passage in the same source, never your own description; '' if none"}  # fmt: skip
+
+
 def _claim_schema(scorecard: bool = False, question: dict[str, Any] = STRING) -> dict[str, Any]:
     fields = ["id", "question", "text", "source", "passage", "context"]
     if scorecard:
         fields.extend(["score_event", "score_candidate"])
-    return object_schema(**(dict.fromkeys(fields, STRING) | {"question": question}))
+    return object_schema(**(dict.fromkeys(fields, STRING) | {"question": question, "context": CONTEXT_LINE}))
 
 
 SCORECARD_FAMILIES = {"business": "moat", "leadership": "leadership"}
@@ -301,6 +305,8 @@ def repair(run_dir: Path, company: dict[str, Any], agent: str, failed: list[dict
         elif line := it.get("context_refused"):
             lines.append(f"context: {line} (refused: {it['context_problem']})")
         lines.append(f"checker's reason: {it.get('reason', '')}")
+        if guide := scorecard_evidence.GUIDES.get(it.get("question", "").removeprefix("scorecard.").partition(".")[0]):
+            lines.append(f"what this scorecard area accepts: {guide}")
     schema = object_schema(claims=array(_claim_schema()), withdrawn=array(STRING))
     name = f"repair-{agent}" + (f"-{before.get('rounds', 1) + 1}" if before else "")
     budget = min(4.0, 0.5 + 0.08 * len(failed))

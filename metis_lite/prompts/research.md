@@ -4,7 +4,10 @@ For each claim return its question, a unique ID, a single precise statement, its
 One claim states one fact. Every number, date, name and qualifier in the statement must be in its own passage
 (or the table headings and units above it); a separate checker rejects the whole claim when any part is not.
 When a fact needs a second passage, make it a second claim.
-Include the heading or units as context when the evidence is a table. Preserve issuer, reporting currency, fiscal
+context is one line of at most 40 words, copied character for character from above the passage and close to it in the
+same source (filing or web page): the heading, units line, segment, speaker, period or data provider that the passage
+lacks. Never write your own description there. Leave it empty if there is no such line, and then cut from the statement
+any name, date or period the passage does not give. Preserve issuer, reporting currency, fiscal
 period, share class, and the distinction between reported results, guidance and subsequent events. No future evidence. When filings of different dates give the same
 measure or the status of the same matter, report the latest one with its date.
 For each lawsuit, order, deal, approval, target and guidance item, look for a later status up to today, first from
