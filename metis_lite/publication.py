@@ -81,8 +81,7 @@ _REASONS = REPORT_LABELS["replay_reasons"] | COVERAGE
 
 def partial_reason(missing: object, valuation: Row | None = None) -> str:
     """Summarize one failed check. Use only known input names from the saved model."""
-    checks = missing if isinstance(missing, list) else []
-    key = next((k for k in _REASONS if k in checks), "")
+    key = next((k for k in _REASONS if isinstance(missing, list) and k in missing), "")
     reason = _REASONS.get(key, "Some required evidence is missing.")
     val = valuation or {}
     problems = val.get("problems")
@@ -147,11 +146,10 @@ def invalidate_publication(run_dir: Path) -> None:
 def _bind_layout_evidence(
     company: Row, calcs: list[Row], val: Row, facts: Row, historical: Row, limitation: str
 ) -> tuple[list[Row], Row]:
-    all_calcs = calcs + val.get("calcs", [])
     market_facts = market_metrics.market_authorities(val, company)
     # The caller discarded the saved model if its independent rebuild disagreed.
     bridge_facts = scenario_model.bridge_authorities(val)
-    usable = binding.calc_authorities(all_calcs, {**facts, **market_facts, **bridge_facts})
+    usable = binding.calc_authorities(calcs + val.get("calcs", []), {**facts, **market_facts, **bridge_facts})
     calcs = [k for k in calcs if "calc:" + k["id"] in usable and "calc:" + k["id"] in historical]
     if limitation:
         val = {"method": "Research only", "research_only": limitation, "calcs": [], "assumptions": {}, "scenarios": {}}
@@ -174,14 +172,13 @@ def _bind_layout_evidence(
 def _layout_coverage(
     run_dir: Path, company: Row, sources: SourceIndex, figs: list[Row], val: Row, comparable_rows: int
 ) -> tuple[list[str], bool]:
-    playbook = company_playbook(company)
     annual = scorecard_evidence.latest_fiscal_year(company, dict(sources), figs)
     have = {
         f["metric"]
         for f in figs
         if f["period_end"] == annual and f["period_type"] in ("fiscal_year", "balance_sheet_date")
     }
-    key = KEY_METRICS.get(playbook or "", KEY_METRICS["general"])
+    key = KEY_METRICS.get(company_playbook(company) or "", KEY_METRICS["general"])
     missing = [f"a verified figure for {filing_figures.METRICS[m].lower()}" for m in key if m not in have]
     for spec in (*research.SPECS, research.RIVALS):
         if _read(run_dir / "agents" / f"{spec.name}.json", {}).get("failed"):
