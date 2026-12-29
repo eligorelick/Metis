@@ -10,7 +10,7 @@ Repair each once, using only the saved sources (Read and Grep them):
   a filing and at most 20 from a web page; for an over-limit quote, a shorter passage or another publisher),
 - or, when the reason is that the evidence does not show the period, the table, the units or whose numbers
   they are, add a "context" line: one line of at most 40 words copied character for character from the same
-  filing, standing above the passage and close to it, that says it (a table title, heading row or units line),
+  source (filing or web page), standing above the passage and close to it, that says it (a table title, heading row or units line),
 - or cut the text back to what the passage says,
 - or both. Keep the id. If no passage supports the claim and its classification, list the id in "withdrawn".
   Never add a fact the passage does not state. Attribute a statement to its original publisher, call a company

@@ -396,7 +396,7 @@ def _paired_delivery(reviewed: list[Row], filed: Row) -> Iterator[Row]:
     outcomes: dict[tuple[str, str, str], dict[Any, Any]] = {}
     for claim in sorted(reviewed, key=lambda row: row["id"]):
         source = filed[claim["source"]]
-        if source.get("form") != "10-K":
+        if source.get("form") != "10-K" or claim.get("label_refused"):  # the checker saw it and refused it as a result
             continue
         passage = " ".join(claim["passage"].split())
         above = normalized_source(source["content"]).partition(normalize(passage))[0]
