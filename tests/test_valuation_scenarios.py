@@ -3,8 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from metis_lite import agents, pipeline, scenario_drivers, scenario_model, scorecard, xbrl_facts
+from metis_lite import agents, pipeline, scenario_drivers, scenario_model, scorecard, writer, xbrl_facts
 from metis_lite.assumptions import DRIVERS, LONG_RUN, REINVESTMENT, SCENARIOS, parameter
+from metis_lite.figures import fmt
 from metis_lite.financial_history import dated_balance
 from metis_lite.scenario_records import DriverEvidence
 from metis_lite.valuation import bank_rows, dcf_rows, present_value
@@ -329,6 +330,39 @@ def test_cases_out_of_bear_to_bull_order_leave_the_valuation_unavailable(monkeyp
     graded = scorecard._market_score({"as_of": ends[-1], "ticker": "EX"}, result, {"price": 60.0}, [], "general", set())
     assert graded["valuation"]["letter"] is None
     assert scenario_model.OUT_OF_ORDER in graded["valuation"]["unavailable"]
+
+
+def test_each_case_states_what_every_changed_input_alone_does_to_the_base_value(monkeypatch, tmp_path):
+    ends = ("2023-12-31", "2024-12-31", "2025-12-31")
+    history = {
+        "revenue_growth": [year(g, end, added) for g, end, added in zip((3.0, 8.0, 15.0), ends, (30, 80, 162), strict=True)],
+        "operating_margin": [year(m, end) for m, end in zip((9.0, 10.0, 11.0), ends, strict=True)],
+        "tax_rate": [year(21.0, end) for end in ends],
+        "new_capital": [year(capital, end) for end, capital in zip(ends, (6, 16, 32.4), strict=True)],
+    }  # fmt: skip
+    monkeypatch.setattr(scenario_model.drivers, "observations", lambda *args: history)
+    rate = dict(RATE, base=9.0, risk_free=dict(rate=4.5, date="2025-12-30"))
+    company = {"ticker": "EX", "as_of": ends[-1]}
+    val = scenario_model.build(opening_model(ends, 1242.0, 0.11), company, rate)
+    base, lower = (val["scenarios"][case] for case in ("base", "lower"))
+    assert base["value_effects"] == {}
+    assert "tax_rate" not in lower["value_effects"]  # the same in both cases
+    alone = scenario_model.case_price(val, "base", revenue_growth=lower["drivers"]["revenue_growth"])
+    assert lower["value_effects"]["revenue_growth"] == pytest.approx(alone - base["per_share"])
+    assert lower["value_effects"]["revenue_growth"] < 0 and lower["value_effects"]["operating_margin"] < 0
+
+    score = {"status": "calculated", "factors": [], "business": {}, "fundamentals": {}, "market": {}}
+    shown = {**score, "market": {"valuation": {"status": "graded"}}}
+    records = [writer.judgment_context(tmp_path, company, val, score=s)["scenario:lower"] for s in (shown, score)]
+    amount = fmt(-lower["value_effects"]["operating_margin"], "usd_per_share") + " per share"
+    each = records[0]["record"]["each_input_alone_against_the_base_value"]
+    assert each["operating_margin"] == "removes " + amount
+    assert "each_input_alone_against_the_base_value" not in records[1]["record"]  # the report hides the values too
+    sentence = {"text": f"In the bear case, the thinner operating margin alone removes {amount} from the base value.",
+                "cites": ["scenario:lower"]}  # fmt: skip
+    evidence = {"scenario:lower": records[0]}
+    assert not writer.check_sentence(sentence, evidence)
+    assert writer.check_sentence({**sentence, "text": sentence["text"].replace("$", "$9")}, evidence)
 
 
 def test_a_discount_rate_within_one_point_of_long_run_growth_has_no_stable_value():

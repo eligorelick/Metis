@@ -31,6 +31,7 @@
 ### Fixes
 
 - The checker sees the name of the segment a table row belongs to, and the years and units of a quote that spans a heading and its row. Units stated once for all notes, as Kroger does, are recognised. A quotation is no longer lost when a second one from the same page is refused.
+- The writer can explain the bear and bull values with the amount per share that each changed input alone adds to or removes from the base value. Before, it saw only differences without a unit.
 - A paragraph heading is judged on every paragraph under it, and one repaired sentence no longer costs a section its other repairs.
 - True statements are no longer refused for naming a credit rating with its agency and debt, a month whose day the source prints, or two figures of one foreign company.
 - A report whose filing reader was stopped by a usage limit under version 0.3.0 or earlier can't be resumed. Start a new one.

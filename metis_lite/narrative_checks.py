@@ -332,6 +332,9 @@ def _displays(item: Row) -> list[str]:
     if item["kind"] == "scenario":
         record = item["record"]
         value = [record["per_share"] + " per share"] if "per_share" in record else []
+        value += [
+            effect.partition(" ")[2] for effect in record.get("each_input_alone_against_the_base_value", {}).values()
+        ]
         return value + [a["value"] for a in record.get("assumptions", {}).values()]
     return []
 

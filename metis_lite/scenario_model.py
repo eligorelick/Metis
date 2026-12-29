@@ -7,6 +7,7 @@ import datetime as dt
 import math
 import re
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from functools import cache
 from itertools import pairwise
@@ -381,6 +382,11 @@ def _publish_cases(
     for case, outcome in resolved.items():
         outcome["delta_from_base"] = outcome["per_share"] - base["per_share"]
         outcome["driver_delta_from_base"] = {k: v - base_drivers[k] for k, v in outcome["drivers"].items()}
+        outcome["value_effects"] = {}
+        for name in (k for k, delta in outcome["driver_delta_from_base"].items() if delta):
+            with suppress(ValueError, ArithmeticError):  # one change alone can have no value
+                alone = value({**base_drivers, name: outcome["drivers"][name]}) / shares["value"]
+                outcome["value_effects"][name] = alone - base["per_share"]
         calc = Calc(f"value_per_share_{case}", f"Model value per share, {case} scenario (judgment)",
                     outcome["per_share"], "usd_per_share", formula, inputs)  # fmt: skip
         parameters = {n: a["cases"][case] for n, a in assumptions.items()}

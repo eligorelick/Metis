@@ -67,6 +67,7 @@ class ScenarioOutcome(TypedDict):
     pv_cash_flows: NotRequired[float]
     delta_from_base: NotRequired[float]
     driver_delta_from_base: NotRequired[dict[str, float]]
+    value_effects: NotRequired[dict[str, float]]  # what each changed input alone does to the base value per share
 
 
 class ScenarioResult(TypedDict):

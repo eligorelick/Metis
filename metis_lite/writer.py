@@ -117,9 +117,17 @@ def judgment_context(
             for name, assumption in (val.get("assumptions") or {}).items()
             if case in assumption
         }
+        effects = {
+            name: f"{'adds' if effect > 0 else 'removes'} {fmt(abs(effect), 'usd_per_share')} per share"
+            for name, effect in outcome.get("value_effects", {}).items()
+            if abs(effect) >= 0.005
+        }
+        values = {
+            "per_share": fmt(outcome["per_share"], "usd_per_share"),
+            "each_input_alone_against_the_base_value": effects,
+        }
         record = {
-            **({"per_share": fmt(outcome["per_share"], "usd_per_share")} if shown else {}),
-            **_selected(outcome, "driver_delta_from_base"),
+            **(values if shown else {}),
             "assumptions": parameters,
             "limitations": _selected(val, "method", "problems", "assumption_coverage", "market_status"),
         }
