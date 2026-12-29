@@ -408,11 +408,11 @@ def test_only_section_wide_units_and_same_table_headers() -> None:
 def test_a_claims_context_line_must_stand_above_its_passage() -> None:
     text = "\n".join(["Results by segment", "(in millions) | 2026 | 2025", "Widgets | 410 | 380",
                       *["filler line"] * 200, "Other table | 2026", "Gadgets | 55"])  # fmt: skip
-    assert verify.context_above("(in millions) | 2026 | 2025", "Widgets | 410 | 380", text)
-    assert not verify.context_above("Other table | 2026", "Widgets | 410 | 380", text)  # it stands below
-    assert not verify.context_above("(in millions) | 2026 | 2025", "Gadgets | 55", text)  # too far above
-    assert not verify.context_above("(in billions) | 2026 | 2025", "Widgets | 410 | 380", text)  # not in the source
-    assert not verify.context_above(" ".join(["word"] * 41), "Widgets | 410 | 380", text)  # too long
+    assert verify.context_problem("(in millions) | 2026 | 2025", "Widgets | 410 | 380", text) == ""
+    assert "not close above" in verify.context_problem("Other table | 2026", "Widgets | 410 | 380", text)  # below
+    assert "not close above" in verify.context_problem("(in millions) | 2026 | 2025", "Gadgets | 55", text)  # too far
+    assert "not in the source" in verify.context_problem("(in billions) | 2026 | 2025", "Widgets | 410 | 380", text)
+    assert "over 40 words" in verify.context_problem(" ".join(["word"] * 41), "Widgets | 410 | 380", text)
 
 
 def test_paragraph_headings_are_kept_only_when_short_and_plain() -> None:
@@ -476,7 +476,7 @@ def test_units_stated_once_above_the_notes_reach_a_table_far_below() -> None:
     assert "(amounts in millions, except share and per share data)" in near
     mixed = chr(10).join(["(in thousands)", *head, *["A sentence of the notes."] * 300, *table])
     assert "units line" not in verify.context_for("Widgets | 410 | 380", mixed)  # two scales above: not guessed
-    assert not verify.UNITS_LINE_RE.fullmatch("Revenue in millions rose because of higher volume in the year.")
+    assert not verify.UNITS["alone"].fullmatch("Revenue in millions rose because of higher volume in the year.")
 
 
 def test_bare_dollar_amounts_in_prose_get_the_filings_units_line() -> None:

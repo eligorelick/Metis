@@ -39,13 +39,11 @@ class Spec:
     budget: float
 
 
-EFTS = stage_instructions("peer-filing-search")
 _catalog = json.loads(Path(__file__).with_name("research_specs.json").read_bytes())
-_catalog["peers"]["focus"] = _catalog["peers"]["focus"].format(efts=EFTS)
+_catalog["peers"]["focus"] = _catalog["peers"]["focus"].format(efts=stage_instructions("peer-filing-search"))
 RIVALS = Spec(name="rivals", **_catalog.pop("rivals"))
 SPECS = [Spec(name=name, **entry) for name, entry in _catalog.items()]
 
-CLAUDE_SOURCES = stage_instructions("claude-sources")
 RULES = stage_instructions("research")
 
 
@@ -178,7 +176,7 @@ def task_prompt(spec: Spec, company: dict[str, Any], playbook: str | None, sourc
 
 def system_prompt(spec: Spec, *, codex: bool = False) -> str:
     """Build the research instructions for the spec."""
-    text = RULES.format(source_rules=CODEX_SOURCES if codex else CLAUDE_SOURCES,
+    text = RULES.format(source_rules=stage_instructions("codex-sources" if codex else "claude-sources"),
                         tool_limit="" if codex else f" Use up to {spec.tool_calls} tool calls as needed.")  # fmt: skip
     if spec.name in ("business", "leadership", "risks"):
         text += stage_instructions("research-developments")
@@ -186,7 +184,6 @@ def system_prompt(spec: Spec, *, codex: bool = False) -> str:
 
 
 TOOLS = ["Read", "Grep", "Glob", "WebSearch", web.MCP_TOOL]
-CODEX_SOURCES = stage_instructions("codex-sources")
 
 
 def _codex_research(run_dir: Path) -> bool:
@@ -294,11 +291,10 @@ def repair(run_dir: Path, company: dict[str, Any], agent: str, failed: list[dict
     for it in failed:
         lines += ["", f"id: {it['id'].split('.', 1)[1]}", f"question: {it.get('question', '')}", f"text: {it['text']}",
                   f"source: {it['source']}", f"passage: {it['passage']}"]  # fmt: skip
-        if it.get("context") or it.get("context_refused"):
-            lines.append(
-                f"context: {it.get('context') or it['context_refused']}"
-                + ("" if it.get("context") else " (refused: not found word for word above the passage)")
-            )
+        if line := it.get("context") or it.get("checker_context"):
+            lines.append(f"context: {line}")
+        elif line := it.get("context_refused"):
+            lines.append(f"context: {line} (refused: {it['context_problem']})")
         lines.append(f"checker's reason: {it.get('reason', '')}")
     schema = object_schema(claims=array(_claim_schema()), withdrawn=array(STRING))
     name = f"repair-{agent}" + (f"-{before.get('rounds', 1) + 1}" if before else "")

@@ -304,6 +304,13 @@
     "year_to_date": "year to date ended",
     "balance_sheet_date": "as of"
   },
+  "units_wording": {
+    "any": "in (millions|thousands|billions)",
+    "section": "[^.;:]{0,80}\\b(all|unless otherwise)\\b[^.;:]{0,60}\\b(expressed|presented|stated|shown|reported)\\b[^.;]{0,40}\\bin (thousands|millions|billions)[^.;]{0,40}",
+    "alone": "\\(?\\s*(?:(?:all\\s+)?(?:dollar\\s+)?amounts?|dollars|tabular amounts|u\\.s\\. dollars)?\\s*(?:are\\s+)?in\\s+(thousands|millions|billions)\\b[^.;:|]{0,120}\\)?\\.?",
+    "heading": "\\(\\s*(?:(?:all\\s+)?(?:dollar\\s+)?amounts?|dollars|tabular amounts)\\s+(?:are\\s+)?in\\s+(thousands|millions|billions)\\b[^.;:|()]{0,120}\\)$",
+    "bare_dollars": "\\$\\s?\\d[\\d,]*(?:\\.\\d+)?(?![\\d,.]*\\d)(?!\\s*(?:thousand|million|billion|trillion|per\\b|a share|each))"
+  },
   "form_facts": {
     "20-F": "annual report (Form 20-F) for the fiscal year ended {period}",
     "6-K": "foreign issuer current report (Form 6-K) for {period}",
