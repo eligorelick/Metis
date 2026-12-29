@@ -2,7 +2,7 @@
 
 import pytest
 from test_assumption_coverage import annual, growth, revenue
-from test_calc import by_id
+from test_calc import a_beta, by_id
 from test_presentation_zero import END, fact, report
 from test_scorecard import fig
 
@@ -155,9 +155,7 @@ def test_belfb_paid_off_revolver_and_reclassified_redeemable_interest(tmp_path, 
         assert component["value"] == -114.038 and component["period_end"] == END
     else:
         assert bridge["claims"]["carrying borrowings"]["state"] == "established_zero"
-        rates = cost_of_capital(
-            figures, None, 1000, {"date": END, "rate": 5.29}, {"raw": 1.339984, "weeks": 260, "end": END}, False
-        )
+        rates = cost_of_capital(figures, None, 1000, {"date": END, "rate": 5.29}, a_beta(1.339984, END), False)
         assert round(by_id(rates)["cost_of_capital"], 1) == 11.4
 
 

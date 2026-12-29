@@ -12,7 +12,7 @@ from typing import Any
 
 from .figures import Calc, Row, _series, rounded, trailing
 from .input_confidence import standard_balance
-from .market import BETA_VERSION, CLOSE_TOLERANCE_DAYS, annual_window, beta_window_slope, report_day
+from .market import CLOSE_TOLERANCE_DAYS, annual_window, beta_window_slope, report_day
 from .reference_data import REPORT_LABELS
 from .scorecard_inputs import finite_number as _number
 from .scorecard_inputs import iso_day
@@ -259,59 +259,62 @@ def _borrowing_rate(figs: list[Row], anchor: str, floor: float, ceiling: float) 
         estimate=BORROWING["unfiled_note"].format(anchor), uncertainty=floor - ceiling)  # fmt: skip
 
 
-def cost_of_capital(figs: list[Row], tax: Calc | None, equity: float, rates: Row,
-                    beta: Row, bank: bool, *, model_date: str = "") -> list[Calc]:  # fmt: skip
-    """Build model-date equity and debt costs on the valuation's common-share basis."""
+def cost_of_capital(figs: list[Row], tax: Calc | None, equity: float, rates: Row, beta: Row, bank: bool, *,
+                    model_date: str = "", bridge: Row | None = None) -> list[Calc]:  # fmt: skip
+    """Build model-date costs of equity and debt, and of the business without the cash the valuation adds separately."""
     if not _number(equity) or equity <= 0:
         return []
     rf = Calc("risk_free_rate", f"Risk-free rate: the 10-year US Treasury yield on {long_date(rates['date'])}",
               float(rates["rate"]), "percent", f"market data from {rates.get('source', 'the rates source')}; not from "
               "a filing", ["market:model_treasury"])  # fmt: skip
-    raw = float(beta["raw"])
-    current = beta.get("estimator_version") == BETA_VERSION
-    shrunk = BETA_WEIGHT * raw + (0.33 if current else 1 - BETA_WEIGHT)
+    shrunk = BETA_WEIGHT * beta["raw"] + 0.33
     adjusted = min(max(shrunk, BETA_BOUNDS[0]), BETA_BOUNDS[1])
-    b = Calc("equity_beta", f"Equity beta: the share's weekly returns against the {beta.get('index', 'market index')} "
-             f"using {beta['weeks']} adjacent-week returns through {long_date(beta['end'])}, adjusted", adjusted, "ratio",
-             f"{BETA_WEIGHT:g} x the measured beta of {rounded(raw, 2, grouping=False)} + {1 - BETA_WEIGHT:.2f} x 1, kept between "
-             f"{BETA_BOUNDS[0]:g} and {BETA_BOUNDS[1]:g}; prices from {beta.get('source', 'the price source')}", ["market:model_beta"])  # fmt: skip
-    if current:
-        bound = f", bound at {adjusted:g}" if adjusted != shrunk else ""
-        b.label = (
-            f"Equity beta, {beta['observations'][0]['start_date']} to {beta['end']} ({beta['weeks']} pairs). "
-            f"Raw slope {rounded(raw, 2, grouping=False)}, adjusted beta {rounded(shrunk, 2, grouping=False)}{bound}."
-        )
-        b.display = rounded(adjusted, 2, grouping=False)
-        b.formula = f"0.67 × raw slope + 0.33, bounded between 0.4 and 2.0. {beta['source']} split-only returns vs SPY."
+    bound = f", bound at {adjusted:g}" if adjusted != shrunk else ""
+    b = Calc("equity_beta", f"Equity beta, {beta['observations'][0]['start_date']} to {beta['end']} ({beta['weeks']} pairs). "
+             f"Raw slope {rounded(beta['raw'], 2, grouping=False)}, adjusted beta {rounded(shrunk, 2, grouping=False)}{bound}.",
+             adjusted, "ratio", f"0.67 × raw slope + 0.33, bounded between 0.4 and 2.0. {beta['source']} split-only returns vs SPY.",
+             ["market:model_beta"], display=rounded(adjusted, 2, grouping=False))  # fmt: skip
     ke = Calc("cost_of_equity", "Cost of equity", rf.value + b.value * EQUITY_RISK_PREMIUM, "percent",
               f"risk-free rate + beta x an equity risk premium of {EQUITY_RISK_PREMIUM:g}% (the premium is a stated "
               "convention)", ["calc:risk_free_rate", "calc:equity_beta"])  # fmt: skip
     out = [rf, b, ke]
-    if bank:
-        return out
     anchor = model_date or max((f["period_end"] for f in figs), default="")
-    debt = standard_balance(figs, "debt", anchor)
-    tax_rate = tax.value if tax and 0 <= tax.value <= 40 else STATUTORY_TAX
-    tax_note = (f"the effective tax rate of {tax.display}" if tax and tax_rate == tax.value
-                else f"a tax rate of {STATUTORY_TAX:g}% (the US federal rate; no usable effective rate was found)")  # fmt: skip
-    tax_ids = ["calc:" + tax.id] if tax and tax_rate == tax.value else []
-    if not debt:
+    liquid = [c for c in (bridge or {}).get("components", []) if c["value"] > 0]
+    cash = sum(c["value"] for c in liquid)
+    if bank or not (debt := standard_balance(figs, "debt", anchor)) or equity + debt["value"] <= cash:
         return out
-    if debt["value"] == 0:
-        return [*out, Calc("cost_of_capital", "Cost of capital", ke.value, "percent",
-                           f"the cost of equity because borrowings at {anchor} are zero and require no interest expense", ["calc:cost_of_equity", *debt["ids"]])]  # fmt: skip
-    kd = _borrowing_rate(figs, anchor, rf.value, ke.value)
-    weight = equity / (equity + debt["value"])
-    wacc = weight * ke.value + (1 - weight) * kd.value * (1 - tax_rate / 100)
-    # Both weights at one precision, enough to show the smaller one, so that they add to 100%.
-    places = len(rounded(min(weight, 1 - weight) * 100, 1, grouping=False).partition(".")[2])
-    shown = round(weight * 100, places)
-    return [*out, kd, _EstimatedCapitalCost("cost_of_capital", "Cost of capital (weighted average)", wacc, "percent",
-                     f"cost of equity x {shown:.{places}f}% + cost of debt x (1 - tax rate) x {100 - shown:.{places}f}%, "
-                     f"weighted by market common equity and carrying borrowings (a market-debt proxy) at {debt['period_end']}, "
-                     f"with {tax_note}",
-                     ["calc:cost_of_equity", "calc:cost_of_debt", "calc:model_market_equity", *debt["ids"], *tax_ids],
-                     estimate=kd.estimate, uncertainty=(1 - weight) * (1 - tax_rate / 100) * kd.uncertainty)]  # fmt: skip
+    business = equity + debt["value"] - cash
+    owed, held = debt["value"] / business, cash / business
+    # One precision for every weight, enough to show the smallest one, so that they add to 100%.
+    places = max(len(rounded(weight * 100, 1, grouping=False).partition(".")[2]) for weight in (owed, held))
+    less, plus = (round(weight * 100, places) for weight in (held, owed))
+    formula = f"cost of equity x {100 + less - plus:.{places}f}%"
+    minus = f" - Treasury yield x {less:.{places}f}%" if cash else ""
+    inputs = [
+        "calc:cost_of_equity",
+        "calc:model_market_equity",
+        *debt["ids"],
+        *(i for c in liquid for i in c["inputs"]),
+    ]
+    inputs += ["calc:risk_free_rate"] * bool(cash)
+    value = (equity * ke.value - cash * rf.value) / business
+    note = BORROWING["mostly_cash"] if cash > (equity + debt["value"]) / 2 else ""
+    uncertainty = 0.0
+    if debt["value"]:
+        tax_rate = tax.value if tax and 0 <= tax.value <= 40 else STATUTORY_TAX
+        tax_note = (f"the effective tax rate of {tax.display}" if tax and tax_rate == tax.value
+                    else f"a tax rate of {STATUTORY_TAX:g}% (the US federal rate; no usable effective rate was found)")  # fmt: skip
+        out.append(kd := _borrowing_rate(figs, anchor, rf.value, ke.value))
+        inputs += ["calc:cost_of_debt", *(["calc:" + tax.id] if tax and tax_rate == tax.value else [])]
+        after_tax = owed * (1 - tax_rate / 100)
+        value, uncertainty = value + after_tax * kd.value, after_tax * kd.uncertainty
+        note = f"{kd.estimate} {note}".strip()
+        formula += (f" + cost of debt x (1 - tax rate) x {plus:.{places}f}%{minus}, weighted by market common equity and "
+                    f"carrying borrowings (a market-debt proxy) at {debt['period_end']}, with {tax_note}")  # fmt: skip
+    else:
+        formula += f"{minus}, because borrowings at {anchor} are zero and require no interest expense"
+    return [*out, _EstimatedCapitalCost("cost_of_capital", "Cost of capital (weighted average)", value, "percent",
+                                        formula, inputs, estimate=note, uncertainty=uncertainty)]  # fmt: skip
 
 
 def derived_rate(calcs: list[Calc], bank: bool) -> Row | None:
@@ -350,7 +353,7 @@ def _usable_beta(beta: Row, anchor: str) -> bool:
 
 
 def model_capital(
-    figs: list[Row], hist: list[Calc], valuation: Row, price: Row, rates: Row, beta: Row, bank: bool
+    figs: list[Row], hist: list[Calc], valuation: Row, price: Row, rates: Row, beta: Row, bank: bool, bridge: Row
 ) -> Row:
     """Calculate a capital cost using the exact share denominator of the valuation."""
     date = valuation["valuation_date"]
@@ -376,7 +379,7 @@ def model_capital(
     known = [f for f in figs if f["period_end"] <= date]
     taxes = [c for c in hist if c.id.startswith("tax_rate_") and c.id <= "tax_rate_" + date]
     tax = max(taxes, key=lambda c: c.id, default=None)
-    capital = cost_of_capital(known, tax, cap.value, rates, beta, bank, model_date=date)
+    capital = cost_of_capital(known, tax, cap.value, rates, beta, bank, model_date=date, bridge=bridge)
     rate = derived_rate(capital, bank)
     if not rate:
         found = bank or any(row.id == "cost_of_capital" for row in capital)

@@ -231,11 +231,12 @@
     "floor": "the ten-year Treasury yield, because {0} gives only {1:.2f}%",
     "covered": "Interest over average filed borrowings gives {0:.2f}%, below the ten-year Treasury yield of {1:.2f}%. New debt costs more than older fixed coupons, so the cost of debt is set at that yield and tested up to {2:.2f}%, one point higher.",
     "thin": "Interest over average filed borrowings gives {0:.2f}%, below the ten-year Treasury yield of {1:.2f}%. New debt costs more than older fixed coupons, so the cost of debt is set at that yield and tested up to {2:.2f}%, the cost of equity, because filed operating profit does not show interest covered {3} times.",
+    "mostly_cash": "Cash is more than half of the market value of the shares and borrowings, so a small change in the share price moves the rate for the business itself a lot.",
     "unfiled": "the cost of equity, the top of the plausible range, because no comparable interest was filed",
     "unfiled_note": "No comparable interest expense was filed for {0}, so the cost of debt is set at the cost of equity and tested down to the ten-year Treasury yield."
   },
   "no_model_rate": {
-    "no_borrowing_cost": "A filed borrowing balance at the model date is required to derive the cost of capital.",
+    "no_borrowing_cost": "The cost of capital needs a filed borrowing balance at the model date, and shares and borrowings worth more than the cash.",
     "out_of_range": "The derived discount rate falls outside the valuation model's supported range."
   },
   "primary_figure_source": "Primary-issuer figures require a filed observation or verified filing-reader answer.",

@@ -2,6 +2,7 @@ import hashlib
 import json
 
 import pytest
+from test_calc import a_beta
 from test_scorecard import COMPANY, factors, fig
 
 from metis_lite.binding import _bridge_amount
@@ -747,7 +748,7 @@ def test_cash_paid_for_interest_sets_the_cost_of_debt_only_without_a_filed_expen
     )
     cap = Calc("market_value", "Market equity", 100_000, "usd", "", [])
     rf = {"date": "2026-05-29", "rate": 4.3}
-    beta = {"raw": 1, "weeks": 52, "end": "2026-05-29"}
+    beta = a_beta(1, "2026-05-29")
     got = cost_of_capital([debt, cash], None, cap.value, rf, beta, False)
     kd = next(c for c in got if c.id == "cost_of_debt")
     # 323 paid on 7,942 owed is 4.07%, below the 4.3% yield, which is still nearer than the cost of equity.
@@ -790,7 +791,7 @@ def test_capital_cost_uses_comparable_trailing_interest_at_quarter():
     ]
     cap = Calc("market_value", "Market equity", 1000, "usd", "", [])
     rf = {"date": "2026-07-24", "rate": 4.3}
-    beta = {"raw": 1, "weeks": 52, "end": "2026-07-24"}
+    beta = a_beta(1, "2026-07-24")
     result = cost_of_capital(fs, None, cap.value, rf, beta, False)
     kd = next(c for c in result if c.id == "cost_of_debt")
     assert kd.inputs == ["calc:risk_free_rate", "fy", "cur", "prev", "debt"]
@@ -839,7 +840,7 @@ def test_cost_of_debt_uses_the_borrowings_of_the_latest_fiscal_year_as_quarter_f
         figs[1]["period_start"] = "2025-06-01"
         figs.extend([opening, calc_fig("statement_debt", anchor, 7893, "balance_sheet_date")])
     calcs = cost_of_capital(figs, None, 100_000, {"date": anchor, "rate": 4},
-                            {"raw": 1, "weeks": 52, "end": anchor}, False, model_date=anchor)  # fmt: skip
+                            a_beta(1, anchor), False, model_date=anchor)  # fmt: skip
     kd = next(c for c in calcs if c.id == "cost_of_debt")
     assert kd.value == pytest.approx(max(expected, 4))
     rate = derived_rate(calcs, False)
