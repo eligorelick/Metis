@@ -42,7 +42,7 @@ Métis withholds the price-trend grade when Yahoo Finance’s exchange differs f
 
 After a stock split, values per share stay on the share count filed before the split until a later filing reports the new count. The report says so and leaves the valuation letter blank. Yahoo Finance can also return no closing prices for the sessions just after a split, which leaves the price trend blank.
 
-The yearly change in the share count is checked against the next filing’s cover only at its closing date. A count from the start of the three years that includes shares the company bought back and holds is not recognized. When Métis uses diluted counts instead, they are averages over each year, so a large issue or buyback shows later and smaller than it was.
+The yearly change in the share count is checked against the next filing’s cover only at its closing date. A count from the start of the three years that includes shares the company bought back and holds is not recognized. When Métis uses diluted counts instead, they are averages over each year, so a large issue or buyback shows later and smaller than it was. A statement that adds small dividends to a line such as “Other financing activities” (U.S. Steel) reads as one without dividends.
 
 Extremely small nonzero percentages can be rounded by more than 2%. The report preserves a nonzero digit.
 

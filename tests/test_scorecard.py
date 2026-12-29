@@ -1407,10 +1407,10 @@ def test_uses_two_intervals_of_diluted_counts_in_one_annual_report():
         for r in rows
     ]
     conflict = dict(latest, authority={**latest["authority"], "accession": "other", "form": "10-Q"})
-    change = factors(build(COMPANY, [*rows, conflict], [], sources={"source": {"form": "XBRL"}}))["capital_allocation"]
+    change = factors(build(COMPANY, [*rows, conflict], [], sources={"source": {"form": "XBRL"}}))["share_count_change"]
     assert change["value"] == pytest.approx(100 * (1.1**0.5 - 1))
     assert "2" in change["label"] and "diluted" in change["label"]
-    assert factors(build(COMPANY, rows[1:], []))["capital_allocation"]["score"] is None
+    assert factors(build(COMPANY, rows[1:], []))["share_count_change"]["score"] is None
 
 
 @pytest.mark.parametrize(
@@ -1471,37 +1471,69 @@ def test_a_share_count_within_half_a_percent_a_year_is_flat():
     # 25,929.3m to 25,930.6m diluted shares over two years must not fall under the C floor.
     rows = [fig("common_shares_outstanding", day, 100, stock=True, unit="shares") for day in (YEARS[0], YEARS[-1])]
     rows[-1] = fig("common_shares_outstanding", YEARS[-1], 100.01, stock=True, unit="shares")
-    flat = factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]
+    flat = factors(build(COMPANY, rows, [], fiscal_years=YEARS))["share_count_change"]
     assert 0 < flat["value"] <= scorecard.FLAT_SHARE_CHANGE and flat["score"] == 50
     rows[-1] = fig("common_shares_outstanding", YEARS[-1], 104, stock=True, unit="shares")
-    assert factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]["score"] < 50
+    assert factors(build(COMPANY, rows, [], fiscal_years=YEARS))["share_count_change"]["score"] < 50
     rows[-1] = fig("common_shares_outstanding", YEARS[-1], 99.99, stock=True, unit="shares")  # a small buyback
-    shrink = factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]
+    shrink = factors(build(COMPANY, rows, [], fiscal_years=YEARS))["share_count_change"]
     assert shrink["value"] < 0 and "flat share count" not in " ".join(shrink.get("notes", []))
 
 
 def test_scores_flat_shares_at_neutral_and_caps_unfunded_shrinkage():
     rows = [fig("common_shares_outstanding", day, 100, stock=True, unit="shares") for day in (YEARS[0], YEARS[-1])]
-    assert factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]["score"] == 50
+    assert factors(build(COMPANY, rows, [], fiscal_years=YEARS))["share_count_change"]["score"] == 50
     rows[-1] = fig("common_shares_outstanding", YEARS[-1], 90, stock=True, unit="shares")
-    change = factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]
+    change = factors(build(COMPANY, rows, [], fiscal_years=YEARS))["share_count_change"]
     assert change["score"] == change["score_cap"] == 50
-    # Filed free cash flow that covered the dividends and buybacks lifts the cap; a shortfall keeps it.
-    # A company that pays no dividend files no dividend line, and its buybacks are judged on their own.
-    for buybacks, dividends, capped in ((30, 10, False), (90, 10, True), (30, 0, False)):
-        flows = [
-            fig(metric, end, value, basis="us-gaap:" + basis)
-            for end in YEARS[-3:]
-            for metric, value, basis in (
-                ("operating_cash_flow", 100, "NetCashProvidedByUsedInOperatingActivities"),
-                ("capital_expenditures", 20, "PaymentsToAcquirePropertyPlantAndEquipment"),
-                ("dividends_paid", dividends, "PaymentsOfDividendsCommonStock"),
-                ("share_repurchases", buybacks, "PaymentsForRepurchaseOfCommonStock"),
-            )
-            if value
-        ]
-        funded = factors(build(COMPANY, [*rows, *flows], [], fiscal_years=YEARS))["capital_allocation"]
-        assert (funded["score_cap"] == 50) == capped and (funded["score"] > 50) != capped, funded
+
+
+def _buybacks(repurchases, dividends, *lines, **company):
+    """Grade a shrinking share count: free cash flow is 80 a year, None is an untagged amount, `lines` the statement."""
+    rows = [fig("common_shares_outstanding", day, count, stock=True, unit="shares")
+            for day, count in ((YEARS[0], 100), (YEARS[-1], 90))]  # fmt: skip
+    amounts = {"operating_cash_flow": 100, "capital_expenditures": 20, "dividends_paid": dividends,
+               "share_repurchases": repurchases}  # fmt: skip
+    rows += [fig(metric, end, value) for end in YEARS[-3:] for metric, value in amounts.items() if value is not None]
+    printed = ["Cash flows from financing activities:", *(f"{label} | ({value}) | ({value})" for label, value in lines),
+               f"Net cash used in financing activities | ({sum(v for _, v in lines)}) | ({sum(v for _, v in lines)})"]  # fmt: skip
+    filings = {f"_{end}.txt": {**source(f"_{end}.txt", "\n".join(printed)), "period": end} for end in YEARS[-3:]}
+    result = build({**COMPANY, **company}, rows, [], fiscal_years=YEARS, sources=filings if lines else {})
+    return factors(result)["share_count_change"]
+
+
+def test_the_share_count_grade_is_named_for_what_it_measures():
+    assert report_presentation.factor_name(_buybacks(30, 10)) == "Share count change"
+    bank = factors(build({**COMPANY, "sic": "6021"}, [], []))
+    assert "capital_allocation" in bank and "share_count_change" not in bank
+
+
+def test_buyback_credit_grows_from_ninety_percent_cover_to_full():
+    # Shares fall 3.5% a year, worth 87 points. Cover of 99.9% used to earn 50 of them, and cover of 100% all.
+    full = _buybacks(70, 10)
+    assert full["score_cap"] is None and full["score"] > 80
+    for repurchases, cap in ((80 / 0.98 - 10, 74), (80 / 0.95 - 10, 65), (80 / 0.90 - 10, 50), (90, 50)):
+        part = _buybacks(repurchases, 10)
+        assert part["score"] == pytest.approx(cap) and part["grade"]["letter"] != "A"
+        assert "Free cash flow covered" in " ".join(part["notes"])
+    assert "covered 98% of" in " ".join(_buybacks(80 / 0.985 - 10, 10)["notes"])  # never rounded up to full cover
+
+
+def test_a_missing_payout_line_counts_as_zero_only_when_the_filed_statement_prints_none():
+    none_printed = _buybacks(30, None, ("Repurchases of common stock", 30), ("Repayment of debt", 5), ("Other", 1))
+    assert none_printed["score_cap"] is None and none_printed["score"] > 80
+    printed = _buybacks(30, None, ("Repurchases of common stock", 30), ("Dividend payments", 60), ("Other", 1))
+    unread = _buybacks(30, None)
+    untagged = _buybacks(None, 10, ("Repurchase of Class A common stock", 90), ("Dividends", 10), ("Other", 1))
+    for factor, line in ((printed, "dividends"), (unread, "dividends"), (untagged, "buybacks")):
+        assert factor["score"] == 50
+        assert f"does not settle the {line}" in " ".join(factor["notes"])
+    assert "show no dividends or buybacks" in " ".join(_buybacks(None, None, ("Debt", 5), ("Leases", 2))["notes"])
+
+
+def test_an_insurer_earns_no_buyback_credit_from_cash_that_may_be_its_policyholders():
+    insurer = _buybacks(30, 10, sic="6331")
+    assert insurer["score"] == 50 and "different grading method" in " ".join(insurer["notes"])
 
 
 def test_payout_cannot_replace_share_counts():
@@ -1515,7 +1547,7 @@ def test_payout_cannot_replace_share_counts():
             ("share_repurchases", 30, "PaymentsForRepurchaseOfCommonStock"),
         )
     ]
-    measured = factors(build(COMPANY, rows, []))["capital_allocation"]
+    measured = factors(build(COMPANY, rows, []))["share_count_change"]
     assert measured["score"] is None
     assert "diluted share counts" in measured["reason"]
 
@@ -2710,10 +2742,10 @@ def test_share_counts_keep_their_grade_when_the_reader_confirms_only_some_years(
         row["id"] = "sec_data." + row["id"]
         row["authority"]["form"] = "10-K"
     read = [_read_twin(row) for row in filed if row["period_end"] != missing]
-    graded = factors(build(COMPANY, [*filed, *read], []))["capital_allocation"]
+    graded = factors(build(COMPANY, [*filed, *read], []))["share_count_change"]
     assert graded["value"] == pytest.approx(100 * (1.04**0.5 - 1))
     assert [row["authority"]["basis"] for row in graded["inputs"]] == [tag] * 3
-    refused = factors(build(COMPANY, [*filed, _read_twin(filed[1], 95)], []))["capital_allocation"]
+    refused = factors(build(COMPANY, [*filed, _read_twin(filed[1], 95)], []))["share_count_change"]
     assert refused["score"] is None and "diluted" in refused["reason"]
 
 
@@ -2733,7 +2765,7 @@ def _year_end_shares(opening=100, closing=106, opening_classes=(), closing_class
 def test_an_unlabelled_share_count_is_the_single_common_class_only_when_no_filing_names_another():
     def measured(*extra, **classes):
         rows = [*_year_end_shares(**classes), *extra]
-        return factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]
+        return factors(build(COMPANY, rows, [], fiscal_years=YEARS))["share_count_change"]
 
     single = measured()
     assert single["value"] == pytest.approx(100 * (1.06 ** (1 / 3) - 1)) and "Three-year" in single["label"]
@@ -2755,7 +2787,7 @@ def _filed_counts(opening, closing, scale, *others):
     ]
     for row in averages:
         row["id"], row["authority"]["form"] = "sec_data." + row["id"], "10-K"
-    return factors(build(COMPANY, [*rows, *averages, *others], [], fiscal_years=YEARS))["capital_allocation"]
+    return factors(build(COMPANY, [*rows, *averages, *others], [], fiscal_years=YEARS))["share_count_change"]
 
 
 @pytest.mark.parametrize(
@@ -2806,7 +2838,7 @@ def test_only_a_split_before_the_first_year_end_leaves_the_share_counts_comparab
     sources = {sid: source(sid, passage)}
     check_findings(sources, [claim])
     result = build(COMPANY, _year_end_shares(), [], sources=sources, claims=[claim], fiscal_years=YEARS)
-    assert (factors(result)["capital_allocation"]["score"] is not None) == counts
+    assert (factors(result)["share_count_change"]["score"] is not None) == counts
 
 
 def test_growth_pairs_use_the_equal_row_that_carries_the_later_years_tag():
@@ -2934,9 +2966,9 @@ def test_share_growth_is_not_graded_for_companies_that_fund_themselves_with_stoc
         fig("common_shares_outstanding", day, v, stock=True, unit="shares")
         for day, v in ((YEARS[0], 100), (YEARS[-1], 140))
     ]
-    reit = factors(build({**COMPANY, "sic": "6798"}, rows, [], fiscal_years=YEARS))["capital_allocation"]
+    reit = factors(build({**COMPANY, "sic": "6798"}, rows, [], fiscal_years=YEARS))["share_count_change"]
     assert reit["score"] is None and "issuing shares" in reit["reason"]
-    insurer = factors(build({**COMPANY, "sic": "6331"}, rows, [], fiscal_years=YEARS))["capital_allocation"]
+    insurer = factors(build({**COMPANY, "sic": "6331"}, rows, [], fiscal_years=YEARS))["share_count_change"]
     assert insurer["score"] is not None and insurer["score"] < 50
 
 

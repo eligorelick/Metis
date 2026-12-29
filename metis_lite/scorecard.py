@@ -78,7 +78,7 @@ def interpolate(value: float, knots: tuple[float, ...], scores: tuple[int, ...] 
 
 # Revenue growth and share dilution mean the same thing for an insurer, a REIT or a holding company as for anyone
 # else, so they are graded on every route. Margins, free cash flow and leverage need a sector's own measures.
-ROUTE_NEUTRAL = frozenset({"growth", "capital_allocation"})
+ROUTE_NEUTRAL = frozenset({"growth", "share_count_change"})
 # REITs (6798), investment funds and BDCs (6722, 6726) and blank checks (6770) fund themselves by issuing shares, so
 # share growth there is the business model, not dilution, and is not graded.
 EQUITY_FUNDED_SIC = frozenset({"6722", "6726", "6770", "6798"})
@@ -335,18 +335,18 @@ def _financial_factor(
     facts.used, facts.notes, facts.positives, facts.negatives, facts.alternate_label = {}, [], [], [], ""
     score, value, cap = None, None, None
     refusal = ""
-    anchors = PAYOUT_POINTS if bank and key == "capital_allocation" else POINTS
+    anchors = PAYOUT_POINTS if key == "capital_allocation" else POINTS
     try:
         if facts.other_method and key not in ROUTE_NEUTRAL:
             raise Unavailable(facts.other_method)
-        if key == "capital_allocation" and str(facts.company.get("sic", "")) in EQUITY_FUNDED_SIC:
+        if key == "share_count_change" and str(facts.company.get("sic", "")) in EQUITY_FUNDED_SIC:
             raise Unavailable("This kind of company funds itself by issuing shares, so share growth isn't dilution.")
         value, cap = _measure(key, bank, facts, features)
         if not bank and key == "profitability":
             knots = margin_scale(facts, knots)
         if facts.alternate_label:
             label = facts.alternate_label
-        elif key in ("growth", "capital_allocation") and any(
+        elif key in ("growth", "share_count_change") and any(
             note.startswith("Full-year observations exclude") for note in facts.notes
         ):
             first, *_, last = facts.dates(4)
@@ -361,7 +361,7 @@ def _financial_factor(
         if key == "growth":
             _refuse_bought_growth(facts, value, knots, features.get("acquisition", []), bank)
         score = interpolate(value, knots, anchors)
-        if not bank and key == "capital_allocation" and 0 < value <= FLAT_SHARE_CHANGE and score < 50:
+        if key == "share_count_change" and 0 < value <= FLAT_SHARE_CHANGE and score < 50:
             score = 50.0  # a buyback keeps its credit; only a tiny increase is lifted to flat
             facts.notes.append(f"A change within {FLAT_SHARE_CHANGE:g}% a year counts as a flat share count.")
         if cap is not None:
@@ -384,7 +384,7 @@ def _financial_factor(
     confidence = input_confidence.weakest(r["confidence"] for r in shown_inputs)
     if key == "balance_sheet" and facts.balance_estimated:
         confidence = "Estimated"
-    if bank and key == "capital_allocation":
+    if key == "capital_allocation":
         for entry in shown_inputs:
             entry["label"] = BANK_ALLOCATION_INPUTS[entry["metric"]]
     ids = set(facts.used)

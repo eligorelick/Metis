@@ -21,6 +21,11 @@ from .scorecard_inputs import perimeter as _perimeter
 # Stores resell goods at thin margins, so they get their own scale, by the first two digits of the industry code.
 STORE_MARGINS: dict[str, Row] = SCORECARD_RUBRIC["store_margin_scales"]
 LIABILITIES = r"(?:current )?liabilities(?:(?:,| and) .*)?:?", r"total liabilities"  # the heading and the total
+FINANCING = (
+    r".*\bfinancing activities.*|financing",
+    r"(?:net|total|cash)\b.*financing activities.*|financing activities",
+)
+PAYOUT_LINES: dict[str, tuple[str, str]] = SCORECARD_RUBRIC["payout_lines"]
 OTHERS_MONEY = re.compile(SCORECARD_RUBRIC["others_money"], re.I)
 NOTES: dict[str, str] = SCORECARD_RUBRIC["factor_notes"]
 ANNUAL_FORMS = {"10-K", "20-F", "40-F"}
@@ -250,6 +255,17 @@ class Facts:
             _match_flows([flow, *purchases, *([sales[day]] if day in sales else [])])
             total += flow["value"] - sum(abs(r["value"]) for r in purchases)
         return total
+
+    def paid_out(self, metric: str, years: list[str]) -> float:
+        """Sum dividends or buybacks. A year without an amount is zero only if its whole filed statement prints none."""
+        name, words = PAYOUT_LINES[metric]
+        filed = [day for day in years if self.consolidated(metric, day)]
+        for day in set(years).difference(filed):
+            statements = [rows for s in own_sources(self.company, self.sources, annual=True).values()
+                          if s["period"] == day for rows, _ in statement_sections(s["content"], *FINANCING)]  # fmt: skip
+            if not statements or any(re.search(words, label, re.I) for rows in statements for label, _ in rows):
+                raise Unavailable(NOTES["payout_unread"].format(name=name, end=day))
+        return sum(abs(v) for v in self.series(metric, filed)) if filed else 0
 
     def capex(self, end: str) -> list[Row]:
         """Use an inclusive filed total or distinct productive-asset purchases."""
@@ -611,14 +627,22 @@ def _measure(key: str, bank: bool, f: Facts, features: Row) -> tuple[float, floa
         return _ratio(allocated, income_total), cap
     ends = f.dates(4) if len(f.annual) >= 4 else []
     change = f.share_change(ends, features.get("split", []))
-    if change < 0:
-        cap = 50
-        with suppress(Unavailable):
-            years = f.dates(2 if f.alternate_label else 3)
-            lines = ("dividends_paid", "share_repurchases")  # a line the company never files is a payment not made
-            paid = sum(abs(v) for m in lines if f.consolidated(m) for v in f.series(m, years))
-            if paid > 0 and f.cash(years) >= paid:  # the filed free cash flow covered dividends and buybacks
-                cap = None
-        if cap is not None:
-            f.notes.append("Buybacks earn no extra credit: free cash flow was not shown to cover them and dividends.")
-    return change, cap
+    return change, _buyback_cap(f, f.dates(2 if f.alternate_label else 3)) if change < 0 else cap
+
+
+def _buyback_cap(f: Facts, years: list[str]) -> float | None:
+    """Cap the credit for a falling share count by how much of the dividends and buybacks free cash flow paid for."""
+    try:
+        if f.other_method:
+            raise Unavailable(f.other_method)
+        paid = sum(f.paid_out(metric, years) for metric in PAYOUT_LINES)
+        if not paid:
+            raise Unavailable(NOTES["nothing_paid"])
+        cover = _ratio(f.cash(years), paid)
+    except Unavailable as exc:
+        f.notes.append(NOTES["no_buyback_credit"].format(reason=exc))
+        return 50
+    if cover >= 100:
+        return None
+    f.notes.append(NOTES["buyback_cover"].format(cover=max(0, int(cover))))
+    return max(50, 50 + 3 * (cover - 90))  # full credit at 100%, none above a C at 90% or less
