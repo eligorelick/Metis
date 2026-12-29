@@ -92,22 +92,28 @@ def units_line_above(lines: list[str], idx: int, what: str) -> str:
 
 CONTEXT_REACH = 150  # lines above the passage in which a claim's context line may stand
 CONTEXT_WORDS = 40
+NO_HEADLINE_REACH = 5  # the same on a web page that shows no headline to tell its article from its menu
 
 
-def context_problem(context: str, passage: str, text: str, title: str = "") -> str:
-    """Why a quoted context line does not stand close above its passage, or ''. A title marks a web page's headline."""
+def context_problem(context: str, passage: str, text: str, title: str | None = None) -> str:
+    """Why a quoted context line does not stand close above its passage, or ''. Only a web page passes its title."""
     if word_count(context) > CONTEXT_WORDS:
         return f"over {CONTEXT_WORDS} words"
     if not passage_found(context, text):
         return "not in the source word for word, or shorter than 12 characters"
+    rows = [" | " in line for line in text.splitlines()]
     lines = [normalize(line) for line in text.splitlines()]
     norm = normalize(passage)
     starts = (i for i, line in enumerate(lines) if norm[:60] in line)
     later = (i for i, line in enumerate(lines) if len(line) >= 20 and line[:40] in norm)  # it runs over several lines
     if (idx := next(starts, next(later, None))) is None:
         return "in the source, but the passage is not"
-    # What stands above a web page's own headline, such as a menu, is about other pages.
-    top = max((i - 2 for i in headline_lines(lines, title) if i <= idx), default=0)
+    top = 0
+    if title is not None:  # what stands above a web page's own headline, such as a menu, is about other pages
+        table = next((i for i in range(idx, 0, -1) if not rows[i - 1]), 0)  # where the passage's table starts
+        top = max(
+            (i - 2 for i in headline_lines(lines, title) if i <= idx), default=min(table, idx - NO_HEADLINE_REACH)
+        )
     before, found, _ = lines[idx].partition(norm[:60])
     above = "\n".join([*lines[max(0, top, idx - CONTEXT_REACH) : idx], before if found else ""])
     return "" if passage_found(context, above) else "in the source, but not close above the passage"
@@ -271,7 +277,7 @@ def code_check(items: list[dict[str, Any]], sources: SourceIndex, run_dir: Path)
         it["source_kind"] = src["kind"]
         web = src["kind"] != "sec"
         if line := it.get("context"):  # kept only when it stands above the passage
-            if problem := context_problem(line, it["passage"], text, src.get("title", "") if web else ""):
+            if problem := context_problem(line, it["passage"], text, src.get("title", "") if web else None):
                 it.update(context="", context_refused=line, context_problem=problem)
             elif web:  # shown to the checker alone, because the report quotes no more of a page than the passage
                 it.update(context="", checker_context=" ".join(line.split()))

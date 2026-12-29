@@ -82,7 +82,7 @@ def test_writer_sentence_checks() -> None:
     assert "banned" in writer.check_sentence({"text": "The stock looks undervalued.", "cites": ["a.c1"]}, ev)
 
 
-def test_layout_from_saved_files(tmp_path: Path) -> None:
+def test_layout_from_saved_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     run = make_run(tmp_path)
     items = verify.collect(run)
     verify.code_check(items, verify.load_sources(run), run)
@@ -121,6 +121,15 @@ def test_layout_from_saved_files(tmp_path: Path) -> None:
     assert "The company sells widgets to retailers." in page
     assert "99 percent" not in page  # removed: a number not in its cited claim
     assert pipeline._read(run / "writer_checked.json")["dropped"][0]["text"] == "It earns 99 percent margins."
+
+    # Grades worked out by an earlier version's rules may not reproduce. Its published report then stays as it is.
+    score = dict(status="unbound", reason="changed", market={})
+    monkeypatch.setattr(pipeline.report_inputs.Inputs, "score", lambda *_: score)
+    receipt = pipeline._read(run / "publication.json")
+    pipeline._write(run / "publication.json", {**receipt, "version": 8})
+    with pytest.raises(RuntimeError, match="published report is unchanged"):
+        pipeline.layout(run)
+    assert out.read_text(encoding="utf-8") == page and pipeline.publication(run)[1] == out
 
 
 def test_layout_refuses_a_run_saved_by_an_earlier_method_in_plain_words(tmp_path: Path) -> None:

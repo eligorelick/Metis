@@ -35,6 +35,11 @@
 - The search of filings for leadership weaknesses also finds fines in other currencies, penalties, consent decrees, prosecution and integrity agreements, warning letters, votes written as words, shares without votes, staggered boards and controls that were not effective.
 - The checker now sees the line a web claim quotes from above its passage, when code finds it there. The report does not print it.
 - A web page is dated only from its own article. A promoted story's date is no longer used, and a page with conflicting dates is undated.
+- Laying out a finished report from an earlier version again keeps the published file when its grades no longer reproduce under the new rules. Text that only the new checks accept appears in new reports.
+- An amount in Canadian, Australian, Hong Kong or other dollars no longer supports the same amount written in U.S. dollars.
+- Named competitors now come before pay peers in the rival table, which holds up to eight companies. The note under it names each rival left out and why.
+- A rival's ticker is used only when it belongs to the company named. P/E is no longer shown where the quoted share is a depositary share.
+- Beside a bank, a rival without net interest income shows its filed revenue, marked as such. Growth that compares a 53-week year with a 52-week year is marked in the rival table.
 - A repair request gives the true reason a context line was refused, and the log counts refused lines.
 - A company whose fiscal year ends near February 29, such as Rite Aid, no longer stops the report with a date error.
 - On Windows, two reports that download filings at the same moment no longer stop with a permission error.

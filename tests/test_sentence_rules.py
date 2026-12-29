@@ -118,6 +118,19 @@ def test_a_supported_heading_stays_when_one_of_its_sentences_is_rejected():
     assert [s["text"] for s in section["paragraphs"][0]["sentences"]] == [TEXTS[0]]
 
 
+def test_a_saved_heading_stays_when_a_later_version_passes_a_sentence_the_review_never_saw(monkeypatch):
+    """Relaxing a code check must not cost a finished report the headings its review accepted."""
+    draft, ev = draft_with("Antitrust case pending", *TEXTS)
+    real = narrative_checks.check_sentence
+    with monkeypatch.context() as older:  # the version that made the review refused the second sentence
+        older.setattr(narrative_checks, "check_sentence",
+                      lambda x, *a, **k: "refused" if x["text"] == TEXTS[1] else real(x, *a, **k))  # fmt: skip
+        *_, verdicts = reviewed(draft, ev)
+    section = writer.check_report(draft, ev, review=dict(verdicts=verdicts))[0]["sections"][0]
+    assert [s["text"] for s in section["paragraphs"][0]["sentences"]] == [TEXTS[0]]
+    assert section["paragraphs"][0]["heading"] == "Antitrust case pending"
+
+
 def test_a_heading_nobody_checked_is_not_shown():
     draft, ev = draft_with(HEADING, *TEXTS)
     _, _, verdicts = reviewed(draft, ev)

@@ -63,6 +63,13 @@ def test_a_table_by_year_survives_the_restyling_of_its_amounts(filed: tuple[str,
         ("$4,500 million", "4.5%", False),
         ("$4,512 million", "$4.5 billion", False),
         ("$4,500 thousand", "$4.5 billion", False),
+        ("C$4,500 million", "$4.5 billion", False),
+        ("A$4,500 million", "$4.5 billion", False),
+        ("HK$4,500 million", "$4.5 billion", False),
+        ("NT$4,500 million", "$4.5 billion", False),
+        ("$4,500 million", "C$4.5 billion", False),
+        ("NT$4,500 million", "NT$4.5 billion", True),
+        ("US$4,500 million", "$4.5 billion", True),
     ],
 )
 def test_an_amount_may_be_restated_in_another_scale_but_not_changed(filed: str, written: str, passes: bool) -> None:

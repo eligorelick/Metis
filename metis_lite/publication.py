@@ -73,7 +73,8 @@ def left_out(run_dir: Path, company: Row, rivals: list[Row], table: list[Row]) -
 
 LEFT_OUT = "rivals_left_out.json"  # named companies over the limit, found before their claims were checked
 PUBLICATION = "publication.json"
-VERSION = 8  # 6 added filing reader replay, 7 the published HTML digest, 8 one date for a valuation's inputs.
+# 6 added filing reader replay, 7 the published HTML digest, 8 one date for a valuation's inputs, 9 new grade evidence.
+VERSION = 9
 COVERAGE = REPORT_LABELS["coverage_reasons"]
 _REASONS = REPORT_LABELS["replay_reasons"] | COVERAGE
 

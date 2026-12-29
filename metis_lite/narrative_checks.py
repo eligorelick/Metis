@@ -417,10 +417,14 @@ def _display_key(x: dict[str, Any], where: str = "") -> str:
     return unit_key({**x, "text": style_amounts(x["text"])}, where)
 
 
+def _verdict(verdicts: dict[str, Any], x: dict[str, Any], where: str = "") -> dict[str, Any]:
+    return verdicts.get(unit_key(x, where)) or verdicts.get(_display_key(x, where)) or {}
+
+
 def _review_reason(verdicts: dict[str, Any] | None, x: dict[str, Any], where: str = "") -> str:
     if verdicts is None or not x["cites"]:
         return ""
-    verdict = verdicts.get(unit_key(x, where)) or verdicts.get(_display_key(x, where)) or {}
+    verdict = _verdict(verdicts, x, where)
     if verdict.get("verdict") == "supported":
         return ""
     return f"checker: says more than its cited items ({verdict.get('reason', 'no verdict')})"
@@ -442,7 +446,8 @@ class _DraftCheck:
             cites: list[str] = []  # fixed before the checker's rejections, so that a heading's verdict stays its own
             for s in para["sentences"]:
                 why = check_sentence(s, self.ev)
-                cites += [] if why else s["cites"]
+                unseen = self.verdicts is not None and not _verdict(self.verdicts, s)  # by a review of an older version
+                cites += [] if why or unseen else s["cites"]
                 why = why or _review_reason(self.verdicts, s)
                 if why:
                     self.dropped.append({"kind": "sentence", "section": sec["key"], "text": s["text"], "reason": why})
@@ -533,7 +538,7 @@ def check_report(draft: dict[str, Any], ev: dict[str, dict[str, Any]], names: tu
 
 
 AMOUNT_RE = re.compile(
-    r"([$\u20ac\u00a3]\s?)(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?:\s*(thousand|million|billion|trillion)s?)?\b"
+    r"((?:\b[A-Z]{1,3}(?=\$))?[$\u20ac\u00a3]\s?)(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?:\s*(thousand|million|billion|trillion)s?)?\b"
     r"|(?<![\w.$,])(?P<count>\d{1,3}(?:,\d{3})+)\s*thousand\b",
     re.I,
 )
@@ -543,7 +548,8 @@ def _scaled(m: re.Match[str]) -> tuple[str, Decimal, bool, str]:
     """Read a printed amount as its currency, full value, whether a minus sign or bracket precedes it, and scale."""
     currency, digits, scale = m.group(1, 2, 3) if m[1] else ("", m["count"], "thousand")
     word, below = (scale or "").lower(), re.search(r"[-\u2212\u2013(]\s?$", m.string[: m.start()])
-    return currency.strip(), Decimal(digits.replace(",", "")) * Decimal(SCALE_WORDS.get(word, 1)), bool(below), word
+    currency = currency.strip().upper().removeprefix("US")  # "C$" and "HK$" are not "$", but "US$" is
+    return currency, Decimal(digits.replace(",", "")) * Decimal(SCALE_WORDS.get(word, 1)), bool(below), word
 
 
 def style_amounts(text: str) -> str:
@@ -552,10 +558,10 @@ def style_amounts(text: str) -> str:
 
     def one(m: re.Match[str]) -> str:
         """Restate a single scaled amount in the largest scale it reaches."""
-        currency, value, _, scale = _scaled(m)
+        _, value, _, scale = _scaled(m)
         word = next((word for word in ("trillion", "billion", "million") if value >= Decimal(SCALE_WORDS[word])), "")
         if not word or scale in ("", word):
             return m[0]
-        return f"{currency}{(value / Decimal(SCALE_WORDS[word])).normalize():,f} {word}"
+        return f"{(m[1] or '').strip()}{(value / Decimal(SCALE_WORDS[word])).normalize():,f} {word}"
 
     return AMOUNT_RE.sub(one, text)
