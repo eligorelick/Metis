@@ -667,7 +667,7 @@ def standard_balance(figures: list[Row], metric: str, anchor: str) -> Row | None
         and r.get("period_type") == "balance_sheet_date"
         and r.get("confidence") in ("Standard", "Verified")
         and r.get("confidence_blocker") in (None, CONFLICT, SCALE_CONFLICT)
-        and not r.get("incompatible")
+        and not (r.get("incompatible") or r.get("held_for_others"))
         and _authority(r)
     ]
     scopes = {(_authority(r).get("cik"), r.get("unit")) for r in at}

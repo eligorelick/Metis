@@ -184,7 +184,8 @@
     "statement_preferred": "primary balance sheet parent preferred carrying equity",
     "statement_interest": "primary income statement interest expense",
     "statement_consolidated_pretax": "consolidated net income plus consolidated income tax expense",
-    "redeemable_minority": "balance-sheet carrying amount of redeemable noncontrolling interests"
+    "redeemable_minority": "balance-sheet carrying amount of redeemable noncontrolling interests",
+    "long_term_investments": "long-term investments and stakes in other companies"
   },
   "investment_tags": [
     "AvailableForSaleSecuritiesDebtSecuritiesCurrent",
@@ -225,6 +226,9 @@
     "cash": "cash(?: and (?:cash )?equivalents)?",
     "investments": "(?:(?:short.term|current|marketable|temporary|investment|debt|other|and) )*(?:investments|securities)",
     "held_for_others": "restrict|pledg|collateral|customer|client|settlement|segregat|escrow|held (?:for|by|in)|funds receivable|affiliate|trust",
+    "stakes": "\\b(?:investments?|non-?marketable)\\b|^equity in net assets of",
+    "not_stakes": "other .*assets|lease|real estate|propert|receivable|loan|financ|fund|tax|restrict|pledg|collateral|customer|client|trust|held (?:for|by)|escrow",
+    "owed_to_others": "^(?!total).*(?:insurance liabilit|polic(?:y|ies)\\b|policyholder|client funds?|customer accounts|due to customers|settlement obligations)",
     "not_borrowed": "^total\\b|accrued|interest payable|accounts payable|deferred|derivative|issuance|warrant|held for sale|customer|receivable"
   },
   "components": {

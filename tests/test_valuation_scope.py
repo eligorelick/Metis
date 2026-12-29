@@ -124,6 +124,14 @@ def test_filed_investments_outside_the_bridge_are_stated_with_their_value_per_sh
     assert not [n for n in plain.get("estimates", []) if "investments" in n]
 
 
+def test_investments_held_for_policyholders_are_left_out_without_an_amount():
+    # GE's investment securities back its insurance liabilities, so they are not extra value for shareholders.
+    result = value(issuer({**investments(700), "held_for_others": "Insurance liabilities and annuity benefits"}))
+    (note,) = [n for n in result["estimates"] if "investments" in n]
+    assert "could not be settled" in note and "$700" not in note
+    assert card(result, result["scenarios"]["upper"]["per_share"] * 1.05)["letter"] == "D"
+
+
 def test_investments_already_counted_as_securities_are_not_reported_as_left_out():
     securities = fig("statement_marketable_debt", QUARTER, 300, "balance_sheet_date")
     result = value(issuer(investments(300), securities))

@@ -29,7 +29,7 @@ def face(current_assets, other_assets, current, noncurrent, classified=True, unr
     ]
 
 
-def claims(rows, saved=None):
+def read(rows):
     """Read the claims of a filing with these face rows: caption, tag, millions and an optional axis and member."""
     contexts, cells = {"c": ""}, []
     for label, tag, value, *dimension in rows:
@@ -47,11 +47,16 @@ def claims(rows, saved=None):
         for ref, segment in contexts.items()
     )
     raw = f'<html>{raw}<unit id="u"><measure>iso4217:USD</measure></unit><table>{"".join(cells)}</table></html>'
-    found = {r["metric"]: r for r in _statement_claims(raw.encode(), SOURCE, 1, "USD", False, saved)}
-    for claim in found.values():
+    found = _statement_claims(raw.encode(), SOURCE, 1, "USD", False)
+    for claim in found:
         saved_table = {**SOURCE, "bridge_table": True, "content": claim["passage"] + "\n" + claim["context"]}
         assert _bridge_amount(claim, claim["authority"], saved_table) == claim["number"], claim["metric"]
-    return {metric: round(r["number"] / 1e6, 1) for metric, r in found.items()}
+    return found
+
+
+def claims(rows):
+    """Give each claim of these face rows in millions."""
+    return {r["metric"]: round(r["number"] / 1e6, 1) for r in read(rows)}
 
 
 @pytest.mark.parametrize(
@@ -238,3 +243,56 @@ def test_cash_counts_current_investments_by_tag_or_caption_but_never_money_held_
 ):
     found = claims(face(current_assets, other_assets, [], [("Long-term debt", "LongTermDebtNoncurrent", 60)]))
     assert (found.get("statement_cash"), found.get("statement_marketable_debt")) == (cash, securities)
+
+
+OTHERS = "long_term_investments"
+
+
+@pytest.mark.parametrize(
+    ("caption", "tag"),
+    [
+        ("Equity and other investments", "LongTermInvestments"),  # MSFT
+        ("Non-marketable securities", "OtherLongTermInvestments"),  # GOOGL
+        ("Non-marketable securities", "abc:NonMarketableSecurities"),  # NVDA
+        ("Non-marketable equity investments", "abc:NonmarketableEquitySecuritiesCarryingValue"),  # META
+        ("Investments and advances", "InvestmentsInAffiliatesSubsidiariesAssociatesAndJointVentures"),  # CVX
+        ("Equity in net assets of nonconsolidated affiliates (Note 7)", "EquityMethodInvestments"),  # GM
+        ("Strategic investments", "OtherLongTermInvestments"),  # CRM
+    ],
+)
+def test_stakes_come_from_the_balance_sheet_line_whatever_its_tag(caption, tag):
+    # The notes tag a part of the same line, which is neither added nor preferred.
+    rows = face([CASH], [(caption, tag, 700)], [], [])
+    found = claims([*rows, ("Private equity", "EquitySecuritiesWithoutReadilyDeterminableFairValueAmount", 400)])
+    assert found[OTHERS] == 700
+
+
+@pytest.mark.parametrize(
+    ("caption", "tag"),
+    [
+        ("Investments and other assets", "OtherAssetsNoncurrent"),  # BIIB
+        ("Nuclear decommissioning trust funds", "DecommissioningFundInvestments"),  # DUK
+        ("Net investment in operating leases", "abc:NetInvestmentInOperatingLeasesNoncurrent"),  # F
+        ("Finance receivables held for investment, net", "abc:FinanceReceivablesNoncurrent"),  # HOG
+        ("Investments held for clients", "LongTermInvestments"),
+    ],
+)
+def test_other_long_term_assets_are_not_stakes(caption, tag):
+    assert OTHERS not in claims(face([CASH], [(caption, tag, 700)], [], []))
+
+
+def test_stakes_that_only_the_notes_show_are_a_minimum_and_count_once():
+    private = ("Without a readily determinable value", "EquitySecuritiesWithoutReadilyDeterminableFairValueAmount")
+    amazon = [(*private, 143700), ("Equity-method investments", "EquityMethodInvestments", 395)]
+    assert claims([*face([CASH], [], [], []), *amazon])[OTHERS] == 144095
+    microsoft = [(*private, 12400), ("Equity-method investments", "EquityMethodInvestments", 12400)]
+    assert claims([*face([CASH], [], [], []), *microsoft])[OTHERS] == 12400
+
+
+def test_stakes_beside_money_owed_to_policyholders_or_clients_stay_unsettled():
+    # GE files $35.9 billion of investment securities beside $34.1 billion of insurance liabilities.
+    securities = [("Investment securities", "LongTermInvestments", 35949)]
+    owed = [("Insurance liabilities and annuity benefits", "LiabilityForFuturePolicyBenefits", 34123)]
+    (stake,) = [r for r in read(face([CASH], securities, [], owed)) if r["metric"] == OTHERS]
+    assert stake["held_for_others"] == "Insurance liabilities and annuity benefits"
+    assert "held_for_others" not in next(r for r in read(face([CASH], securities, [], [])) if r["metric"] == OTHERS)

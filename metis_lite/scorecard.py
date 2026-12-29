@@ -272,7 +272,7 @@ def _market_score(
         card.update({"status": "graded", "letter": "F", "reason": reason, "negative": [reason], "unavailable": []})
     elif measured_base and letter != other:
         reasons = [
-            f"The valuation letter would be {other} instead of {letter} if filed long-term investments that the model leaves out, carried at ${omitted['per_share']:,.2f} a share before tax, were added."
+            f"The valuation letter would be {other} instead of {letter} if the filed long-term investments that the model leaves out, carried at ${omitted['per_share']:,.2f} a share or more before tax, were added."
         ]
     elif measured_base:
         days = abs((_date(quote_date) - _date(anchor)).days)
