@@ -131,6 +131,21 @@ def test_a_saved_heading_stays_when_a_later_version_passes_a_sentence_the_review
     assert section["paragraphs"][0]["heading"] == "Antitrust case pending"
 
 
+def test_a_repeated_sentence_costs_neither_its_heading_nor_a_repair():
+    """The checker never sees a repeat, so its missing verdict is no rejection."""
+    longer = "Management expects demand for memory products to exceed industry supply through the decade."
+    repeat = "Management expects demand for memory products to exceed industry supply."
+    draft, ev = draft_with("Memory demand outlook", longer, repeat)
+    *_, verdicts = reviewed(draft, ev)
+    clean, dropped = writer.check_report(draft, ev, review=dict(verdicts=verdicts))
+    (paragraph,) = clean["sections"][0]["paragraphs"]
+    assert paragraph["heading"] == "Memory demand outlook"
+    assert [s["text"] for s in paragraph["sentences"]] == [longer]
+    assert [(d["text"], d["reason"]) for d in dropped] == [(repeat, "repeats another sentence in this section")]
+    targets = writer.repair_targets(draft, clean, ev, dict(verdicts=verdicts), dropped)
+    assert not [t for t in targets if t["section"] == "risks" and t["kind"] == "sentence"]
+
+
 def test_a_heading_nobody_checked_is_not_shown():
     draft, ev = draft_with(HEADING, *TEXTS)
     _, _, verdicts = reviewed(draft, ev)

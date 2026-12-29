@@ -15,6 +15,7 @@ from .figures import Row, cik, fmt
 from .narrative_checks import (
     BLANK_CELL,
     HEADING,
+    REPEAT,
     SECTIONS,
     _display_key,
     _paragraphs,
@@ -203,6 +204,7 @@ def repair_targets(draft: Row, clean: Row, ev: Row, review: Row, dropped: list[d
     for key, _ in SECTIONS:
         sec = original.get(key, {})
         rendered = {unit_key(x, where) for _, x, where in _units(baseline.get(key, {}))}
+        repeated = {d["text"] for d in dropped if d["reason"] == REPEAT and d["section"] == key}  # these need no repair
 
         def add(kind: str, path: list[Any], old: Any, reason: str, *, key: str = key, **placement: Any) -> None:
             """Register the location and reason for one requested repair."""
@@ -213,9 +215,8 @@ def repair_targets(draft: Row, clean: Row, ev: Row, review: Row, dropped: list[d
             add("paragraph", ["paragraphs", 0], {}, "The required section body is missing.")
         for path, para in _paragraphs(sec):
             sentences = para.get("sentences", [])
-            rejected = {
-                i: why for i, x in enumerate(sentences) if (why := check_sentence(x, ev) or _review_reason(verdicts, x))
-            }
+            rejected = {i: why for i, x in enumerate(sentences) if x["text"] not in repeated
+                        and (why := check_sentence(x, ev) or _review_reason(verdicts, x))}  # fmt: skip
             if not any(i not in rejected and _display_key(x) in rendered for i, x in enumerate(sentences)):
                 kind = "ending" if path == ["meaning"] else "paragraph"
                 add(kind, path, para, "No checked sentences remain here.", rejected=rejected)
