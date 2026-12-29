@@ -166,7 +166,7 @@
     "industrial_debt": "Uses external industrial debt and industrial cash and liquid investments. Assets equal consolidated assets less gross captive-finance assets. All net consolidation adjustments are assigned to industrial assets.",
     "bank_payout": "Consult the separate binding CET1 requirement and buffer before interpreting payout capacity.",
     "small_acquisitions": "Growth uses reported revenue. The filing of {filed} says that acquisitions in {years} had no material effect on the results.",
-    "unsized_purchase": "The filing passages cited do not say how much an acquired business added to sales, so a rule withholds the growth grade.",
+    "unsized_purchase": "The filing passages cited do not say how much an acquired business added to a full year's sales, so a rule withholds the growth grade.",
     "uncovered_years": "No filed statement was found that calls every acquisition small in the fiscal year ended {years}, so a rule withholds the growth grade.",
     "small_prices": "Growth uses reported revenue. The acquisition prices filed are {share:.1f}% of revenue for the fiscal year ended {end}, too little to have bought 5% of sales unless a business cost under 0.2 times its sales."
   },
@@ -215,10 +215,10 @@
       "(?<!to be )(?<!will be )\\b(?:effected|effective|completed|distributed|paid|retroactively|began trading)\\b"
     ],
     "company": [
-      "(?-i:(?:[Aa]cqui(?:red|re|ring|sitions? of)|[Mm]erger with|[Pp]urchased?(?: of)?)(?: (?!in |on |for |from |to |with )[a-z%\\d][^\\s.;,]*)*? ((?:[A-Z]|\\d+[A-Z])[\\w&’'-]*(?:,? [A-Z][\\w&’.-]*)*(?:(?:,? and |, )(?:[A-Z]|\\d+[A-Z])[\\w&’'-]*(?:,? [A-Z][\\w&’.-]*)*)*))",
-      "(?-i:(?:and|,) ((?:[A-Z]|\\d+[A-Z])[\\w&’'-]*(?:,? [A-Z][\\w&’.-]*)*),? for (?:[a-z]+ )*\\$)",
-      "(?-i:((?:[A-Z]|\\d+[A-Z])[\\w&’'-]*(?:,? [A-Z][\\w&’.-]*)*)(?:,| \\() ?(?:(?:which|that) (?:we|it|was|were|the (?:Company|Firm)) )?acquired)",
-      "(?-i:results of (?!Operations)((?:[A-Z]|\\d+[A-Z])[\\w&’'-]*(?:,? [A-Z][\\w&’.-]*)*) [^.;]{0,80}acquisition)"
+      "(?-i:(?:[Aa]cqui(?:red|re|ring|sitions? of)|[Mm]erger with|[Pp]urchased?(?: of)?)(?: (?!in |on |for |from |to |with )[a-z%\\d][^\\s.;,]*)*? ((?:[A-Z]|\\d+[A-Z])[\\w&’'-]*(?:,? [A-Z][\\w&’.-]*){0,6}(?:(?:,? and |, )(?:[A-Z]|\\d+[A-Z])[\\w&’'-]*(?:,? [A-Z][\\w&’.-]*){0,6}){0,9}))",
+      "(?-i:(?:and|,) ((?:[A-Z]|\\d+[A-Z])[\\w&’'-]*(?:,? [A-Z][\\w&’.-]*){0,6}),? for (?:[a-z]+ )*\\$)",
+      "(?-i:((?:[A-Z]|\\d+[A-Z])[\\w&’'-]*(?:,? [A-Z][\\w&’.-]*){0,6})(?:,| \\() ?(?:(?:which|that) (?:we|it|was|were|the (?:Company|Firm)) )?acquired)",
+      "(?-i:results of (?!Operations)((?:[A-Z]|\\d+[A-Z])[\\w&’'-]*(?:,? [A-Z][\\w&’.-]*){0,6}) [^.;]{0,80}acquisition)"
     ],
     "deal": [
       "\\b(?:acquisitions?|acquired|acquiring|mergers?|business combinations?)\\b",
@@ -243,7 +243,22 @@
       "\\b(?:on|in|during|effective|early|late) (?:(?:the )?(?:\\w+ ){1,3}(?:of|ended) )?(?:fiscal (?:year )?)?"
     ],
     "bought": [
-      "(?:completed|closed|consummated|purchased|acquired(?! (?:business|compan|operation|brand|store|entit|asset|plant|product|customer)))\\b"
+      "(?:purchased|acquired(?! (?:business|compan|operation|brand|store|entit|asset|plant|product|customer)))\\b"
+    ],
+    "closing": [
+      "(?:completed|closed|consummated)\\b"
+    ],
+    "buyer": [
+      "(?:,? (?:(?-i:[A-Z][\\w&'\u2019.-]*)|\\(?(?:we|it|the|company|firm|bank|our|its|an?|and|of|by|indirect|direct|wholly|owned|wholly-owned|subsidiar(?:y|ies)|affiliates?|parent|also|has|had|have|successfully|certain)\\)?)){0,9}?,?"
+    ],
+    "apart": [
+      "(?:which|that|who|whom|is|are|was|were|be|been|has|have|had|will|would|could|expect\\w*|anticipat\\w*|founded|established|formed|incorporated|matur\\w*|due|notes?|financ\\w*|fund|integrat\\w*|since|until|began|begin\\w*|launch\\w*|sold|sale|after|before|when|while|as|if|but|contribut\\w*|generat\\w*|revenue|sales|results|includ\\w*|increas\\w*|effect\\w*|impact\\w*)\\b|and (?!(?-i:[A-Z]))"
+    ],
+    "gap": [
+      "(?:(?!\\b@apart@)[^.;%]){0,140}?"
+    ],
+    "purchase": [
+      "(?:(?:the|our|its|an?|this|that|previously|announced|proposed|pending|planned|other|two|three|four|five|six|seven|eight|nine|ten|several|certain|all|business|strategic|(?-i:[A-Z][\\w&'\u2019-]*)) )*(?:@deal@|transactions?\\b|purchase\\b)"
     ],
     "not_closing": [
       "\\bas if\\b|\\b(?:if|assum(?:e[sd]?|ing))\\b[^.;]*\\bhad\\b",
@@ -251,11 +266,19 @@
       "\\b(?:beginning in|(?:occurring|completed|closed|made) (?:after|since))\\b|\\b20\\d\\d ?& ?20\\d\\d\\b",
       "\\b(?:enjoin|block|challeng|unwind)\\w*\\b[^.;]*\\b(?:acquisition|merger)\\b",
       "\\bamorti[sz]\\w+|\\bacquired (?:intangible|technology|in-process)",
-      "\\b(?:acquisition|integration|merger|transaction)(?:[ -]related)?(?: and integration| accounting)? (?:costs?|expenses?|charges?)\\b"
+      "\\b(?:acquisition|integration|merger|transaction)(?:[ -]related)?(?: and integration| accounting)? (?:costs?|expenses?|charges?)\\b",
+      "\\bintegrat\\w+|\\b(?:notes?|debt|securities) offering|\\b(?:senior|term|credit|bridge) (?:notes?|loans?|facilit\\w+|agreement)"
+    ],
+    "loose_year": [
+      "\\bacquisitions?(?: (?:of|by)\\b[^.;]*?)? in (?:fiscal )?20\\d\\d\\b"
     ],
     "closed": [
-      "@on@@dates@(?:,? (?!impact|effect|(?-i:may)|will|of|to|from|for|compared)[\\w&'’.-]+){0,6}?,? @bought@",
-      "\\b(?:@bought@|acquisitions? )(?:(?!contribut|generat|revenue|sales|results|includ|increas|effect|impact)[^.;%]){0,140}?@on@@dates@",
+      "@on@@dates@@buyer@ @bought@",
+      "@on@@dates@@buyer@ @closing@ @purchase@",
+      "\\b@bought@@gap@ @on@@dates@",
+      "\\b@closing@ @purchase@@gap@ @on@@dates@",
+      "\\b@closing@ @on@@dates@",
+      "\\bacquisitions?(?: (?:of|by)@gap@)?(?<!,) @on@@dates@",
       "@dates@ acquisitions?\\b"
     ],
     "all_deals": [
@@ -263,6 +286,9 @@
       "(?:^|[.,;] ?|\\b(?:our|its|all|company's) )(?:acquisitions|business combinations) (?:(?:that )?(?:we |were )?(?:completed|made|closed|consummated) )?@on@@dates@",
       "@on@@dates@,? (?:[\\w'’]+ ){1,3}(?:did|has|have) not (?:make|made|completed?)(?: any)? (?:material|significant) (?:acquisitions|business combinations)\\b(?! (?:of|in|by)\\b)",
       "\\bno (?:material|significant) (?:acquisitions|business combinations) @on@@dates@"
+    ],
+    "more_said": [
+      "\\b(?!(?:the|an?|there|these|this|those|our|its|their|such|all|any|either|both|neither|each|effects?|impacts?|contributions?|acquisitions?|mergers?|transactions?|business(?:es)?|compan(?:y|ies)|company's|entities|combinations?|acquired|individually|collectively|separately|and|or|nor|in|the|aggregate|together|was|were|is|are|be|been|not|no|never|did|do|has|have|had|having|make|made|complete|completed|closed|consummated|material|significant|materially|significantly|immaterial|insignificant|considered|deemed|to|on|for|from|with|by|of|that|which|as|because|since|therefore|accordingly|results?|operations|operating|consolidated|condensed|financial|statements?|condition|position|cash|flows|income|earnings|revenues?|sales|net|total|we|years?|fiscal|ended|during|pro|forma|historical|presented|disclosed|disclosures?|information|provided|required|qualif\\w+|affect\\w*|changed?|m&a|initiatives|january|february|march|april|may|june|july|august|september|october|november|december)\\b)[a-z][\\w&'\u2019-]*"
     ],
     "price": [
       "@deal@(?:(?!reimburs|paid|payment|fees?\\b|costs?\\b|expens|settl|claim|issu|sold|sale|sell|borrow|notes?\\b|financ|fund|proceeds|recogni|record|reserv|provision|account)[^.;$]){0,120}? for (?:(?:an?|the|total|aggregate|combined|net|cash|purchase|price|consideration|of|in) )*@about@@amount@(?=[.,;)]|$| (?:in|net|of|and|which|on|during|from)\\b)",
@@ -279,17 +305,23 @@
       "@dates@ (?:acquisitions|mergers|transactions|business combinations)\\b"
     ],
     "pending": [
-      "\\bagree(?:d|ments?) to (?:acquire|purchase|merge)",
-      "\\bexpect\\w* to (?:close|complete|be completed)",
+      "\\bexpect\\w* to (?:close|complete|be (?:completed|closed|consummated))",
       "\\b(?:pending|proposed) (?:acquisition|merger)"
+    ],
+    "agreed": [
+      "\\bagree(?:d|ments?) to (?:acquire|purchase|merge)"
+    ],
+    "done": [
+      "(?<!\\bbe )(?<!\\bnot )(?<!\\bif )(?<!\\bonce )(?<!\\bwhen )(?<!\\buntil )\\b(?:closed|completed|consummated)\\b"
     ],
     "part_year": [
       "\\b(?:three|six|nine|thirteen|twenty-six|thirty-nine|13|26|39)(?:[ -](?:and|three|six|nine|13|26|39))*[ -](?:months?|weeks?)\\b",
       "\\bquarters? ended\\b",
-      "(?<!acquired )(?<!completed )(?<!closed )\\b(?:for|during|in) the (?:(?:first|second|third|fourth|current) )?quarter\\b"
+      "(?<!acquired )(?<!completed )(?<!closed )\\b(?:for|during|in) the (?:(?:first|second|third|fourth|current) )?quarter\\b",
+      "\\b(?:per|an?|each|every) (?:day|week|month|quarter)\\b|\\b(?:daily|weekly|monthly|quarterly)\\b|\\bin the months? of\\b"
     ],
     "about": [
-      "(?:(?:approximately|about|nearly|roughly|almost|over|just|more than|less than|an?|additional|incremental|estimated|around|some) )*"
+      "(?:(?:approximately|about|nearly|roughly|almost|over|just|more than|less than|an?|additional|incremental|estimated|around|some) ){0,4}"
     ],
     "amount": [
       "\\$ ?\\d[\\d,]*(?:\\.\\d+)? (?:thousand|million|billion)\\b",
@@ -330,7 +362,7 @@
     "revenue_added": [
       "\\b(?:contribut\\w+|add(?:ed|ing|s)|account(?:ed|ing|s) for|represent(?:ed|ing|s)?|constitut\\w+|compris\\w+) (?P<sum>@amounts@)(?:,? respectively)?,? (?:(?:of|in|to|toward) @sales@|to (?:the )?(?:growth in |increase in )?(?:\\w+ ){0,2}(?:revenue|sales) growth\\b)(?P<more>(?:,? and @amounts@ (?:of|in|to|toward) @sales@)*)",
       "\\b(?:contribut\\w+|add(?:ed|ing|s)|includ\\w+) (?:[\\w'’-]+ ){0,3}?(?:revenues?|sales) of (?P<sum>@amounts@)",
-      "@deal@[^;]*?(?P<sum>@amounts@) of (?:our |the company's |its )?(?:(?:total |consolidated )+(?:net )?(?:revenues?|sales)|(?:revenues?|net sales))\\b(?! growth)",
+      "@deal@[^;]{0,300}?(?P<sum>@amounts@) of (?:our |the company's |its )?(?:(?:total |consolidated )+(?:net )?(?:revenues?|sales)|(?:revenues?|net sales))\\b(?! growth)",
       "@sales@ (?:from|of|contributed by|generated by|attributable to|related to) (?:(?!income|earnings|costs?\\b|expense|margin|profit|loss|cash|assets|debt)[^.;$%]){0,160}?@deal@(?:(?!income|earnings|costs?\\b|expense|margin|profit|loss|cash|assets|debt)[^.;$%]){0,140}?\\b(?:was|were|totaled|totalled|totaling|amounted to|of|contributed) (?P<sum>@amounts@)",
       "(?P<sum>@amounts@) (?:of|in) (?:the )?@sales@ @link@ [^.;$%]{0,60}?@deal@",
       "@deal@(?: [\\w'’-]+){0,4}? (?:had|with|has|reported) (?:[\\w-]+ ){0,3}?(?:revenues?|sales) of (?P<sum>@amounts@)",
@@ -369,7 +401,7 @@
       "\\bnot (?:consider|believe|deem)\\w* (?:(?:the|these|this|our) )?@deal@ (?:(?:to be|is|was|were) )?(?:material|significant)\\b@on_sales@"
     ],
     "not_small": [
-      "\\b(?:costs?|expenses?|fees?|price|consideration|goodwill|intangibles?|assets?|liabilit\\w+|tax\\w*|adjustments?|charges?|dispos\\w+|divest\\w+|currency|segments?|comparable|adverse|assurance|if|unless|whether|possible|except\\w*|exclud\\w+|other than|until|longer|only|could|(?-i:may)|might|will|would be|expect\\w*|anticipat\\w+)\\b",
+      "\\b(?:costs?|expenses?|fees?|price|consideration|goodwill|intangibles?|assets?|liabilit\\w+|tax\\w*|adjustments?|charges?|dispos\\w+|divest\\w+|currency|segments?|comparable|adverse|assurance|if|unless|whether|possible|except\\w*|exclud\\w+|other than|apart|aside|besides?|beyond|outside|save for|unlike|not including|in addition to|subsidiar\\w+|until|longer|only|could|(?-i:may)|might|will|would be|expect\\w*|anticipat\\w+)\\b",
       "\\bon (?:net |operating )?(?:income|earnings)\\b(?! and)",
       "\\bsales? and acquisitions?\\b",
       "\\bother (?:[\\w-]+ ){0,3}?(?:@transaction@|businesses)",

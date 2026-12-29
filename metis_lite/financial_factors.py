@@ -421,11 +421,6 @@ def _ratio(numerator: float, denominator: float) -> float:
     return 100 * numerator / denominator
 
 
-def _filed_years(day: str) -> set[str]:
-    """Name the years a filing may call a fiscal year; one that ends in January or February has two names."""
-    return {day[:4]} if day[5:7] > "02" else {day[:4], str(int(day[:4]) - 1)}
-
-
 def _sales(f: Facts, end: str, bank: bool) -> float:
     if bank:
         return f.series("net_interest_income", [end])[0] + f.series("noninterest_income", [end])[0]
@@ -435,7 +430,7 @@ def _sales(f: Facts, end: str, bank: bool) -> float:
 def _unspoken(ends: list[str], spoken: list[tuple[str, set[str]]]) -> list[str]:
     """List the fiscal years for which no filing made after their end speaks for every acquisition."""
     return [day for day in ends
-            if not _filed_years(day) <= set().union(*(years for filed, years in spoken if filed > day))]  # fmt: skip
+            if not acquired_sales.filed_years(day) <= set().union(*(years for filed, years in spoken if filed > day))]  # fmt: skip
 
 
 def _refuse_bought_growth(f: Facts, findings: list[Row], bank: bool) -> None:
@@ -444,7 +439,7 @@ def _refuse_bought_growth(f: Facts, findings: list[Row], bank: bool) -> None:
     before = f"{int(first[:4]) - 1}{first[4:]}"  # the first year compared opens as the year before it closes
     shares: dict[str, float] = {}
     prices: dict[str, float] = {}
-    base, unsized, small = "revenue", [], []
+    base, unsized, small, sized = "revenue", [], [], set[str]()
     spoken: list[tuple[str, set[str]]] = []  # when a filing was made, and the years whose every deal it calls small
     for row in findings:
         annual = f.sources[row["source"]].get("form", "").removesuffix("/A") in ANNUAL_FORMS
@@ -453,28 +448,29 @@ def _refuse_bought_growth(f: Facts, findings: list[Row], bank: bool) -> None:
         spoken.append((row["filed"], reading.covers))
         if reading.state == "small":
             small.append((deal, reading.years))
-        elif reading.state == "unknown" or (added.keys() == {"loans"} and not bank):
+        elif reading.state == "unknown" or reading.partial or (added.keys() == {"loans"} and not bank):
             unsized.append((deal, reading.years))
             prices[deal] = max(reading.price, prices.get(deal, 0))
-        elif added:
+        if added and (bank or added.keys() != {"loans"}):
             base = "loans" if added.keys() == {"loans"} else "revenue"
             total = f.series("gross_loans", [end], False)[0] if base == "loans" else _sales(f, end, bank)
             share = added.get("percent", 0) + _ratio(added.get(base, 0), total)
             shares[deal] = max(share, shares.get(deal, 0))  # a deal quoted twice counts once
+            sized |= set() if reading.partial else {deal}
     if (share := sum(shares.values())) >= ACQUISITION_MATERIALITY:
         raise Unavailable(f"Acquired {base if bank else 'sales'} came to {share:.1f}% of the latest fiscal year's total, "
                           f"and a rule withholds the growth grade at {ACQUISITION_MATERIALITY:g}% or more.")  # fmt: skip
-    prices = {deal: price for deal, price in prices.items() if price and deal not in shares}
+    prices = {deal: price for deal, price in prices.items() if price and deal not in sized}
     if prices and (cost := _ratio(sum(prices.values()), _sales(f, end, bank))) > SMALL_PRICE:
         prices = {}
-    stated = {deal for deal, _ in small + unsized} - shares.keys() - prices.keys()
+    stated = {deal for deal, _ in small + unsized} - sized - prices.keys()
     if stated:  # these rest on what the filings say of every acquisition in each year of growth
         gaps = _unspoken(f.annual[-3:], spoken)
         for source in own_sources(f.company, f.sources, annual=True).values() if gaps else ():
             years = acquired_sales.years_spoken_for(source["content"], before, end, source["filed"])
-            spoken.append((source["filed"], years & set().union(*map(_filed_years, gaps))))
+            spoken.append((source["filed"], years & set().union(*map(acquired_sales.filed_years, gaps))))
         gaps = _unspoken(f.annual[-3:], spoken)
-        covered = set().union(*(_filed_years(day) for day in f.annual[-3:] if day not in gaps))
+        covered = set().union(*(acquired_sales.filed_years(day) for day in f.annual[-3:] if day not in gaps))
         for deal, years in unsized:
             own = [said for name, said in small if name == deal]
             if deal in stated and not (years and years <= covered) and not any(years <= s or not s for s in own):

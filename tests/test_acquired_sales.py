@@ -9,7 +9,7 @@ from metis_lite.reference_data import REPORT_LABELS
 from metis_lite.scorecard import build
 from tests.test_scorecard import COMPANY, YEARS, check_findings, factors, fig, source
 
-UNSIZED = "The filing passages cited do not say how much an acquired business added to sales"
+UNSIZED = "The filing passages cited do not say how much an acquired business added to a full year's sales"
 UNCOVERED = "No filed statement was found that calls every acquisition small in the fiscal year ended "
 BANK = {**COMPANY, "sic": "6021"}
 EFFECTS = "The effects of the {} acquisitions, individually and in the aggregate, were not material to our results of operations."
@@ -101,6 +101,18 @@ def test_statements_about_every_acquisition_of_every_year_let_growth_be_graded()
         "The effects of our acquisitions in Europe in 2025 were not material to our results of operations.",
         "The effects of our software acquisitions in 2025 were not material to our results of operations.",
         "The effects of our acquisitions, individually and in the aggregate, were not material to our results of operations.",
+        "Apart from Informatica, the effects of the 2025 acquisitions were not material to our results of operations.",
+        "Aside from Informatica, our 2025 acquisitions were not material to our results of operations.",
+        "Besides Informatica, the effects of the 2025 acquisitions were not material to our results of operations.",
+        "Outside of Informatica, the 2025 acquisitions were not material to our results of operations.",
+        "Save for Informatica, the 2025 acquisitions were not material to our results of operations.",
+        "Unlike Informatica, the 2025 acquisitions were not material to our results of operations.",
+        "Not including Informatica, the 2025 acquisitions were not material to our results of operations.",
+        "In addition to Informatica, we made acquisitions in 2025 that were not material to our results of operations.",
+        "There were no material acquisitions in 2025 besides Informatica.",
+        "In 2025, our Canadian subsidiary did not make any material acquisitions.",
+        # The few weeks after a closing do not size a deal that adds a full year of sales later.
+        "The results of the 2025 acquisitions included in our 2025 results of operations were not material.",
         "The effects of the 2022 acquisitions were not material to our results of operations. The results of Acme, "
         "acquired in 2025, were not material to our results of operations.",
     ],
@@ -365,6 +377,46 @@ def test_each_deal_counts_once_and_separate_deals_add_up():
     assert growth((first, "acme"), (price, "beta"))["reason"].startswith(UNSIZED)
 
 
+def test_an_amount_for_the_first_weeks_or_for_less_than_a_year_does_not_size_a_deal():
+    for part in ("per month in 2025", "a week in 2025", "in the month of December 2025", "monthly in 2025"):
+        assert growth(f"The Acme acquisition contributed $1.0 billion of net sales {part}.")["score"] is None, part
+    weeks = "Acme, acquired on December 2, {}, contributed $0.5 billion of net sales in {}."
+    assert growth(weeks.format(2024, 2024))["reason"].startswith(UNSIZED)  # its first full year came in 2025
+    assert growth(weeks.format(2025, 2025))["score"] is not None  # all that it added to the sales compared
+    assert growth(weeks.format(2023, 2024))["score"] is not None  # a full year
+    assert growth(weeks.format(2024, 2024).replace("0.5", "20.0"))["reason"].startswith("Acquired sales came to")
+    older = ("Acme contributed $0.5 billion of net sales since the acquisition.", "", {"filed": "2025-02-01"})
+    assert growth(older)["reason"].startswith(UNSIZED)
+
+
+def test_every_company_in_a_list_must_be_sized():
+    three = "In July 2021, we acquired Acme, Beta, and Gamma. "
+    assert acquired_sales.read(three, "2021-12-31", YEARS[-1], "2026-02-01", True).state == "outside"
+    added = "Net sales increased 10% in 2025, and acquisitions contributed 7 percentage points to net sales growth."
+    assert growth(three + added)["reason"].startswith("Acquired sales came to 7.0%")
+    three = "In 2025, we acquired Acme, Beta, and Gamma. "
+    amounts = "Acme and Beta contributed $50 million and $60 million of net sales, respectively."
+    assert growth(three + amounts)["reason"].startswith(UNSIZED)
+    prices = "In 2025, we acquired Acme for $0.2 billion, and in 2025 we acquired Beta."
+    assert growth(prices)["reason"].startswith(UNSIZED)
+
+
+def test_a_large_percentage_counts_only_when_it_is_of_the_companys_whole_sales():
+    part = "Acquisitions contributed 6 percentage points to segment net sales growth in the Tools division in 2025."
+    assert growth(part)["reason"].startswith(UNSIZED)
+
+
+def test_a_deal_pending_in_an_earlier_filing_is_not_taken_as_still_pending():
+    old = ("We have a pending acquisition of Acme for $40 billion.", "", {"filed": "2025-02-01"})
+    assert growth(old)["reason"].startswith(UNSIZED)
+
+
+def test_a_saved_report_is_read_only_for_the_years_still_missing():
+    saved = annual_report(2023, EVERY_YEAR[0]) | annual_report(2024, EVERY_YEAR[1])
+    notes = " ".join(growth(*EVERY_YEAR[1:], sources=saved)["notes"])
+    assert "The filing of 2024-02-01 says that acquisitions in 2023 had" in notes and "2025-02-01" not in notes
+
+
 def test_a_statement_about_one_years_deals_does_not_clear_another_years():
     priced = "In May {}, we acquired Acme for $2.0 billion."
     assert growth(*EVERY_YEAR, (priced.format(2025), "acme"))["score"] is not None
@@ -380,15 +432,35 @@ def test_a_statement_about_one_years_deals_does_not_clear_another_years():
 @pytest.mark.parametrize(
     ("passage", "graded"),
     [
-        ("In March 2026, we acquired Acme, which had revenue of $90.0 billion in 2025.", True),
-        ("On October 15, 2026, we completed the acquisition of Acme for $10.0 billion.", True),
-        ("In November 2025, we entered into a definitive agreement to acquire Acme for $40 billion.", True),
+        ("In January 2026, we acquired Acme, which had revenue of $90.0 billion in 2025.", True),
+        ("On January 15, 2026, we completed the acquisition of Acme for $10.0 billion.", True),
+        ("On January 15, 2026, we completed the previously announced Acme merger.", True),
+        ("The acquisition of Acme for $10.0 billion closed on January 15, 2026.", True),
+        ("Acme, a maker of tools that we acquired on June 19, 2018, sells to builders.", True),
+        ("Our acquisition of Acme in 2020 expanded our offerings.", True),
+        ("Costs relate to the Acme acquisition in 2020.", True),
+        ("The increase was due to our acquisition of Acme in January 2026.", True),
+        ("In January 2026, we agreed to acquire Acme for $40 billion.", True),
+        ("The acquisition of Acme is expected to close in 2026, subject to customary closing conditions.", True),
+        ("In November 2025, we agreed to acquire Acme for $40 billion. We expect to close the deal in 2026.", True),
+        # Nothing says whether a deal agreed before the year ended has closed since.
+        ("In November 2025, we entered into a definitive agreement to acquire Acme for $40 billion.", False),
+        (
+            "In January 2024, we agreed to acquire Acme for $40 billion. The transaction closed three months later.",
+            False,
+        ),
+        (
+            "In January 2024, we entered into an agreement to acquire Acme for $40 billion, which closed after "
+            "regulatory approval.",
+            False,
+        ),
+        ("In March 2025, we agreed to acquire Acme for $40 billion. We expect to close the deal in June 2025.", False),
         ("In July 2021, we acquired Slack for $27.1 billion.", True),  # both ends of the comparison include it
         ("In fiscal 2022, we acquired Acme for $4 billion.", False),
         ("On December 31, 2025, we completed the acquisition of Acme for $10.0 billion.", False),
         ("In 2021 and 2022, we acquired two companies for $4 billion.", False),
         (
-            "In January 2025, we acquired Acme for $1.0 billion. In March 2026, we acquired Beta for $9.0 billion.",
+            "In January 2025, we acquired Acme for $1.0 billion. In January 2026, we acquired Beta for $9.0 billion.",
             False,
         ),
         ("In 2021, we acquired a 40% stake in Acme and in 2024 we bought the rest.", False),
@@ -412,11 +484,24 @@ def test_only_deals_closed_within_the_years_compared_affect_growth(passage, grad
         "Lower integration costs in 2026 related to the acquisition of Acme.",
         "Acquired in-process research and development was $30 million in the fourth quarter of 2021.",
         "Stores acquired during 2026 & 2025 had sales of $9.0 billion.",
+        # The date tells something other than the closing.
+        "We acquired Acme for $40 billion and expect to complete the integration in 2026.",
+        "We acquired Acme for $40 billion and completed its integration in January 2026.",
+        "We completed the acquisition of Acme for $40 billion and expect it to be accretive to earnings in 2026.",
+        "We financed the acquisition of Acme for $40 billion with cash and notes maturing in 2031.",
+        "The acquisition of Acme, for which we paid $40 billion, is expected to add to earnings in 2026.",
+        "In January 2026, we completed our $2.0 billion notes offering, which repaid the loan for the acquisition of Acme.",
+        "On January 5, 2026, we sold the business we acquired from Acme.",
+        "We acquired Acme for $40 billion, a company founded in 1998.",
+        "We acquired Acme, which was founded in 1998, for $40 billion.",
+        "In 1998, the founder of Acme, which we acquired for $40 billion, opened its first store.",
+        "Net sales will grow because of the acquisition of Acme in 2026.",
+        "We completed the acquisition of Acme for $40 billion on March 5, 2026.",  # later than the filing
     ],
 )
 def test_a_date_that_is_not_a_closing_does_not_put_a_deal_outside_the_years_compared(passage):
     assert growth(passage)["reason"].startswith(UNSIZED)
-    later = "On March 2, 2026, we completed the acquisition of Acme for $10.0 billion."
+    later = "On January 2, 2026, we completed the acquisition of Acme for $10.0 billion."
     assert growth(
         f"{later} The pro forma results of Acme are presented as if it had been acquired on January 1, 2025."
     )["score"]
@@ -436,8 +521,8 @@ def test_a_banks_growth_gets_the_same_check_against_its_own_revenue_or_loans():
     def bank(passage):
         return growth(passage, company=BANK, extra=[*fees, *loans])
 
-    amount = ("First Republic, acquired in May 2023, contributed ${} billion of net interest income and $1.0 billion of "
-              "noninterest revenue in 2023.")  # fmt: skip
+    amount = ("First Republic, acquired in May 2025, contributed ${} billion of net interest income and $1.0 billion of "
+              "noninterest revenue in 2025.")  # fmt: skip
     assert "are 2.0% of revenue" in " ".join(bank(amount.format("3.0"))["notes"])
     assert bank(amount.format("19.0"))["reason"].startswith("Acquired revenue came to 10.0% of")
     taken = "On May 1, 2023, the Firm acquired approximately ${} billion of loans in the First Republic acquisition."
@@ -475,6 +560,8 @@ def test_a_long_passage_is_read_quickly():
     began = time.monotonic()
     for text in words:
         assert growth("We acquired " + text * 100 + "companies.")["score"] is None
+    for size in (250, 4000):
+        assert growth("We acquired " + "A " * size + "companies.")["score"] is None
     assert time.monotonic() - began < 20
 
 

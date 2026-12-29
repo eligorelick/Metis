@@ -25,6 +25,7 @@ class Reading:
     added: dict[str, float] = field(default_factory=dict)
     years: set[str] = field(default_factory=set)
     covers: set[str] = field(default_factory=set)  # the years for which it speaks for every acquisition
+    partial: bool = False  # the amount may leave out much of a deal's first full year
     price: float = 0  # what the acquired businesses cost, when that is the only size given
 
 
@@ -51,6 +52,11 @@ def _dates(text: str) -> list[tuple[str, str]]:
 
 def _years(text: str) -> set[str]:
     return {day[:4] for day, _ in _dates(text)}
+
+
+def filed_years(day: str) -> set[str]:
+    """Name the years a filing may call a fiscal year; one that ends in January or February has two names."""
+    return {day[:4]} if day[5:7] > "02" else {day[:4], str(int(day[:4]) - 1)}
 
 
 def split_done_by(passage: str, day: str) -> bool:
@@ -109,22 +115,29 @@ def _added(text: str, names: set[str]) -> dict[str, float] | None:
 def read(passage: str, start: str, end: str, filed: str, annual: bool) -> Reading:
     """Read one passage for deals that closed after one day and by another. Anything unclear stays unknown."""
     text = " ".join(passage.split())
-    names = {name for m in _matches("company", text) for part in re.split(r", | and ", m[1])
+    names = {name for m in _matches("company", text) for part in re.split(r",? and |, ", m[1])
              if (name := part.split()[0].rstrip(".,")) not in NOT_COMPANIES}  # fmt: skip
     outside, ignored, inside, told, stated = set[str](), False, bool(_matches("in_stages", text)), "", ""
     total: dict[str, float] = {}
-    covers = set[str]()
+    covers, opened = set[str](), list[str]()
+    sentences = [part for whole in SENTENCE_BOUNDARY.split(text) for part in whole.split("; ")]
+    due = [_dates(sentence) for sentence in sentences if _matches("pending", sentence)]
+    pending = any(not days or max(days)[1] > end for days in due) and not _matches("done", text)
     if not _matches("deal", text, names) and "pro forma" not in text.lower():
         return Reading()
-    for sentence in (part for whole in SENTENCE_BOUNDARY.split(text) for part in whole.split("; ")):
+    for sentence in sentences:
         here = {name for name in names if name in sentence}
         unclear = _matches("not_closing", sentence)  # its dates, or the word "proposed", do not place the deal in time
         closed = [day for m in _matches("closed", sentence, names) for day in _dates(m[0]) if not unclear]
-        if (min(closed)[0] > end or max(last for _, last in closed) <= start) if closed else (
-                filed > end and not unclear and _matches("pending", sentence)):  # fmt: skip
+        named = [first for first, _ in _dates(sentence)]
+        waits = pending or bool(named) and min(named) > end  # a deal agreed earlier may have closed since
+        after = closed and end < min(closed)[0] and max(closed)[0] <= filed and not _matches("loose_year", sentence)
+        if (after or max(last for _, last in closed) <= start) if closed else (
+                filed > end and waits and not unclear and _matches("pending", sentence) + _matches("agreed", sentence)):  # fmt: skip
             outside, ignored = outside | here, True
             continue
         inside |= bool(closed)
+        opened += [first for first, _ in closed]
         if (here and here <= outside) or not _matches("transaction", sentence, names):
             continue
         if _matches("part_year", sentence) or min(_dates(sentence), default=("",))[0] > end:
@@ -137,7 +150,8 @@ def read(passage: str, start: str, end: str, filed: str, annual: bool) -> Readin
             told += sentence
         elif _matches("small", sentence, names) and not _matches("not_small", sentence, names):
             stated += sentence
-            covers |= set().union(*(_years(m[0]) for m in _matches("all_deals", sentence) if not here))
+            if not here and not _matches("more_said", sentence):
+                covers |= set().union(*(_years(m[0]) for m in _matches("all_deals", sentence)))
     if _calls_large(text):
         stated = ""
     names, every = names - outside, bool(_matches("every", told + stated))
@@ -146,7 +160,9 @@ def read(passage: str, start: str, end: str, filed: str, annual: bool) -> Readin
         return Reading(state, years=_years(text), price=_price(text, names))
     if len(names) > 1 and not every and any(name not in told + stated for name in names):
         return Reading(years=_years(text))
-    if told:
-        return Reading("measured", total, _years(text))
+    if told:  # an amount for an earlier year may hold only the weeks after the closing
+        latest = max(_years(told) or _years(text), default=end[:4] if filed > end else "")
+        whole = total.keys() == {"loans"} or latest >= min(filed_years(end)) or opened and max(opened)[:4] < latest
+        return Reading("measured", total, _years(text), partial=not whole)
     years = _years(" ".join(m[0] for m in _matches("closed_in", stated))) or _years(stated) or _years(text)
     return Reading("unknown", years=_years(text)) if _years(text) - years else Reading("small", {}, years, covers)

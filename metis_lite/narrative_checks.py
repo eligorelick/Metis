@@ -349,9 +349,8 @@ def _check_bound_numbers(remaining: str, evidence: list[dict[str, Any]]) -> str:
     typed = {_scaled(m)[1] for item in evidence for d in _displays(item) for m in AMOUNT_RE.finditer(d)}
     amounts = [_scaled(m)[:3] for m in AMOUNT_RE.finditer(filed)]
     printed = {a for a in amounts if 1e6 <= a[1] not in typed}
-    signs = {value: {a[0] for a in amounts if a[1] == value} for _, value, _ in amounts}
-    for currency, value, *_ in map(_scaled, AMOUNT_RE.finditer(rest)):
-        if currency and currency not in signs.get(value, {currency}):
+    for currency, size, *_ in map(_scaled, AMOUNT_RE.finditer(rest)):
+        if currency and any(a[1] == size for a in amounts) and not any(a[:2] == (currency, size) for a in amounts):
             return "amount in another currency than its evidence"
     rest = AMOUNT_RE.sub(lambda m: " " if _scaled(m)[:3] in printed else m[0], rest)
     left, spelled = numbers_in(rest), [m[0].lower() for m in SPELLED_AMOUNT.finditer(rest)]
