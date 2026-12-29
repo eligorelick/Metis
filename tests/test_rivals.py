@@ -317,6 +317,21 @@ def test_the_53_week_note_is_true_at_any_growth_rate():
     assert "point" not in note and "one of the two years has an extra week" in note
 
 
+# Taiwan Semiconductor's cover, filed 2026-04-16: the table lists common shares, a note at the end the depositary shares.
+FOOTNOTED = (
+    """REGISTRATION STATEMENT PURSUANT TO SECTION 12(b) OR 12(g) OF THE SECURITIES EXCHANGE ACT OF 1934
+Securities registered or to be registered pursuant to Section 12(b) of the Act:
+Common Shares, par value NT$10.00 each* | TSM | The New York Stock Exchange, Inc.
+Securities registered or to be registered pursuant to Section 12(g) of the Act:
+None
+"""
+    + "Indicate by check mark whether the registrant has filed all reports. Yes No\n" * 45
+    + """{}
+TABLE OF CONTENTS
+"""
+    + "ITEM 4. | INFORMATION ON THE COMPANY | 14\n" * 12
+    + "ITEM 12D. | AMERICAN DEPOSITARY SHARES | 73"
+)
 COVER = "Securities registered or to be registered pursuant to Section 12(b) of the Act:\n{}\nSecurities registered or to be " \
         "registered pursuant to Section 12(g) of the Act: None\nItem 12.D American Depositary Shares"  # fmt: skip
 
@@ -326,6 +341,7 @@ COVER = "Securities registered or to be registered pursuant to Section 12(b) of 
     [
         ("10-K", "American Depositary Shares, each representing 13 ordinary shares", True),
         ("10-K", "ADSs, each representing 13 ordinary shares", True),
+        ("10-K", "Ordinary shares, listed in connection with American\nDepositary Shares", True),
         ("20-F", "ADSs, each representing five ordinary shares", True),
         (
             "10-K",
@@ -337,6 +353,13 @@ COVER = "Securities registered or to be registered pursuant to Section 12(b) of 
 )
 def test_a_cover_says_whether_the_quoted_share_is_a_depositary_share(form, title, depositary):
     assert sec._depositary(form, COVER.format(title)) is depositary
+
+
+def test_a_note_at_the_end_of_the_cover_can_name_the_depositary_shares():
+    note = """*Not for trading, but only in connection with the listing on the New York Stock Exchange, Inc. of American
+Depositary Shares (\u201cADS\u201d) representing such Common Shares."""
+    assert sec._depositary("20-F", FOOTNOTED.format(note)) is True
+    assert sec._depositary("20-F", FOOTNOTED.format("")) is False  # the contents page alone proves nothing
 
 
 @pytest.mark.parametrize("subject", [False, True])
