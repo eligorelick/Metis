@@ -11,6 +11,7 @@ from operator import itemgetter
 from typing import Any
 
 from .figures import Calc, Row, _series, rounded, trailing
+from .financial_history import BRIDGE_BALANCES
 from .input_confidence import standard_balance
 from .market import CLOSE_TOLERANCE_DAYS, annual_window, beta_window_slope, report_day
 from .reference_data import REPORT_LABELS
@@ -279,7 +280,8 @@ def cost_of_capital(figs: list[Row], tax: Calc | None, equity: float, rates: Row
               "convention)", ["calc:risk_free_rate", "calc:equity_beta"])  # fmt: skip
     out = [rf, b, ke]
     anchor = model_date or max((f["period_end"] for f in figs), default="")
-    liquid = [c for c in (bridge or {}).get("components", []) if c["value"] > 0]
+    assets = [label for _, label, sign in BRIDGE_BALANCES if sign > 0]
+    liquid = [c for c in (bridge or {}).get("components", []) if c["name"] in assets and c["value"]]
     cash = sum(c["value"] for c in liquid)
     if bank or not (debt := standard_balance(figs, "debt", anchor)) or equity + debt["value"] <= cash:
         return out

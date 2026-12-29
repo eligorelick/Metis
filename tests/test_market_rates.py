@@ -599,7 +599,9 @@ def test_the_rate_for_the_business_leaves_out_the_cash_the_model_adds_separately
             {**fig("interest_expense", day, 6), "period_start": "2025-01-01"}]  # fmt: skip
 
     def capital(cash, debt=figs):
-        bridge = {"components": [dict(name="cash", value=cash - 50, inputs=["c"]), dict(name="notes", value=50, inputs=["n"]),
+        bridge = {"components": [dict(name="cash and current liquid investments", value=cash - 50, inputs=["c"]),
+                                 dict(name="noncurrent marketable debt securities", value=50, inputs=["n"]),
+                                 dict(name="noncontrolling equity", value=12, inputs=["d"]),  # a deficit, not cash
                                  dict(name="carrying borrowings", value=-100, inputs=["d"])]}  # fmt: skip
         rows = market_metrics.cost_of_capital(debt, None, 1000, {"date": day, "rate": 4},
                                               a_beta(1, day), False, bridge=bridge)  # fmt: skip
