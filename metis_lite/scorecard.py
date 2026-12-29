@@ -352,9 +352,7 @@ def _financial_factor(
             knots = margin_scale(facts, knots)
         if facts.alternate_label:
             label = facts.alternate_label
-        elif key in ("growth", "share_count_change") and any(
-            note.startswith("Full-year observations exclude") for note in facts.notes
-        ):
+        elif key in ("growth", "share_count_change") and any("transition period" in note for note in facts.notes):
             first, *_, last = facts.dates(4)
             label = label.replace("Three-year ", "").replace("three-year ", "")
             label = f"{label[:1].upper() + label[1:]} ({first} to {last}, annualized)"
