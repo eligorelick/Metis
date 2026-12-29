@@ -570,8 +570,7 @@ def _narrative(run: Row, sections: list[Row]) -> list[str]:
     c, calcs = run["company"], run["calcs"]
     body: list[str] = []
     numbers = count(1)
-    quantity = re.compile(r"\(?[+−-]?(?:[A-Z]{3} )?[$€£¥]?\d[\d,.]*(?: ?[%x×kKmMbBtT]|"
-                          r" (?:thousand|million|billion|trillion|bps|percentage points|shares))?\)?")  # fmt: skip
+    quantity = re.compile(REPORT_LABELS["wording_patterns"]["quantity"])
 
     def prose(rows: list[Row]) -> str:
         """Render checked sentences in their display order with consecutive citations."""

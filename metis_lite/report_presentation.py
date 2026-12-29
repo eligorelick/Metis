@@ -27,10 +27,7 @@ from .valuation import CASE_NAMES
 
 SLOT_NAMES = _LABELS["slot_names"]
 FINANCIAL_LABELS = _LABELS["financial_labels"]
-BODY_NUMBER = re.compile(
-    r"(?<![\w.+-])(?P<dollar>-?\$)?(?P<number>-?\d(?:[\d,]*\d)?(?:\.\d+)?(?:e[+-]?\d+)?)"
-    r"(?P<unit>%| (?:USD(?:/shares?)?|shares)(?![\w/])|(?(dollar)(?![.,]?\d)|(?!)))",
-)
+BODY_NUMBER = re.compile(_LABELS["wording_patterns"]["body_number"])
 MONEY_RANGE = re.compile(r"\$([\d,.]+)(\s*(?:[-–—]|\bto\b)\s*)\$?([\d,.]+)\s*([mb])(?:illion)?\b", re.I)
 WITHHELD_MARK = '<span class="withheld-mark" aria-hidden="true"></span>'
 

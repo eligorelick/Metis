@@ -128,9 +128,7 @@ def quantitative(text: str) -> bool:
 
 
 LABEL_SKIP = set(REPORT_LABELS["label_skip"].split())
-BLANK_CELL = re.compile(
-    rf"({MISSING}|not (given|reported|disclosed|available|stated|applicable)|n\.?/?a\.?|none|[-\u2013\u2014]+)?", re.I
-)
+BLANK_CELL = re.compile(WORDING["blank_cell"].replace("{missing}", MISSING), re.I)
 
 
 def _label_words(text: str) -> set[str]:
@@ -216,12 +214,7 @@ def _check_judgment(text: str, cited: list[dict[str, Any]]) -> str:
 
 MONTHS = {name.lower(): i for names in (month_name, month_abbr) for i, name in enumerate(names) if i} | {"sept": 9}
 MONTH = "|".join(sorted(MONTHS, key=len, reverse=True))
-DATE_TOKEN = re.compile(
-    rf"(?<![\w$./-])(?:(?P<iso>(?:19|20)\d{{2}}-\d{{2}}-\d{{2}})|"
-    rf"(?:(?P<lead>\d{{1,2}})\s+)?(?P<month>{MONTH})\.?\s+(?:(?P<day>\d{{1,2}}),?\s+)?(?P<year>(?:19|20)\d{{2}})|"
-    r"(?:(?P<quarter>Q[1-4])\s+)?(?:FY\s*|fiscal\s+(?:year\s+)?)(?P<fiscal>(?:19|20)\d{2}))(?![\w/-])",
-    re.I,
-)
+DATE_TOKEN = re.compile(WORDING["date"].replace("{month}", MONTH), re.I)
 
 
 def _date_window(token: re.Match[str]) -> tuple[str, str] | None:
@@ -537,11 +530,7 @@ def check_report(draft: dict[str, Any], ev: dict[str, dict[str, Any]], names: tu
     return {"sections": sections}, checker.dropped
 
 
-AMOUNT_RE = re.compile(
-    r"((?:\b[A-Z]{1,3}(?=\$))?[$\u20ac\u00a3]\s?)(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?:\s*(thousand|million|billion|trillion)s?)?\b"
-    r"|(?<![\w.$,])(?P<count>\d{1,3}(?:,\d{3})+)\s*thousand\b",
-    re.I,
-)
+AMOUNT_RE = re.compile(WORDING["amount"], re.I)
 
 
 def _scaled(m: re.Match[str]) -> tuple[str, Decimal, bool, str]:
