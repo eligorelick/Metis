@@ -306,13 +306,13 @@ def factor_block(factor: Factor, sources: dict[str, Row], ev: dict[str, Row]) ->
             if findings:
                 result.append("<ul>" + "".join(finding(f, sources, ev) for f in findings) + "</ul>")
             result.append(items(slot["inventory_gaps"], "Evidence problems"))
-            candidate_links = []
+            links = ""
             for candidate in slot.get("candidates", []):
                 if candidate["id"] in slot["unresolved_hits"] and candidate["sightings"]:
                     s = candidate["sightings"][0]
                     excerpt = detail(ev, "report:unresolved:" + candidate["id"], "Read passage", s["passage"], [])
-                    candidate_links.append(f"<li>{filing(s, sources)} · {excerpt}</li>")
-            if links := "".join(candidate_links):
+                    links += f"<li>{filing(s, sources)} · {excerpt}</li>"
+            if links:
                 result.append(f"<details><summary>Unresolved filing passages</summary><ul>{links}</ul></details>")
     else:
         for key, title in headings:
@@ -359,9 +359,8 @@ def explain(score: CalculatedScorecard, company: Row, sources: dict[str, Row], e
     head = sorted(_distinct(findings), key=lambda f: f["stance"] != "adverse")[:2]
     if measured:
         best, weakest = max(measured, key=lambda f: f["score"]), min(measured, key=lambda f: f["score"])
-        text = (
-            f"For {company_name(company)}, the strongest measured factor was {factor_name(cast(Factor, best)).lower()}."
-        )
+        strongest = factor_name(cast(Factor, best)).lower()
+        text = f"For {company_name(company)}, the strongest measured factor was {strongest}."
         text += f" {plain_measure(best)}." if observation(best) else ""
         if best is not weakest:
             text += f" {factor_name(cast(Factor, weakest))} was the weakest."
@@ -372,8 +371,6 @@ def explain(score: CalculatedScorecard, company: Row, sources: dict[str, Row], e
         if context := next(((v, "slots" in f) for v, f in notes if "points before weighting" not in v), None):
             economic += f"<p>{label('AI judgment') if context[1] else ''}{esc(readable_text(context[0]))}</p>"
     if head:
-        if any(f.get("checker") == "synthetic fixture" for f in head):
-            economic += "<p class='note'>Fixture report. Semantic verdicts were supplied by a test.</p>"
         economic += "<ul>" + "".join(finding(f, sources, ev) for f in head) + "</ul>"
     return economic
 
@@ -441,7 +438,7 @@ def _market_grade_block(market: Mapping[str, MarketGrade | UnboundMarketGrade], 
                 quote = info["price"]
                 gap = 100 * (raw - 1)
                 spread = f"{amount(abs(gap), 'percent')} {'premium' if gap > 0 else 'discount'}" if gap else "at parity"
-                out.append(
+                grade = (
                     f"<p>Price versus base · {spread}.</p>{grade}<p>{esc(row['reason'])}</p>"
                     f"<p>Closing price {amount(quote['price'], 'usd_per_share')} on {esc(row['price_date'])} · "
                     f"{link(quote.get('source_url') or quote['source'], 'Price source')}</p>"
@@ -449,15 +446,13 @@ def _market_grade_block(market: Mapping[str, MarketGrade | UnboundMarketGrade], 
                 )
                 if info.get("bridge_comparability") == "Estimated":
                     timing = "before" if info["model_date"] < row["price_date"] else "after"
-                    out.append(
+                    grade += (
                         f"<p>The balance sheet is dated {esc(info['model_date'])}, "
                         f"{info['balance_to_close_days']} days {timing} the close on {esc(row['price_date'])}.</p>"
                     )
-            else:
-                out.append(grade)
+            out.append(grade)
             out.extend(f"<p>{esc(reason)}</p>" for reason in row["unavailable"])
-        out.append(_price_block(ev) if key == "technicals" else "")
-        out.append("</article>")
+        out.append((_price_block(ev) if key == "technicals" else "") + "</article>")
     return "".join(out) + "</div>"
 
 
@@ -556,8 +551,7 @@ def _annual_forecast(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[s
 
 def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[str, Row], ev: dict[str, Row]) -> str:
     market, shares, bridge = (val.get(k) or {} for k in ("market_relative", "shares", "equity_bridge"))
-    heading = "<h3>Issuer trading multiples</h3>"
-    close_id = "calc:fiscal_close_price"
+    close_id, equity_id, enterprise_id = "calc:fiscal_close_price", "calc:issuer_equity", "calc:issuer_enterprise"
     rate = val.get("market_rate") or {}  # without a base case, only the capital record holds the model-date quote
     price = market.get("observation") or rate.get("quote") or {}
     close = price.get("price", 0)
@@ -574,7 +568,6 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
         and (shares.get("period_end") == anchor or (val.get("scenarios") and val.get("share_basis") == filed_basis))
     )
     equity = close * shares["value"] if shares_bound and share_ids and all(i in ev for i in share_ids) else None
-    equity_id, enterprise_id = "calc:issuer_equity", "calc:issuer_enterprise"
     if equity is not None:
         formula = f"Closing share price ({close!r}) × {share_caption(shares)} ({shares['value']!r})"
         calculated_cell(ev, equity_id, "Common equity market value", equity, currency, formula, [close_id, *share_ids])
@@ -606,30 +599,30 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
             calculated_cell(ev, "calc:issuer_book", "Common equity", book["value"], currency, book["formula"], book["inputs"])  # fmt: skip
     for key, title, top, top_id, bottom, measure, formula in ratios:
         is_yield = key == "fcf_yield"
-        numeric = ""
+        reason = ""
         bottom_id = ("calc:" if key in ("ev_ebitda", "fcf_yield", "pb") else "") + bottom.get("id", "")
         if not quote_bound:
-            result = "The discount rate could not be derived, so the dated close is not used." if comparable and rate.get("status") == "unavailable" else "A comparable dated closing price is unavailable."  # fmt: skip
+            reason = "The discount rate could not be derived, so the dated close is not used." if comparable and rate.get("status") == "unavailable" else "A comparable dated closing price is unavailable."  # fmt: skip
         elif top is None and equity is None:
-            result = "Dated common shares are unavailable."
+            reason = "Dated common shares are unavailable."
         elif top is None:
-            result = "The bridge could not be used for this dated market comparison."
+            reason = "The bridge could not be used for this dated market comparison."
         elif not bottom or bottom_id not in ev:
-            result = f"{measure} is unavailable for the comparable fiscal year."
+            reason = f"{measure} is unavailable for the comparable fiscal year."
         elif not is_yield and bottom["value"] <= 0:
-            result = f"{measure} must be positive."
+            reason = f"{measure} must be positive."
         else:
-            numeric = " class='n'"
             value = 100 * bottom["value"] / top if is_yield else top / bottom["value"]
             unit = "percent" if is_yield else "multiple"
             result = calculated_cell(ev, "calc:issuer_" + key, title, value, unit, formula, [top_id, bottom_id])
             if key.startswith("ev_") or is_yield and shares.get("confidence") == "Estimated":
                 result += " estimated"
-        rows.append(f"<tr><th scope='row'>{title}</th><td{numeric}>{result}</td></tr>")
+        rows.append(analysis_row(title, [] if reason else [result], reason))
+    heading = "<h3>Issuer trading multiples</h3>"
     if quote_bound:
         filed_later = any((f.get("authority") or {}).get("filed", "") > price["date"] for f in (eps, revenue))
-        heading += f"<p>Closing price {amount(close, 'usd_per_share')} on {esc(price['date'])}. "
         later = "Retrospective comparison. The annual figures were filed after the price date. " if filed_later else ""
+        heading += f"<p>Closing price {amount(close, 'usd_per_share')} on {esc(price['date'])}. "
         heading += f"Financials for the fiscal year ended {esc(year)}. {later}</p>"
     return heading + analyst_table(["Measure", "Value or reason withheld"], rows)
 
@@ -737,8 +730,7 @@ def _modeled_cases(val: ScenarioResult, ev: dict[str, Row]) -> str:
     base = base_case["per_share"] if (base_case := val["scenarios"].get("base")) else 0
     for case in SCENARIOS:
         out.append(f"<article class='card'><h3>{CASE_NAMES[case]}</h3>")
-        row = val["scenarios"].get(case)
-        if row is None:
+        if (row := val["scenarios"].get(case)) is None:
             out.append(f"<p>{esc(val.get('case_problems', {}).get(case, 'Case value unavailable.'))}</p></article>")
             continue
         out.append(
