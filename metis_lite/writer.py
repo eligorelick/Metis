@@ -103,8 +103,7 @@ def judgment_context(
     if any(val.get(key, value) != value for key, value in expected.items()):
         return result
     for case in ("lower", "base", "upper"):
-        outcome = (val.get("scenarios") or {}).get(case)
-        if not outcome:
+        if not (outcome := (val.get("scenarios") or {}).get(case)):
             continue
         parameters = {
             f"assumption:{name}": {
@@ -115,17 +114,14 @@ def judgment_context(
             for name, assumption in (val.get("assumptions") or {}).items()
             if case in assumption
         }
-        result[f"scenario:{case}"] = {
-            "kind": "scenario",
-            "case": case,
-            "label": f"{case.title()} scenario",
-            "record": {
-                **({"per_share": fmt(outcome["per_share"], "usd_per_share")} if shown else {}),
-                **_selected(outcome, "driver_delta_from_base"),
-                "assumptions": parameters,
-                "limitations": _selected(val, "method", "problems", "assumption_coverage", "market_status"),
-            },
+        record = {
+            **({"per_share": fmt(outcome["per_share"], "usd_per_share")} if shown else {}),
+            **_selected(outcome, "driver_delta_from_base"),
+            "assumptions": parameters,
+            "limitations": _selected(val, "method", "problems", "assumption_coverage", "market_status"),
         }
+        label = f"{case.title()} scenario"
+        result[f"scenario:{case}"] = {"kind": "scenario", "case": case, "label": label, "record": record}
     return result
 
 
@@ -315,6 +311,12 @@ def retain_verified(draft: Row, patched: Row, before: Row, after: Row) -> Row:
     return {**draft, "sections": result}
 
 
+def _run_writer(run_dir: Path, name: str, **options: Any) -> agents.RunResult:
+    """Run a writing stage, which gets its evidence in the prompt: no tools and an empty working folder."""
+    folders = {"cwd": run_dir / "check" / "empty", "log_dir": run_dir / "agents" / "logs"}
+    return agents.run_stage(run_dir, "writing", name, tools=[], max_budget=10.00, **folders, **options)
+
+
 def request_repairs(
     run_dir: Path, targets: list[Row], context: str, baseline: Row, log: Any, record: Any
 ) -> Row | None:
@@ -328,19 +330,8 @@ def request_repairs(
         + "\nComplete missing paragraphs first. For endings, connect cited facts in qualitative prose.\nRepair slots:\n"
         + json.dumps(slots, ensure_ascii=False)
     )
-    res = agents.run_stage(
-        run_dir,
-        "writing",
-        "writer-repair",
-        prompt=prompt,
-        system_prompt=REPAIR_RULES,
-        schema=output,
-        cwd=run_dir / "check" / "empty",
-        log_dir=run_dir / "agents" / "logs",
-        tools=[],
-        max_turns=4,
-        max_budget=10.00,
-        timeout=30 * 60,
+    res = _run_writer(
+        run_dir, "writer-repair", prompt=prompt, system_prompt=REPAIR_RULES, schema=output, max_turns=4, timeout=30 * 60
     )
     agents.require_meter(res, record)
     log("  " + res.line())
@@ -389,10 +380,9 @@ def write(run_dir: Path, company: Row, claims: list[Row], calcs: list[Row],
     if out.exists() and json.loads(out.read_text(encoding="utf-8")).get("input_sha") == key:
         return None  # the saved draft was written from exactly this evidence
     (run_dir / "check" / "empty").mkdir(parents=True, exist_ok=True)
-    res = agents.run_stage(run_dir, "writing", "writer", prompt=prompt,
-                            system_prompt=RULES, schema=schema(), cwd=run_dir / "check" / "empty",
-                            log_dir=run_dir / "agents" / "logs", tools=[], max_turns=6, max_budget=10.00,
-                            timeout=60 * 60)  # fmt: skip
+    res = _run_writer(
+        run_dir, "writer", prompt=prompt, system_prompt=RULES, schema=schema(), max_turns=6, timeout=60 * 60
+    )
     log("  " + res.line())
     if res.ok:
         marker = {"judgment_version": JUDGMENT_VERSION} if judgments else {}
