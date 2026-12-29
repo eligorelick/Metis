@@ -48,7 +48,7 @@ def rival_table(company: Row, rivals: list[Row], kept: list[Row], calcs: list[Ro
     for r in named_rivals(company, rivals, kept):
         t, year = r["ticker"], (r.get("report") or {}).get("period", "")
         measures = {"revenue": "revenue", "growth": "revenue_growth", "margin": margin}
-        label = f" (SEC CIK {t[3:]})" if t.startswith("CIK") else f" ({t})" if t and t != r["name"] else ""
+        label = f" (SEC CIK {t[3:]})" if t.startswith("CIK") else f" ({t})" if t else ""
         row = {"name": r["name"] + label,
                "basis": {"text": r["basis"], "cites": [r["claim"]]},
                **{key: calc_cell(f"rival_{t}_{part}_{year}") for key, part in measures.items()},
