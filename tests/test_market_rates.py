@@ -581,3 +581,18 @@ def test_debt_cost_uses_interest_period_borrowings_and_rejects_stale_expense():
     assert kd.value == 2 and kd.uncertainty == 2 and "below the risk-free rate of 4.00%" in kd.estimate
     wacc = next(c for c in result if c.id == "cost_of_capital")
     assert wacc.estimate == kd.estimate and wacc.uncertainty == pytest.approx(100 / 1100 * 0.79 * 2)
+
+
+def test_a_year_end_near_february_29_has_a_date_in_every_year(tmp_path):
+    """Rite Aid closes on the "Saturday closest to February 29 or March 1". That day stopped the whole report."""
+    from metis_lite import forecast
+
+    (tmp_path / "sources/sec").mkdir(parents=True)
+    rule = "Our fiscal year ends on the Saturday closest to February 29 or March 1."
+    (tmp_path / "sources/sec/10-K_2023-05-01_item-8.txt").write_text(rule, encoding="utf-8")
+    closes = ["2020-02-29", "2021-02-27", "2022-02-26", "2023-03-04"]
+    assert [d.isoformat() for d in forecast.year_ends(tmp_path, closes, 3)] == [
+        "2024-03-02",
+        "2025-03-01",
+        "2026-02-28",
+    ]
