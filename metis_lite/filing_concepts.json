@@ -389,8 +389,6 @@
     "DeferredIncomeTaxLiabilitiesNet",
     "DeferredRevenueCurrent",
     "DeferredRevenueNoncurrent",
-    "DividendsPayableCurrent",
-    "DividendsPayableCurrentAndNoncurrent",
     "EmployeeRelatedLiabilitiesCurrent",
     "IncomeTaxesPayable",
     "OperatingLeaseLiabilityCurrent",
