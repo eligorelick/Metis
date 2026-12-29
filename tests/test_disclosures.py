@@ -68,7 +68,8 @@ def test_a_tax_rate_below_the_federal_rate_is_tested_at_the_federal_rate(tax, sh
 @pytest.mark.parametrize("graded", [True, False])
 def test_a_forecast_of_bought_growth_says_so_beside_visible_values(bought, graded):
     reason = financial_factors.BOUGHT_GROWTH if bought else "Revenue is unavailable."
-    run = dict(company=dict(as_of="2026-12-02"), valuation=dict(schema_version="m4", scenarios={"base": {}}),
+    valuation = dict(schema_version="m5", scenarios={"base": {}}, method="discounted cash flow to the firm")
+    run = dict(company=dict(as_of="2026-12-02"), valuation=valuation,
                scorecard=dict(status="calculated", factors=[dict(id="growth", unavailable=[reason])],
                               market=dict(valuation=dict(status="graded" if graded else "unavailable"))))  # fmt: skip
     assert any("acquired sales" in line for line in report._report_limits(run)) == (bought and graded)

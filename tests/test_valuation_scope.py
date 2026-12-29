@@ -133,14 +133,15 @@ def test_investments_already_counted_as_securities_are_not_reported_as_left_out(
     assert [n for n in partly["estimates"] if "$150" in n]
 
 
-def card(result, close, quarter=QUARTER):
+def card(result, close, quarter=QUARTER, **options):
     """Grade the valuation against a closing price with the production scorecard."""
     quote = dict(date=quarter, as_of=quarter, price=close, ticker="EX", currency="USD", basis="as_traded_close",
                  share_basis=result["share_basis"], security_type="common_share", instrument="XNAS:EX", source="s",
                  equivalence_source="s")  # fmt: skip
     ready = {**result, "market_rate": dict(status="derived", confidence="Standard")}
     facts = {i for c in result["calcs"] for i in c["inputs"]}
-    return scorecard._market_score({**COMPANY, "as_of": "2026-10-02"}, ready, quote, [], "general", facts)["valuation"]
+    company = {**COMPANY, "as_of": "2026-10-02"}
+    return scorecard._market_score(company, ready, quote, [], "general", facts, **options)["valuation"]
 
 
 @pytest.mark.parametrize(
@@ -157,6 +158,20 @@ def test_a_letter_that_an_omitted_balance_would_change_is_withheld(amount, above
         assert grade["grade"]["status"] == "withheld"
         run = dict(company=dict(as_of="2026-10-02"), valuation=result, scorecard=dict(market=dict(valuation=grade)))
         assert grade["reason"] in report._report_limits(run)
+
+
+@pytest.mark.parametrize(("times_bull", "letter"), [(0.95, None), (1.5, None), (2.1, "F")])
+def test_values_that_rest_on_bought_growth_support_no_letter_but_an_f(times_bull, letter):
+    result = value(issuer())
+    close = result["scenarios"]["upper"]["per_share"] * times_bull
+    assert card(result, close)["letter"]
+    grade = card(result, close, bought_growth=True)
+    assert grade["letter"] == letter
+    if not letter:
+        assert "acquired sales" in grade["reason"] and grade["grade"]["status"] == "withheld"
+        assert report_presentation._plain_reason(grade["unavailable"]) == grade["reason"]
+        run = dict(company=dict(as_of="2026-10-02"), valuation=result, scorecard=dict(market=dict(valuation=grade)))
+        assert report_presentation.esc(grade["reason"]) in report._report_limits(run)
 
 
 @pytest.mark.parametrize(

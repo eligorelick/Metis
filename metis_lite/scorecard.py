@@ -16,6 +16,7 @@ from . import captive_finance, input_confidence, run_settings, scenario_model, s
 from .binding import authorities
 from .figures import Row, cik
 from .financial_factors import (
+    BOUGHT_GROWTH,
     NOTES,
     Facts,
     Unavailable,
@@ -29,7 +30,7 @@ from .financial_factors import (
 from .market import TECHNICAL_HISTORY_DAYS, accepted_snapshot, annual_window, report_day
 from .market_yahoo import MarketError
 from .reader import primary_rows
-from .reference_data import SCORECARD_RUBRIC, bank_method
+from .reference_data import REPORT_LABELS, SCORECARD_RUBRIC, bank_method
 from .scorecard_types import (
     BusinessGrade,
     FinancialFactor,
@@ -223,8 +224,9 @@ def _market_measures(price: Row) -> dict[str, MarketMeasure]:
 
 
 def _market_score(
-    company: Row, valuation: Row, price: Row, history: list[Row], route_name: str, fact_ids: set[str]
-) -> dict[str, MarketGrade]:
+    company: Row, valuation: Row, price: Row, history: list[Row], route_name: str, fact_ids: set[str],
+    *, bought_growth: bool = False,
+) -> dict[str, MarketGrade]:  # fmt: skip
     try:
         cutoff = report_day(company)
     except MarketError as exc:
@@ -276,6 +278,8 @@ def _market_score(
         reasons = [
             f"The valuation letter would be {other} instead of {letter} if filed long-term investments that the model leaves out, carried at ${omitted['per_share']:,.2f} a share before tax, were added."
         ]
+    elif measured_base and bought_growth and letter != "F":  # the values can only be too high, so an F stands
+        reasons = [REPORT_LABELS["bought_growth"]]
     elif measured_base:
         days = abs((_date(quote_date) - _date(anchor)).days)
         reason = VALUATION_RULE
@@ -476,6 +480,7 @@ def build(
         reason = f"Only {observed_fundamentals} of the {len(financial)} financial factors could be measured, and a business grade needs at least {required}."
     business = BusinessGrade(**aggregate, reason=reason)
     fact_ids = {r["id"] for r in facts.rows if not r.get("confidence_blocker")}
+    bought = not bank and any(r.startswith(BOUGHT_GROWTH) for r in financial[0]["unavailable"])  # growth comes first
     return Scorecard(
         schema_version=1, rubric_version=VERSION, status="calculated",
         cik=facts.cik, ticker=company.get("ticker"), as_of=company["as_of"], cutoff=company.get("cutoff") or company["as_of"],
@@ -483,7 +488,8 @@ def build(
         fiscal_year_end=facts.annual[-1] if facts.annual else None,
         business=business, qualitative_history=(evidence_history or {}).get("coverage", {}),
         fundamentals=_summary(financial, allowed=sufficient), factors=[*financial, *families],
-        market=_market_score(company, valuation or {}, price or {}, market_history or [], route_name, fact_ids),
+        market=_market_score(company, valuation or {}, price or {}, market_history or [], route_name, fact_ids,
+                             bought_growth=bought),
         rubric={"bands": BANDS, **method, "reuse": method["reuse"].copy()},
     )  # fmt: skip
 

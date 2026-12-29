@@ -476,6 +476,7 @@
     "Three-year (operating cash flow - cash capex) / common earnings": "Three-year free cash flow as a share of common earnings"
   },
   "readable_reasons": [
+    "The forecast's sales growth includes acquired sales",
     "Common shares on the ",
     "Filed shares times the ",
     "Uncertainty in borrowing cost ",

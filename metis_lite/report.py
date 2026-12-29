@@ -546,10 +546,10 @@ def _report_limits(run: Row) -> list[str]:
         hidden = letter.get("status") != "graded"  # the values are hidden with the letter
         reasons = letter.get("unavailable", []) if hidden else []
         limits.extend(map(esc, dict.fromkeys([*reasons, *run["valuation"].get("case_problems", {}).values()])))
-        if not hidden and any(reason.startswith(BOUGHT_GROWTH) for reason in refusals):
-            limits.append(REPORT_LABELS["bought_growth"])
         if not hidden and run["valuation"].get("method", "").startswith("discounted"):
             limits.append(REPORT_LABELS["range_record"])
+            if any(reason.startswith(BOUGHT_GROWTH) for reason in refusals):
+                limits.append(REPORT_LABELS["bought_growth"])
     for missing in run.get("missing", []):
         if missing.startswith("a comparison table"):
             limits.append("A verified peer comparison is unavailable.")

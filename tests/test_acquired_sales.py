@@ -2,7 +2,7 @@
 
 import pytest
 
-from metis_lite import report, report_presentation
+from metis_lite import report, report_presentation, scorecard
 from metis_lite.reference_data import REPORT_LABELS
 from metis_lite.scorecard import build
 from metis_lite.scorecard_inputs import SCORECARD_TAGS
@@ -127,6 +127,19 @@ def test_the_report_gives_the_true_reason_and_warns_of_high_values_only_for_file
     card = {"business": {"status": "graded", "letter": "B", "reason": ""}, "factors": [factor]}
     said = report_presentation.business_note(card)
     assert "missing" not in said and "a rule withholds the growth grade" in said
-    run = {"company": {"as_of": "2026-12-02"}, "valuation": {"schema_version": "m4", "scenarios": {"base": {}}},
-           "scorecard": {**card, "market": {"valuation": {"status": "graded"}}}}  # fmt: skip
+    run = {"company": {"as_of": "2026-12-02"}, "scorecard": {**card, "market": {"valuation": {"status": "graded"}}}}
+    run["valuation"] = {"schema_version": "m5", "scenarios": {"base": {}}, "method": "discounted cash flow to the firm"}
     assert (REPORT_LABELS["bought_growth"] in report._report_limits(run)) == bought
+
+
+@pytest.mark.parametrize(
+    ("percent", "company", "told"),
+    [(20, COMPANY, True), (2, COMPANY, False), (40, BANK, False)],
+    ids=["may-be-bought", "small", "bank-values-use-no-sales"],
+)
+def test_the_valuation_letter_is_told_when_the_growth_may_have_been_bought(monkeypatch, percent, company, told):
+    seen = []
+    monkeypatch.setattr(scorecard, "_market_score", lambda *a, bought_growth: seen.append(bought_growth) or {})
+    extra = [fig("noninterest_income", LAST, 130e9)] if company is BANK else []
+    growth(*extra, paid("acquisition_payments", LAST, percent), company=company)
+    assert seen == [told]
