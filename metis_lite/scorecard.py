@@ -206,7 +206,6 @@ def _market_score(
         return _graded_market(_market_measures(dict(error=str(exc), history_error=str(exc))))
     ticker = company.get("ticker")
     quote_date = price.get("date", "")
-    base = valuation.get("scenarios", {}).get("base", {})
     anchor = valuation.get("discount_anchor") or valuation.get("valuation_date", "")  # the day the values apply to
     ref: Row = next((row for row in valuation.get("calcs", []) if row["id"] == "value_per_share_base"), {})
     refs = ref.get("figure_inputs") or ref.get("inputs", [])
@@ -223,17 +222,17 @@ def _market_score(
     cap_check = input_confidence.capitalization_check(historical_shares, price) if comparable else "unavailable"
     market = _market_measures(price)
     card = market["valuation"]
+    cases = {case: row.get("per_share") for case, row in valuation.get("scenarios", {}).items()}
     usable_base = (
         valuation.get("ticker") == ticker
         and valuation.get("currency") == company.get("reporting_currency", "USD")
         and not problems
         and refs
         and set(refs) <= fact_ids
-        and _number(base.get("per_share"))
+        and _number(cases.get("base"))
         and bool(anchor)
         and _date(anchor) <= cutoff
     )
-    cases = {case: row.get("per_share") for case, row in valuation.get("scenarios", {}).items()}
     bear, middle, bull = _case_range(cases)
     omitted = bridge.get("omitted", {})  # filed investments that the values leave out
     raised = _case_range(omitted.get("cases", cases))
@@ -242,26 +241,27 @@ def _market_score(
     measured_base = (
         usable_base and comparable and rate.get("status") == "derived" and rate_usable and cap_check != "fail"
     )
+    reasons: list[str] = []
     if route_name == "research_only" or valuation.get("research_only"):
-        reason = valuation.get("research_only") or "Research-only valuation route."
-        card.update({"reason": reason, "unavailable": [reason]})
+        reasons = [valuation.get("research_only") or "Research-only valuation route."]
     elif usable_base and middle <= 0 and (raised[1] <= 0 or other == "F"):
         reason = "The base-case common equity value is zero or less, which earns an F."
         card.update({"status": "graded", "letter": "F", "reason": reason, "negative": [reason], "unavailable": []})
     elif measured_base and letter != other:
-        reason = f"The valuation letter would be {other} instead of {letter} if filed long-term investments that the model leaves out, carried at ${omitted['per_share']:,.2f} a share before tax, were added."
-        card.update({"reason": reason, "unavailable": [reason]})
+        reasons = [
+            f"The valuation letter would be {other} instead of {letter} if filed long-term investments that the model leaves out, carried at ${omitted['per_share']:,.2f} a share before tax, were added."
+        ]
     elif measured_base:
         days = abs((_date(quote_date) - _date(anchor)).days)
         reason = VALUATION_RULE
         stale_bridge = days > 120 or historical_shares.get("confidence") == "Estimated"
-        inputs = dict(price=price, per_share=base["per_share"], bear=bear, bull=bull, model_date=anchor, raised=[*raised],
+        inputs = dict(price=price, per_share=middle, bear=bear, bull=bull, model_date=anchor, raised=[*raised],
                       missing_cases=[case for case in ("lower", "upper") if cases.get(case) is None],
                       figure_inputs=refs, capitalization_check=cap_check, balance_to_close_days=days,
                       bridge_comparability="Estimated" if stale_bridge else "Standard",
                       measurement_confidence="Estimated" if valuation.get("estimates") else confidence)  # fmt: skip
         card.update({
-            "status": "graded", "letter": letter, "coverage": 100, "value": price["price"] / base["per_share"],
+            "status": "graded", "letter": letter, "coverage": 100, "value": price["price"] / middle,
             "price_date": quote_date, "market_basis": price["share_basis"], "reason": reason, "unavailable": [],
             "positive": [reason] if letter in "AB" else [],
             "negative": [reason] if letter in "DF" else [],
@@ -275,8 +275,8 @@ def _market_score(
             reasons.append(rate.get("reason") or "The company-specific market discount rate is unavailable.")
         if price.get("error"):
             reasons.append(price["error"])
-        if unique := list(dict.fromkeys(reasons)):
-            card.update({"reason": " ".join(unique), "unavailable": unique})
+    if unique := list(dict.fromkeys(reasons)):
+        card.update({"reason": " ".join(unique), "unavailable": unique})
     for reason in valuation.get("case_problems", {}).values():
         card["reason"] += " " + reason
         card["unavailable"].append(reason)
@@ -296,20 +296,7 @@ def _graded_market(market: dict[str, MarketMeasure]) -> dict[str, MarketGrade]:
     return graded
 
 
-def _factor_evidence(
-    key: str, features: Row, facts: Facts, label: str, value: float | None, score: float | None
-) -> list[Row]:
-    applicable_features = scorecard_evidence.FACTOR_FEATURES.get(key, ())
-    evidence = [f for kind in applicable_features for f in features.get(kind, [])]
-    facts.notes.extend(f["reason"] for f in evidence)
-    if score is not None and value is not None and score != 50:
-        notes = facts.positives if score > 50 else facts.negatives
-        notes.append(f"{label} measured {value:.4g}% and earned {score:.4g} points before weighting.")
-    return evidence
-
-
 def _financial_factor(
-    company: Row,
     facts: Facts,
     calcs: list[Row],
     features: Row,
@@ -328,10 +315,10 @@ def _financial_factor(
     try:
         if route_name == "research_only" and key not in ROUTE_NEUTRAL:
             raise Unavailable("An applicable sector-specific financial rubric is unavailable.")
-        if key == "capital_allocation" and str(company.get("sic", "")) in EQUITY_FUNDED_SIC:
+        if key == "capital_allocation" and str(facts.company.get("sic", "")) in EQUITY_FUNDED_SIC:
             raise Unavailable("This kind of company funds itself by issuing shares, so share growth isn't dilution.")
         if not bank and key == "profitability":
-            value, label, knots, measurement = _operating_profitability(company, facts)
+            value, label, knots, measurement = _operating_profitability(facts)
         else:
             value, cap = _measure(key, bank, facts, features)
             if facts.alternate_label:
@@ -363,7 +350,11 @@ def _financial_factor(
     ):
         label = INDUSTRIAL_BALANCE
     reason = refusal or label + "."
-    evidence = _factor_evidence(key, features, facts, label, value, score)
+    evidence = [f for kind in scorecard_evidence.FACTOR_FEATURES.get(key, ()) for f in features.get(kind, [])]
+    facts.notes.extend(f["reason"] for f in evidence)
+    if score is not None and value is not None and score != 50:
+        notes = facts.positives if score > 50 else facts.negatives
+        notes.append(f"{label} measured {value:.4g}% and earned {score:.4g} points before weighting.")
     shown_inputs = [_raw(r) for r in facts.used.values()]
     confidence = input_confidence.weakest(r["confidence"] for r in shown_inputs)
     if key == "balance_sheet" and facts.balance_estimated:
@@ -443,7 +434,7 @@ def build(
         prior = {}
     qual = scorecard_evidence.qualitative(company, sources or {}, claims or [], prior, evidence_history)
     financial = [
-        _financial_factor(company, facts, calcs, features, route_name, key, label, knots, weight)
+        _financial_factor(facts, calcs, features, route_name, key, label, knots, weight)
         for (key, (label, knots)), weight in zip(rubric.items(), FINANCIAL_WEIGHTS, strict=True)
     ]
     families = _qualitative_families(qual)

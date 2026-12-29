@@ -490,15 +490,15 @@ def _refuse_bought_growth(f: Facts, findings: list[Row], bank: bool) -> None:
                        f"the fiscal year ended {end}, below the {ACQUISITION_MATERIALITY:g}% materiality threshold.")  # fmt: skip
 
 
-def _operating_profitability(company: Row, facts: Facts) -> tuple[float, str, tuple[float, ...], Row]:
+def _operating_profitability(facts: Facts) -> tuple[float, str, tuple[float, ...], Row]:
     end = facts.dates(1)[0]
     revenue = facts.comparable_revenue([end])[0]
     operating = facts.latest(facts.consolidated("operating_income", end), "operating income", end)
     _match_flows([operating, revenue])
     value = _ratio(operating["value"], revenue["value"])
     details: Row = {"method": "reported_operating_margin", "period_end": end}
-    cohort = SECTOR_NORMS.get(str(company.get("sic", "")))
-    if not cohort or company["as_of"][:10] < "2026-02-01":
+    cohort = SECTOR_NORMS.get(str(facts.company.get("sic", "")))
+    if not cohort or facts.company["as_of"][:10] < "2026-02-01":
         return value, "Reported operating margin (general anchors)", (-10, 0, 8, 18, 55), details
     m = cohort["margin"]
     details.update(
