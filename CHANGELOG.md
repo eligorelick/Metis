@@ -33,6 +33,7 @@
 - A good finding filed under two evidence areas now counts in one of them. Before, it left both areas without a grade. Several findings of one direction from one web page count as one in competitive advantage.
 - A share count filed at the wrong scale, such as 716.4 shares for 716.4 million, is no longer used in values, grades or tables.
 - One adverse evidence area no longer gives competitive advantage an F while the other two are unknown. Its findings are still shown.
+- An unfinished report whose values or grades came from earlier rules is valued and graded again when it resumes, and keeps its research. A finished one keeps its published file.
 - The same operating margin earns the same profitability grade in every industry except general merchandise and food stores, and the report names the scale. Software, chip, machinery and car companies had scales of their own that similar companies under a neighboring industry code did not get.
 - Every report shows all of its sections. A section without checked text says so, and **Limits of this report** names each subject, such as debt or upcoming events, for which the report shows no checked fact.
 

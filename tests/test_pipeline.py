@@ -137,7 +137,7 @@ def test_layout_refuses_a_run_saved_by_an_earlier_method_in_plain_words(tmp_path
     (run / "company.json").write_text(json.dumps({"ticker": "EXM", "as_of": "2026-11-17"}), encoding="utf-8")
     (run / "valuation.json").write_text(json.dumps({"schema_version": "m3-3"}), encoding="utf-8")
     (run / "scorecard.json").write_text(json.dumps({"status": "calculated", "rubric_version": "0.8"}), encoding="utf-8")
-    with pytest.raises(RuntimeError, match="earlier valuation method. Use a new directory for a fresh report"):
+    with pytest.raises(RuntimeError, match="earlier valuation method. Run the report again"):
         pipeline.layout(run)
 
 

@@ -904,7 +904,7 @@ def test_selects_one_total_revenue_concept_before_filing_dates():
     income = _years_of("operating_income", (10.9, 11.9, 13))
     result = build(COMPANY, total + contracts + [revision, *income], [])
     growth = factors(result)["growth"]
-    assert result["rubric_version"] == "1.0"
+    assert result["rubric_version"] == scorecard.VERSION
     assert growth["value"] == pytest.approx(100 * (1.3 ** (1 / 3) - 1))
     assert [row["value"] for row in growth["inputs"]] == [100, 109, 119, 130]
     assert "revision" in " ".join(growth["notes"])

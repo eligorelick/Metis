@@ -4,7 +4,7 @@
 
 The report list and sidebar summarize the missing check. **Limits of this report** gives more detail. A report can keep hundreds of claims and still lack a required calculation. A withheld grade can also appear in a completed report when the method permits it. The app reopens an existing report for the same ticker and local date. Start a report on a new date to run the current method. Earlier published reports keep their original results.
 
-Métis checks the contents of newly published HTML against a SHA-256 digest when you reopen the report. Older files retain their original checks. The optional `layout` command uses the current code to rebuild a report from saved evidence. If the report uses an earlier publication format and Métis cannot reproduce the valuation or grades, it leaves the published report in place. When the current format is rebuilt with changed inputs, it withholds unverifiable results. A filing reader or valuation method from an earlier version can also prevent a rebuild.
+Métis checks the contents of newly published HTML against a SHA-256 digest when you reopen the report. Older files retain their original checks. The optional `layout` command uses the current code to rebuild a report from saved evidence. If the report uses an earlier publication format and Métis cannot reproduce the valuation or grades, it leaves the published report in place. When the current format is rebuilt with changed inputs, it withholds unverifiable results. A filing reader, valuation method or grading rules from an earlier version can also prevent a rebuild. The published report then stays as it is, and Métis says so.
 
 ### When comparisons are unavailable
 
@@ -110,4 +110,4 @@ A weakness reported in a company filing stays in the leadership grade, in this r
 
 If the Claude subscription reaches an included usage limit or signs out during any stage, including the filing readers, the report pauses without spending beyond the subscription and resumes with its saved work once the limit resets or you sign in again. A billing-route, overage, account-change, or archive-integrity stop still ends that run permanently; start a new report to continue. Output that was cut off or cannot be read is an ordinary failure and the step can be tried again, unless the damaged text shows paid use.
 
-A report started on an earlier version of Métis and resumed on a later one can publish with its grades or valuation withheld, and pays for both filing readers again. Start such a report afresh. Finished reports from an earlier version open as they were saved.
+A report started on an earlier version of Métis and resumed on a later one keeps its research. When the valuation method or the grading rules have changed since, Métis works out its values and grades again and writes its text again. It can also pay for both filing readers again. Finished reports from an earlier version open as they were saved.
