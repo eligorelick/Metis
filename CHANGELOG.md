@@ -29,6 +29,12 @@
 
 ### Fixes
 
+- Charts draw every bar after a year with a loss, and two dates in the same year get different labels.
+- A table no longer disappears because Métis rewrote an amount in another scale. A refused table heading or row label is named in the repair request instead of the cells under it. The “Next results release” row stays, with a dash when no date is supported.
+- Each rule that withholds a grade or value gives its own reason. When only the bear or bull case is missing, the report and the report list say so instead of calling the whole valuation unavailable.
+- The search of filings for leadership weaknesses also finds fines in other currencies, penalties, consent decrees, prosecution and integrity agreements, warning letters, votes written as words, shares without votes, staggered boards and controls that were not effective.
+- A true statement stays in the research when the checker refuses only its scorecard label. It cannot support a grade.
+- On Windows, two reports that download filings at the same moment no longer stop with a permission error.
 - Updating Métis while it is open no longer empties the model lists in Settings. The running app keeps the page it started with, and opening Métis again replaces it with the new version. Open pages then reload, and a report in progress keeps running. An app that was updated but not opened again asks for that before it starts a report.
 - A version from before this change can't be replaced this way, so the new one opens at the next address, such as `http://127.0.0.1:8643/`. Settings at the old address says so.
 - Opening Métis several times at once leaves one copy running. On Windows, two or three could share one address. When another program has the address, Métis opens at the next one.
