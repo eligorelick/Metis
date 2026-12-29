@@ -275,19 +275,19 @@ def test_peer_selection_and_saved_reports_count_distinct_issuers(tmp_path, monke
         for i, t in enumerate(symbols)
     ]
     reports = {t: {"ticker": t, "cik": cik} for t, cik in zip(symbols, [1, "0000000001", 2, 2, 3, 4], strict=True)}
-    calls = []
+    saved_reports = []
 
-    def add_rival(ticker, *args, **kwargs):
-        calls.append(ticker)
-        return reports[ticker]
+    def find_rival(name, ticker, *args, **kwargs):
+        return {"report": reports[ticker]}
 
     (tmp_path / "agents").mkdir()
     (tmp_path / "agents/peers.json").write_text(json.dumps({"rivals": named}), encoding="utf-8")
-    monkeypatch.setattr(pipeline.sec, "add_rival", add_rival)
+    monkeypatch.setattr(pipeline.sec, "find_rival", find_rival)
+    monkeypatch.setattr(pipeline.sec, "add_rival", lambda report, *_: saved_reports.append(report["ticker"]))
     monkeypatch.setattr(pipeline, "MAX_RIVALS", 3)
     chosen = pipeline.pick_rivals(tmp_path, company, tmp_path, lambda *_: None)
     assert [r["ticker"] for r in chosen] == ["PRA", "NEXT", "LAST"]
-    assert "EXM.B" not in calls
+    assert saved_reports == ["PRA", "NEXT", "LAST"]  # one annual report per issuer, none of the company itself
     saved = [dict(r, report=reports[r["ticker"]]) for r in named]
     (tmp_path / "rivals.json").write_text(json.dumps(saved), encoding="utf-8")
     assert [r["ticker"] for r in pipeline.pick_rivals(tmp_path, company, tmp_path, print)] == ["PRA", "NEXT", "LAST"]
@@ -768,15 +768,17 @@ def test_sec_outage_for_one_rival_does_not_stop_the_run(tmp_path: Path, monkeypa
     (tmp_path / "agents" / "peers.json").write_text(json.dumps({"rivals": named}), encoding="utf-8")
     report = {"ticker": "LSTD", "filed": "2026-02-01"}
 
-    def add_rival(ticker: str, *_: Any, **__: Any) -> dict[str, Any]:
+    def find_rival(name: str, ticker: str, *_: Any, **__: Any) -> dict[str, Any]:
         if not ticker:
             raise ConnectionError("The SEC could not provide the address (<HTTPError 500>)")
-        return report
+        return {"report": report}
 
-    monkeypatch.setattr(pipeline.sec, "add_rival", add_rival)
+    monkeypatch.setattr(pipeline.sec, "find_rival", find_rival)
+    monkeypatch.setattr(pipeline.sec, "add_rival", lambda *_: None)
     logged: list[str] = []
     rivals = pipeline.pick_rivals(tmp_path, {"ticker": "EXM", "as_of": "2026-11-30"}, tmp_path, logged.append)
     assert [(r["name"], r["report"]) for r in rivals] == [("Listed Rival Inc.", report), ("Private Rival", None)]
+    assert rivals[1]["no_report"] == "download"
     assert any("Private Rival" in line and "HTTPError 500" in line for line in logged)
 
 
@@ -785,9 +787,10 @@ def test_local_file_error_while_saving_a_rival_stops_the_run(tmp_path: Path, mon
     named = [{"name": "Listed Rival Inc.", "ticker": "LSTD", "basis": "named as a competitor elsewhere", "claim": "C1"}]
     (tmp_path / "agents" / "peers.json").write_text(json.dumps({"rivals": named}), encoding="utf-8")
 
-    def add_rival(*_: Any, **__: Any) -> dict[str, Any]:
+    def add_rival(*_: Any, **__: Any) -> None:
         raise PermissionError(13, "Access is denied")
 
+    monkeypatch.setattr(pipeline.sec, "find_rival", lambda *_, **__: {"report": {"ticker": "LSTD", "cik": 9}})
     monkeypatch.setattr(pipeline.sec, "add_rival", add_rival)
     with pytest.raises(PermissionError):  # not a download failure: the rival must not be recorded as having no filing
         pipeline.pick_rivals(tmp_path, {"ticker": "EXM", "as_of": "2026-11-30"}, tmp_path, lambda *_: None)

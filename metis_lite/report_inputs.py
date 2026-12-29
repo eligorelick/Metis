@@ -23,21 +23,28 @@ def read(path: Path, default: Any = None) -> Any:
 
 
 def distinct_rivals(company: Row, candidates: Iterable[Row]) -> Iterator[Row]:
-    """Keep the first eligible peer per issuer, including when replaying older research."""
+    """One row per issuer without the subject company. A repeated issuer adds its naming claims to its first row."""
     listings = [company["ticker"], *(company.get("listed_tickers") or [])]
-    tickers = {ticker.upper().replace(".", "-") for ticker in listings}
-    issuers = {filing_figures.cik(company.get("cik"))}
-    names = {str(company.get("name", "")).casefold()}
+    seen: dict[tuple[str, str], Row] = {("ticker", ticker.upper().replace(".", "-")): {} for ticker in listings}
+    seen |= {("cik", filing_figures.cik(company.get("cik"))): {}, ("name", str(company.get("name", "")).casefold()): {}}
+    rows = []
     for peer in candidates:
-        ticker = peer["ticker"].upper().replace(".", "-")
         cik = filing_figures.cik((peer.get("report") or {}).get("cik"))
-        name = peer["name"].casefold()
-        if (ticker and ticker in tickers) or (cik in issuers if cik else name in names):
-            continue
-        tickers.add(ticker)
-        issuers.add(cik)
-        names.add(name)
-        yield peer
+        keys = [("ticker", peer["ticker"].upper().replace(".", "-")), ("cik", cik), ("name", peer["name"].casefold())]
+        same = next((seen[key] for key in (keys[:2] if cik else keys) if key[1] and key in seen), None)
+        if same is None:
+            rows.append({**peer, "named": [*peer["named"]]} if "named" in peer else peer)
+            seen |= dict.fromkeys(keys, rows[-1])
+        elif "named" in same:
+            same["named"] += peer["named"]
+    return iter(rows)
+
+
+def named_rivals(company: Row, rivals: Iterable[Row], kept: Iterable[Row]) -> Iterator[Row]:
+    """Rivals that a kept claim still names, each under the strongest basis that is left."""
+    ids = {row["id"] for row in kept}
+    left = ((r, [n for n in r.get("named", [r]) if n["claim"] in ids]) for r in rivals)  # older runs saved one claim
+    return distinct_rivals(company, ({**r, **names[0]} for r, names in left if names))
 
 
 cached_price = partial(market.scorecard_price, materialize=False)

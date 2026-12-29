@@ -175,6 +175,8 @@ def _year_measures(
 def _price_to_earnings(issuer: Row, rows: list[Row], snap: Row, figs: list[Row], company: Row) -> Row | None:
     ticker = issuer["ticker"]
     mine = ticker == company["ticker"]
+    if (issuer if mine else issuer.get("report") or {}).get("depositary"):
+        return None  # the price is for one depositary share, the earnings for one ordinary share
     record = snap if mine else snap["comparisons"].get(ticker, {})
     annual = [f for f in figs if f["period_type"] == "fiscal_year" and f["company"] == ("" if mine else ticker)]
     fiscal = (issuer.get("report") or {}).get("period") or max((f["period_end"] for f in annual), default="")

@@ -289,11 +289,15 @@ def parse_number(text: str) -> float | None:
     return -v if neg else v
 
 
+def name_pattern(name: str) -> str:
+    """Match a company name whatever punctuation a filing prints between its words."""
+    return r"\b" + r"[^\w\n]{0,3}".join(map(re.escape, re.findall(r"\w+", name))) + r"\b"
+
+
 def display_name(name: str, filing: str = "") -> str:
     """Write an SEC company name the way its own filing most often does, else with conventional capitals."""
     name = re.sub(r"\s*/[A-Z]{2,}/?$", "", name.strip())
-    words = r"[^\w\n]{0,3}".join(map(re.escape, re.findall(r"\w+", name)))
-    written = [s for s in re.findall(rf"\b{words}\b\.?", filing, re.I) if s not in (s.upper(), s.lower())]
+    written = [s for s in re.findall(rf"{name_pattern(name)}\.?", filing, re.I) if s not in (s.upper(), s.lower())]
     if written or name != name.upper():
         return max(written, key=written.count) if written else name
     small = ("OF", "AND", "THE", "FOR")

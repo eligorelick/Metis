@@ -443,22 +443,20 @@ def test_rival_lookup_stops_on_a_refusal_and_skips_only_an_unknown_company(
 ) -> None:
     monkeypatch.setenv("EDGAR_CONTACT", "Test test@example.com")
 
-    def refused(*_: Any) -> int:
+    def refused(*_: Any) -> Any:
         raise sec.SecRefused("HTTP 403")
 
-    def unknown(_client: Any, ticker: str) -> int:
-        raise RuntimeError(f"No company found for ticker {ticker}.")
-
+    monkeypatch.setattr(sec, "ticker_directory", lambda _: {"OTHR": (7, "Other Corp")})
     monkeypatch.setattr(sec, "lookup_cik_by_name", refused)
     with pytest.raises(sec.SecRefused):  # dropping the rival would hide the refusal and repeat it for the next one
-        sec.add_rival("", tmp_path, tmp_path, lambda *_: None, name="Private Rival")
-    monkeypatch.setattr(sec, "lookup_cik", refused)
-    with pytest.raises(sec.SecRefused):
-        sec.add_rival("LSTD", tmp_path, tmp_path, lambda *_: None, name="Listed Rival Inc.")
-    monkeypatch.setattr(sec, "lookup_cik", unknown)
+        sec.find_rival("Private Rival", "", tmp_path, lambda *_: None)
     monkeypatch.setattr(sec, "lookup_cik_by_name", lambda *_: None)
-    assert sec.add_rival("NOPE", tmp_path, tmp_path, lambda *_: None) is None
-    assert sec.add_rival("", tmp_path, tmp_path, lambda *_: None, name="Private Rival") is None
+    for ticker in ("NOPE", ""):
+        found = sec.find_rival("Private Rival", ticker, tmp_path, lambda *_: None)
+        assert (found["ticker"], found["report"], found["no_report"]) == (ticker, None, "filing")
+    monkeypatch.setattr(sec, "ticker_directory", refused)
+    with pytest.raises(sec.SecRefused):
+        sec.find_rival("Listed Rival Inc.", "LSTD", tmp_path, lambda *_: None)
 
 
 def test_missing_sec_document_is_not_retried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

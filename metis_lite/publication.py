@@ -10,7 +10,7 @@ from . import figures as filing_figures
 from .figures import Row
 from .filing_types import archive_cik
 from .reference_data import FILING_REFERENCE, REPORT_LABELS, company_playbook
-from .report_inputs import distinct_rivals
+from .report_inputs import distinct_rivals, named_rivals
 from .report_inputs import read as _read
 from .source_records import SourceIndex
 from .storage import write_bytes
@@ -25,12 +25,13 @@ KEY_METRICS: dict[str, list[str]] = FILING_REFERENCE["key_metrics"]
 def rival_table(company: Row, rivals: list[Row], kept: list[Row], calcs: list[Row], figs: list[Row]) -> list[Row]:
     """The company and its named rivals on the same measures. Cells hold (text, cites); empty when not found."""
     by_calc = {k["id"]: k for k in calcs}
-    ids = {it["id"] for it in kept}
 
-    def calc_cell(cid: str | None, missing: str = "") -> Row:
-        """Render a rival table cell from a bound calculation ID."""
-        k = by_calc.get(cid or "")
-        return {"text": k["display"], "cites": ["calc:" + k["id"]]} if k else {"text": missing, "cites": []}
+    def calc_cell(cid: str, missing: str = "") -> Row:
+        """Render a rival table cell from a bound calculation ID, with any note its label calls for."""
+        if not (k := by_calc.get(cid)):
+            return {"text": missing, "cites": []}
+        notes = [note for sign, note in REPORT_LABELS["rival_notes"].items() if sign in k.get("label", "")]
+        return {"text": k["display"], "cites": ["calc:" + k["id"]], "notes": notes}
 
     bank = research.bank_method(company)  # a bank: revenue is net interest plus noninterest income
     margin = "net_margin" if bank else "operating_margin"
@@ -39,21 +40,18 @@ def rival_table(company: Row, rivals: list[Row], kept: list[Row], calcs: list[Ro
     last = max(periods, default="")
     own_rev = annual.get(last)
     rows = [{"name": company_name(company), "basis": {"text": "the company", "cites": []},
-             "revenue": calc_cell(f"total_revenue_{last}") if bank
-             else {"text": filing_figures.fmt(own_rev["value"], own_rev.get("currency") or "usd"), "cites": [own_rev["id"]]} if own_rev
-             else {"text": "", "cites": []},
+             "revenue": calc_cell(f"total_revenue_{last}") if bank or not own_rev
+             else {"text": filing_figures.fmt(own_rev["value"], own_rev.get("currency") or "usd"), "cites": [own_rev["id"]]},
              "growth": calc_cell(f"revenue_growth_{last}"), "margin": calc_cell(f"{margin}_{last}"), "year": last,
              "pe": calc_cell("price_to_earnings", "—"),
              "margin_kind": "Net margin" if bank else "Operating margin"}]  # fmt: skip
-    for r in distinct_rivals(company, (r for r in rivals if r["claim"] in ids)):
-        t = r["ticker"]
-        year = (r.get("report") or {}).get("period", "")
+    for r in named_rivals(company, rivals, kept):
+        t, year = r["ticker"], (r.get("report") or {}).get("period", "")
+        measures = {"revenue": "revenue", "growth": "revenue_growth", "margin": margin}
         label = f" (SEC CIK {t[3:]})" if t.startswith("CIK") else f" ({t})" if t else ""
         row = {"name": r["name"] + label,
                "basis": {"text": r["basis"], "cites": [r["claim"]]},
-               "revenue": calc_cell(f"rival_{t}_revenue_{year}" if year else None),
-               "growth": calc_cell(f"rival_{t}_revenue_growth_{year}" if year else None),
-               "margin": calc_cell(f"rival_{t}_{margin}_{year}" if year else None),
+               **{key: calc_cell(f"rival_{t}_{part}_{year}") for key, part in measures.items()},
                "pe": calc_cell(f"rival_{t}_price_to_earnings", "—"), "year": year}  # fmt: skip
         if row["revenue"]["cites"]:
             unit = by_calc[f"rival_{t}_revenue_{year}"].get("unit", "usd")
@@ -64,6 +62,16 @@ def rival_table(company: Row, rivals: list[Row], kept: list[Row], calcs: list[Ro
     return rows
 
 
+def left_out(run_dir: Path, company: Row, rivals: list[Row], table: list[Row]) -> list[tuple[str, str]]:
+    """The named rivals the table does not show, each with the key of its reason in the report labels."""
+    kept, shown = ({c for r in rows[1:] for c in r["basis"]["cites"]} for rows in (table, report.shown_rivals(table)))
+    named = [*named_rivals(company, rivals, [{"id": c} for c in kept]), *rivals]  # a kept claim speaks for its company
+    out = [(r["name"], "claim" if r["claim"] not in kept else r.get("no_report", "figures"))
+           for r in distinct_rivals(company, named) if r["claim"] not in shown]  # fmt: skip
+    return out + [(name, "limit") for name in _read(run_dir / LEFT_OUT, [])]
+
+
+LEFT_OUT = "rivals_left_out.json"  # named companies over the limit, found before their claims were checked
 PUBLICATION = "publication.json"
 VERSION = 8  # 6 added filing reader replay, 7 the published HTML digest, 8 one date for a valuation's inputs.
 COVERAGE = REPORT_LABELS["coverage_reasons"]

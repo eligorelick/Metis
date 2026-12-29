@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from . import reader, verify, writer
+from .report_inputs import named_rivals
 from .report_inputs import read as _read
 from .source_records import SourceIndex
 from .verify import write_json as _write
@@ -41,6 +42,11 @@ def review_context(company: Any, kept: Any, calcs: Any, val: Any, sources: Any, 
     return company, kept, calcs, val, verify.fingerprint(sources), rivals
 
 
+def named_to_writer(company: dict[str, Any], rivals: list[dict[str, Any]], kept: Any) -> list[dict[str, Any]]:
+    """Leave out a rival whose naming claim was refused. Older runs keep the list their finished review read."""
+    return list(named_rivals(company, rivals, kept)) if any("named" in r for r in rivals) else rivals
+
+
 def _judgment_review_context(
     inputs: tuple[Any, ...], draft: dict[str, Any], judgments: dict[str, Any]
 ) -> tuple[Any, ...]:
@@ -66,7 +72,7 @@ def _resume_writer_review(ticker: str, run_dir: Path, log: Any, record: Any) -> 
         return None
     val = _read(run_dir / "valuation.json", {})
     calcs = _read(run_dir / "calcs.json", []) + val.get("calcs", [])
-    rivals = _read(run_dir / "rivals.json", [])
+    rivals = named_to_writer(company, _read(run_dir / "rivals.json", []), kept)
     sources = reader.publication_sources(run_dir, company, items, verify.load_sources(run_dir))
     return review(run_dir, company, kept, calcs, val, sources, rivals, log, record, resume_digests=digests)
 

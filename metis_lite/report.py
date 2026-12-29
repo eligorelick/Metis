@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date
 from itertools import count
 from typing import Any
@@ -343,8 +343,8 @@ def shown_rivals(rows: list[Row]) -> list[Row]:
     return [r for i, r in enumerate(rows) if not i or any((r.get(k) or {}).get("cites") for k in measures)]
 
 
-def rival_block(rows: list[Row]) -> str:
-    """The company and its named rivals on the same measures."""
+def rival_block(rows: list[Row], left_out: Sequence[tuple[str, str]] = ()) -> str:
+    """The company and its named rivals on the same measures, with who is missing and why."""
     cols = [("revenue", "Revenue, latest year"), ("growth", "Growth"),
             ("margin", rows[0].get("margin_kind", "Operating margin") if rows else ""), ("pe", "P/E, latest close")]  # fmt: skip
     rows = shown_rivals(rows)
@@ -359,14 +359,21 @@ def rival_block(rows: list[Row]) -> str:
         year = f"<br><span class='note'>{esc('year to ' + r['year'])}</span>" if r["year"] else ""
         cells = "".join(_text_cell(r.get(k) or {}, numeric=True) for k, _ in cols)
         body += f"<tr><th scope='row'>{name}{year}</th>{cells}</tr>"
-    named: dict[str, list[str]] = {}
-    for r in rows[1:]:
-        named.setdefault(r["basis"]["text"], []).append(r["name"])
-    how = "; ".join(f"{', '.join(names)}: {basis}" for basis, names in named.items() if not numbers_in(basis))
-    basis = f"How each rival was identified: {esc(how)}. " if how else ""
+    note, why = "", REPORT_LABELS["rival_left_out"]
+    care = [(r["name"], said) for r in rows for key, _ in cols for said in (r.get(key) or {}).get("notes", [])]
+    for lead, pairs in (
+        ("How each rival was identified: ", [(r["name"], r["basis"]["text"]) for r in rows[1:]]),
+        ("Read with care: ", care),
+        ("Named rivals left out: ", [(name, why[reason]) for name, reason in left_out]),
+    ):
+        groups: dict[str, list[str]] = {}
+        for name, text in pairs:
+            groups.setdefault(text, []).append(name)
+        if said := "; ".join(f"{', '.join(names)}: {text}" for text, names in groups.items() if not numbers_in(text)):
+            note += f"{lead}{esc(said)}. "
     bank = REPORT_LABELS["bank_comparison"] if cols[2][1] == "Net margin" else ""
     return (f"<h3>The company and its named rivals</h3><div class='wrap'><table><thead><tr><th>Company</th>{head}</tr>"
-            f"</thead><tbody>{body}</tbody></table></div><p class='note'>{basis}Revenue, growth and margin come from "
+            f"</thead><tbody>{body}</tbody></table></div><p class='note'>{note}Revenue, growth and margin come from "
             f"each company's own annual report. {bank}{REPORT_LABELS['peer_comparison']}</p>")  # fmt: skip
 
 
@@ -600,7 +607,7 @@ def _narrative(run: Row, sections: list[Row]) -> list[str]:
                 f"<h3>{esc(t['title'])}</h3><div class='wrap'><table class='narrative-data'><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>"
             )
         if sec["key"] == "competitors":
-            body.append(rival_block(run.get("rival_table", [])))
+            body.append(rival_block(run.get("rival_table", []), run.get("left_out", [])))
         if sec["key"] == "financials":
             table = figures_table(run["figures"], calcs, ticker=c.get("ticker", ""))
             body.append("<h3>Key figures</h3>" + charts(run["figures"], calcs, bank_method(c)) + table)

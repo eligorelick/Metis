@@ -225,7 +225,7 @@ def write_review(run: Path, draft: dict, verdicts: dict) -> None:
         extras + val.get("calcs", []),
         val,
         verify.load_sources(run),
-        pipeline._read(run / "rivals.json", []),
+        pipeline.named_to_writer(company, pipeline._read(run / "rivals.json", []), kept),
     )
     pipeline._write(run / "writer.json", draft)
     pipeline._write(

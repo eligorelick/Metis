@@ -74,7 +74,7 @@
     ],
     "filing_items": "1 1A 7 I-2",
     "focus": "For each rival listed in the task, from its own annual report saved under sources/sec/ (rival-<TICKER>_ files): one claim on what it sells (\"question\": \"sells:<TICKER>\"), one on its strategy or latest move (\"question\": \"strategy:<TICKER>\"), each naming the rival. Also, where its report says so, what it says about competing with this company or in this company's market. For a rival with no saved report, give one claim on what it sells from an established web source, if one is found (\"question\": \"sells:<NAME>\").",
-    "tool_calls": 55,
-    "budget": 3.0
+    "tool_calls": 75,
+    "budget": 4.0
   }
 }

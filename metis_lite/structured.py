@@ -401,11 +401,13 @@ def _peer_rows(run: Path, cache: Path, cik: int, filing: FilingSource, bank: boo
     data = xbrl.extract(raw, filing["filed"], currency)
     current = filing["period"]
     years = [end for end in data["fiscal_years"] if end <= current][-2:]
-    metrics = ["net_interest_income", "noninterest_income", "net_income"] if bank else ["revenue", "operating_income"]
-    wanted = [(metric, "fiscal_year", end) for end in years for metric in metrics]
+    parts = ["net_interest_income", "noninterest_income", "net_income"] if bank else ["operating_income"]
+    wanted = [(metric, "fiscal_year", end) for end in years for metric in ("revenue", *parts)]
     wanted.extend((metric, "fiscal_year", current) for metric in ("net_income", "diluted_eps"))
     selected = _select_rows(_Rows(data), wanted, years, None, None) if current in years else []
-    source = f"sources/sec/peer-facts-{Path(filing['id']).stem}.txt"
+    if bank and any(metric == "net_interest_income" for metric, _, _ in selected):
+        selected = [row for row in selected if row[0] != "revenue"]  # a lender's revenue is built from its two parts
+    source = f"sources/sec/peer-facts-{Path(filing['id']).stem.partition('_item-')[0]}.txt"
     passages = {r["line"] for _, _, r in selected}
     passages.update(leaf["line"] for _, _, r in selected for leaf in r.get("derivation_rows", []))
     text = "\n".join([xbrl.HEADER, *sorted(passages)]) + "\n"

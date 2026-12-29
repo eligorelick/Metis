@@ -387,7 +387,19 @@
   },
   "tag_legend": "Tags: Verified, the same amount in a second filing, in a second independent reading or in a matching statement total; Calculated, a total of several filed lines; Estimated, rests on an approximation; Located by AI, found in the filing by an AI reader and checked; AI judgment, an assessment by the AI model that no filing states. Untagged figures are as filed or worked out from filed figures.",
   "bought_growth": "The forecast's sales growth includes acquired sales, and its new capital leaves out what was paid for them, so the values can be too high. The growth grade is withheld for the same reason.",
-  "peer_comparison": "Pay peers are named in the proxy statement for pay comparison. P/E is the last close by the cutoff divided by the latest fiscal year's diluted earnings per share. A dash means the measure was unavailable. P/E requires a comparable closing price, positive US dollar earnings per share and no subsequent split. A rival without any verified measure appears only in the text.",
+  "peer_comparison": "Pay peers are named in the proxy statement for pay comparison. P/E is the last close by the cutoff divided by the latest fiscal year's diluted earnings per share. A dash means the measure was unavailable. P/E requires a comparable closing price, positive US dollar earnings per share and no subsequent split, and there is none where the quoted share is a depositary share.",
+  "rival_notes": {
+    "revenue as filed": "revenue is the filed total, because no net interest income is reported, so it does not compare directly with a bank",
+    "53-week year": "one of the two years has an extra week, which moves growth by about two percentage points"
+  },
+  "rival_left_out": {
+    "claim": "the claim naming this rival did not pass the checks",
+    "limit": "over the limit of eight companies",
+    "ticker": "the ticker given could not be matched to the name",
+    "filing": "no annual report from the last fifteen months was found at the SEC",
+    "download": "the SEC filing could not be downloaded",
+    "figures": "no comparable figure could be verified"
+  },
   "bank_comparison": "For a bank, revenue is net interest income plus noninterest income. The margin uses net income. ",
   "sections": {
     "summary": "Summary",

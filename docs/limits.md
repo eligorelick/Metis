@@ -8,7 +8,7 @@ Métis checks the contents of newly published HTML against a SHA-256 digest when
 
 ### When comparisons are unavailable
 
-A second share class can leave the report with fewer distinct competitors. A peer may still appear without a multiple if its quote is stale or the share class, earnings or split history cannot be verified. A change of reporting currency prevents a direct growth comparison. Conflicting equity balances can leave a bank without calculated common equity growth or a valuation. The report can still show a return on equity that the bank disclosed directly.
+The comparison has at most eight rivals. A rival stays out of the table, and is named below it, when its ticker and name do not lead to one SEC filer, when it files no annual report with the SEC, or when it is a division of a larger filer. A second share class can leave the report with fewer distinct competitors. A peer may still appear without a multiple if its quote is stale or the share class, earnings or split history cannot be verified. A change of reporting currency prevents a direct growth comparison. Conflicting equity balances can leave a bank without calculated common equity growth or a valuation. The report can still show a return on equity that the bank disclosed directly.
 
 The latest saved close can be shown with its date even when the history is too short or too stale for a trend grade. A missing benchmark or dividend series can leave an individual measure blank. An incomplete dividend record does not establish that the company paid no dividends. When only diluted weighted-average shares support the calculation, market equity is an estimate because that share count covers a period.
 
@@ -80,7 +80,7 @@ The cash generation grade uses one scale across industries. The scorecard has no
 - Publication and retrieval dates are shown separately. A saved timestamp only records when the program obtained the page. In a current report an undated page can supply background, but cannot support a sentence about a grade or valuation case. An undated page saved more than a day after the report's date is not used. Reports with a historical cutoff exclude undated pages from the narrative.
 - A web page is dated from its own metadata or from a marked date close below its own headline. Dates elsewhere on the page, such as those of promoted stories, are not used. Metadata often holds the UTC day, so when the date line beside the headline is one day away, Métis uses the day the reader sees. When the two are further apart, when stories of different days share a page, or when a date is written in digits that could mean two days, such as 3/4/2026, the page stays undated. A page that shows its date only as plain text, with no metadata or time markup, also stays undated.
 - Each web page outside U.S. government sites can supply at most 40 quoted words. Further facts must come from other pages or the original publisher, so some market-share and competitor figures can be missing.
-- Peer P/E ratios divide each company's latest close by its last fiscal year's diluted earnings per share. Fiscal years end on different dates, and one-off gains or losses are not removed.
+- Peer P/E ratios divide each company's latest close by its last fiscal year's diluted earnings per share. Fiscal years end on different dates, and one-off gains or losses are not removed. A company whose quoted share is a depositary share shows no P/E, even when one depositary share equals one ordinary share.
 
 ## AI research and writing
 

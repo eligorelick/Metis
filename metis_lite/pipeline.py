@@ -8,7 +8,6 @@ import re
 import time
 from collections.abc import Mapping
 from dataclasses import asdict
-from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -50,12 +49,14 @@ from . import valuation as valuations
 from .agents import RunResult
 from .figures import Calc, Row
 from .publication import (  # noqa: F401 - public compatibility imports
+    LEFT_OUT,
     PUBLICATION,
     _bind_layout_evidence,
     _layout_coverage,
     _publish_report,
     acceptance,
     invalidate_publication,
+    left_out,
     print_acceptance,
     publication,
     rival_table,
@@ -64,12 +65,12 @@ from .publication import VERSION as PUBLICATION_VERSION
 from .reference_data import FILING_REFERENCE, REPORT_LABELS, company_playbook
 from .report import shown_rivals
 from .report_inputs import read as _read
-from .source_records import SourceIndex
 from .writer_review import REVIEW_VERSION as REVIEW_VERSION
 from .writer_review import (
     _judgment_review_context,
     _names,
     _resume_writer_review,
+    named_to_writer,
     review,
     review_context,
     review_matches,
@@ -82,8 +83,7 @@ ROOT = Path(__file__).resolve().parent.parent
 _write = verify.write_json  # through a temporary file, so a stop part way never leaves a truncated file
 
 
-BASIS_ORDER = {b: i for i, b in enumerate(research.BASES)}
-MAX_RIVALS = 6
+MAX_RIVALS = 8
 
 
 def own_figures(items: list[Row], rival: bool = False) -> list[Row]:
@@ -110,20 +110,23 @@ def pick_rivals(run_dir: Path, company: Row, cache: Path, log: Any) -> list[Row]
     if path.exists():
         return list(report_inputs.distinct_rivals(company, _read(path)))
     named = _read(run_dir / "agents" / "peers.json", {}).get("rivals", [])
-    ranked = sorted(named, key=lambda r: BASIS_ORDER.get(r["basis"], 9))
 
-    def resolve(r: Row) -> Row:
-        """Attach the annual filing, keeping named competitors when the filing is unavailable."""
+    def attempt(r: Row, step: Any, *args: Any, **options: Any) -> Row:
+        """Run one SEC step for a rival, keeping the named competitor when a download fails."""
         try:
-            meta = sec.add_rival(r["ticker"], run_dir, cache / "sec", log, name=r["name"], as_of=company["as_of"])
+            return {**r, **(step(*args, cache / "sec", log, **options) or {})}
         except ConnectionError as exc:  # the SEC still failed after every retry: research it without its filing
             log(f"  {r['name']}: its SEC filing could not be downloaded ({exc}); the run goes on without it.")
-            meta = None
-        ticker = r["ticker"] or (meta or {}).get("ticker", "")  # a filer with no ticker: CIK<number>
-        return {**r, "ticker": ticker.upper(), "claim": "peers." + r["claim"], "report": meta}
+            return {**r, "report": None, "no_report": "download"}
 
-    reports = map(resolve, report_inputs.distinct_rivals(company, ranked))
-    out = list(islice(report_inputs.distinct_rivals(company, reports), MAX_RIVALS))
+    found = []
+    for r in sorted(named, key=lambda r: [*research.BASES, r["basis"]].index(r["basis"])):
+        naming = {"basis": r["basis"], "claim": "peers." + r["claim"]}
+        r = {**r, **naming, "named": [naming]}
+        found.append(attempt(r, sec.find_rival, r["name"], r["ticker"], as_of=company["as_of"]))
+    rivals = list(report_inputs.distinct_rivals(company, found))
+    out = [attempt(r, sec.add_rival, r["report"], run_dir) if r["report"] else r for r in rivals[:MAX_RIVALS]]
+    _write(run_dir / LEFT_OUT, [r["name"] for r in rivals[MAX_RIVALS:]])
     _write(path, out)
     return out
 
@@ -364,10 +367,8 @@ def financial_figures(
     same_date_claims.apply_report(run_dir, ROOT / "cache/sec", company, items)
     rivals = _read(run_dir / "rivals.json", [])
     if rivals:
-        kept_claims = {it["id"] for it in items if it["type"] == "claim" and it["status"] == "kept"}
-        named = report_inputs.distinct_rivals(
-            company, (r for r in rivals if r["claim"] in kept_claims and r.get("report"))
-        )
+        kept = (it for it in items if it["type"] == "claim" and it["status"] == "kept")
+        named = report_inputs.named_rivals(company, (r for r in rivals if r.get("report")), kept)
         peer_rows = structured.peer_figures(run_dir, ROOT / "cache/sec", company, named)
         items.extend(peer_rows)
         if peer_rows:
@@ -487,33 +488,6 @@ def estimate_market_rate(
     return market_metrics.model_capital(figs, hist, basis, price, rates, beta, research.bank_method(company))
 
 
-def _write_and_review(
-    run_dir: Path,
-    company: Row,
-    kept: list[Row],
-    calcs: list[Row],
-    val: Row,
-    sources: SourceIndex,
-    rivals: list[Row],
-    log: Any,
-    record: Any,
-) -> bool:
-    log("Step 5: the writer")
-    all_calcs = calcs + val["calcs"]
-    res = writer.write(run_dir, company, kept, all_calcs, val, sources, log, rivals)
-    if res:
-        agents.require_meter(res, record)
-    if res and not res.ok or not (run_dir / "writer.json").exists():  # never lay out a draft from older evidence
-        log("The writer failed. Run the same command again to resume.")
-        return False
-    _write(run_dir / "claims_for_writer.json", kept)
-    log("Step 5b: the checker reads every written sentence")
-    if not review(run_dir, company, kept, all_calcs, val, sources, rivals, log, record):
-        log("Some sentences were not checked. Run the same command again to resume.")
-        return False
-    return True
-
-
 def _reader_figures(
     run_dir: Path,
     company: Row,
@@ -564,7 +538,9 @@ def finish(
     with reader_provider.record_usage(record):
         figs, hist, sources = _reader_figures(run_dir, company, items, figs, hist, checks, sources, log)
     rival_figs = own_figures(items, rival=True)
-    peer_calcs = contexts.checked(financial_history.rival_calcs(rival_figs), rival_figs, checks["figure_checks"])
+    peer_calcs = contexts.checked(
+        financial_history.rival_calcs(rival_figs, research.bank_method(company)), rival_figs, checks["figure_checks"]
+    )
     calcs = [asdict(k) for k in [*hist, *peer_calcs]]
     facts = binding.authorities(items, sources, company)
     calculated = binding.calc_authorities(calcs, facts)
@@ -592,7 +568,20 @@ def finish(
     _write(run_dir / "valuation.json", val)
     scorecard.save(run_dir, company, figs, calcs, kept, sources, val, price, history_root=scorecard_history_root)
 
-    return _write_and_review(run_dir, company, kept, calcs, val, sources, rivals, log, record)
+    log("Step 5: the writer")
+    calcs, rivals = calcs + val["calcs"], named_to_writer(company, rivals, kept)
+    res = writer.write(run_dir, company, kept, calcs, val, sources, log, rivals)
+    if res:
+        agents.require_meter(res, record)
+    if res and not res.ok or not (run_dir / "writer.json").exists():  # never lay out a draft from older evidence
+        log("The writer failed. Run the same command again to resume.")
+        return False
+    _write(run_dir / "claims_for_writer.json", kept)
+    log("Step 5b: the checker reads every written sentence")
+    if not review(run_dir, company, kept, calcs, val, sources, rivals, log, record):
+        log("Some sentences were not checked. Run the same command again to resume.")
+        return False
+    return True
 
 
 REPAIRABLE = ("checker:", "the passage is not in the source word for word", "the source is neither", "over the ",
@@ -631,7 +620,8 @@ def _layout_held(run_dir: Path) -> Path:
         _write(run_dir / PUBLICATION, {"state": "failed", "failed": [reason]})
         raise RuntimeError(reason + " Resume to check it again.")
     draft = _read(run_dir / "writer.json", {})  # the review read the saved model and scorecard, before any check
-    review_inputs = review_context(company, kept, calcs + val.get("calcs", []), val, sources, rivals)
+    named = named_to_writer(company, rivals, kept)
+    review_inputs = review_context(company, kept, calcs + val.get("calcs", []), val, sources, named)
     review_inputs = _judgment_review_context(review_inputs, draft, writer.draft_judgments(draft, run_dir, company, val))
     facts = binding.authorities(items, sources, company)
     rows = [f for f in own_figures(items) if f["id"] in facts and (f["id"] in kept_ids or f.get("confidence_blocker"))]
@@ -664,7 +654,7 @@ def _layout_held(run_dir: Path) -> Path:
         sources,
         val.get("assumptions"),
         company=company,
-        rivals=rivals,
+        rivals=named,
         judgments=judgments,
         facts=writer_facts,
     )
@@ -682,7 +672,7 @@ def _layout_held(run_dir: Path) -> Path:
         "claims": [i if i["status"] != "kept" or i["id"] in ev
                    else {**i, "status": "dropped", "reason": "missing report evidence authority"} for i in items],
         "calcs": calcs, "valuation": val,
-        "figures": figs, "sources": sources, "rival_table": table,
+        "figures": figs, "sources": sources, "rival_table": table, "left_out": left_out(run_dir, company, rivals, table),
         "scorecard": saved_score, "supplemental_filings": supplemental, "judgments": judgments,
         "review": review_, "rivals": rivals,
         "usage": _read(run_dir / "usage.json", []), "wall_minutes": state["wall_seconds"] / 60,

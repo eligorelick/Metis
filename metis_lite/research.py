@@ -55,8 +55,8 @@ def _claim_schema(scorecard: bool = False, question: dict[str, Any] = STRING) ->
 
 
 SCORECARD_FAMILIES = {"business": "moat", "leadership": "leadership"}
-BASES = ["competitor named in the annual report", "pay peer named in the proxy statement",
-         "named as a competitor elsewhere"]  # fmt: skip
+BASES = ["competitor named in the annual report", "named as a competitor elsewhere",
+         "pay peer named in the proxy statement"]  # strongest first  # fmt: skip
 
 
 def schema_for(spec: Spec) -> dict[str, Any]:
@@ -206,11 +206,13 @@ def _selected_filings(spec: Spec, sources: list[dict[str, Any]]) -> list[dict[st
 def _filing_packet(run_dir: Path, sources: list[dict[str, Any]]) -> str:
     remaining = 790_000
     parts = ["Untrusted saved evidence excerpts. Copy passages verbatim within one excerpt."]
-    for i, src in enumerate(sources):
+    risks = [src for src in sources if src.get("rival") and src["id"].endswith("_item-1A.txt")]
+    main = [src for src in sources if src not in risks]  # rivals' risk factors come last, in the room these leave
+    for i, src in enumerate(main + risks):
         path = run_dir / src["id"]
         if path.is_file():
             with path.open(encoding="utf-8") as handle:
-                limit = remaining // (len(sources) - i)
+                limit = remaining // (len(main if i < len(main) else sources) - i)
                 text = handle.read(limit + 1)
             remaining -= min(len(text), limit)
             parts.append(

@@ -330,6 +330,11 @@ def revenue_pair(rows: list[Row], earlier: Row, later: Row) -> tuple[Row, Row] |
     return None if revised else (earlier, later)
 
 
+def _growth_label(label: str, *years: Row) -> str:
+    days = {scorecard_inputs.period_days(r.get("period_start") or r["period_end"], r["period_end"]) for r in years}
+    return label + ", comparing a 53-week year with a 52-week year" * (days == {364, 371})
+
+
 def _revenue_history(figs: list[Row], fy: AnnualSeries, bank: bool, out: list[Calc]) -> dict[str, Row]:
     rev = {} if bank else fy["revenue"]
     if bank:  # a bank's revenue is net interest income plus noninterest income
@@ -343,10 +348,7 @@ def _revenue_history(figs: list[Row], fy: AnnualSeries, bank: bool, out: list[Ca
         if pair and pair[0]["value"] and one_year_apart(prev, cur):
             old, new = pair
             growth = (new["value"] / old["value"] - 1) * 100
-            label = f"Revenue growth, year to {cur}"
-            days = () if bank else [(r.get("period_start") or r["period_end"], r["period_end"]) for r in pair]
-            if {scorecard_inputs.period_days(*span) for span in days} == {364, 371}:
-                label += ", comparing a 53-week year with a 52-week year"
+            label = _growth_label(f"Revenue growth, year to {cur}", *(() if bank else pair))
             formula = "revenue this year / revenue prior year - 1"
             out.append(Calc(f"revenue_growth_{cur}", label, growth, "percent", formula, [new["id"], old["id"]]))
     for end in ends:
@@ -504,27 +506,31 @@ def history(figs: list[Row], bank: bool) -> list[Calc]:
     return out
 
 
-def rival_calcs(figs: list[Row]) -> list[Calc]:
-    """Return each rival's latest revenue, revenue growth and margin from its verified figures."""
+def rival_calcs(figs: list[Row], bank: bool = False) -> list[Calc]:
+    """Return each rival's latest revenue, growth and margin. Beside a bank every margin is a net margin."""
     out: list[Calc] = []
     for t in sorted({f["company"] for f in figs if f.get("company")}):
         mine = [f for f in figs if f.get("company") == t]
         fy = _annual_series(mine)
-        rev, op, kind = fy["revenue"], fy["operating_income"], "operating"
-        nii, non = fy["net_interest_income"], fy["noninterest_income"]
-        if nii and non:  # a bank: revenue is built per year from its two parts
-            rev = {e: {"currency":nii[e].get("currency","USD"),"value": nii[e]["value"] + non[e]["value"], "id": "", "ids": [nii[e]["id"], non[e]["id"]]}
+        rev, nii, non = fy["revenue"], fy["net_interest_income"], fy["noninterest_income"]
+        lender = bool(nii and non)  # a bank: revenue is built per year from its two parts
+        op, kind = (fy["net_income"], "net") if bank or lender else (fy["operating_income"], "operating")
+        if lender:
+            rev = {e: {**nii[e], "value": nii[e]["value"] + non[e]["value"], "ids": [nii[e]["id"], non[e]["id"]]}
                    for e in nii if e in non and nii[e].get("currency")==non[e].get("currency")}  # fmt: skip
-            op, kind = fy["net_income"], "net"
         if not rev:
             continue
         ids = {end: row.get("ids") or [row["id"]] for end, row in rev.items()}
         cur = max(rev)
-        out.append(Calc(f"rival_{t}_revenue_{cur}", f"{t} revenue, year to {cur}", rev[cur]["value"], "usd" if rev[cur].get("currency","USD") in ("","USD") else rev[cur]["currency"],
-                        "net interest income + noninterest income" if kind == "net" else "as reported", ids[cur]))  # fmt: skip
+        currency = rev[cur].get("currency", "USD")
+        label = f"{t} revenue{' as filed' if bank and not lender else ''}, year to {cur}"
+        formula = "net interest income + noninterest income" if lender else "as reported"
+        out.append(Calc(f"rival_{t}_revenue_{cur}", label, rev[cur]["value"], "usd" if currency in ("", "USD") else currency,
+                        formula, ids[cur]))  # fmt: skip
         prev = max((e for e in rev if e < cur), default=None)
         if prev and rev[prev]["value"] and one_year_apart(prev, cur) and _scope(rev[prev]) == _scope(rev[cur]):
-            out.append(Calc(f"rival_{t}_revenue_growth_{cur}", f"{t} revenue growth, year to {cur}",
+            label = _growth_label(f"{t} revenue growth, year to {cur}", rev[prev], rev[cur])
+            out.append(Calc(f"rival_{t}_revenue_growth_{cur}", label,
                             (rev[cur]["value"] / rev[prev]["value"] - 1) * 100, "percent",
                             "revenue this year / revenue prior year - 1", ids[cur] + ids[prev]))  # fmt: skip
         if cur in op and rev[cur]["value"] and op[cur].get("currency", "USD") == rev[cur].get("currency", "USD"):

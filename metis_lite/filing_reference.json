@@ -129,6 +129,13 @@
       "II"
     ]
   ],
+  "company_names": {
+    "noise": "\\([^)]*\\)|[/\\\\]\\s*[A-Z]{2,4}\\s*[/\\\\]?$|(?<=\\b\\w)\\.(?=\\w\\b)|'",
+    "legal_form": "\\b(inc|incorporated|corp|corporation|co|company|companies|llc|ltd|limited|lp|the|and|plc|ag|se|kgaa|nv|sa|asa|ab|oyj|spa)\\b",
+    "foreign_form": "(?!^)\\b(plc|ag|se|kgaa|nv|sa|asa|ab|oyj|spa)\\b",
+    "domestic_form": "\\b(inc|incorporated|llc)\\b",
+    "registered": "(?s)pursuant to Section\\s*12\\(b\\)(.*?)Section\\s*12\\(g\\)"
+  },
   "form_titles": {
     "10-K": "Annual report (10-K)",
     "10-Q": "Quarterly report (10-Q)",
