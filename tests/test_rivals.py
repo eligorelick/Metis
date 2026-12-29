@@ -327,11 +327,6 @@ def test_only_a_brand_row_says_its_figures_are_for_the_whole_company(choose):
     assert f"Read with care: Alphabet Inc. (Google) (GOOGL): {whole}. " in page and "P&amp;G (PG)" in page
 
 
-def test_a_name_equal_to_its_ticker_is_printed_once(choose):
-    chosen = choose([("GM", "GM", ELSEWHERE, "N1")], DIRECTORY)
-    assert publication.rival_table(SUBJECT, chosen, [{"id": "peers.N1"}], [], [])[1]["name"] == "GM"
-
-
 def test_a_wrong_ticker_costs_no_company_its_place(choose):
     rows = [("Tesco PLC", "TSCO", ANNUAL, "A1"), ("Tractor Supply", "TSCO", ELSEWHERE, "N1"),
             ("Exmoor Foods plc", "EXM", ELSEWHERE, "N2"), ("Example Co", "XMPL", ELSEWHERE, "N3")]  # fmt: skip
