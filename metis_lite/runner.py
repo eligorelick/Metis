@@ -32,8 +32,11 @@ STOP_PREFIXES = tuple(REPORT_LABELS["stop_messages"])
 
 
 def _stop_reason(lines: list[str]) -> str:
-    stops = (line.strip() for line in reversed(lines) if line.strip().startswith(STOP_PREFIXES))
-    return next(stops, "").removesuffix(" Run the same command again to resume.")
+    for line in reversed(lines):
+        text = line.strip()
+        if text.startswith(STOP_PREFIXES):
+            return text.removesuffix(" Run the same command again to resume.")
+    return ""
 
 
 def main(argv: list[str]) -> int:

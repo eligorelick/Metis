@@ -170,10 +170,11 @@ def _claude(
             timeout=TIMEOUT,
             reader=True,
         )
-    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
-        resumable = str(error) in (provider_auth.SIGNED_OUT, provider_auth.UNCHECKED)
-        if resumable and isinstance(error, provider_auth.IncludedUsageError):
+    except provider_auth.IncludedUsageError as error:
+        if str(error) in (provider_auth.SIGNED_OUT, provider_auth.UNCHECKED):
             raise ResumableReaderError(str(error)) from error
+        raise SubscriptionStop("Claude Max sign-in with extra usage off could not be verified.") from error
+    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         raise SubscriptionStop("Claude Max sign-in with extra usage off could not be verified.") from error
     if stream.policy:
         raise SubscriptionStop(stream.policy)
