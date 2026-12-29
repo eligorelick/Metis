@@ -1,3 +1,4 @@
+import contextlib
 import gzip
 import hashlib
 import json
@@ -176,6 +177,23 @@ class Clock:
         for hook in self.hooks:
             hook()
         self.hooks.clear()
+
+
+@pytest.mark.parametrize(("refusals", "works"), [(3, True), (10_000, False)], ids=["being-deleted", "no-access"])
+def test_a_lock_that_is_being_deleted_is_waited_for(tmp_path: Path, monkeypatch, refusals: int, works: bool) -> None:
+    """Windows denies access to a lock another download is just releasing. That must not stop a report."""
+    client, opened, left = sec.SecClient(tmp_path, contact="t"), sec.os.open, iter(range(refusals))
+
+    def deny(path, *args):
+        """Refuse the lock as Windows does, a set number of times."""
+        if str(path).endswith("_gate.lock") and next(left, None) is not None:
+            raise PermissionError(13, "Permission denied", str(path))
+        return opened(path, *args)
+
+    monkeypatch.setattr(sec.os, "open", deny)
+    monkeypatch.setattr(sec.time, "sleep", lambda seconds: None)
+    with contextlib.nullcontext() if works else pytest.raises(PermissionError):
+        client._gate()
 
 
 def test_gate_spaces_requests_across_clients(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

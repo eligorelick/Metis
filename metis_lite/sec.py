@@ -127,12 +127,15 @@ class SecClient:
 
     def _with_gate(self, change: Any) -> float:
         """Run change(gate, now) on the shared gate state under a lock file that every process respects."""
-        lock, state = self.cache_dir / "_gate.lock", self.cache_dir / "_gate.json"
+        lock, state, denied = self.cache_dir / "_gate.lock", self.cache_dir / "_gate.json", 0
         while True:
             try:
                 fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                 break
-            except FileExistsError:
+            except (FileExistsError, PermissionError) as exc:
+                denied += isinstance(exc, PermissionError)  # Windows says this while a released lock is being deleted
+                if denied > 200:  # ten seconds of it means the folder itself is closed to us
+                    raise
                 with contextlib.suppress(OSError):
                     if time.time() - lock.stat().st_mtime > 30:  # left behind by a killed process
                         lock.unlink()
