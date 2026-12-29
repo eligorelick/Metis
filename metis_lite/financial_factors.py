@@ -418,17 +418,9 @@ class Facts:
         scaled = [r["value"] for r in chosen if input_confidence._authority(r).get("scale", "units") != "units"]
         if self.one_class and (min(map(_digits, scaled), default=50) < 50 or closing > 1.1 * next_cover):
             return self.diluted_change()
-        split_days = {
-            r["period_end"] for r in self.rows if r["metric"] == "share_split" and first < r["period_end"] <= last
-        }
-        before = max((_filed(r) for r in chosen if r["id"] in a["ids"]), default="")
-        if len(split_days) == 1 and set(b["classes"]) <= {"common"} and before < (day := next(iter(split_days))):
-            event = self.pick("share_split", day, False)
-            if event["value"] <= 1:
-                raise Unavailable("The filed split multiplier is invalid.")
-            self.notes.append(f"Restated {opening:g} opening shares by {event['value']:g} for the filed {day} split.")
-            opening *= event["value"]
-        elif split_days or not all(_split_before(first, split["passage"]) for split in splits):
+        # The EPS table of one annual report restates every year for a split.
+        split = any(r["metric"] == "share_split" and first < r["period_end"] <= last for r in self.rows)
+        if split or not all(_split_before(first, found["passage"]) for found in splits):
             return self.diluted_change()
         if not 0.75 <= closing / opening <= 1.5:
             return self.diluted_change()

@@ -2856,6 +2856,14 @@ def test_a_year_end_count_that_includes_treasury_shares_does_not_measure_dilutio
     assert close["value"] == 0 and "diluted" not in close["label"]  # the next cover page decides, not a later one
 
 
+@pytest.mark.parametrize(("day", "counted"), [(YEARS[0], True), ("2024-06-07", False)])
+def test_a_filed_split_between_the_year_ends_uses_the_restated_counts_of_one_annual_report(day, counted):
+    split = fig("share_split", day, 2, stock=True, unit="ratio")
+    graded = _filed_counts(1_012_261_159, 1_020_000_000, "units", split)
+    assert ("diluted" in graded["label"]) is not counted
+    assert graded["value"] == pytest.approx(0.2542 if counted else 10, abs=1e-3)
+
+
 @pytest.mark.parametrize(
     ("passage", "counts"),
     [
