@@ -4,7 +4,7 @@
 
 The report list and sidebar summarize the missing check. **Limits of this report** gives more detail. A report can keep hundreds of claims and still lack a required calculation. A withheld grade can also appear in a completed report when the method permits it. The app reopens an existing report for the same ticker and local date. Start a report on a new date to run the current method. Earlier published reports keep their original results.
 
-Métis checks the contents of newly published HTML against a SHA-256 digest when you reopen the report. Older files retain their original checks. The optional `layout` command uses the current code to rebuild a report from saved evidence. If the report uses an earlier publication format and Métis cannot reproduce the valuation or grades, it leaves the published report in place. When the current format is rebuilt with changed inputs, it withholds unverifiable results. A filing reader or valuation method from an earlier version can also prevent a rebuild.
+Métis checks the contents of newly published HTML against a SHA-256 digest when you reopen the report. Older files retain their original checks. The optional `layout` command uses the current code to rebuild a report from saved evidence. If the report uses an earlier publication format and Métis cannot reproduce the valuation or grades, it leaves the published report in place. When the current format is rebuilt with changed inputs, it withholds unverifiable results. A filing reader, valuation method or grading rules from an earlier version can also prevent a rebuild. The published report then stays as it is, and Métis says so.
 
 ### When comparisons are unavailable
 
@@ -20,7 +20,7 @@ The report names the missing or uncertain input and explains why it could not us
 | --- | --- |
 | Borrowings could not be confirmed | The filing did not establish how much the company owed or show that it owed nothing. For example, the company may split a debt line across parties without reporting both parts or a confirmed total. This can also leave the cost of borrowing unconfirmed. |
 | A year of capital spending was missing | The report could not confirm how much the company spent on long-lived assets that year. It needs that figure to grade cash generation. |
-| Diluted share counts could not be compared | The reported share counts, including shares that could be issued, did not support a fair comparison over time. |
+| Diluted share counts could not be compared | The reported share counts, including shares that could be issued, did not support a fair comparison over time. Some companies tag them at the wrong scale, such as 716.4 shares for 716.4 million, and Métis does not correct the scale. |
 | Revenue did not come from one consistent line | Sales figures covered different parts of the business or used definitions that could not be matched. That can block growth and cash generation grades. |
 | Cash and liquid investments could not be confirmed | The report could not establish the cash and short-term investments available on the date it needed. |
 | Finance leases might already be counted in debt | The filing did not make clear whether debt already included these lease obligations. Counting them twice would overstate what the company owed. |
@@ -42,7 +42,7 @@ Métis withholds the price-trend grade when Yahoo Finance’s exchange differs f
 
 After a stock split, values per share stay on the share count filed before the split until a later filing reports the new count. The report says so and leaves the valuation letter blank. Yahoo Finance can also return no closing prices for the sessions just after a split, which leaves the price trend blank.
 
-The yearly change in the share count is checked against the next filing’s cover only at its closing date. A count from the start of the three years that includes shares the company bought back and holds is not recognized. When Métis uses diluted counts instead, they are averages over each year, so a large issue or buyback shows later and smaller than it was.
+The yearly change in the share count is checked against the next filing’s cover only at its closing date. A count from the start of the three years that includes shares the company bought back and holds is not recognized. When Métis uses diluted counts instead, they are averages over each year, so a large issue or buyback shows later and smaller than it was. A statement that adds small dividends to a line such as “Other financing activities” (U.S. Steel) reads as one without dividends.
 
 Extremely small nonzero percentages can be rounded by more than 2%. The report preserves a nonzero digit.
 
@@ -52,7 +52,13 @@ The report can still miss a disclosure that a company has no finance leases or h
 
 Deposit-taking banks use a method based on common book value and future earnings. Valuation is unavailable for real estate investment trusts, insurers, regulated utilities, companies that report in a currency other than U.S. dollars, and foreign filers that use annual Form 20-F or 40-F. Some other financial intermediaries also require a method Métis does not offer. Their reports can still show research and supported grades. For a company filing in IFRS, the balance sheet grade is usually withheld: Métis reads IFRS cash but not yet IFRS current investments, bonds or bank loans, which such a filer reports as several lines without a U.S.-style total (Taiwan Semiconductor in December 2026). The report names every balance it could not establish. A company that is losing money can have a blank valuation when its filings give too little evidence of a path to positive cash flow.
 
-The cash generation grade uses one scale across industries. The scorecard has no separate grade for return on the capital used to run the business.
+Growth, profitability, cash generation and the share count use full fiscal years. Results filed since the last annual report do not count in them, although the balance sheet grade and the valuation use the latest quarter. Profitability is the margin of three fiscal years together, so a recent change in the business shows slowly.
+
+The years of cash left use the average outflow of the last three fiscal years. They do not count unused credit lines, money raised since the balance sheet date or cuts already made. Some counted investments cannot be sold quickly, so the real time can be shorter.
+
+The check for other people's money reads the names of the filed liabilities. A fee business that names such money in words Métis does not know is graded like other companies, and one that prints no total for its liabilities stays ungraded.
+
+Outside general merchandise and food stores, profitability is graded on one scale. Other businesses with thin margins, such as distributors, drugstores and car makers, score low on it even when they are well run for their industry, and businesses that need little capital score high. The cash generation grade uses one scale across industries. The scorecard has no separate grade for return on the capital used to run the business.
 
 ## What the forecasts can miss
 
@@ -106,4 +112,4 @@ A weakness reported in a company filing stays in the leadership grade, in this r
 
 If the Claude subscription reaches an included usage limit or signs out during any stage, including the filing readers, the report pauses without spending beyond the subscription and resumes with its saved work once the limit resets or you sign in again. A billing-route, overage, account-change, or archive-integrity stop still ends that run permanently; start a new report to continue. Output that was cut off or cannot be read is an ordinary failure and the step can be tried again, unless the damaged text shows paid use.
 
-A report started on an earlier version of Métis and resumed on a later one can publish with its grades or valuation withheld, and pays for both filing readers again. Start such a report afresh. Finished reports from an earlier version open as they were saved.
+A report started on an earlier version of Métis and resumed on a later one keeps its research. When the valuation method or the grading rules have changed since, Métis works out its values and grades again and writes its text again. It can also pay for both filing readers again. Finished reports from an earlier version open as they were saved.

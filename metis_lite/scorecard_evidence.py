@@ -118,6 +118,35 @@ def own_sources(company: Row, sources: Row, *, annual: bool = False) -> Row:
     }
 
 
+Lines = list[tuple[str, list[float]]]  # a statement's rows: the label and the printed amount of each column
+
+
+def statement_sections(text: str, heading: str, total: str) -> Iterator[tuple[Lines, list[float]]]:
+    """Yield the rows and the printed total of each statement section whose rows add up to that total in every column.
+
+    A row keeps the sub-heading printed above it. A section that does not add up was not read whole and is left out.
+    """
+    rows: Lines = []
+    above = ""
+    for line in text.splitlines():
+        label, *cells = (cell.strip(" \u200b") for cell in line.split("|"))
+        numbers = (0.0 if c.strip("$ ") in ("\u2014", "\u2013", "-") else parse_number(c) for c in cells)
+        amounts = [n for n in numbers if n is not None]
+        if re.fullmatch(heading, label, re.I) and not amounts:
+            rows, above = [], ""
+        elif amounts and re.fullmatch(total, label, re.I):
+            whole = rows and all(len(row) == len(amounts) for _, row in rows)
+            if whole and all(abs(sum(row[i] for _, row in rows) - t) <= 2 for i, t in enumerate(amounts)):
+                yield rows, amounts
+            rows = []
+        elif not amounts:
+            above = label or above
+        elif label.lower().startswith("total "):
+            above = ""
+        else:
+            rows.append((f"{above}: {label}" if above else label, amounts))
+
+
 def evidence_sources(company: Row, sources: Row) -> Row:
     """Add web pages that name their publisher and carry a publication date within the cutoff to own filings."""
     web = {}
@@ -190,7 +219,6 @@ def checklist(company: Row, sources: Row) -> dict[str, Row]:
         patterns = [(rule, re.compile(pattern, re.I)) for rule, pattern in TRIGGERS[slot].items()]
         for sid, src, excluded, sentences in texts:
             ref = {"source": sid, "accession": src["accession"], "filed": src["filed"]}
-            matches = []
             for line_number, sentence in sentences:
                 for rule, pattern in patterns:
                     for match in pattern.finditer(sentence):
@@ -204,7 +232,6 @@ def checklist(company: Row, sources: Row) -> dict[str, Row]:
                         passage = _excerpt(sentence, *match.span())
                         identifier = _hash(slot, rule, normalize(sentence))
                         sighting = {**ref, "line": line_number, "passage": passage, "trigger": match[0]}
-                        matches.append({"id": identifier, "passage": passage})
                         # A docket groups a proceeding without merging distinct candidate passages.
                         docket = ORDER_ID.search(sentence) if rule == "regulatory_order" else None
                         identity = _hash(slot, rule, docket[1].lower()) if docket else ""
@@ -212,10 +239,7 @@ def checklist(company: Row, sources: Row) -> dict[str, Row]:
                         event = events.setdefault(identifier, found)
                         if sighting not in event["sightings"]:
                             event["sightings"].append(sighting)
-            digest = _hash(src["content"])
-            searches.append(
-                {**ref, "sha256": digest, "hit_count": len(matches), "matches": matches, "generic_exclusions": excluded}
-            )
+            searches.append({**ref, "sha256": _hash(src["content"]), "generic_exclusions": excluded})
         output[slot] = {"searches": searches, "candidates": list(events.values())}
     return output
 
@@ -336,8 +360,8 @@ def _checked_source(claim: Row, filed: Row) -> Row | None:
         return None
     if not claim.get("check_reason") or claim.get("checker") in (None, "", "none"):
         return None
-    bound = claim.get("scorecard_verdict") == verdict_digest(claim, source)
-    if claim.get("question", "").startswith("scorecard.") and not bound:
+    graded = claim.get("question", "").startswith("scorecard.")
+    if graded and claim.get("scorecard_verdict") != verdict_digest(claim, source):
         return None
     return source if passage_found(claim.get("passage") or "", source["content"]) else None
 
@@ -354,12 +378,6 @@ def _open_finding(claim: Row, source: Row, slot: str, sightings: list[Any]) -> R
     passage, reason = finding["passage"].strip(), finding["reason"].strip()
     identity = claim["score_candidate"] if sightings else _hash(slot, normalize(passage))
     return {**finding, "passage": passage, "reason": reason, "url": source["url"], "resolution_id": identity}
-
-
-def fingerprint_feature(record: Row) -> Row:
-    """Add a stable identity to a financial finding without replacing a saved identity."""
-    record.setdefault("fingerprint", _hash(json.dumps(record, sort_keys=True)))
-    return record
 
 
 DELIVERY_MEASURES = {label: key for key, title in METRICS.items() for label in (title.lower(), key.replace("_", " "))}
@@ -422,9 +440,8 @@ def _classify_claims(
     inventory: dict[str, Row],
     previous_slots: Row,
     history: Row | None,
-) -> tuple[dict[str, list[Row]], set[str]]:
+) -> dict[str, list[Row]]:
     assigned: dict[str, str] = {}
-    blocked: set[str] = set()
     carried_by_slot = (history or {}).get("adverse", {})
     for slot in SLOTS:
         inventory[slot]["candidate_dispositions"] = {e["id"]: [] for e in inventory[slot]["candidates"]}
@@ -435,7 +452,8 @@ def _classify_claims(
     candidates: dict[str, list[Row]] = {slot: [] for slot in SLOTS}
     passages: dict[str, str] = {}
     reviewed = [c for c in claims if _checked_source(c, filed)]
-    for claim in sorted([*reviewed, *_paired_delivery(reviewed, filed)], key=lambda c: c["id"]):
+    found = [*reviewed, *_paired_delivery(reviewed, filed)]
+    for claim in sorted(found, key=lambda c: (not c.get("question", "").endswith("adverse"), c["id"])):  # adverse first
         match = QUESTION.fullmatch(claim.get("question", ""))
         if not match or match[1] not in SLOTS:
             continue
@@ -454,11 +472,14 @@ def _classify_claims(
         if checked and stance != "resolution":
             inventory[slot]["candidate_dispositions"][candidate_id].append(claim["id"])
         if stance not in ("screened", "resolution"):
+            # A good or mixed finding counts in one area, an adverse one in every area it was filed under.
+            if stance != "adverse" and any(assigned.get(identity, slot) != slot for identity in (event, passage_id)):
+                continue
             for identity in (event, passage_id):
-                other = assigned.setdefault(identity, slot)
-                if other != slot:
-                    blocked.update((slot, other))
+                assigned.setdefault(identity, slot)
             event = passages.setdefault(passage_id, event)
+            if SLOTS[slot] == "moat" and source["kind"] == "web":  # one page is one finding per area and direction
+                event = passages.setdefault(_hash(slot, stance, source["url"]), event)
         verified, target = eligible_filing(source, company), binding.get("target")
         official = source.get("host", "").endswith(".gov") and not archive_cik(source["url"])
         ended = target if verified or official else None
@@ -484,7 +505,7 @@ def _classify_claims(
                 **({"inputs": binding["pair"]} if binding.get("pair") else {}),
             }
         )
-    return candidates, blocked
+    return candidates
 
 
 def retirement_dates(prior: dict[str, str], resolutions: Iterable[Row]) -> dict[str, str]:
@@ -502,7 +523,6 @@ def _assess_slot(
     candidates: list[Row],
     filed: Row,
     old: Row,
-    blocked: bool,
     history: Row | None,
 ) -> QualitativeSlot:
     gaps: list[str] = []
@@ -525,9 +545,6 @@ def _assess_slot(
         for f in [*prior, *carried, *findings.values()]
         if f["stance"] == "adverse" and f["filed"] < retired.get(f.get("resolution_id"), "")
     }
-    if blocked:
-        # One economic event cannot supply credit or a penalty in more than one score slot.
-        gaps.append("The same economic evidence was classified in more than one slot.")
     if slot == "delivery":
         findings = {
             k: f
@@ -539,7 +556,7 @@ def _assess_slot(
     current = [f for k, f in findings.items() if k not in resolved]
     incomplete = ""
     if gaps:
-        incomplete = "Previously checked findings or sources changed, or one event was classified in two slots."
+        incomplete = "Previously checked findings or sources changed."
     elif unresolved:
         incomplete = "One or more adverse checklist candidates remain unclassified."
     result = assess(current, prior, incomplete, resolved, carried=carried, balance=SLOTS[slot] == "moat")
@@ -554,9 +571,6 @@ def _assess_slot(
         "weight": 5,
         "anchors": ANCHORS,
         **state,
-        "checklist_version": 3,
-        "search_pattern": "|".join(TRIGGERS[slot].values()),
-        "trigger_rules": list(TRIGGERS[slot]),
         "event_groups": event_groups,
         "inventory_history": checked | old_sources,
         "inventory_gaps": gaps,
@@ -582,9 +596,9 @@ def qualitative(
     filed = evidence_sources(company, sources)
     inventory = checklist(company, sources)
     previous_slots = {s["id"]: s for f in previous.get("factors", []) for s in f.get("slots", [])}
-    candidates, blocked = _classify_claims(company, claims, filed, inventory, previous_slots, history)
+    candidates = _classify_claims(company, claims, filed, inventory, previous_slots, history)
     return {
-        slot: _assess_slot(slot, state, candidates[slot], filed, previous_slots.get(slot, {}), slot in blocked, history)
+        slot: _assess_slot(slot, state, candidates[slot], filed, previous_slots.get(slot, {}), history)
         for slot, state in inventory.items()
     }
 
@@ -600,7 +614,8 @@ def checked_features(company: Row, sources: Row, claims: list[Row]) -> dict[str,
     for claim in claims:
         kind = claim.get("question", "").removeprefix("scorecard.feature.")
         if kind in allowed and (source := _checked_source(claim, filed)):
-            record = fingerprint_feature(_filed_finding(claim, source))
+            record = _filed_finding(claim, source)
+            record["fingerprint"] = _hash(json.dumps(record, sort_keys=True))
             if kind == "acquisition":
                 record["event"] = claim.get("score_event", "").strip().lower()
             out.setdefault(kind, []).append(record)

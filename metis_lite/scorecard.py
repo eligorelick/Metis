@@ -22,8 +22,9 @@ from .financial_factors import (
     _date,
     _measure,
     _number,
-    _operating_profitability,
     growth_without_purchases,
+    margin_scale,
+    others_money,
 )
 from .market import TECHNICAL_HISTORY_DAYS, accepted_snapshot, annual_window, report_day
 from .market_yahoo import MarketError
@@ -44,7 +45,7 @@ from .scorecard_types import (
 
 FILENAME = "scorecard.json"
 HISTORY_FILENAME = ".scorecard-evidence.sqlite3"
-VERSION = "1.0"
+VERSION = "1.1"
 FINANCIAL_WEIGHTS = (15, 15, 15, 15, 10)
 BANDS = ((80, "A"), (65, "B"), (50, "C"), (35, "D"), (0, "F"))
 POINTS = (0, 25, 50, 75, 100)
@@ -77,14 +78,15 @@ def interpolate(value: float, knots: tuple[float, ...], scores: tuple[int, ...] 
 
 # Revenue growth and share dilution mean the same thing for an insurer, a REIT or a holding company as for anyone
 # else, so they are graded on every route. Margins, free cash flow and leverage need a sector's own measures.
-ROUTE_NEUTRAL = frozenset({"growth", "capital_allocation"})
+ROUTE_NEUTRAL = frozenset({"growth", "share_count_change"})
 # REITs (6798), investment funds and BDCs (6722, 6726) and blank checks (6770) fund themselves by issuing shares, so
 # share growth there is the business model, not dilution, and is not graded.
 EQUITY_FUNDED_SIC = frozenset({"6722", "6726", "6770", "6798"})
+FEE_BUSINESS_SIC = frozenset(SCORECARD_RUBRIC["fee_businesses"])
 
 
 def route(company: Row) -> str:
-    """Choose the financial rubric for the company profile."""
+    """Choose the method for the company profile. A fee business starts as research only, and `build` can grade it."""
     if bank_method(company):
         return "bank"
     sic = str(company.get("sic", ""))
@@ -332,47 +334,40 @@ def _financial_factor(
     bank = route_name == "bank"
     facts.used, facts.notes, facts.positives, facts.negatives, facts.alternate_label = {}, [], [], [], ""
     score, value, cap = None, None, None
-    measurement: Row = {}
     refusal = ""
-    anchors = PAYOUT_POINTS if bank and key == "capital_allocation" else POINTS
+    anchors = PAYOUT_POINTS if key == "capital_allocation" else POINTS
     try:
-        if route_name == "research_only" and key not in ROUTE_NEUTRAL:
-            raise Unavailable("An applicable sector-specific financial rubric is unavailable.")
-        if key == "capital_allocation" and str(facts.company.get("sic", "")) in EQUITY_FUNDED_SIC:
+        if facts.other_method and key not in ROUTE_NEUTRAL:
+            raise Unavailable(facts.other_method)
+        if key == "share_count_change" and str(facts.company.get("sic", "")) in EQUITY_FUNDED_SIC:
             raise Unavailable("This kind of company funds itself by issuing shares, so share growth isn't dilution.")
+        value, cap = _measure(key, bank, facts, features)
         if not bank and key == "profitability":
-            value, label, knots, measurement = _operating_profitability(facts)
-        else:
-            value, cap = _measure(key, bank, facts, features)
-            if facts.alternate_label:
-                label = facts.alternate_label
-            elif key in ("growth", "capital_allocation") and any(
-                note.startswith("Full-year observations exclude") for note in facts.notes
-            ):
-                first, *_, last = facts.dates(4)
-                label = label.replace("Three-year ", "").replace("three-year ", "")
-                label = f"{label[:1].upper() + label[1:]} ({first} to {last}, annualized)"
+            knots = margin_scale(facts, knots)
+        if facts.alternate_label:
+            label = facts.alternate_label
+        elif key in ("growth", "share_count_change") and any(
+            note.startswith("Full-year observations exclude") for note in facts.notes
+        ):
+            first, *_, last = facts.dates(4)
+            label = label.replace("Three-year ", "").replace("three-year ", "")
+            label = f"{label[:1].upper() + label[1:]} ({first} to {last}, annualized)"
         if not _number(value):
             raise Unavailable("Arithmetic falls outside the supported range.")
-        if not bank and key == "balance_sheet" and facts.balance_estimated and len({
-            _band(interpolate(x, knots, anchors)) for x in facts.balance_range
-        }) > 1:  # fmt: skip
+        estimated = key == "balance_sheet" and facts.balance_estimated
+        if estimated and len({_band(interpolate(x, knots, anchors)) for x in facts.balance_range}) > 1:
             raise Unavailable("The filed balance-sheet uncertainty crosses a factor letter boundary.")
         if key == "growth":
             _refuse_bought_growth(facts, value, knots, features.get("acquisition", []), bank)
         score = interpolate(value, knots, anchors)
-        if not bank and key == "capital_allocation" and 0 < value <= FLAT_SHARE_CHANGE and score < 50:
+        if key == "share_count_change" and 0 < value <= FLAT_SHARE_CHANGE and score < 50:
             score = 50.0  # a buyback keeps its credit; only a tiny increase is lifted to flat
             facts.notes.append(f"A change within {FLAT_SHARE_CHANGE:g}% a year counts as a flat share count.")
         if cap is not None:
             score = min(cap, score)
     except Unavailable as exc:
         refusal = str(exc)
-    if (
-        key == "balance_sheet"
-        and not bank
-        and any(r["metric"] == captive_finance.SCOPE and r["value"] == 1 for r in facts.used.values())
-    ):
+    if any(r["metric"] == captive_finance.SCOPE and r["value"] == 1 for r in facts.used.values()):
         label = INDUSTRIAL_BALANCE
     reason = refusal or label + "."
     evidence = [f for kind in scorecard_evidence.FACTOR_FEATURES.get(key, ()) for f in features.get(kind, [])]
@@ -384,7 +379,7 @@ def _financial_factor(
     confidence = input_confidence.weakest(r["confidence"] for r in shown_inputs)
     if key == "balance_sheet" and facts.balance_estimated:
         confidence = "Estimated"
-    if bank and key == "capital_allocation":
+    if key == "capital_allocation":
         for entry in shown_inputs:
             entry["label"] = BANK_ALLOCATION_INPUTS[entry["metric"]]
     ids = set(facts.used)
@@ -397,11 +392,7 @@ def _financial_factor(
         positive=facts.positives, negative=facts.negatives, unavailable=[reason] if score is None else [],
         inputs=shown_inputs, evidence=evidence, calculation_ids=calculations,
     )  # fmt: skip
-    if measurement:
-        factor["measurement"] = measurement
-    return FinancialFactor(
-        **factor, grade=_summary([factor], allowed=route_name != "research_only" or key in ROUTE_NEUTRAL)
-    )
+    return FinancialFactor(**factor, grade=_summary([factor], allowed=not facts.other_method or key in ROUTE_NEUTRAL))
 
 
 FAMILY_TOO_FEW = "Fewer than two of its three evidence areas could be graded."
@@ -411,8 +402,9 @@ def _qualitative_families(qual: dict[str, QualitativeSlot]) -> list[QualitativeF
     factors: list[QualitativeFamily] = []
     for family in ("moat", "leadership"):
         slots = [qual[s] for s, f in scorecard_evidence.SLOTS.items() if f == family]
-        # A family is graded on two of its three areas, or one graded adverse; otherwise the grade leaves it out.
-        enough = sum(s["score"] is not None for s in slots) >= 2 or any(s["score"] == 0 for s in slots)
+        # A family is graded on two of its three areas. One adverse area is enough for leadership, as a control failure is.
+        adverse = family == "leadership" and any(s["score"] == 0 for s in slots)
+        enough = adverse or sum(s["score"] is not None for s in slots) >= 2
         grade = _summary(slots, allowed=enough)
         if not enough:
             grade["score"] = None
@@ -451,6 +443,12 @@ def build(
     facts = Facts(company, assessed, fiscal_years or [], sources or {})
     facts.valuation = valuation or {}
     route_name = route(company)
+    if route_name == "research_only":
+        fee_business = str(company["sic"]) in FEE_BUSINESS_SIC
+        facts.other_method = (
+            others_money(facts) if fee_business else "This type of company needs a different grading method."
+        )
+        route_name = "research_only" if facts.other_method else "general"
     bank = route_name == "bank"
     rubric = BANK if bank else GENERAL
     features = scorecard_evidence.checked_features(company, sources or {}, claims or [])
@@ -470,30 +468,19 @@ def build(
     method = SCORECARD_RUBRIC["method"]
     required = method["minimum_observed_fundamentals"]
     sufficient = observed_fundamentals >= required
-    aggregate = _summary([*financial, *slots], allowed=route_name != "research_only" and sufficient)
+    aggregate = _summary([*financial, *slots], allowed=not facts.other_method and sufficient)
     reason = "Scored on the factors and evidence areas that could be graded, over the weight they cover."
-    if route_name == "research_only":
-        reason = "This type of company needs a different grading method."
+    if facts.other_method:
+        reason = facts.other_method
     elif not sufficient:
         reason = f"Only {observed_fundamentals} of the {len(financial)} financial factors could be measured, and a business grade needs at least {required}."
     business = BusinessGrade(**aggregate, reason=reason)
-    annual = facts.annual[-1] if facts.annual else None
-    starts = {
-        _date(r["period_start"])
-        for r in facts.rows
-        if r["period_end"] == annual and r["period_type"] == "fiscal_year" and r.get("period_start")
-    }
-    days = (_date(annual) - next(iter(starts))).days + 1 if annual and len(starts) == 1 else None
-    fact_ids = {
-        r["id"]
-        for r in facts.rows
-        if r.get("confidence") in ("Verified", "Standard") and not r.get("confidence_blocker")
-    }
+    fact_ids = {r["id"] for r in facts.rows if not r.get("confidence_blocker")}
     return Scorecard(
         schema_version=1, rubric_version=VERSION, status="calculated",
         cik=facts.cik, ticker=company.get("ticker"), as_of=company["as_of"], cutoff=company.get("cutoff") or company["as_of"],
-        route=route_name, currency=facts.currency, fiscal_year_end=annual, fiscal_year_days=days,
-        fiscal_year_weeks=days // 7 if days in (364, 371) else None,
+        route=route_name, currency=facts.currency,
+        fiscal_year_end=facts.annual[-1] if facts.annual else None,
         business=business, qualitative_history=(evidence_history or {}).get("coverage", {}),
         fundamentals=_summary(financial, allowed=sufficient), factors=[*financial, *families],
         market=_market_score(company, valuation or {}, price or {}, market_history or [], route_name, fact_ids),
@@ -502,13 +489,10 @@ def build(
 
 
 def load(run_dir: Path) -> Scorecard:
-    """Read a saved scorecard and restore financial finding identities for evidence replay."""
+    """Read a scorecard saved by the current rules."""
     saved = json.loads((run_dir / FILENAME).read_bytes())
     if (saved.get("status"), saved.get("schema_version"), saved.get("rubric_version")) != ("calculated", 1, VERSION):
         raise ValueError("Unsupported saved scorecard.")
-    for factor in saved["factors"]:
-        for record in factor.get("evidence", []):
-            scorecard_evidence.fingerprint_feature(record)
     return cast(Scorecard, saved)
 
 

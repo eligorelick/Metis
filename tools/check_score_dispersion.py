@@ -57,14 +57,10 @@ def main() -> None:
         if entry["score"] is None:
             signal = entry["reason"]
         else:
-            measurement = entry.get("measurement", {})
-            sector = f" · {measurement['sector']} ({measurement['benchmark_percent']:.2f}% norm)" if measurement else ""
-            signal = f"{entry['label']} {entry['value']:.3f}%{sector} ({entry['score']:.3f} points)"
-            method = measurement.get("method", "bank profitability")
+            signal = f"{entry['label']} {entry['value']:.3f}% ({entry['score']:.3f} points)"
+            method = "bank profitability" if card["route"] == "bank" else "operating margin"
             observations.setdefault(method, []).append((entry["score"], grade))
         print(f"| {ticker} | {card['as_of']} | {previous} | {PRIOR_PROFIT_GRADES[ticker]} | {signal} | {grade} |")
-        if ticker == "COST":
-            print(f"<!-- Costco measurement {entry.get('measurement', {})} -->")
 
     print(
         "\n| Issuer | Fundamentals | Growth | Profit | Cash / credit | Balance sheet | Allocation | Moat | "

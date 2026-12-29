@@ -26,6 +26,15 @@
 - Revenue growth and share dilution are graded for insurers, REITs and other companies on the research-only route. Margins, cash flow, leverage and the business grade stay withheld there.
 - A moat finding about one business of a company with several counts only when that business is at least a tenth of revenue or operating profit, a Métis scoring convention. A move under one percent in one quarter is not a finding. Lawsuits, verdicts, accidents and disasters no longer count as missed plans.
 - `python -m metis_lite switch-model RUN_DIR STAGE MODEL` moves the research, writing or checking stage of an unfinished report to another model of the same subscription, such as when one model reaches its usage limit. The switch is recorded with the report's settings. The filing reader's pair stays fixed, because its sealed answers are keyed to that pair.
+- The profitability grade uses the operating margin of three fiscal years together and names them, so one charge or one very good year no longer decides it.
+- Asset managers, insurance brokers, property agents, exchanges and similar fee businesses can get business grades. When the filed balance sheet shows deposits or other money held for clients above 5% of total assets, the grades stay blank and the reason names the line.
+- The capital allocation grade of companies other than banks is now called share count change, which is what it measures. Credit for buybacks grows from 90% to 100% free cash flow cover in place of a jump at 100%, and the report prints the cover or names the amount it could not read.
+- The balance sheet grade of a company that loses money and burns cash takes the years of cash left into account. With less than two years it cannot be above a C, and with less than one it cannot be above a D.
+- A good finding filed under two evidence areas now counts in one of them. Before, it left both areas without a grade. Several findings of one direction from one web page count as one in competitive advantage.
+- A share count filed at the wrong scale, such as 716.4 shares for 716.4 million, is no longer used in values, grades or tables.
+- One adverse evidence area no longer gives competitive advantage an F while the other two are unknown. Its findings are still shown.
+- An unfinished report whose values or grades came from earlier rules is valued and graded again when it resumes, and keeps its research. A finished one keeps its published file.
+- The same operating margin earns the same profitability grade in every industry except general merchandise and food stores, and the report names the scale. Software, chip, machinery and car companies had scales of their own that similar companies under a neighboring industry code did not get.
 - Every report shows all of its sections. A section without checked text says so, and **Limits of this report** names each subject, such as debt or upcoming events, for which the report shows no checked fact.
 
 ### Fixes

@@ -95,7 +95,6 @@ def summarize(
         "publication": state,
         "html": html.name,
         "fiscal_year_end": fiscal,
-        "fiscal_year_days": score["fiscal_year_days"],
         "latest_balance_sheet_date": balance or None,
         "financial": financial,
         "fiscal_calculations": [row for row in history if fiscal and row["id"].endswith(fiscal)],

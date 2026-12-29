@@ -258,6 +258,12 @@
     "peers": "Peers",
     "rivals": "Rivals' filings"
   },
+  "earlier_method": {
+    "valuation": "This report uses an earlier valuation method. ",
+    "scorecard": "This report uses earlier grading rules. ",
+    "finished": "The published report is unchanged. Use a new directory for a fresh report.",
+    "unfinished": "Run the report again to work out its values and grades by the current rules."
+  },
   "stop_messages": [
     "Research agents failed:",
     "Some claims were not checked.",
@@ -464,7 +470,6 @@
     "delivery": "Commitments and compliance"
   },
   "financial_labels": {
-    "Sector-normalized operating margin": "Operating margin",
     "Three-year revenue CAGR": "Three-year annualized revenue growth",
     "Three-year annualized economic share dilution": "Yearly change in share count over three years",
     "Three-year free cash flow margin": "Three-year free cash flow as a share of revenue",
@@ -483,6 +488,8 @@
     "At this company's record, faster growth lowers value",
     "Values per share use the common share count at ",
     "This kind of company funds itself by issuing shares",
+    "The balance sheet shows ",
+    "The lines behind the filed ",
     "The filings show purchases of other businesses worth ",
     "The filings mention an acquisition, but not what it cost "
   ],
@@ -506,6 +513,10 @@
     [
       "overlap with carrying borrowings|finance leases and borrowings|overlap between current borrowings|finance lease liabilities cannot",
       "The filings do not show how lease payments fit into the reported debt on{}"
+    ],
+    [
+      "at different scales, such as units",
+      "The filings give a figure this grade needs in different units, such as single shares in one place and millions in another"
     ],
     [
       "conflicting .*borrowing components|borrowing and finance lease balances",
@@ -588,7 +599,7 @@
       "Evidence that could change this grade is missing or conflicts with other findings"
     ],
     [
-      "financial rubric|business rubric|valuation route|insurance equity valuation|outside the supported routes|valuation not supported",
+      "different grading method|business rubric|valuation route|insurance equity valuation|outside the supported routes|valuation not supported",
       "This type of company needs a different grading method"
     ],
     [

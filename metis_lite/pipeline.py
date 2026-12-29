@@ -215,15 +215,21 @@ def _check_research(run_dir: Path, company: Row, score_history: Row, log: Any, r
     return items
 
 
-def _require_current_method(run_dir: Path) -> None:
-    """Refuse a run saved by an earlier valuation method, whose saved files this version cannot read."""
-    if _read(run_dir / "valuation.json", {}).get("schema_version") not in (None, scenario_parameters.POLICY_VERSION):
-        raise RuntimeError("This report uses an earlier valuation method. Use a new directory for a fresh report.")
+def _uses_earlier_method(run_dir: Path, *, resume: bool = False) -> bool:
+    """Refuse values or grades worked out by earlier rules. Resuming an unfinished report works them out again."""
+    current = dict(valuation=("schema_version", scenario_parameters.POLICY_VERSION),
+                   scorecard=("rubric_version", scorecard.VERSION))  # fmt: skip
+    earlier = [REPORT_LABELS["earlier_method"][name] for name, (field, version) in current.items()
+               if _read(run_dir / f"{name}.json", {}).get(field) not in (None, version)]  # fmt: skip
+    finished = bool(earlier) and publication(run_dir)[1] is not None
+    if earlier and (finished or not resume):
+        raise RuntimeError(earlier[0] + REPORT_LABELS["earlier_method"]["finished" if finished else "unfinished"])
+    return bool(earlier)
 
 
 def run_held(ticker: str, run_dir: Path, log: Any = print) -> Path:
     """The run itself. The caller holds the run folder's lock."""
-    _require_current_method(run_dir)
+    regrade = _uses_earlier_method(run_dir, resume=True)
     start = time.monotonic()
     today = dt.date.today().isoformat()
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -271,7 +277,7 @@ def run_held(ticker: str, run_dir: Path, log: Any = print) -> Path:
         log(f"Run folder: {run_dir}")
         researched = all((run_dir / "agents" / f"{spec.name}.json").exists() for spec in research.SPECS)
         researched = researched and not any(map(try_again, (*research.SPECS, research.RIVALS)))
-        resumed = _resume_writer_review(ticker, run_dir, log, record) if researched else None
+        resumed = _resume_writer_review(ticker, run_dir, log, record) if researched and not regrade else None
         if resumed is False:
             log("The writer review is incomplete. Run the same command again to resume.")
             return run_dir
@@ -587,7 +593,7 @@ def layout(run_dir: Path) -> Path:
 
 
 def _layout_held(run_dir: Path) -> Path:
-    _require_current_method(run_dir)
+    _uses_earlier_method(run_dir)
     company = _read(run_dir / "company.json")
     items = _read(run_dir / "claims.json", [])
     kept = _read(run_dir / "claims_for_writer.json", [])

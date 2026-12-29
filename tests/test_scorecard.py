@@ -9,6 +9,7 @@ from metis_lite import (
     agents,
     binding,
     filing_recovery,
+    financial_factors,
     financial_history,
     meaning,
     pipeline,
@@ -42,21 +43,23 @@ def check_findings(sources, claims, company=COMPANY, history=None):
 @pytest.mark.parametrize("change", ["duplicate", "verdict", "text", "checker", "source"])
 def test_pricing_requires_distinct_findings_with_their_own_unchanged_verdict(change):
     passages = ["Unit prices rose 5% without a drop in orders.", "Gross margin held through higher input costs."]
-    sid = "sources/web/prices.txt"
+    pages = ["sources/web/prices.txt", "sources/web/margins.txt"]
+    sid = pages[0]
     sources = {
-        sid: dict(
+        page: dict(
             kind="web",
             host="example.org",
             published="2026-01-16",
-            url="https://example.org/prices",
+            url="https://example.org/" + page,
             content=" ".join(passages),
-            id=sid,
+            id=page,
         )
+        for page in pages
     }
     claims = [
         dict(
             id=str(i),
-            source=sid,
+            source=pages[i],
             status="kept",
             question="scorecard.pricing.favorable",
             passage=p,
@@ -380,7 +383,7 @@ def test_dated_attributed_web_research_can_fill_a_slot_and_pull_it_down(page, co
         assert ">www.example-news.com, published 2026-01-15</a>" in html
 
 
-def test_checked_financial_finding_renders_from_new_and_legacy_scorecards(tmp_path):
+def test_checked_financial_finding_renders_from_the_saved_scorecard(tmp_path):
     company = {**COMPANY, "ticker": "COST", "cik": 909832}
     sid = "sources/sec/10-K_2026-10-07_item-7.txt"
     passage = (
@@ -424,7 +427,6 @@ def test_checked_financial_finding_renders_from_new_and_legacy_scorecards(tmp_pa
     assert fingerprint
     inputs = report_inputs.Inputs(tmp_path, company, rows, [], [claim], sources)
     assert inputs.score({})["status"] == "calculated"
-    record.pop("fingerprint")
     context_id = "grade:factor:cash_generation"
     prior_judgment = writer.judgment_context(tmp_path, company, {}, score=result)[context_id]
     archive = tmp_path / "scorecard.json"
@@ -855,6 +857,10 @@ def fig(
     }
 
 
+def _years_of(metric, values):
+    return [fig(metric, day, value) for day, value in zip(YEARS[-len(values) :], values, strict=True)]
+
+
 def factors(result):
     return {f["id"]: f for f in result["factors"]}
 
@@ -865,13 +871,14 @@ def test_selects_one_total_revenue_concept_before_filing_dates():
         fig("revenue", y, 85, basis="us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax") for y in YEARS
     ]
     revision = fig("revenue", YEARS[-2], 119, basis="us-gaap:Revenues", filed="2026-02-10", accession="revision")
-    result = build(COMPANY, total + contracts + [revision, fig("operating_income", YEARS[-1], 13)], [])
+    income = _years_of("operating_income", (10.9, 11.9, 13))
+    result = build(COMPANY, total + contracts + [revision, *income], [])
     growth = factors(result)["growth"]
-    assert result["rubric_version"] == "1.0"
+    assert result["rubric_version"] == scorecard.VERSION
     assert growth["value"] == pytest.approx(100 * (1.3 ** (1 / 3) - 1))
     assert [row["value"] for row in growth["inputs"]] == [100, 109, 119, 130]
     assert "revision" in " ".join(growth["notes"])
-    assert factors(result)["profitability"]["value"] == 10
+    assert factors(result)["profitability"]["value"] == pytest.approx(100 * 35.8 / 358)
 
 
 @pytest.mark.parametrize(("opening", "ending", "expected"), [(100, 0, -100), (100, -1, None), (0, 120, None)])
@@ -930,13 +937,39 @@ def test_accepts_preexisting_filed_property_purchases(capex):
     assert factors(build(COMPANY, rows, []))["cash_generation"]["value"] == 10
 
 
-def test_profitability_uses_sector_margin_and_grades_an_operating_loss():
-    rows = [fig("revenue", YEARS[-1], 100), fig("operating_income", YEARS[-1], -5)]
-    margin = factors(build(COMPANY, rows, []))["profitability"]
-    assert margin["value"] == -5 and margin["score"] == 0
-    assert margin["knots"] == [(-5, 0), (0, 25), (6.8, 50), (8.8, 75), (11.899999999999999, 100)]
-    general = factors(build({**COMPANY, "sic": ""}, rows, []))["profitability"]
-    assert general["score"] == 12.5 and "general" in general["label"].lower()
+def _margin_grade(sic, margin, **company):
+    rows = [fig(metric, day, value, filed="2026-01-20")
+            for day in YEARS[-3:] for metric, value in (("revenue", 100), ("operating_income", margin))]  # fmt: skip
+    return factors(build({**COMPANY, "sic": sic, **company}, rows, []))["profitability"]
+
+
+@pytest.mark.parametrize(
+    "neighbours",
+    [("7372", "7370", "7371", "7374"), ("3674", "3672", "3576"), ("3531", "3523", "3537"), ("3711", "3713", "3751")],
+)
+@pytest.mark.parametrize("margin", [2, 12, 30])
+def test_the_same_margin_earns_the_same_grade_under_neighbouring_industry_codes(neighbours, margin):
+    assert len({_margin_grade(sic, margin)["score"] for sic in (*neighbours, "")}) == 1
+
+
+def test_stores_that_resell_goods_share_one_named_margin_scale():
+    merchandise, food = (
+        [_margin_grade(sic, 4) for sic in codes] for codes in (("5311", "5331", "5399"), ("5400", "5411", "5412"))
+    )
+    assert [f["score"] for f in merchandise] == pytest.approx([25 + 25 * 4 / 6.8] * 3)
+    assert [f["score"] for f in food] == pytest.approx([50 + 25 * (4 - 2.29) / 2] * 3)
+    assert "general merchandise stores" in " ".join(merchandise[0]["notes"])
+    assert "food stores" in " ".join(food[0]["notes"]) and "2.29%" in " ".join(food[0]["notes"])
+    # The table is dated January 2026, so a report with an earlier cutoff uses the general scale and says so.
+    earlier = _margin_grade("5411", 4, as_of="2026-01-31")
+    assert earlier["score"] == 37.5 and "general scale" in " ".join(earlier["notes"])
+    assert "general scale" in " ".join(_margin_grade("3021", 4)["notes"])
+
+
+def test_an_operating_loss_is_graded():
+    loss = _margin_grade("5331", -5)
+    assert loss["value"] == -5 and loss["score"] == 0
+    assert _margin_grade("3021", -5)["score"] == 12.5
 
 
 def test_exposes_borrowing_and_capex_concepts_from_saved_facts():
@@ -1346,10 +1379,10 @@ def test_uses_two_intervals_of_diluted_counts_in_one_annual_report():
         for r in rows
     ]
     conflict = dict(latest, authority={**latest["authority"], "accession": "other", "form": "10-Q"})
-    change = factors(build(COMPANY, [*rows, conflict], [], sources={"source": {"form": "XBRL"}}))["capital_allocation"]
+    change = factors(build(COMPANY, [*rows, conflict], [], sources={"source": {"form": "XBRL"}}))["share_count_change"]
     assert change["value"] == pytest.approx(100 * (1.1**0.5 - 1))
     assert "2" in change["label"] and "diluted" in change["label"]
-    assert factors(build(COMPANY, rows[1:], []))["capital_allocation"]["score"] is None
+    assert factors(build(COMPANY, rows[1:], []))["share_count_change"]["score"] is None
 
 
 @pytest.mark.parametrize(
@@ -1410,37 +1443,69 @@ def test_a_share_count_within_half_a_percent_a_year_is_flat():
     # 25,929.3m to 25,930.6m diluted shares over two years must not fall under the C floor.
     rows = [fig("common_shares_outstanding", day, 100, stock=True, unit="shares") for day in (YEARS[0], YEARS[-1])]
     rows[-1] = fig("common_shares_outstanding", YEARS[-1], 100.01, stock=True, unit="shares")
-    flat = factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]
+    flat = factors(build(COMPANY, rows, [], fiscal_years=YEARS))["share_count_change"]
     assert 0 < flat["value"] <= scorecard.FLAT_SHARE_CHANGE and flat["score"] == 50
     rows[-1] = fig("common_shares_outstanding", YEARS[-1], 104, stock=True, unit="shares")
-    assert factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]["score"] < 50
+    assert factors(build(COMPANY, rows, [], fiscal_years=YEARS))["share_count_change"]["score"] < 50
     rows[-1] = fig("common_shares_outstanding", YEARS[-1], 99.99, stock=True, unit="shares")  # a small buyback
-    shrink = factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]
+    shrink = factors(build(COMPANY, rows, [], fiscal_years=YEARS))["share_count_change"]
     assert shrink["value"] < 0 and "flat share count" not in " ".join(shrink.get("notes", []))
 
 
 def test_scores_flat_shares_at_neutral_and_caps_unfunded_shrinkage():
     rows = [fig("common_shares_outstanding", day, 100, stock=True, unit="shares") for day in (YEARS[0], YEARS[-1])]
-    assert factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]["score"] == 50
+    assert factors(build(COMPANY, rows, [], fiscal_years=YEARS))["share_count_change"]["score"] == 50
     rows[-1] = fig("common_shares_outstanding", YEARS[-1], 90, stock=True, unit="shares")
-    change = factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]
+    change = factors(build(COMPANY, rows, [], fiscal_years=YEARS))["share_count_change"]
     assert change["score"] == change["score_cap"] == 50
-    # Filed free cash flow that covered the dividends and buybacks lifts the cap; a shortfall keeps it.
-    # A company that pays no dividend files no dividend line, and its buybacks are judged on their own.
-    for buybacks, dividends, capped in ((30, 10, False), (90, 10, True), (30, 0, False)):
-        flows = [
-            fig(metric, end, value, basis="us-gaap:" + basis)
-            for end in YEARS[-3:]
-            for metric, value, basis in (
-                ("operating_cash_flow", 100, "NetCashProvidedByUsedInOperatingActivities"),
-                ("capital_expenditures", 20, "PaymentsToAcquirePropertyPlantAndEquipment"),
-                ("dividends_paid", dividends, "PaymentsOfDividendsCommonStock"),
-                ("share_repurchases", buybacks, "PaymentsForRepurchaseOfCommonStock"),
-            )
-            if value
-        ]
-        funded = factors(build(COMPANY, [*rows, *flows], [], fiscal_years=YEARS))["capital_allocation"]
-        assert (funded["score_cap"] == 50) == capped and (funded["score"] > 50) != capped, funded
+
+
+def _buybacks(repurchases, dividends, *lines, **company):
+    """Grade a shrinking share count: free cash flow is 80 a year, None is an untagged amount, `lines` the statement."""
+    rows = [fig("common_shares_outstanding", day, count, stock=True, unit="shares")
+            for day, count in ((YEARS[0], 100), (YEARS[-1], 90))]  # fmt: skip
+    amounts = {"operating_cash_flow": 100, "capital_expenditures": 20, "dividends_paid": dividends,
+               "share_repurchases": repurchases}  # fmt: skip
+    rows += [fig(metric, end, value) for end in YEARS[-3:] for metric, value in amounts.items() if value is not None]
+    printed = ["Cash flows from financing activities:", *(f"{label} | ({value}) | ({value})" for label, value in lines),
+               f"Net cash used in financing activities | ({sum(v for _, v in lines)}) | ({sum(v for _, v in lines)})"]  # fmt: skip
+    filings = {f"_{end}.txt": {**source(f"_{end}.txt", "\n".join(printed)), "period": end} for end in YEARS[-3:]}
+    result = build({**COMPANY, **company}, rows, [], fiscal_years=YEARS, sources=filings if lines else {})
+    return factors(result)["share_count_change"]
+
+
+def test_the_share_count_grade_is_named_for_what_it_measures():
+    assert report_presentation.factor_name(_buybacks(30, 10)) == "Share count change"
+    bank = factors(build({**COMPANY, "sic": "6021"}, [], []))
+    assert "capital_allocation" in bank and "share_count_change" not in bank
+
+
+def test_buyback_credit_grows_from_ninety_percent_cover_to_full():
+    # Shares fall 3.5% a year, worth 87 points. Cover of 99.9% used to earn 50 of them, and cover of 100% all.
+    full = _buybacks(70, 10)
+    assert full["score_cap"] is None and full["score"] > 80
+    for repurchases, cap in ((80 / 0.98 - 10, 74), (80 / 0.95 - 10, 65), (80 / 0.90 - 10, 50), (90, 50)):
+        part = _buybacks(repurchases, 10)
+        assert part["score"] == pytest.approx(cap) and part["grade"]["letter"] != "A"
+        assert "Free cash flow covered" in " ".join(part["notes"])
+    assert "covered 98% of" in " ".join(_buybacks(80 / 0.985 - 10, 10)["notes"])  # never rounded up to full cover
+
+
+def test_a_missing_payout_line_counts_as_zero_only_when_the_filed_statement_prints_none():
+    none_printed = _buybacks(30, None, ("Repurchases of common stock", 30), ("Repayment of debt", 5), ("Other", 1))
+    assert none_printed["score_cap"] is None and none_printed["score"] > 80
+    printed = _buybacks(30, None, ("Repurchases of common stock", 30), ("Dividend payments", 60), ("Other", 1))
+    unread = _buybacks(30, None)
+    untagged = _buybacks(None, 10, ("Repurchase of Class A common stock", 90), ("Dividends", 10), ("Other", 1))
+    for factor, line in ((printed, "dividends"), (unread, "dividends"), (untagged, "buybacks")):
+        assert factor["score"] == 50
+        assert f"does not settle the {line}" in " ".join(factor["notes"])
+    assert "show no dividends or buybacks" in " ".join(_buybacks(None, None, ("Debt", 5), ("Leases", 2))["notes"])
+
+
+def test_an_insurer_earns_no_buyback_credit_from_cash_that_may_be_its_policyholders():
+    insurer = _buybacks(30, 10, sic="6331")
+    assert insurer["score"] == 50 and "different grading method" in " ".join(insurer["notes"])
 
 
 def test_payout_cannot_replace_share_counts():
@@ -1454,19 +1519,34 @@ def test_payout_cannot_replace_share_counts():
             ("share_repurchases", 30, "PaymentsForRepurchaseOfCommonStock"),
         )
     ]
-    measured = factors(build(COMPANY, rows, []))["capital_allocation"]
+    measured = factors(build(COMPANY, rows, []))["share_count_change"]
     assert measured["score"] is None
     assert "diluted share counts" in measured["reason"]
 
 
+def test_profitability_pools_three_fiscal_years_so_one_charge_does_not_decide_it():
+    company = {**COMPANY, "sic": "3021"}
+    sales = _years_of("revenue", (90, 100, 110))
+    steady, charged = (
+        factors(build(company, [*sales, *_years_of("operating_income", income)], []))["profitability"]
+        for income in ((18, 20, 22), (18, 20, 4))
+    )
+    assert steady["value"] == pytest.approx(20) and charged["value"] == pytest.approx(14)
+    assert all(day in charged["label"] for day in YEARS[-3:])
+    assert "3.6%" in " ".join(charged["notes"]) and YEARS[-1] in " ".join(charged["notes"])  # the last year is shown
+    # One good or bad year is not a record: without three years the grade is withheld, and the reason names the gap.
+    short = factors(build(company, [*sales, *_years_of("operating_income", (20, 22))], []))["profitability"]
+    assert short["score"] is None and YEARS[1] in short["reason"]
+    new = factors(build(company, [*sales[1:], *_years_of("operating_income", (20, 22))], []))["profitability"]
+    assert new["score"] is None and "Need 3 consecutive" in new["reason"]
+
+
 def test_profitability_uses_only_matched_operating_income_and_revenue():
     day = YEARS[-1]
-    rows = [fig("operating_income", day, 20), fig("revenue", day, 200)]
+    rows = [*_years_of("operating_income", [20] * 3), *_years_of("revenue", [200] * 3)]
     profit = factors(build(COMPANY, rows, []))["profitability"]
     assert profit["value"] == 10
-    assert profit["measurement"]["method"] == "operating_margin"
-    assert profit["measurement"]["benchmark_field"] == "Pre-tax Unadjusted Operating Margin"
-    assert len(profit["inputs"]) == 2
+    assert len(profit["inputs"]) == 6
     assert profit == factors(build(COMPANY, [*rows, fig("long_term_debt", day, 30, stock=True)], []))["profitability"]
     conflict = fig("operating_income", day, 21, accession="different")
     result = build(COMPANY, rows + [conflict], [])
@@ -1475,7 +1555,7 @@ def test_profitability_uses_only_matched_operating_income_and_revenue():
 
 
 def test_business_grade_needs_four_financial_factors_and_an_applicable_route():
-    rows = [fig("operating_income", YEARS[-1], 12), fig("revenue", YEARS[-1], 100)]
+    rows = [*_years_of("operating_income", [12] * 3), *_years_of("revenue", [100] * 3)]
     grade = build(COMPANY, rows, [])["business"]
     assert grade["coverage"] == 15 and grade["score"] is not None
     assert grade["status"] == "withheld" and grade["letter"] is None
@@ -1535,7 +1615,7 @@ def test_general_growth_and_margin_keep_upper_range(factor, knot, observations):
         revenue = [100, 100, 100, 100 * (1 + value / 100) ** 3] if factor == "growth" else [100] * 4
         rows = [fig("revenue", y, rev) for y, rev in zip(YEARS, revenue, strict=True)]
         if factor == "profitability":
-            rows.append(fig("operating_income", YEARS[-1], value))
+            rows += _years_of("operating_income", [value] * 3)
         result = build(COMPANY, rows, [])
         entries.append(factors(result)[factor])
 
@@ -1554,21 +1634,22 @@ def test_costco_growth_and_profitability_scores():
     filed = "2026-10-07"
     start = "2022-08-29"
     rows = []
-    for end, revenue in zip(
+    for end, revenue, income in zip(
         ("2023-09-03", "2024-09-01", "2025-08-31", "2026-08-30"),
         (242290, 254453, 275235, 303154),
+        (8114, 9285, 10383, 11685),
         strict=True,
     ):
         rows.append(fig("revenue", end, revenue, start=start, filed=filed))
+        rows.append(fig("operating_income", end, income, start=start, filed=filed))
         start = (date.fromisoformat(end) + timedelta(days=1)).isoformat()
-    rows.append(fig("operating_income", "2026-08-30", 11685, start="2025-09-01", filed=filed))
     entries = factors(build({**COMPANY, "as_of": "2026-10-08"}, rows, []))
     growth = entries["growth"]
     assert growth["value"] == pytest.approx(8.442648)
     assert growth["score"] == pytest.approx(72.677699)
     assert [row["value"] for row in growth["inputs"]] == [242290, 254453, 275235, 303154]
     assert "52/53" in " ".join(growth["notes"])
-    assert entries["profitability"]["score"] == pytest.approx(39.171, abs=0.001)
+    assert entries["profitability"]["value"] == pytest.approx(100 * (9285 + 10383 + 11685) / (254453 + 275235 + 303154))
 
 
 @pytest.mark.parametrize(
@@ -1605,7 +1686,7 @@ def test_dispersion_check_requires_enough_observations_and_strict_ceiling_limit(
 
 
 def test_dispersion_tool_replays_operating_companies(tmp_path, monkeypatch, capsys):
-    rows = [fig("revenue", YEARS[-1], 100), fig("operating_income", YEARS[-1], 12)]
+    rows = [*_years_of("revenue", [100] * 3), *_years_of("operating_income", [12] * 3)]
     monkeypatch.setattr(check_score_dispersion, "replay_inputs", lambda *_: (COMPANY, rows, [], {}))
     monkeypatch.setattr(
         "sys.argv", ["tool", str(tmp_path), "--additional-runs", str(tmp_path), "--sec-cache", str(tmp_path)]
@@ -1633,7 +1714,7 @@ def test_fixed_weights_and_consecutive_years():
     assert entries["cash_generation"]["value"] == pytest.approx(cash_margin)
     assert entries["cash_generation"]["score"] == pytest.approx(75 + 25 * (cash_margin - 10) / 15)
     assert entries["growth"]["value"] == pytest.approx(100 * (1.2 ** (1 / 3) - 1))
-    assert entries["profitability"]["value"] == 10
+    assert entries["profitability"]["value"] == pytest.approx(100 * 36 / 335)
     grade = result["business"]
     assert grade["observed_weight"] == 45
     assert grade["letter"] is None and grade["status"] == "withheld"
@@ -1697,6 +1778,33 @@ def test_new_date_cannot_resolve_a_contradiction_in_an_older_filing():
     ambiguous = input_confidence.assess([latest, original, duplicate], COMPANY)
     assert all(r.get("confidence_blocker") for r in ambiguous)
     assert input_confidence.standard_balance(ambiguous, "shares", YEARS[-1]) is None
+
+
+def test_a_share_count_filed_at_another_scale_than_the_covers_is_refused():
+    from metis_lite import input_confidence
+
+    def cover(day, value, accession):
+        return fig("common_shares_outstanding", day, value, stock=True, unit="shares", filed=day, accession=accession)
+
+    # McDonald's tags 716.4 million diluted shares as 716.4 shares, in every year of its annual report.
+    covers = [cover("2025-01-31", 714_461_139, "0001-25-001"), cover("2025-10-31", 712_154_350, "0001-25-002")]
+    diluted = [
+        fig("diluted_shares", day, n, unit="shares") for day, n in zip(YEARS[-3:], (732.3, 721.9, 716.4), strict=True)
+    ]
+    assessed = input_confidence.assess([*covers, *diluted], COMPANY)
+    assert [r.get("confidence_blocker") for r in assessed] == [None] * 2 + [input_confidence.SCALE_CONFLICT] * 3
+    # One cover filed in thousands does not price the company on a thousandth of its shares.
+    covers.append(cover("2026-01-31", 710_398.642, "0001-26-001"))
+    assessed = input_confidence.assess(covers, COMPANY)
+    assert [bool(r.get("confidence_blocker")) for r in assessed] == [False, False, True]
+    # A small class of shares is a real count, and so is a total stated in shares of that class.
+    small = cover("2026-01-31", 511_820, "0001-26-001")
+    small["authority"]["dimensions"] = {"us-gaap:StatementClassOfStockAxis": "us-gaap:CommonClassAMember"}
+    large = cover("2026-01-31", 1_408_035_161, "0001-26-001")
+    large["authority"]["dimensions"] = {"us-gaap:StatementClassOfStockAxis": "us-gaap:CommonClassBMember"}
+    total = fig("diluted_shares", YEARS[-1], 1_438_223, unit="shares")
+    assessed = input_confidence.assess([small, large, total], COMPANY)
+    assert not any(r.get("confidence_blocker") for r in assessed)
 
 
 def test_matching_structured_numerals_with_different_scales_require_printed_support():
@@ -1785,34 +1893,72 @@ def test_a_withdrawn_adverse_finding_stays_in_the_balance_and_a_removed_source_l
     assert gone["score"] is None and "Previously checked source" in " ".join(gone["inventory_gaps"])
 
 
-@pytest.mark.parametrize(("ticker", "cik"), [("TEST", 1), ("WMT", 104169)])
-def test_economic_event_cannot_score_in_two_families(ticker, cik):
-    sources = {f"_item-{i}.txt": source(f"_item-{i}.txt", "Supplier terms support low costs.") for i in (1, 7, "1A")}
-    for filing in sources.values():
-        filing["url"] = f"https://www.sec.gov/Archives/edgar/data/{cik}/f"
-    quote = {
-        "source": "_item-1.txt",
-        "passage": "Supplier terms support low costs.",
-        "score_event": "supplier",
-        "text": "Supplier terms support low costs.",
-        "status": "kept",
-    }
-    claims = [
-        {**quote, "id": str(i), "question": f"scorecard.{key}.favorable"}
-        for i, key in enumerate(("cost_distribution", "retention"))
-    ]
-    check_findings(sources, claims, {**COMPANY, "cik": cik})
-    out = qualitative({**COMPANY, "cik": cik, "ticker": ticker}, sources, claims, {})
-    assert all(out[key]["score"] is None for key in ("cost_distribution", "retention"))
-    assert "same economic evidence" in " ".join(out["cost_distribution"]["inventory_gaps"])
+def _findings(*filed, page=False):
+    """Grade (slot, stance, event) findings: one filing or web page each, or all from one web page."""
+    sources, claims = {}, []
+    for i, (slot, stance, event) in enumerate(filed):
+        sid = "sources/web/0.txt" if page else f"sources/web/{i}.txt"
+        text = f"Statement {i} about {event}."
+        site = dict(kind="web", host="example.org", published="2026-01-16", url=f"https://example.org/{sid}", id=sid, content="")  # fmt: skip
+        sources.setdefault(sid, site)["content"] += text + " "
+        claims.append(dict(id=str(i), source=sid, status="kept", question=f"scorecard.{slot}.{stance}", passage=text,
+                           text=text, score_event=event))  # fmt: skip
+    check_findings(sources, claims)
+    slots = qualitative(COMPANY, sources, claims, {})
+    return slots, {f["id"]: f["score"] for f in scorecard._qualitative_families(slots)}
+
+
+def test_a_shared_good_finding_counts_in_one_area_and_leaves_the_other_findings_alone():
+    # One supplier contract filed under two areas used to blank both, although each had two findings of its own.
+    own = [("cost_distribution", "favorable", e) for e in "ab"] + [("retention", "favorable", e) for e in "cd"]
+    slots, _ = _findings(*own, ("cost_distribution", "favorable", "contract"), ("retention", "favorable", "contract"))
+    assert slots["cost_distribution"]["score"] == slots["retention"]["score"] == 100
+    assert [len(slots[key]["findings"]) for key in ("cost_distribution", "retention")] == [3, 2]
+    slots, _ = _findings(("cost_distribution", "favorable", "contract"), ("retention", "favorable", "contract"), own[2])
+    assert slots["cost_distribution"]["score"] is None and slots["retention"]["score"] is None  # one finding each
+
+
+def test_a_shared_adverse_finding_counts_in_every_area_it_was_filed_under():
+    fraud = [("controls_audit", "adverse", "fraud"), ("rights_related", "adverse", "fraud")]
+    good = [(slot, "favorable", slot) for slot in ("controls_audit", "rights_related", "delivery")]
+    slots, families = _findings(*fraud, *good)
+    assert [slots[key]["score"] for key in ("controls_audit", "rights_related")] == [0, 0]
+    assert scorecard._band(families["leadership"]) == "F"
+    # Praise for the same matter in another area is no credit, whichever of the two was found first.
+    slots, _ = _findings(("rights_related", "favorable", "fraud"), ("controls_audit", "adverse", "fraud"))
+    assert slots["controls_audit"]["score"] == 0 and slots["rights_related"]["score"] is None
+
+
+def test_an_unread_dividend_names_the_same_year_every_time():
+    # Layout works the grades out again in another process, so a reason may not depend on the order of a set.
+    years = [f"{year}-12-31" for year in range(1990, 2026)]
+    with pytest.raises(financial_factors.Unavailable, match="year ended 2025-12-31"):
+        financial_factors.Facts(COMPANY, [], years, {}).paid_out("dividends_paid", years)
+
+
+def test_one_moat_area_decides_the_moat_grade_in_neither_direction():
+    for stance in ("favorable", "adverse"):
+        slots, families = _findings(*[("cost_distribution", stance, event) for event in "ab"])
+        assert slots["cost_distribution"]["score"] == {"favorable": 100, "adverse": 0}[stance]
+        assert families["moat"] is None and len(slots["cost_distribution"]["findings"]) == 2  # shown, not graded
+    # One material weakness still decides leadership.
+    assert _findings(("controls_audit", "adverse", "a"))[1]["leadership"] == 0
+
+
+def test_one_web_page_is_one_moat_finding_per_area_and_direction():
+    praise = [("pricing", "favorable", "a"), ("pricing", "favorable", "b")]
+    assert _findings(*praise)[0]["pricing"]["score"] == 100
+    assert _findings(*praise, page=True)[0]["pricing"]["score"] is None
+    mixed = _findings(*praise, ("pricing", "adverse", "c"), page=True)[0]["pricing"]
+    assert mixed["score"] == 50  # the page's good and bad statements are two findings, not one bad against two good
 
 
 @pytest.mark.parametrize(("ticker", "sic"), [("IDA", "4911"), ("DUK", "4931"), ("RIVN", "3711")])
 def test_utility_method_boundary_preserves_other_scores(tmp_path, ticker, sic):
     company = {**COMPANY, "ticker": ticker, "sic": sic}
     rows = [
-        fig("revenue", YEARS[-1], 100),
-        fig("operating_income", YEARS[-1], 12),
+        *_years_of("revenue", [100] * 3),
+        *_years_of("operating_income", [12] * 3),
         fig("operating_cash_flow", YEARS[-1], -10),
         fig("capital_expenditures", YEARS[-1], 20),
     ]
@@ -1949,7 +2095,7 @@ def test_synthetic_research_grades_reach_published_report(tmp_path, monkeypatch,
     raw = {"cik": 1, "facts": {"us-gaap": {}}}
     flows = (
         ("Revenues", [100, 110, 120, 135]),
-        ("OperatingIncomeLoss", [5, 5, 6, 16]),
+        ("OperatingIncomeLoss", [5, 13, 14, 16]),
         ("NetIncomeLoss", [4, 4, 5, 7]),
         ("NetIncomeLossAvailableToCommonStockholdersBasic", [4, 4, 5, 7]),
         ("NetCashProvidedByUsedInOperatingActivities", [8, 8, 9, 11]),
@@ -2054,7 +2200,7 @@ def test_synthetic_research_grades_reach_published_report(tmp_path, monkeypatch,
     assert pipeline.finish(tmp_path, company, items, [], print, None)
     card = scorecard.load(tmp_path)
     grades = factors(card)
-    assert grades["profitability"]["measurement"]["method"] == "operating_margin"
+    assert "general merchandise stores" in " ".join(grades["profitability"]["notes"])
     # One finding per moat area cannot decide it, so moat is left out of the business grade.
     assert grades["moat"]["score"] is None and grades["moat"]["reason"] == scorecard.FAMILY_TOO_FEW
     assert grades["leadership"]["grade"]["letter"] == {"complete": "A", "adverse": "B", "missing": "A"}[variant]
@@ -2633,10 +2779,10 @@ def test_share_counts_keep_their_grade_when_the_reader_confirms_only_some_years(
         row["id"] = "sec_data." + row["id"]
         row["authority"]["form"] = "10-K"
     read = [_read_twin(row) for row in filed if row["period_end"] != missing]
-    graded = factors(build(COMPANY, [*filed, *read], []))["capital_allocation"]
+    graded = factors(build(COMPANY, [*filed, *read], []))["share_count_change"]
     assert graded["value"] == pytest.approx(100 * (1.04**0.5 - 1))
     assert [row["authority"]["basis"] for row in graded["inputs"]] == [tag] * 3
-    refused = factors(build(COMPANY, [*filed, _read_twin(filed[1], 95)], []))["capital_allocation"]
+    refused = factors(build(COMPANY, [*filed, _read_twin(filed[1], 95)], []))["share_count_change"]
     assert refused["score"] is None and "diluted" in refused["reason"]
 
 
@@ -2656,7 +2802,7 @@ def _year_end_shares(opening=100, closing=106, opening_classes=(), closing_class
 def test_an_unlabelled_share_count_is_the_single_common_class_only_when_no_filing_names_another():
     def measured(*extra, **classes):
         rows = [*_year_end_shares(**classes), *extra]
-        return factors(build(COMPANY, rows, [], fiscal_years=YEARS))["capital_allocation"]
+        return factors(build(COMPANY, rows, [], fiscal_years=YEARS))["share_count_change"]
 
     single = measured()
     assert single["value"] == pytest.approx(100 * (1.06 ** (1 / 3) - 1)) and "Three-year" in single["label"]
@@ -2674,11 +2820,11 @@ def _filed_counts(opening, closing, scale, *others):
         row["authority"] |= {"scale": scale, "basis": "us-gaap:CommonStockSharesOutstanding"}
     averages = [
         fig("diluted_shares", day, value, unit="shares", basis="us-gaap:DilutedShares")
-        for day, value in zip(YEARS[1:], (100, 110, 121), strict=True)
+        for day, value in zip(YEARS[1:], (1e8, 1.1e8, 1.21e8), strict=True)
     ]
     for row in averages:
         row["id"], row["authority"]["form"] = "sec_data." + row["id"], "10-K"
-    return factors(build(COMPANY, [*rows, *averages, *others], [], fiscal_years=YEARS))["capital_allocation"]
+    return factors(build(COMPANY, [*rows, *averages, *others], [], fiscal_years=YEARS))["share_count_change"]
 
 
 @pytest.mark.parametrize(
@@ -2729,7 +2875,7 @@ def test_only_a_split_before_the_first_year_end_leaves_the_share_counts_comparab
     sources = {sid: source(sid, passage)}
     check_findings(sources, [claim])
     result = build(COMPANY, _year_end_shares(), [], sources=sources, claims=[claim], fiscal_years=YEARS)
-    assert (factors(result)["capital_allocation"]["score"] is not None) == counts
+    assert (factors(result)["share_count_change"]["score"] is not None) == counts
 
 
 def test_growth_pairs_use_the_equal_row_that_carries_the_later_years_tag():
@@ -2783,8 +2929,72 @@ def test_growth_is_graded_on_the_research_only_route():
     result = build({**COMPANY, "sic": "6331"}, rows, [], fiscal_years=YEARS)
     graded = factors(result)
     assert result["route"] == "research_only" and graded["growth"]["grade"]["letter"]
-    assert graded["profitability"]["score"] is None and "sector-specific" in graded["profitability"]["reason"]
+    assert graded["profitability"]["score"] is None and "different grading" in graded["profitability"]["reason"]
     assert result["business"]["letter"] is None
+
+
+def _fee_business(*lines, total=900, sic="6211"):
+    """Four profitable years of a company with the filed liabilities given as (label, amount) rows, or none."""
+    rows = [fig(metric, day, value) for day in YEARS for metric, value in
+            (("revenue", 100), ("operating_income", 30), ("operating_cash_flow", 25), ("capital_expenditures", 5))]  # fmt: skip
+    balances = {
+        "total_assets": 1000,
+        "total_liabilities": total,
+        "long_term_debt_total": 20,
+        "cash_and_equivalents": 30,
+    }
+    rows += [fig(metric, YEARS[-1], value, stock=True) for metric, value in balances.items()]
+    printed = [
+        "Total assets | $ 1,000 | $ 950",
+        "Liabilities and equity",
+        "Liabilities:",
+        *(f"{label} | {amount} | {amount}" if amount else label for label, amount in lines),
+        "Total liabilities | $ 900 | $ 900",
+        "Total equity | 100 | 50",
+    ]
+    filing = {"_item-8.txt": source("_item-8.txt", "\n".join(printed))} if lines else {}
+    return build({**COMPANY, "sic": sic}, rows, [], fiscal_years=YEARS, sources=filing)
+
+
+def test_a_fee_business_is_graded_like_other_companies_unless_it_holds_other_peoples_money():
+    # BlackRock: pension contracts stand on both sides of its balance sheet and never enter its income or cash flow.
+    adviser = _fee_business(("Accrued pay", 80), ("Borrowings", 20), ("Separate account liabilities", 780),
+                            ("Separate account collateral liabilities", 10), ("Client deposits", 10))  # fmt: skip
+    assert adviser["route"] == "general" and factors(adviser)["profitability"]["score"] is not None
+    assert factors(adviser)["cash_generation"]["score"] is not None
+    # Schwab, under the same code: clients' money would count as its own cash flow and leave its balance sheet spotless.
+    broker = _fee_business(("Bank deposits", 500), ("Payables to brokerage clients", 300), ("Borrowings", 100))
+    held = factors(broker)
+    assert broker["route"] == "research_only" and broker["business"]["letter"] is None
+    assert held["growth"]["score"] is not None  # growth means the same for every company
+    for reason in (broker["business"]["reason"], *(held[k]["reason"] for k in ("profitability", "cash_generation", "balance_sheet"))):  # fmt: skip
+        assert "“Bank deposits”, $500" in reason
+
+
+def test_a_sub_heading_names_the_money_of_a_consolidated_fund():
+    # Franklin Templeton prints the debt of the funds it consolidates as "Debt", under a heading of its own.
+    funds = _fee_business(("Debt", 100), ("Liabilities of consolidated investment products", 0), ("Debt ", 800))
+    assert funds["route"] == "research_only" and "consolidated investment products: Debt" in funds["business"]["reason"]
+
+
+def test_a_fee_business_whose_liabilities_were_not_read_whole_stays_ungraded():
+    for filed in (
+        _fee_business(),
+        _fee_business(("Accrued pay", 700)),  # 200 of the filed total is missing from the rows
+        _fee_business(("Accrued pay", 900), total=600),  # another balance sheet than the one the figures come from
+    ):
+        assert filed["route"] == "research_only" and "could not be read" in filed["business"]["reason"]
+        assert factors(filed)["profitability"]["score"] is None and factors(filed)["growth"]["score"] is not None
+
+
+@pytest.mark.parametrize("sic", ["6153", "6331", "6726", "6770", "6798", "6199"])
+def test_lenders_insurers_funds_and_unlisted_codes_keep_the_block(sic):
+    assert _fee_business(("Accrued pay", 900), sic=sic)["route"] == "research_only"
+
+
+def test_a_graded_fee_business_still_gets_no_valuation():
+    assert _fee_business(("Accrued pay", 900))["route"] == "general"
+    assert pipeline.offered_method_limit({**COMPANY, "sic": "6211"})
 
 
 def test_share_growth_is_not_graded_for_companies_that_fund_themselves_with_stock():
@@ -2793,10 +3003,52 @@ def test_share_growth_is_not_graded_for_companies_that_fund_themselves_with_stoc
         fig("common_shares_outstanding", day, v, stock=True, unit="shares")
         for day, v in ((YEARS[0], 100), (YEARS[-1], 140))
     ]
-    reit = factors(build({**COMPANY, "sic": "6798"}, rows, [], fiscal_years=YEARS))["capital_allocation"]
+    reit = factors(build({**COMPANY, "sic": "6798"}, rows, [], fiscal_years=YEARS))["share_count_change"]
     assert reit["score"] is None and "issuing shares" in reit["reason"]
-    insurer = factors(build({**COMPANY, "sic": "6331"}, rows, [], fiscal_years=YEARS))["capital_allocation"]
+    insurer = factors(build({**COMPANY, "sic": "6331"}, rows, [], fiscal_years=YEARS))["share_count_change"]
     assert insurer["score"] is not None and insurer["score"] < 50
+
+
+def _cash_left(cash, operating=(-90, -100, -110), flow=-90, debt=0, long_term=0, readable=True):
+    """Grade the balance sheet of a company that spends 10 a year beside its operating cash flow."""
+    rows = [fig(metric, end, value) for end, profit in zip(YEARS[-3:], operating, strict=True)
+            for metric, value in (("operating_income", profit), ("operating_cash_flow", flow), ("capital_expenditures", 10))
+            if value is not None]  # fmt: skip
+    balances = {
+        "total_assets": 1000,
+        "cash_investments_total": 10,
+        "finance_lease_total": 0,
+        "long_term_debt_total": debt,
+    }
+    rows += [fig(metric, YEARS[-1], value, stock=True) for metric, value in balances.items() if value is not None]
+    printed = ["Assets", "Current assets:", "Cash and cash equivalents | 5 | 1", f"Investments | {long_term} | {cash - 1}",
+               "Total current assets | 9 | 9", f"Investments, non-current | {cash - 5} | {long_term}",
+               f"Restricted cash and plant | {1000 - cash - long_term} | {1000 - cash - long_term}",
+               "Total assets | $ 1,000 | $ 1,000"]  # fmt: skip
+    sources = {"_item-1.txt": source("_item-1.txt", "\n".join(printed))} if readable else {}
+    return factors(build(COMPANY, rows, [], fiscal_years=YEARS, sources=sources))["balance_sheet"]
+
+
+@pytest.mark.parametrize("cash,score", [(1, 35.15), (50, 42.5), (100, 50), (150, 57.5), (199, 64.85)])
+def test_the_years_of_cash_left_limit_the_balance_sheet_grade_of_a_company_that_burns_cash(cash, score):
+    # Free cash flow is -100 a year. Without debt the ratio alone earned an A or a B with weeks of cash left.
+    burning = _cash_left(cash)
+    assert burning["score"] == pytest.approx(score)
+    assert f"{cash / 100:.1f} years" in " ".join(burning["notes"])
+
+
+def test_the_cash_left_never_raises_a_grade_and_needs_losses_and_cash_burn_together():
+    assert _cash_left(300)["score_cap"] is None and "3.0 years" in " ".join(_cash_left(300)["notes"])
+    indebted = _cash_left(150, debt=900)
+    assert indebted["score"] < 57.5 and indebted["score"] == _cash_left(150, (10, 10, 10), debt=900)["score"]
+    for other in (_cash_left(50, (90, 100, -110)), _cash_left(50, flow=20), _cash_left(50, (None, -100, -110))):
+        assert other["score_cap"] is None and other["score"] > 65 and "years" not in " ".join(other["notes"])
+        assert not {r["metric"] for r in other["inputs"]} & {"operating_income", "operating_cash_flow"}
+    assert _cash_left(50, readable=False)["score_cap"] is None  # an unread balance sheet proves no shortage
+    # Moderna: the ratio does not see its non-current investments, and they are part of the money it can spend.
+    assert _cash_left(150, long_term=90)["score_cap"] is None
+    withheld = _cash_left(50, debt=None)
+    assert withheld["score"] is None and "0.5 years" in " ".join(withheld["notes"])
 
 
 def test_a_withheld_balance_sheet_names_every_missing_balance():

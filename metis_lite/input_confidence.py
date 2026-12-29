@@ -7,6 +7,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import date
+from statistics import median_high
 from typing import Any
 
 from . import figures as financial
@@ -18,7 +19,9 @@ from .text import parse_number
 from .xbrl_facts import FOREIGN_ANNUALS, SOURCE_ID, filed_statement
 
 Row = dict[str, Any]
-SCALE_CONFLICT = "Matching numerals at different reporting scales require confirmation from the filing."
+SCALE_CONFLICT = (
+    "The filings give this figure at different scales, such as units in one place and thousands in another."
+)
 CONFLICT = "Comparable filed amounts disagree and their filing sequence or reporting scale is unresolved."
 RESTATED = "Restated history"
 SUPERSEDED = "Superseded by a later comparable filing."
@@ -350,6 +353,7 @@ def assess(
              not r.get("confidence_blocker") and r["metric"] in competing[row["metric"]] for r in rows):  # fmt: skip
             row["confidence_blocker"] = CONFLICT
     _exclude_gross_sales(rows)
+    _refuse_share_scale(rows)
     _reconcile_sources(rows)
     _period_checks(rows, structured)
     _scale_checks(rows, structured, splits, company.get("reporting_currency", ""))
@@ -366,6 +370,16 @@ def assess(
             row["confidence"] = "Verified"
             row["confidence_reason"] = "Two independent filing readers agreed and the evidence was rebound."
     return rows
+
+
+def _refuse_share_scale(rows: list[Row]) -> None:
+    """Refuse a share count filed hundreds of times below or above the company's usual count on its filing covers."""
+    metrics = GROUPS["shares"] | {"basic_shares", "diluted_shares"}
+    counts = [r for r in rows if r["metric"] in metrics and r["value"] > 0 and not _authority(r).get("dimensions")]
+    covers = [r["value"] for r in counts if _authority(r).get("basis") == "dei:EntityCommonStockSharesOutstanding"]
+    for row in counts if covers else []:
+        if not 1 / 500 < row["value"] / median_high(covers) < 500:
+            row["confidence_blocker"] = row["confidence_reason"] = SCALE_CONFLICT
 
 
 def _exclude_gross_sales(rows: list[Row]) -> None:

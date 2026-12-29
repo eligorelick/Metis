@@ -16,7 +16,7 @@ Two reports from December 2, 2026, both marked Final and both checked figure by 
 ## What a report contains
 
 - The business, its sector and competitors, its leadership and governance, its financial results, its outlook and valuation, and dated risks and upcoming events.
-- Seven factor grades: growth, profitability, cash generation, balance sheet, capital allocation, competitive advantage and leadership, combined into one business grade. Competitive advantage and leadership are graded from checked findings in filings and dated web sources such as news, regulators and courts.
+- Seven factor grades: growth, profitability, cash generation, balance sheet, share count change (capital allocation for banks), competitive advantage and leadership, combined into one business grade. Competitive advantage and leadership are graded from checked findings in filings and dated web sources such as news, regulators and courts.
 - A valuation with bear, base and bull cases built from the company's own record: its growth, margins, tax and reinvestment, discounted at a rate set from the dated Treasury yield and the share's beta. A bank is valued on its returns on equity instead.
 - A comparison of the dated closing price with the case values. It shows how much sales growth or bank profitability would match that price with the other base assumptions held fixed, when the calculation gives a single answer.
 - Sensitivity checks for operating companies. See how much of operating value depends on cash flows beyond the forecast and how different long-run assumptions affect value per share.

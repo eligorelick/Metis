@@ -12,14 +12,23 @@ from .figures import Row, cik
 from .filing_inputs import COVER_SHARES
 from .financial_history import BRIDGE_BALANCES, dated_balance, primary_revenue, revenue_pair
 from .reference_data import SCORECARD_RUBRIC
-from .scorecard_evidence import SENTENCE_BOUNDARY
+from .scorecard_evidence import SENTENCE_BOUNDARY, own_sources, statement_sections
 from .scorecard_inputs import FULL_FISCAL_YEAR_DAYS, period_days
 from .scorecard_inputs import finite_number as _number
 from .scorecard_inputs import iso_day as _date
 from .scorecard_inputs import perimeter as _perimeter
 
-# January 2026 NYU Stern US cohorts, unadjusted operating margin.
-SECTOR_NORMS: dict[str, Row] = SCORECARD_RUBRIC["operating_margin_cohorts"]
+# Stores resell goods at thin margins, so they get their own scale, by the first two digits of the industry code.
+STORE_MARGINS: dict[str, Row] = SCORECARD_RUBRIC["store_margin_scales"]
+LIABILITIES = r"(?:current )?liabilities(?:(?:,| and) .*)?:?", r"total liabilities"  # the heading and the total
+FINANCING = (
+    r".*\bfinancing activities.*|financing",
+    r"(?:net|total|cash)\b.*financing activities.*|financing activities",
+)
+PAYOUT_LINES: dict[str, tuple[str, str]] = SCORECARD_RUBRIC["payout_lines"]
+ASSETS = r"(?:current )?assets(?:(?:,| and) .*)?:?", r"total assets"
+LIQUID = re.compile(SCORECARD_RUBRIC["cash_and_investments"], re.I)
+OTHERS_MONEY = re.compile(SCORECARD_RUBRIC["others_money"], re.I)
 NOTES: dict[str, str] = SCORECARD_RUBRIC["factor_notes"]
 ANNUAL_FORMS = {"10-K", "20-F", "40-F"}
 BOUGHT_GROWTH = NOTES["purchases"].partition("{")[0]  # opens the reason when growth may have been bought
@@ -72,6 +81,7 @@ class Facts:
         self.negatives: list[str] = []
         self.alternate_label = ""
         self.valuation: Row = {}
+        self.other_method = ""  # why margins, cash flow and leverage cannot be graded for this type of company
         self.balance_estimated = False
         self.balance_range = (0.0, 0.0)
 
@@ -146,6 +156,10 @@ class Facts:
             raise Unavailable(f"Conflicting {metric} scope or amount for {end}.")
         self.use([best])
         return best
+
+    def filed(self, metric: str, end: str, annual: bool = True) -> Row:
+        """Return the latest eligible filing's company total for one measure and date."""
+        return self.latest(self.consolidated(metric, end, annual), metric.replace("_", " "), end)
 
     def comparable_revenue(self, ends: list[str], minimum: int | None = None, perimeter: str = "") -> list[Row]:
         """Use each fiscal year's filed primary revenue concept and retain gaps in the series."""
@@ -239,7 +253,7 @@ class Facts:
         sales = {r["period_end"]: r for r in revenue or []}
         total = 0.0
         for day in ends:
-            flow = self.latest(self.consolidated("operating_cash_flow", day), "operating cash flow", day)
+            flow = self.filed("operating_cash_flow", day)
             purchases = self.capex(day)
             if not purchases:
                 raise Unavailable(f"No eligible filed capital spending or zero for {day}.")
@@ -247,6 +261,17 @@ class Facts:
             _match_flows([flow, *purchases, *([sales[day]] if day in sales else [])])
             total += flow["value"] - sum(abs(r["value"]) for r in purchases)
         return total
+
+    def paid_out(self, metric: str, years: list[str]) -> float:
+        """Sum dividends or buybacks. A year without an amount is zero only if its whole filed statement prints none."""
+        name, words = PAYOUT_LINES[metric]
+        filed = [day for day in years if self.consolidated(metric, day)]
+        for day in sorted(set(years).difference(filed), reverse=True):
+            statements = [rows for s in own_sources(self.company, self.sources, annual=True).values()
+                          if s["period"] == day for rows, _ in statement_sections(s["content"], *FINANCING)]  # fmt: skip
+            if not statements or any(re.search(words, label, re.I) for rows in statements for label, _ in rows):
+                raise Unavailable(NOTES["payout_unread"].format(name=name, end=day))
+        return sum(abs(v) for v in self.series(metric, filed)) if filed else 0
 
     def capex(self, end: str) -> list[Row]:
         """Use an inclusive filed total or distinct productive-asset purchases."""
@@ -267,7 +292,7 @@ class Facts:
         for day in reversed(self.annual):
             used, notes = self.used.copy(), self.notes.copy()
             try:
-                flow = self.latest(self.consolidated("operating_cash_flow", day), "operating cash flow", day)
+                flow = self.filed("operating_cash_flow", day)
                 [revenue] = self.comparable_revenue([day], perimeter=_perimeter(flow))
                 cash = self.cash([day], [revenue])
             except Unavailable:
@@ -296,6 +321,31 @@ class Facts:
         if any(self.scope(r)[0] != "us-gaap:PaymentsForRepurchaseOfCommonStock" for r in buybacks):
             raise Unavailable("The board allocation measure requires completed common buybacks.")
         return sum(abs(r["value"]) for r in dividends + buybacks)
+
+    def filed_lines(self, heading: str, total: str, metric: str, end: str) -> list[tuple[str, float]]:
+        """Return the lines of the newest filed statement section that adds up to this company's figure for its total."""
+        amount = self.filed(metric, end, annual=False)["value"]
+        filings = sorted(own_sources(self.company, self.sources).values(), key=lambda s: s["filed"], reverse=True)
+        for rows, totals in (found for s in filings for found in statement_sections(s["content"], heading, total)):
+            for unit in (1, 1e3, 1e6):
+                for column, printed in enumerate(totals):
+                    if abs(printed * unit - amount) <= unit:
+                        return [(label, amounts[column] * unit) for label, amounts in rows]
+        raise Unavailable(NOTES["section_unread"].format(name=metric.replace("_", " ")))
+
+    def burn_cap(self, end: str) -> float | None:
+        """Limit the balance sheet grade of a company with operating losses and cash burn by the years its cash lasts."""
+        with suppress(Unavailable):
+            years = self.dates(3)
+            operating = sum(self.filed("operating_income", day)["value"] for day in years)
+            burn = -self.cash(years) / 3
+            if operating < 0 < burn:
+                held = [value for name, value in self.filed_lines(*ASSETS, "total_assets", end) if LIQUID.search(name)]
+                left = sum(held) / burn
+                self.notes.append(NOTES["cash_burn"].format(years=left, end=end))
+                return 35 + 15 * left if left < 2 else None  # D below one year, C below two
+        self.used, self.notes = {}, []  # the rule does not apply, so its figures are no evidence for the grade
+        return None
 
     def net_debt(self, assets: Row) -> float:
         """Use the dated inputs of the equity bridge for the net financial debt measure."""
@@ -345,7 +395,7 @@ class Facts:
                 raise Unavailable(message)
             self.notes.append(NOTES["industrial_debt"])
             return debt["value"] - liquidity["value"], assets["value"]
-        assets = self.latest(self.consolidated("total_assets", end, False), "total assets", end)
+        assets = self.filed("total_assets", end, annual=False)
         return self.net_debt(assets), assets["value"]
 
     def share_change(self, ends: list[str], splits: list[Row]) -> float:
@@ -497,26 +547,39 @@ def _every_deal_small(passage: str) -> bool:
                for sentence in SENTENCE_BOUNDARY.split(passage))  # fmt: skip
 
 
-def _operating_profitability(facts: Facts) -> tuple[float, str, tuple[float, ...], Row]:
-    end = facts.dates(1)[0]
-    revenue = facts.comparable_revenue([end])[0]
-    operating = facts.latest(facts.consolidated("operating_income", end), "operating income", end)
-    _match_flows([operating, revenue])
-    value = _ratio(operating["value"], revenue["value"])
-    details: Row = {"method": "reported_operating_margin", "period_end": end}
-    cohort = SECTOR_NORMS.get(str(facts.company.get("sic", "")))
-    if not cohort or facts.company["as_of"][:10] < "2026-02-01":
-        return value, "Reported operating margin (general anchors)", (-10, 0, 8, 18, 55), details
-    m = cohort["margin"]
-    details.update(
-        method="operating_margin",
-        sector=cohort["label"],
-        cohort_size=cohort["count"],
-        **SCORECARD_RUBRIC["operating_margin_benchmark"],
-        benchmark_percent=m,
-    )
-    anchors = (-max(5, m / 2), 0, m, m + max(2, m / 4), m + max(5, 0.75 * m))
-    return value, "Sector-normalized operating margin", anchors, details
+def _operating_profitability(facts: Facts) -> float:
+    """Pool three fiscal years, so that one unusual year does not decide the letter."""
+    ends = facts.dates(3)
+    revenue = facts.comparable_revenue(ends)
+    operating = [facts.filed("operating_income", end) for end in reversed(ends)][::-1]  # names the latest missing year
+    for pair in zip(operating, revenue, strict=True):
+        _match_flows([*pair])
+    value = _ratio(sum(r["value"] for r in operating), sum(r["value"] for r in revenue))
+    last = _ratio(operating[-1]["value"], revenue[-1]["value"])
+    facts.notes.append(NOTES["latest_margin"].format(end=ends[-1], margin=last))
+    facts.alternate_label = f"Operating margin (fiscal years ended {', '.join(ends)})"
+    return value
+
+
+def others_money(f: Facts) -> str:
+    """Say why a fee business cannot be graded like other companies, or "" when it holds little of others' money."""
+    try:
+        lines = f.filed_lines(*LIABILITIES, "total_liabilities", f.financial_end)
+        assets = f.filed("total_assets", f.financial_end, annual=False)
+    except Unavailable:
+        return NOTES["section_unread"].format(name="total liabilities") + NOTES["others_money_unknown"]
+    held = [(amount, label) for label, amount in lines if OTHERS_MONEY.search(label)]
+    if _ratio(sum(amount for amount, _ in held), assets["value"]) <= SCORECARD_RUBRIC["others_money_limit"]:
+        return ""
+    amount, label = max(held)
+    return NOTES["others_money"].format(label=label, amount=figures.fmt(amount, f.currency))
+
+
+def margin_scale(facts: Facts, general: tuple[float, ...]) -> tuple[float, ...]:
+    """Return the scale for a store's margin or the general one, and name it. The store averages are of January 2026."""
+    store = STORE_MARGINS.get(str(facts.company.get("sic", ""))[:2]) if facts.company["as_of"] >= "2026-02-01" else None
+    facts.notes.append(NOTES["store_scale" if store else "general_scale"].format(**store or {}, start=general[2]))
+    return tuple(store["knots"]) if store else general
 
 
 def _measure(key: str, bank: bool, f: Facts, features: Row) -> tuple[float, float | None]:
@@ -529,6 +592,8 @@ def _measure(key: str, bank: bool, f: Facts, features: Row) -> tuple[float, floa
                 raise Unavailable("CAGR requires a positive, comparable series.")
             return _annual_change(income[0], income[-1], f.elapsed(ends)), cap
         return f.revenue_growth(), cap
+    if key == "profitability" and not bank:
+        return _operating_profitability(f), cap
     if key == "profitability":
         latest = f.dates(1)
         start, stop = f.dates(2)
@@ -558,8 +623,9 @@ def _measure(key: str, bank: bool, f: Facts, features: Row) -> tuple[float, floa
     if key == "balance_sheet":
         end = f.financial_end
         if not bank:
+            cap = f.burn_cap(end)
             net, assets = f.leverage(end)
-            return _ratio(net, assets), None
+            return _ratio(net, assets), cap
         actual, minimum = (f.pick(metric, end, False) for metric in ("cet1_ratio", "cet1_minimum"))
         approach = actual.get("regulatory_approach")
         if not approach or approach != minimum.get("regulatory_approach"):
@@ -586,14 +652,22 @@ def _measure(key: str, bank: bool, f: Facts, features: Row) -> tuple[float, floa
         return _ratio(allocated, income_total), cap
     ends = f.dates(4) if len(f.annual) >= 4 else []
     change = f.share_change(ends, features.get("split", []))
-    if change < 0:
-        cap = 50
-        with suppress(Unavailable):
-            years = f.dates(2 if f.alternate_label else 3)
-            lines = ("dividends_paid", "share_repurchases")  # a line the company never files is a payment not made
-            paid = sum(abs(v) for m in lines if f.consolidated(m) for v in f.series(m, years))
-            if paid > 0 and f.cash(years) >= paid:  # the filed free cash flow covered dividends and buybacks
-                cap = None
-        if cap is not None:
-            f.notes.append("Buybacks earn no extra credit: free cash flow was not shown to cover them and dividends.")
-    return change, cap
+    return change, _buyback_cap(f, f.dates(2 if f.alternate_label else 3)) if change < 0 else cap
+
+
+def _buyback_cap(f: Facts, years: list[str]) -> float | None:
+    """Cap the credit for a falling share count by how much of the dividends and buybacks free cash flow paid for."""
+    try:
+        if f.other_method:
+            raise Unavailable(f.other_method)
+        paid = sum(f.paid_out(metric, years) for metric in PAYOUT_LINES)
+        if not paid:
+            raise Unavailable(NOTES["nothing_paid"])
+        cover = _ratio(f.cash(years), paid)
+    except Unavailable as exc:
+        f.notes.append(NOTES["no_buyback_credit"].format(reason=exc))
+        return 50
+    if cover >= 100:
+        return None
+    f.notes.append(NOTES["buyback_cover"].format(cover=max(0, int(cover))))
+    return max(50, 50 + 3 * (cover - 90))  # full credit at 100%, none above a C at 90% or less

@@ -236,6 +236,40 @@ def test_the_rivals_area_is_asked_again_after_a_model_switch(full, monkeypatch):
     assert asked.count("rivals") == 3 and not json.loads((full / "agents/rivals.json").read_text()).get("failed")
 
 
+def saved_by_earlier_rules(run, name, field):
+    """Mark a saved step 4 file as the work of an earlier version."""
+    run_settings.write(run / name, {**json.loads((run / name).read_text(encoding="utf8")), field: "earlier"})
+
+
+STEP_4_VERSIONS = [("scorecard.json", "rubric_version"), ("valuation.json", "schema_version")]
+
+
+@pytest.mark.parametrize(("name", "field"), STEP_4_VERSIONS)
+def test_a_finished_report_graded_by_earlier_rules_keeps_its_published_file(full, name, field):
+    pipeline.run("EXM", full, lambda _: None)
+    published, page = pipeline.publication(full), pipeline.publication(full)[1].read_bytes()
+    saved_by_earlier_rules(full, name, field)
+    for again in (lambda: pipeline.run("EXM", full, lambda _: None), lambda: pipeline.layout(full)):
+        with pytest.raises(RuntimeError, match="earlier .*The published report is unchanged. Use a new directory"):
+            again()
+        assert pipeline.publication(full) == published and published[1].read_bytes() == page
+
+
+@pytest.mark.parametrize(("name", "field"), STEP_4_VERSIONS)
+def test_an_unfinished_report_graded_by_earlier_rules_is_graded_again(full, name, field):
+    pipeline.run("EXM", full, lambda _: None)
+    current = json.loads((full / name).read_text(encoding="utf8"))[field]
+    pipeline.invalidate_publication(full)
+    review = json.loads((full / "writer_review.json").read_text(encoding="utf8"))
+    run_settings.write(full / "writer_review.json", {**review, "complete": False})
+    saved_by_earlier_rules(full, name, field)
+    with pytest.raises(RuntimeError, match="earlier .*Run the report again"):
+        pipeline.layout(full)
+    pipeline.run("EXM", full, lambda _: None)
+    assert json.loads((full / name).read_text(encoding="utf8"))[field] == current
+    assert pipeline.publication(full)[1]
+
+
 def finished(run):
     """Mark a run folder as holding a finished report."""
     run.mkdir(exist_ok=True)
@@ -245,7 +279,7 @@ def finished(run):
 
 def test_a_rerun_that_cannot_start_keeps_the_finished_report(tmp_path, monkeypatch):
     run = finished(tmp_path / "FIX-2026-11-27")
-    monkeypatch.setattr(pipeline, "_require_current_method", lambda *a, **k: None)
+    monkeypatch.setattr(pipeline, "_uses_earlier_method", lambda *a, **k: False)
     monkeypatch.setattr(reader, "check_stop", lambda *a, **k: None)
 
     def signed_out(*_args, **_kwargs):
