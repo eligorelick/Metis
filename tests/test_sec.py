@@ -1,3 +1,4 @@
+import contextlib
 import gzip
 import hashlib
 import json
@@ -7,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from metis_lite import sec
+from metis_lite import research, sec, web
 from metis_lite.sec import Filing, parse_index, select_filings, split_sections
 
 
@@ -31,6 +32,16 @@ def test_select_filings_picks_latest_and_8ks_since_annual() -> None:
 def test_no_annual_report_is_refused() -> None:
     with pytest.raises(RuntimeError, match="10-K"):
         select_filings([f("40-F", "2026-03-01")])
+
+
+def test_a_company_that_moved_to_a_new_sec_number_stops_with_that_reason() -> None:
+    # ExxonMobil Holdings Corp files under a new number since 2026-07-01 and has no annual report there yet.
+    moved, quarter, annual = f("8-K12B", "2026-07-01"), f("10-Q", "2026-08-03"), f("10-K", "2027-02-20")
+    with pytest.raises(RuntimeError, match="No supported annual report .* new SEC number on 2026-07-01"):
+        select_filings([quarter, moved])
+    assert select_filings([annual, quarter, moved])[0] == annual
+    with pytest.raises(RuntimeError, match=r"was found\.$"):
+        select_filings([quarter])
 
 
 def test_acquisition_keeps_current_annual_proxy_beside_a_newer_special_proxy() -> None:
@@ -176,6 +187,23 @@ class Clock:
         for hook in self.hooks:
             hook()
         self.hooks.clear()
+
+
+@pytest.mark.parametrize(("refusals", "works"), [(3, True), (10_000, False)], ids=["being-deleted", "no-access"])
+def test_a_lock_that_is_being_deleted_is_waited_for(tmp_path: Path, monkeypatch, refusals: int, works: bool) -> None:
+    """Windows denies access to a lock another download is just releasing. That must not stop a report."""
+    client, opened, left = sec.SecClient(tmp_path, contact="t"), sec.os.open, iter(range(refusals))
+
+    def deny(path, *args):
+        """Refuse the lock as Windows does, a set number of times."""
+        if str(path).endswith("_gate.lock") and next(left, None) is not None:
+            raise PermissionError(13, "Permission denied", str(path))
+        return opened(path, *args)
+
+    monkeypatch.setattr(sec.os, "open", deny)
+    monkeypatch.setattr(sec.time, "sleep", lambda seconds: None)
+    with contextlib.nullcontext() if works else pytest.raises(PermissionError):
+        client._gate()
 
 
 def test_gate_spaces_requests_across_clients(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -356,6 +384,23 @@ def test_interactive_refusal_keeps_the_shared_pause_without_blocking_the_interfa
     assert clock.now - start == sec.REFUSAL_WAITS[0] and len(calls) == 2
 
 
+def test_a_refused_address_that_an_agent_chose_stops_no_other_request(tmp_path, monkeypatch):
+    monkeypatch.setenv("EDGAR_CONTACT", "Test test@example.com")
+    monkeypatch.setattr(web, "public_host", lambda _: True)
+    page = EncodedReply(b"<html><title>Exhibit 99.1</title><p>" + b"Net sales rose. " * 40 + b"</p></html>")
+    client, clock, (calls, _) = flaky_sec(tmp_path / "sec", monkeypatch, [server_error(403), page, server_error(429)])
+    start, base = clock.now, "https://www.sec.gov/Archives/edgar/data/1/"
+    assert "403" in web.fetch_page(base + "000000000126000002.txt", tmp_path, tmp_path)["error"]
+    assert web.fetch_page(base + "000000000126000003/ex99.htm", tmp_path, tmp_path)["title"] == "Exhibit 99.1"
+    assert clock.now - start < 5 and "could not open: 1." in research.unopened_pages(tmp_path)
+    # A limit on all requests still pauses every process, but the agent hears of it at once.
+    for name in ("000000000126000004/a.htm", "000000000126000004/b.htm"):
+        assert "error" in web.fetch_page(base + name, tmp_path, tmp_path)
+    assert clock.now - start < 5 and len(calls) == 3
+    client.get(base + "000000000126000005/c.htm")
+    assert clock.now - start >= sec.REFUSAL_WAITS[0]
+
+
 def test_an_html_block_page_with_http_success_is_never_cached_as_filing_data(tmp_path, monkeypatch):
     client, _, _ = flaky_sec(tmp_path, monkeypatch, [EncodedReply(b"  <html>Request limit</html>")])
     interactive = sec.SecClient(tmp_path, contact=client.contact, waits=())
@@ -425,22 +470,20 @@ def test_rival_lookup_stops_on_a_refusal_and_skips_only_an_unknown_company(
 ) -> None:
     monkeypatch.setenv("EDGAR_CONTACT", "Test test@example.com")
 
-    def refused(*_: Any) -> int:
+    def refused(*_: Any) -> Any:
         raise sec.SecRefused("HTTP 403")
 
-    def unknown(_client: Any, ticker: str) -> int:
-        raise RuntimeError(f"No company found for ticker {ticker}.")
-
+    monkeypatch.setattr(sec, "ticker_directory", lambda _: {"OTHR": (7, "Other Corp")})
     monkeypatch.setattr(sec, "lookup_cik_by_name", refused)
     with pytest.raises(sec.SecRefused):  # dropping the rival would hide the refusal and repeat it for the next one
-        sec.add_rival("", tmp_path, tmp_path, lambda *_: None, name="Private Rival")
-    monkeypatch.setattr(sec, "lookup_cik", refused)
-    with pytest.raises(sec.SecRefused):
-        sec.add_rival("LSTD", tmp_path, tmp_path, lambda *_: None, name="Listed Rival Inc.")
-    monkeypatch.setattr(sec, "lookup_cik", unknown)
+        sec.find_rival("Private Rival", "", tmp_path, lambda *_: None)
     monkeypatch.setattr(sec, "lookup_cik_by_name", lambda *_: None)
-    assert sec.add_rival("NOPE", tmp_path, tmp_path, lambda *_: None) is None
-    assert sec.add_rival("", tmp_path, tmp_path, lambda *_: None, name="Private Rival") is None
+    for ticker in ("NOPE", ""):
+        found = sec.find_rival("Private Rival", ticker, tmp_path, lambda *_: None)
+        assert (found["ticker"], found["report"], found["no_report"]) == (ticker, None, "filing")
+    monkeypatch.setattr(sec, "ticker_directory", refused)
+    with pytest.raises(sec.SecRefused):
+        sec.find_rival("Listed Rival Inc.", "LSTD", tmp_path, lambda *_: None)
 
 
 def test_missing_sec_document_is_not_retried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

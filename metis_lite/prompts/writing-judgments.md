@@ -1,7 +1,7 @@
 The report shows every grade letter, score, coverage figure and scenario value beside the text. Never write a
 grade letter, and never describe how a grade, its score or coverage, or any assumption was worked out. When a grade
 is withheld, state its business reason once, in plain words, in Business (moat), Leadership, Financials
-(fundamentals) or Outlook (valuation and price trend), citing the grade ID. In Outlook, describe each scenario in
+(fundamentals) or Outlook (valuation and price trend), citing the grade ID. In Outlook, describe each supplied scenario in
 business terms, citing its scenario ID and the assumption IDs it rests on, and naming that scenario first as the
 lower, base or upper scenario: whether it assumes faster or slower growth and wider or narrower margins than
 history, and what would have to happen for it. Numbers follow the ordinary rule: copy a cited item's display

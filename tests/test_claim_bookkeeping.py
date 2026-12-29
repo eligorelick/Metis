@@ -203,7 +203,7 @@ def test_a_saved_repair_changes_only_the_claims_it_lists_as_asked(tmp_path):
     assert items["business.c2"]["withdrawn"]
 
 
-def test_freed_words_do_not_let_in_a_finding_that_cannot_be_graded(tmp_path, monkeypatch):
+def test_freed_words_let_in_a_finding_that_cannot_be_graded_only_as_research(tmp_path, monkeypatch):
     run = make_run(tmp_path)
     source = page(run, "abc", f"{PUFF}. {FACT}.")  # no publication date, so no grade can rest on it
     research(run, "business", ("c1", PUFF, source, PUFF))
@@ -213,8 +213,58 @@ def test_freed_words_do_not_let_in_a_finding_that_cannot_be_graded(tmp_path, mon
     )
     path.write_text(json.dumps(json.loads(path.read_text()) | {"scorecard_findings": [finding]}))
     items, _ = check_research(run, monkeypatch, reject=("business.c1",))
-    assert items["business.s1"]["status"] == "dropped"
-    assert items["business.s1"]["reason"] == scorecard_evidence.INELIGIBLE
+    assert items["business.s1"]["status"] == "kept" and not items["business.s1"]["question"]
+    assert items["business.s1"]["label_reason"] == scorecard_evidence.INELIGIBLE
+
+
+LABEL = "scorecard.delivery.adverse"
+
+
+@pytest.mark.parametrize(
+    ("answer", "verdict", "text", "label"),
+    [
+        ("fixed", "supported", PUFF, LABEL),
+        ("fixed", "statement only", PUFF, ""),
+        ("fixed", "unsupported", FACT, ""),
+        ("lost", "supported", FACT, ""),
+        ("withdrawn", "supported", FACT, ""),
+    ],
+)
+def test_a_refused_label_goes_back_once_and_the_true_statement_is_never_lost(
+    tmp_path, monkeypatch, answer, verdict, text, label
+):
+    """A payment to an insider left the grades because one refused label had no second try."""
+    run, asked = make_run(tmp_path), []
+    source = page(run, "abc", f"{PUFF}. {FACT}.", published="2026-01-05")
+    finding = dict(id="s1", question=LABEL, text=FACT, source=source, passage=FACT, score_event="x")
+    path = run / "agents/business.json"
+    path.write_text(json.dumps(dict(claims=[], scorecard_findings=[finding])))
+    fix = dict(id="s1", question=LABEL, text=PUFF, source=source, passage=PUFF, context="")
+    fix |= dict(passage="Words that the page does not have") if answer == "lost" else {}
+    output = dict(claims=[], withdrawn=["s1"]) if answer == "withdrawn" else dict(claims=[fix], withdrawn=[])
+
+    def stage(run_dir, stage_, name, **k):
+        """Refuse the label of the first statement, and judge the repaired one as the case says."""
+        if stage_ == "research":
+            asked.append(k["prompt"])
+            return agents.RunResult(name, "m", True, 1.0, 0.1, output=output, tokens={"output_tokens": 5})
+        said = verdict if f"Statement: {PUFF}" in k["prompt"] else "statement only"
+        rows = dict(verdicts=[dict(id="business.s1", verdict=said, reason="It never names the insider.")])
+        return agents.RunResult(name, "m", True, 1.0, 0.1, output=rows, tokens={"output_tokens": 5})
+
+    monkeypatch.setattr(agents, "run_stage", stage)
+    for _ in range(2):  # a second pass over the saved answers changes nothing and asks nothing
+        (item,) = pipeline._check_research(run, COMPANY, {}, lambda _: None, None)
+        assert (item["status"], item["text"], item["question"]) == ("kept", text, label)
+    (prompt,) = asked
+    assert LABEL in prompt and "It never names the insider." in prompt
+
+
+def test_a_filing_of_another_company_never_becomes_research_on_this_one(tmp_path):
+    claim = dict(id="s", question=LABEL, source="rival", status="passage ok")
+    sources = {"rival": dict(id="rival", kind="sec", form="10-K", rival="RIV", content="x")}
+    scorecard_evidence.bind_claims([claim], COMPANY, sources, {})
+    assert claim["status"] == "dropped" and claim["reason"] == scorecard_evidence.INELIGIBLE
 
 
 def test_a_verdict_that_came_in_the_second_pass_is_final(tmp_path, monkeypatch):
@@ -254,3 +304,63 @@ def test_the_checker_is_told_when_further_copies_are_left_out(copies):
     table = "Heading {} Months Ended | 2026 | 2025\nNet sales | 410 | 395\n" + "Other text.\n" * 70
     shown = verify.context_for("Net sales | 410 | 395", "".join(table.format(n) for n in range(copies)))
     assert "Heading 3" in shown and ("more copies" in shown) == (copies > 4)
+
+
+SEGMENTS = """(In millions)
+Year Ended December 31, | 2023 | 2024 | 2025
+Upstream
+Net sales | $ 62,202 | $ 80,096 | $ 90,757
+Operating expenses | 38,000 | 41,000 | 45,000
+Operating income | 24,202 | 39,096 | 45,757
+Mills
+Net sales | 31,000 | 32,000 | 33,000
+Operating expenses | 30,000 | 31,000 | 31,500
+Operating income | 1,000 | 1,000 | 1,500
+Total operating income | 25,202 | 40,096 | 47,257
+"""
+
+
+def test_the_checker_sees_the_segment_name_that_stands_on_its_own_line():
+    near = verify.context_for("Operating income | 1,000 | 1,000 | 1,500", SEGMENTS)
+    assert "Mills" in near.splitlines() and "Upstream" not in near
+    assert "Upstream" in verify.context_for("Operating income | 24,202 | 39,096 | 45,757", SEGMENTS).splitlines()
+
+
+def test_a_total_row_is_not_shown_under_the_last_segment():
+    assert "Mills" not in verify.context_for("Total operating income | 25,202 | 40,096 | 47,257", SEGMENTS)
+
+
+def test_a_quote_of_a_heading_and_its_row_keeps_its_years_and_units():
+    near = verify.context_for("Mills\nNet sales | 31,000 | 32,000 | 33,000", SEGMENTS)
+    assert "(In millions)" in near and "2023 | 2024 | 2025" in near
+
+
+def test_units_stated_once_for_all_notes_are_shown():
+    said = "All amounts in the Notes to Consolidated Financial Statements are in millions except per share amounts."
+    table = [said, *["Inventories | 1,000 | 1,100"] * 80, "Year | 2024 | 2025", "Net sales | 31,000 | 32,000"]
+    assert "are in millions" in verify.context_for("Net sales | 31,000 | 32,000", "\n".join(table))
+
+
+def test_a_row_of_invisible_characters_is_no_heading():
+    assert not verify.heading_row("\u200b | \u200b | \u200b")
+
+
+def test_words_freed_by_a_second_rejection_let_the_next_quotation_in(tmp_path, monkeypatch):
+    quotes = {
+        f"business.c{n}": " ".join(f"{word}{n}" for word in ["word"] * size) for n, size in enumerate((25, 30, 17))
+    }
+    items = [dict(id=key, status="passage ok", source="web/a.txt", passage=text) for key, text in quotes.items()]
+    sources = {"web/a.txt": dict(id="web/a.txt", kind="web", url="https://news.example/a")}
+
+    def check(run_dir, rows, *args, **kwargs):
+        """Reject the two longer quotations and accept the short one."""
+        for row in (row for row in rows if row["status"] == "passage ok"):
+            row.update(status="kept" if row["id"].endswith("2") else "dropped", reason="checker")
+        return []
+
+    monkeypatch.setattr(verify, "load_sources", lambda run_dir: sources)
+    monkeypatch.setattr(verify, "collect", lambda *_: items)
+    monkeypatch.setattr(verify, "code_check", lambda rows, src, run_dir: verify.allow_quotations(rows, src))
+    monkeypatch.setattr(verify, "run_checker", check)
+    kept, _ = verify.verify(tmp_path, "Example")
+    assert [row["status"] for row in kept] == ["dropped", "dropped", "kept"]

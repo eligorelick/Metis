@@ -38,7 +38,7 @@ def test_filed_total_revenue_and_its_sales_component_do_not_conflict_in_model_in
     assert history["operating_margin"][0]["value"] == 20
     assert history["operating_margin"][0]["inputs"] == [total["id"], "operating_income-2025"]
     assert history["tax_rate"][0]["value"] == 20
-    assert history["reinvestment_rate"][0]["amount"] == 24
+    assert history["new_capital"][0]["value"] == 24
 
     rows.append(dict(total, id="sec_data.primary_conflicting_total", value=1100))
     assert drivers.at(rows, "revenue", end, "fiscal_year") is None
@@ -72,7 +72,7 @@ def test_effective_tax_proxy_rejects_a_conflicting_period():
     history = drivers.observations(figures, "2025-12-31", False)
     rate = drivers.scenario_assumptions(history, False, "2026-01-20", None)["tax_rate"]
     assert rate["cases"]["base"]["source_type"] == "company" and rate["base"] == 21  # the two clean years only
-    assert "latest 2 years (ended 2023-12-31 and 2024-12-31)" in rate["reason"]
+    assert "latest 2 usable years (ended 2023-12-31 and 2024-12-31)" in rate["reason"]
 
 
 CASH_FLOW = """CONSOLIDATED STATEMENTS OF CASH FLOWS
@@ -126,7 +126,30 @@ def _cash_flow_run(tmp_path, changes, text=CASH_FLOW, **extra):
              accession=ACCESSION, filed="2026-02-01")
         for tag, val in facts.items()
     ]  # fmt: skip
-    return structured._operating_capital_rows(tmp_path, structured._Rows({"rows": rows}), ["2025-12-31"])
+    return structured._operating_capital_rows(
+        tmp_path, structured._Rows({"rows": rows}), [("fiscal_year", "2025-12-31")]
+    )
+
+
+def test_interim_working_capital_reconciles_to_the_quarterly_statement(tmp_path):
+    source = "sources/sec/10-Q_2025-10-30_part-i-item-1.txt"
+    (tmp_path / source).parent.mkdir(parents=True)
+    text = CASH_FLOW.replace("Year Ended\nDecember 31, 2025 | December 31, 2024 | December 31, 2023",
+                             "Nine Months Ended\nSeptember 30, 2025 | September 30, 2024 | September 30, 2023")  # fmt: skip
+    (tmp_path / source).write_text(text, encoding="utf-8")
+    index = [{"id": source, "form": "10-Q", "accession": ACCESSION}]
+    (tmp_path / "sources/sec_index.json").write_text(structured.json.dumps(index), encoding="utf-8")
+    rows = [
+        dict(tag=tag, kind="part_year", start="2025-01-01", end="2025-09-30", days=272, val=val, unit="USD",
+             accession=ACCESSION, filed="2025-10-30")
+        for tag, val in {"NetCashProvidedByUsedInOperatingActivities": 555e6, **CHANGES}.items()
+    ]  # fmt: skip
+    selected = structured._operating_capital_rows(
+        tmp_path, structured._Rows({"rows": rows}), [("year_to_date", "2025-09-30")]
+    )
+    assert [(kind, row["tag"], row["components"]) for _, kind, row in selected] == [
+        ("year_to_date", tag, 3) for tag in CHANGES
+    ]
 
 
 @pytest.mark.parametrize("case", ["spacers", "final-subtotal", "royalties", "fractional-millions"])
@@ -266,13 +289,13 @@ def _reinvestment(changes, components=3, *, derived=False):
              "components": components}
             for tag, value in changes.items()
         ]  # fmt: skip
-    return drivers.observations(figures, "2025-12-31", False).get("reinvestment_rate", [])
+    return drivers.observations(figures, "2025-12-31", False).get("new_capital", [])
 
 
 def test_reinvestment_counts_asset_increases_less_liability_increases():
     observed = _reinvestment(CHANGES)
     # Receivables fell 20 and payables rose 15, both releasing cash; inventories absorbed 30.
-    assert [row["value"] for row in observed] == [pytest.approx(100 * (80 - 50 - 20 + 30 - 15) / (200 * 0.8))] * 3
+    assert [row["value"] for row in observed] == [80 - 50 - 20 + 30 - 15] * 3
     assert "IncreaseDecreaseInInventories-2025" in observed[-1]["inputs"]
     assert "increases in operating assets less increases in operating liabilities" in observed[-1]["formula"]
     assert [row["value"] for row in _reinvestment(CHANGES, derived=True)] == [row["value"] for row in observed]
@@ -283,7 +306,6 @@ def test_a_year_of_net_capital_release_counts_as_no_reinvestment():
     observed = _reinvestment({**CHANGES, "IncreaseDecreaseInAccountsReceivable": -80e6})
     assert [row["value"] for row in observed] == [0.0] * 3
     assert "not below zero" in observed[-1]["formula"]
-    assert [row["amount"] for row in observed] == [0.0] * 3
 
 
 def test_valuation_opens_from_operating_income_worked_out_by_code():
@@ -301,9 +323,8 @@ def test_reinvestment_is_unobserved_when_a_working_capital_line_is_missing_or_un
     assert _reinvestment({**CHANGES, "IncreaseDecreaseInUnrecognizedThing": 1}, components=4) == []
     assert _reinvestment({}) == []
     unfiled = annual("operating_capital_change", 1, 2025)
-    assert (
-        drivers._operating_capital({"operating_capital_change": [{**unfiled, "authority": None}]}, "2025-01-01") == []
-    )
+    _, rows, _ = drivers._capital_change({"operating_capital_change": [{**unfiled, "authority": None}]}, "2025-01-01")
+    assert rows == []
 
 
 def test_costco_style_tax_conflicting_fiscal_starts_are_not_silently_ranked():
@@ -423,10 +444,7 @@ def test_growth_normalizes_52_and_53_weeks_but_keeps_filed_amounts():
     assert first["value"] == pytest.approx(100 * ((242_290 / 53) / (226_954 / 52) - 1))
     assert second["value"] == pytest.approx(100 * ((254_453 / 52) / (242_290 / 53) - 1))
     assert second["inputs"] == ["53", "52b"]
-    assert second["periods"] == [
-        {"start": "2022-08-29", "end": "2023-09-03", "days": 371},
-        {"start": "2023-09-04", "end": "2024-09-01", "days": 364},
-    ]
+    assert (second["start"], second["end"]) == ("2022-08-29", "2024-09-01")
     assert "per week" in second["formula"]
     assert [row["value"] for row in rows] == [226_954, 242_290, 254_453]
 

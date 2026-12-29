@@ -47,7 +47,6 @@ class FinancialMeasure(WeightedScore):
     inputs: list[dict[str, Any]]
     evidence: list[dict[str, Any]]
     calculation_ids: list[str]
-    measurement: NotRequired[dict[str, Any]]
 
 
 class FinancialFactor(FinancialMeasure):
@@ -66,9 +65,6 @@ class QualitativeSlot(WeightedScore):
     anchors: dict[str, int]
     searches: list[dict[str, Any]]
     candidates: list[dict[str, Any]]
-    checklist_version: int
-    search_pattern: str
-    trigger_rules: list[str]
     candidate_dispositions: dict[str, list[str]]
     event_groups: dict[str, list[str]]
     inventory_history: dict[str, str]
@@ -119,6 +115,7 @@ class MarketMeasure(TypedDict):
     formula: NotRequired[str]
     source_url: NotRequired[str | None]
     instrument: NotRequired[str | None]
+    bought_growth: NotRequired[bool]
 
 
 class MarketGrade(MarketMeasure):
@@ -148,8 +145,6 @@ class CalculatedScorecard(TypedDict):
     route: str
     currency: str
     fiscal_year_end: str | None
-    fiscal_year_days: int | None
-    fiscal_year_weeks: int | None
     business: BusinessGrade
     qualitative_history: dict[str, Any]
     fundamentals: Grade

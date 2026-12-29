@@ -1,9 +1,10 @@
 import datetime as dt
+from dataclasses import asdict
 from typing import Any
 
 import pytest
 
-from metis_lite import contexts, financial_history, market_metrics, xbrl_facts
+from metis_lite import contexts, financial_history, market_metrics, report, xbrl_facts
 from metis_lite import figures as filing_figures
 from metis_lite.figures import filed_authority
 from metis_lite.scorecard_inputs import finite_number
@@ -85,6 +86,19 @@ def test_history_growth_margins_and_cash() -> None:
     assert v["revenue_growth_ytd_2026-09-30"] == pytest.approx(20.0)
     assert v["net_debt"] == pytest.approx(-25.0)
     assert v["return_on_equity_2025-12-31"] == pytest.approx(22.0)
+
+
+def test_free_cash_flow_and_the_charts_do_not_depend_on_a_filed_sales_total() -> None:
+    """A year whose sales are unknown keeps its cash flow, and no chart ends in an older year as if it were the latest."""
+    without = [f for f in FIGS if (f["metric"], f["period_end"]) != ("revenue", "2025-12-31")]
+    without += [fig("revenue", "2023-12-31", 90.0), fig("operating_income", "2023-12-31", 9.0),
+                fig("operating_income", "2024-12-31", 9.0), fig("operating_cash_flow", "2024-12-31", 20.0),
+                fig("capital_expenditures", "2024-12-31", -5.0)]  # fmt: skip
+    calcs = financial_history.history(without, bank=False)  # type: ignore[arg-type]
+    v = by_id(calcs)
+    assert v["free_cash_flow_2025-12-31"] == pytest.approx(25.0) and "fcf_margin_2025-12-31" not in v
+    drawn = report.charts(without, [asdict(c) for c in calcs])
+    assert "Free cash flow" in drawn and "Revenue" not in drawn and "Operating margin" not in drawn
 
 
 def test_bank_history() -> None:
@@ -256,7 +270,6 @@ def test_the_latest_twelve_months() -> None:
     assert v["ttm_revenue"] == pytest.approx(110 + 96 - 80)  # the year, plus this year to date, less last year's
     assert v["ttm_operating_income"] == pytest.approx(22 + 20 - 16)
     assert v["ttm_operating_margin"] == pytest.approx(26 / 126 * 100)
-    assert "ttm_diluted_eps" not in v
     assert v["ttm_free_cash_flow"] == pytest.approx((30 + 27 - 21) - (5 + 4 - 3))  # spending counted as an outflow
     assert v["ttm_ebitda"] == pytest.approx(26 + 4 + 3.5 - 3)
     assert v["ebitda_2025-12-31"] == pytest.approx(26.0)
@@ -266,8 +279,7 @@ def test_the_latest_twelve_months() -> None:
     old = [f for f in TTM_FIGS if f["period_end"] != "2026-09-30"]
     # the only year to date is from before the fiscal year end
     assert filing_figures.trailing(old, "revenue") is None  # type: ignore[arg-type]
-    assert not [k for k in by_id(financial_history.history(TTM_FIGS, bank=True)) if k.startswith("ttm_") and k != "ttm_net_income"
-                and k != "ttm_diluted_eps"]  # type: ignore[arg-type]  # fmt: skip
+    assert not [k for k in by_id(financial_history.history(TTM_FIGS, bank=True)) if k.startswith("ttm_") and k != "ttm_net_income"]  # type: ignore[arg-type]  # fmt: skip
 
 
 def test_cover_stock_pay_and_cash_returned_needs_both_cash_flow_lines() -> None:
@@ -308,13 +320,21 @@ def test_figure_checks_catch_figures_that_do_not_fit_together() -> None:
     assert len(notes) == 2 and "Net income divided by diluted shares" in notes[0] and "fivefold" in notes[1]
 
 
+def a_beta(raw: float, end: str) -> dict[str, Any]:
+    """A measured beta with the fields the pipeline always saves."""
+    return dict(
+        raw=raw, weeks=260, end=end, index="SPY", source="a price source", observations=[{"start_date": "2021-11-12"}]
+    )
+
+
 def cost(figs: list[dict[str, object]], bank: bool = False, **over: object) -> dict[str, filing_figures.Calc]:
     hist = financial_history.history(figs, bank)  # type: ignore[arg-type]
     cap = filing_figures.Calc("market_value", "Filed shares times price", 260.0, "usd", "10 Ã— 26", ["shares", "close"])
     rates = {"rate": 4.0, "date": "2026-11-17", "source": "a rates source", **over}
-    beta = {"raw": 1.5, "weeks": 260, "end": "2026-11-14", "index": "an index", "source": "a price source"}
     tax = max((c for c in hist if c.id.startswith("tax_rate_")), key=lambda c: c.id, default=None)
-    return {c.id: c for c in market_metrics.cost_of_capital(figs, tax, cap.value, rates, beta, bank)}  # type: ignore[arg-type]
+    return {
+        c.id: c for c in market_metrics.cost_of_capital(figs, tax, cap.value, rates, a_beta(1.5, "2026-11-14"), bank)
+    }  # type: ignore[arg-type]
 
 
 def test_cost_of_capital_from_market_data() -> None:
@@ -324,21 +344,21 @@ def test_cost_of_capital_from_market_data() -> None:
     beta = 0.67 * 1.5 + 0.33
     assert found["equity_beta"].value == pytest.approx(beta)
     assert found["cost_of_equity"].value == pytest.approx(4 + beta * 5)
-    assert found["cost_of_debt"].value == pytest.approx(5.0)  # interest of 1 on debt of 20
+    assert found["cost_of_debt"].value == pytest.approx(1 / 17.5 * 100)  # interest of 1 on debt of 15, then 20
     weight = 260 / 280  # market value of the shares over that plus the debt
-    assert found["cost_of_capital"].value == pytest.approx(weight * (4 + beta * 5) + (1 - weight) * 5 * 0.75)
+    assert found["cost_of_capital"].value == pytest.approx(weight * (4 + beta * 5) + (1 - weight) * 1 / 17.5 * 75)
     assert "cost of equity x 92.9% + cost of debt x (1 - tax rate) x 7.1%" in found["cost_of_capital"].formula  # 100%
     rate = market_metrics.derived_rate(list(found.values()), bank=False)
     assert rate and rate["name"] == "discount_rate" and rate["lower"] == rate["base"] == rate["upper"] == 10.2
     assert rate["derived"] and "calc:cost_of_capital" in rate["evidence"] and "calc:equity_beta" in rate["evidence"]
     no_interest = cost([f for f in figs if f["metric"] != "interest_expense"])
-    # Without comparable interest expense, the cost of debt sits at the top of its plausible range and the
-    # whole range from the risk-free rate to the cost of equity is carried to the materiality test.
+    # Without filed interest, the cost of debt sits at the cost of equity, the top of its plausible range, and the
+    # materiality test goes down from there to the risk-free rate.
     unfiled = no_interest["cost_of_debt"]
     assert unfiled.value == no_interest["cost_of_equity"].value and unfiled.estimate
-    assert unfiled.uncertainty == pytest.approx(no_interest["cost_of_equity"].value - 4)
+    assert unfiled.uncertainty == pytest.approx(4 - no_interest["cost_of_equity"].value)
     assert no_interest["cost_of_capital"].uncertainty == pytest.approx((1 - weight) * 0.75 * unfiled.uncertainty)
-    missing = market_metrics.model_capital([], [], {"valuation_date": "2025-12-31"}, {}, {}, {}, bank=False)
+    missing = market_metrics.model_capital([], [], {"valuation_date": "2025-12-31"}, {}, {}, {}, bank=False, bridge={})
     assert missing["status"] == "unavailable" and "Treasury" in missing["reason"]
     assert market_metrics.derived_rate([], bank=False) is None
     no_debt = cost([f for f in figs if f["metric"] != "long_term_debt"])
@@ -395,8 +415,6 @@ def test_bank_ratios_do_not_depend_on_the_order_of_conflicting_disclosures(metri
     for rows in ([*facts, conflict], [conflict, *facts]):
         result = by_id(financial_history.history(rows, True))
         assert {f"equity_growth_{end}", f"return_on_equity_{end}"}.isdisjoint(result)
-        reported = by_id(financial_history.history([*rows, fig("reported_roe", end, 15)], True))
-        assert reported[f"return_on_equity_{end}"] == 15
 
 
 def test_matching_equity_disclosures_keep_a_consistent_basis_across_years():
@@ -487,32 +505,6 @@ def test_depreciation_alone_stands_for_d_and_a_only_without_separate_amortizatio
 
 def test_cash_interest_label_states_that_capitalized_interest_is_excluded() -> None:
     assert "net of capitalized interest" in filing_figures.METRICS["statement_cash_interest"]
-
-
-def test_trailing_diluted_eps_weights_dated_diluted_shares():
-    rows = [
-        {
-            **fig(metric, end, amount, kind),
-            "period_start": start,
-            "issuer": "1",
-            "authority": {"accession": "one-filing", "cik": "1"},
-            "unit": unit,
-        }
-        for end, start, kind, income, shares, eps in (
-            ("2025-12-31", "2025-01-01", "fiscal_year", 100, 10, 10),
-            ("2026-06-30", "2026-01-01", "year_to_date", 50, 20, 2.5),
-            ("2025-06-30", "2025-01-01", "year_to_date", 50, 10, 5),
-        )
-        for metric, amount, unit in (
-            ("diluted_common_income", income, "USD"),
-            ("diluted_shares", shares, "shares"),
-            ("diluted_eps", eps, "USD/shares"),
-        )
-    ]
-    assert by_id(financial_history.history(rows, bank=False))["ttm_diluted_eps"] == pytest.approx(100 / (5460 / 365))
-    assert "ttm_diluted_eps" not in by_id(financial_history.history(rows[:-2], bank=False))
-    rows[1]["authority"] = {"accession": "earlier-unreconciled-filing", "cik": "1"}
-    assert "ttm_diluted_eps" not in by_id(financial_history.history(rows, bank=False))
 
 
 def test_growth_between_a_53_week_and_a_52_week_year_says_so():

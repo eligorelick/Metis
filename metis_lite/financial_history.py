@@ -34,39 +34,6 @@ def _annual_series(figs: list[Row]) -> AnnualSeries:
     return series
 
 
-def _trailing_diluted_eps(figs: list[Row]) -> Calc | None:
-    income, shares = (figures.trailing_parts(figs, metric) for metric in ("diluted_common_income", "diluted_shares"))
-    if not income or not shares:
-        return None
-    periods = [(f.get("period_start"), f["period_end"], _scope(f)[0]) for f in shares]
-    if periods != [(f.get("period_start"), f["period_end"], _scope(f)[0]) for f in income]:
-        return None
-    # A filing presents weighted shares on one split basis. Separate filings need a basis reconciliation.
-    accessions = {(f.get("authority") or {}).get("accession") for f in shares}
-    if len(accessions) != 1 or not all(accessions) or any(not start or not issuer for start, _, issuer in periods):
-        return None
-    fiscal, current, prior = (scorecard_inputs.period_days(str(start), end) for start, end, _ in periods)
-    days = fiscal + current - prior
-    full, new, old = (f["value"] for f in income)
-    if (
-        not 350 <= days <= 380
-        or not 0 < min(prior, current) <= max(prior, current) < fiscal
-        or min(new, old, full - old) <= 0
-        or any(f["value"] <= 0 for f in shares)
-    ):
-        return None
-    annual_days, current_days, prior_days = (
-        row["value"] * span for row, span in zip(shares, (fiscal, current, prior), strict=True)
-    )
-    weighted = (annual_days + current_days - prior_days) / days
-    if annual_days <= prior_days:
-        return None
-    end = periods[1][1]
-    return Calc("ttm_diluted_eps", f"Diluted earnings per share, twelve months to {end}", (full + new - old) / weighted,
-                "usd_per_share", "trailing diluted common earnings / day-weighted diluted shares on one filed split basis",
-                [f["id"] for f in [*income, *shares]])  # fmt: skip
-
-
 def _trailing_calcs(figs: list[Row], bank: bool) -> list[Calc]:
     """The latest twelve months, where the quarterly report gives a period after the latest fiscal year."""
     out: list[Calc] = []
@@ -75,8 +42,6 @@ def _trailing_calcs(figs: list[Row], bank: bool) -> list[Calc]:
     for metric, actual in got.items():
         title = f"{METRICS[metric]}, twelve months to {actual['period_end']}"
         out.append(Calc(f"ttm_{metric}", title, actual["value"], "usd", TRAILING_FORMULA, actual["ids"]))
-    if eps := _trailing_diluted_eps(figs):
-        out.append(eps)
     if bank:
         return out
     rev, op = got.get("revenue"), got.get("operating_income")
@@ -252,8 +217,6 @@ def _balance_at(rows: list[Row], metric: str, end: str, sources: Row) -> Row | N
     if len(partial) == 1:
         floor = partial[0]["value"]
         face = claim_bound(rows, "Finance leases")
-        if partial[0]["metric"] == "finance_lease_noncurrent" and (current := claim_bound(rows, "Current finance lease")) is not None:  # fmt: skip
-            face = min(face, floor + current) if face is not None else floor + current
         receipt = dict(period_end=end, inputs=[partial[0]["id"]], evidence=f"Separately filed finance leases are at least {figures.fmt(floor, 'usd')} at {end}.")  # fmt: skip
         if face is None or face < floor:
             return dict(receipt, state="unresolved", value=None)
@@ -327,7 +290,17 @@ def revenue_pair(rows: list[Row], earlier: Row, later: Row) -> tuple[Row, Row] |
             ):
                 return None
             return old, new
-    return None if revised else (earlier, later)
+    if revised:
+        return None
+    # The earlier year may be filed under both concepts for one amount; use the later year's.
+    twins = [r for key, periods in filings.items() if key[2:] == (basis, scorecard_inputs.perimeter(later))
+             for r in periods[ends[0]] if r["value"] == earlier["value"]]  # fmt: skip
+    return min(twins, key=lambda r: (r["id"] != earlier["id"], *figures.selection_rank(r)), default=earlier), later
+
+
+def _growth_label(label: str, *years: Row) -> str:
+    days = {scorecard_inputs.period_days(r.get("period_start") or r["period_end"], r["period_end"]) for r in years}
+    return label + ", comparing a 53-week year with a 52-week year" * (days == {364, 371})
 
 
 def _revenue_history(figs: list[Row], fy: AnnualSeries, bank: bool, out: list[Calc]) -> dict[str, Row]:
@@ -343,10 +316,7 @@ def _revenue_history(figs: list[Row], fy: AnnualSeries, bank: bool, out: list[Ca
         if pair and pair[0]["value"] and one_year_apart(prev, cur):
             old, new = pair
             growth = (new["value"] / old["value"] - 1) * 100
-            label = f"Revenue growth, year to {cur}"
-            days = () if bank else [(r.get("period_start") or r["period_end"], r["period_end"]) for r in pair]
-            if {scorecard_inputs.period_days(*span) for span in days} == {364, 371}:
-                label += ", comparing a 53-week year with a 52-week year"
+            label = _growth_label(f"Revenue growth, year to {cur}", *(() if bank else pair))
             formula = "revenue this year / revenue prior year - 1"
             out.append(Calc(f"revenue_growth_{cur}", label, growth, "percent", formula, [new["id"], old["id"]]))
     for end in ends:
@@ -357,12 +327,6 @@ def _revenue_history(figs: list[Row], fy: AnnualSeries, bank: bool, out: list[Ca
             if f := fy[metric].get(end):
                 key = metric.partition("_")[0] + "_margin"
                 out.append(_annual(key, end, f["value"] / r["value"] * 100, f["id"], r["id"]))
-        ocf, capex = fy["operating_cash_flow"].get(end), fy["capital_expenditures"].get(end)
-        if ocf and capex and not bank:
-            fcf = ocf["value"] - abs(capex["value"])
-            inputs = [ocf["id"], *capex["inputs"]]
-            out.append(_annual("free_cash_flow", end, fcf, *inputs))
-            out.append(_annual("fcf_margin", end, fcf / r["value"] * 100, *inputs, r["id"]))
         if bank and (expense := fy["noninterest_expense"].get(end)):
             ratio = expense["value"] / r["value"] * 100
             out.append(_annual("efficiency_ratio", end, ratio, expense["id"], *r["inputs"]))
@@ -416,9 +380,7 @@ def _equity_history(figs: list[Row], fy: AnnualSeries, rev: dict[str, Row], bank
     equity = {d: book for d in sorted(dates) if (book := figures.book_equity(figs, d, common=bank, series=True))}
     for end, ni in sorted(fy["net_income"].items()):
         eq = equity.get(end)
-        if bank and (reported := fy["reported_roe"].get(end)):
-            out.append(_annual("reported_roe", end, reported["value"], reported["id"]))
-        elif bank and eq and (income := fy["common_income"].get(end)):
+        if bank and eq and (income := fy["common_income"].get(end)):
             prior = next((book for d, book in equity.items() if d < end and one_year_apart(d, end)), None)
             if prior:
                 average = (eq["value"] + prior["value"]) / 2
@@ -437,19 +399,24 @@ def _equity_history(figs: list[Row], fy: AnnualSeries, rev: dict[str, Row], bank
             out.append(_annual(key, cur, value, *closing["inputs"], *opening["inputs"]))
 
 
-def _annual_cash_and_profit(fy: AnnualSeries, ends: list[str], bank: bool, out: list[Calc]) -> None:
+def _cash_and_profit(fy: AnnualSeries, rev: dict[str, Row], ends: list[str], bank: bool, out: list[Calc]) -> None:
     for end in ends:
         pre, tax = fy["pretax_income"].get(end), fy["income_tax_expense"].get(end)
         if pre and tax and pre["value"] > 0:
             out.append(_annual("tax_rate", end, tax["value"] / pre["value"] * 100, tax["id"], pre["id"]))
         op, da = fy["operating_income"].get(end), fy["depreciation_amortization"].get(end)
         ocf, capex = fy["operating_cash_flow"].get(end), fy["capital_expenditures"].get(end)
-        interest = fy["interest_expense"].get(end)
-        if interest and ocf and capex and pre and tax and pre["value"] > 0 and not bank:
+        interest, pay = fy["interest_expense"].get(end), fy["stock_based_compensation"].get(end)
+        free = None
+        if ocf and capex and not bank:
+            free = _annual("free_cash_flow", end, ocf["value"] - abs(capex["value"]), ocf["id"], *capex["inputs"])
+            out.append(free)
+            if sales := rev.get(end, {}).get("value"):
+                out.append(_annual("fcf_margin", end, free.value / sales * 100, *free.inputs, rev[end]["id"]))
+        if free and interest and pre and tax and pre["value"] > 0:
             after_tax = 1 - tax["value"] / pre["value"]
-            fcff = ocf["value"] - abs(capex["value"]) + interest["value"] * after_tax
-            inputs = [ocf["id"], *capex["inputs"], interest["id"], tax["id"], pre["id"]]
-            out.append(_annual("fcff", end, fcff, *inputs))
+            fcff = free.value + interest["value"] * after_tax
+            out.append(_annual("fcff", end, fcff, *free.inputs, interest["id"], tax["id"], pre["id"]))
             if op and (profit := op["value"] * after_tax) > 0:
                 conversion = 100 * fcff / profit
                 refs = [f"calc:fcff_{end}", op["id"], tax["id"], pre["id"]]
@@ -460,10 +427,8 @@ def _annual_cash_and_profit(fy: AnnualSeries, ends: list[str], bank: bool, out: 
         if op and interest and interest["value"] > 0 and not bank:
             cover = op["value"] / interest["value"]
             out.append(_annual("interest_cover", end, cover, op["id"], interest["id"]))
-        pay = fy["stock_based_compensation"].get(end)
-        if ocf and capex and pay and not bank:
-            cash = ocf["value"] - abs(capex["value"]) - abs(pay["value"])
-            out.append(_annual("fcf_after_stock_pay", end, cash, ocf["id"], *capex["inputs"], pay["id"]))
+        if free and pay:
+            out.append(_annual("fcf_after_stock_pay", end, free.value - abs(pay["value"]), *free.inputs, pay["id"]))
         dividends, buybacks = fy["dividends_paid"].get(end), fy["share_repurchases"].get(end)
         if dividends and buybacks:
             cash = abs(dividends["value"]) + abs(buybacks["value"])
@@ -489,10 +454,10 @@ def history(figs: list[Row], bank: bool) -> list[Calc]:
     usable = scorecard_inputs.with_spending_totals([r for r in figs if not r.get("confidence_blocker")])
     fy = _annual_series(usable)
     rev = _revenue_history(figs, fy, bank, out)
-    ends = sorted(rev)
+    ends = sorted({end for rows in fy.values() for end in rows})
     net = _balance_history(usable, out)
     _equity_history(usable, fy, rev, bank, out)
-    _annual_cash_and_profit(fy, ends, bank, out)
+    _cash_and_profit(fy, rev, ends, bank, out)
     out += _trailing_calcs(usable, bank)
     _leverage_and_deposits(net, ends, bank, out)
     currencies = {f["currency"] for f in usable if f.get("currency")}
@@ -504,27 +469,31 @@ def history(figs: list[Row], bank: bool) -> list[Calc]:
     return out
 
 
-def rival_calcs(figs: list[Row]) -> list[Calc]:
-    """Return each rival's latest revenue, revenue growth and margin from its verified figures."""
+def rival_calcs(figs: list[Row], bank: bool = False) -> list[Calc]:
+    """Return each rival's latest revenue, growth and margin. Beside a bank every margin is a net margin."""
     out: list[Calc] = []
     for t in sorted({f["company"] for f in figs if f.get("company")}):
         mine = [f for f in figs if f.get("company") == t]
         fy = _annual_series(mine)
-        rev, op, kind = fy["revenue"], fy["operating_income"], "operating"
-        nii, non = fy["net_interest_income"], fy["noninterest_income"]
-        if nii and non:  # a bank: revenue is built per year from its two parts
-            rev = {e: {"currency":nii[e].get("currency","USD"),"value": nii[e]["value"] + non[e]["value"], "id": "", "ids": [nii[e]["id"], non[e]["id"]]}
+        rev, nii, non = fy["revenue"], fy["net_interest_income"], fy["noninterest_income"]
+        lender = bool(nii and non)  # a bank: revenue is built per year from its two parts
+        op, kind = (fy["net_income"], "net") if bank or lender else (fy["operating_income"], "operating")
+        if lender:
+            rev = {e: {**nii[e], "value": nii[e]["value"] + non[e]["value"], "ids": [nii[e]["id"], non[e]["id"]]}
                    for e in nii if e in non and nii[e].get("currency")==non[e].get("currency")}  # fmt: skip
-            op, kind = fy["net_income"], "net"
         if not rev:
             continue
         ids = {end: row.get("ids") or [row["id"]] for end, row in rev.items()}
         cur = max(rev)
-        out.append(Calc(f"rival_{t}_revenue_{cur}", f"{t} revenue, year to {cur}", rev[cur]["value"], "usd" if rev[cur].get("currency","USD") in ("","USD") else rev[cur]["currency"],
-                        "net interest income + noninterest income" if kind == "net" else "as reported", ids[cur]))  # fmt: skip
+        currency = rev[cur].get("currency", "USD")
+        label = f"{t} revenue{' as filed' if bank and not lender else ''}, year to {cur}"
+        formula = "net interest income + noninterest income" if lender else "as reported"
+        out.append(Calc(f"rival_{t}_revenue_{cur}", label, rev[cur]["value"], "usd" if currency in ("", "USD") else currency,
+                        formula, ids[cur]))  # fmt: skip
         prev = max((e for e in rev if e < cur), default=None)
         if prev and rev[prev]["value"] and one_year_apart(prev, cur) and _scope(rev[prev]) == _scope(rev[cur]):
-            out.append(Calc(f"rival_{t}_revenue_growth_{cur}", f"{t} revenue growth, year to {cur}",
+            label = _growth_label(f"{t} revenue growth, year to {cur}", rev[prev], rev[cur])
+            out.append(Calc(f"rival_{t}_revenue_growth_{cur}", label,
                             (rev[cur]["value"] / rev[prev]["value"] - 1) * 100, "percent",
                             "revenue this year / revenue prior year - 1", ids[cur] + ids[prev]))  # fmt: skip
         if cur in op and rev[cur]["value"] and op[cur].get("currency", "USD") == rev[cur].get("currency", "USD"):

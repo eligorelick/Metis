@@ -1,12 +1,13 @@
 """The report names the assigned research questions that ended without a supported answer."""
 
+import io
 import json
 import re
 
 import pytest
 import test_report_integrity
 
-from metis_lite import pipeline, report, research
+from metis_lite import pipeline, report, research, web
 
 
 def answers(run, playbook, *, skip=(), unanswered=()):
@@ -50,6 +51,17 @@ def test_a_question_that_does_not_apply_is_open_only_without_a_reason(tmp_path):
     assert len(research.open_questions(tmp_path, None, kept)) == 2
 
 
+def test_a_question_answered_only_in_part_is_counted_and_an_important_one_is_named(tmp_path):
+    """Any kept claim once closed its question, so a report could hide the 52 gaps its own research had listed."""
+    listed = [said("G04.06", "not_disclosed"), said("G01.15", "not_found"), said("G09.06", "not_applicable")]
+    kept = answers(tmp_path, None, unanswered=listed)
+    outcomes = research.question_outcomes(tmp_path, None, kept)
+    assert [qid for qid, state in outcomes.items() if state != "answered"] == ["G01.15", "G04.06"]
+    count, named = research.open_questions(tmp_path, None, kept)
+    assert "2 " in count and "in part" in count and "unanswered" not in count
+    assert "the date of the next results" in named
+
+
 def test_question_ids_are_read_as_agents_write_them(tmp_path):
     kept = answers(tmp_path, "banks", skip=("G04.06", "G04.07", "G01.banks.1"))
     kept += [dict(id="risks.x", question="G04.06, G04.07 (next results)", status="kept"),
@@ -62,7 +74,7 @@ def test_runs_saved_before_agents_listed_open_questions_still_count(tmp_path):
     for path in (tmp_path / "agents").glob("*.json"):
         path.write_text('{"claims": [], "notes": ""}', encoding="utf-8")
     lines = research.open_questions(tmp_path, None, kept)
-    assert lines[0].startswith("1 of ") and "guidance" in lines[1] and "no answer was given" in lines[1]
+    assert ": 1 of " in lines[0] and "guidance" in lines[1] and "no answer was given" in lines[1]
 
 
 def test_an_answer_that_failed_its_check_is_not_called_a_missing_answer(tmp_path):
@@ -109,7 +121,7 @@ def test_open_questions_appear_under_the_limits_of_the_report(tmp_path):
     finished_run(tmp_path)
     page = pipeline.layout(tmp_path).read_text(encoding="utf-8")
     limits = page.partition('<h2 id="limits">')[2].partition("</ul>")[0]
-    assert "research questions are unanswered" in limits
+    assert "Research questions left unanswered" in limits
 
 
 @pytest.mark.parametrize("figures", [4, 3], ids=["four-visible-rivals", "one-rival-without-figures"])
@@ -145,7 +157,8 @@ def test_every_record_an_evidence_panel_names_is_in_the_file(tmp_path):
 def test_a_cell_that_failed_its_check_does_not_look_like_missing_data():
     blank = report._text_cell(dict(text="not found in the sources", cites=[]))
     failed = report._text_cell(dict(text="not found in the sources", cites=[], failed=True))
-    assert "—" in blank and "—" not in failed and "check" in failed
+    assert "Not found" in blank and "Not found" not in failed and "check" in failed
+    assert "—" in report._text_cell(dict(text="not found in the sources", cites=[]), numeric=True)
 
 
 def test_a_question_closed_as_not_applicable_is_counted_in_the_report(tmp_path):
@@ -174,3 +187,74 @@ def test_an_answer_that_failed_its_check_is_not_closed_as_not_applicable(tmp_pat
     lost = dict(claims=[dict(id="C1", question="G05.04")], unanswered=[said("G05.04", "not_applicable")])
     (tmp_path / "agents/financials.json").write_text(json.dumps(lost), encoding="utf-8")
     assert research.question_outcomes(tmp_path, None, kept)["G05.04"] == "failed"
+
+
+def test_a_report_names_each_part_for_which_it_shows_no_checked_fact(tmp_path):
+    finished_run(tmp_path)
+    page = pipeline.layout(tmp_path).read_text(encoding="utf-8")
+    limits = page.partition('<h2 id="limits">')[2].partition("</ul>")[0]
+    missing = re.search(r"No checked fact is shown about: ([^<]*)\.</li>", limits)[1]
+    assert "management and governance" in missing and "rivals" not in missing.split(", ")
+
+
+def test_a_part_is_covered_by_a_shown_claim_or_figure_and_not_by_one_left_out():
+    claims = [dict(id="risks.a", question="G09.03 (tariffs)"), dict(id="leadership.b", question="g06.01")]
+    figures = [dict(id="sec.x", question="figures", metric="operating_cash_flow")]
+    page = '<span data-c="risks.a">.</span><button data-c="sec.x calc:revenue_growth_2025-12-31">9%</button>'
+    missing = report.uncovered_parts(claims, figures, page)
+    assert not {"risks", "cash flow", "growth"} & set(missing)
+    assert {"management and governance", "rivals", "debt", "upcoming events"} <= set(missing)
+
+
+def test_a_section_without_checked_text_says_so():
+    run = dict(company=dict(ticker="T", sic=""), calcs=[], figures=[], claims=[])
+    page = "".join(report._narrative(run, [dict(key="risks", paragraphs=[], tables=[])]))
+    assert "id='leadership'" in page and page.count(report.REPORT_LABELS["empty_section"]) >= 2
+
+
+@pytest.mark.parametrize("playbook", [None, *(name for name in research.QUESTIONS if name != "core")])
+def test_every_question_is_assigned_to_an_agent(playbook):
+    asked = {q for spec in research.SPECS for q, _ in research.questions_for(spec, playbook)}
+    assert asked == {q for q, _ in research.QUESTIONS["core"] + research.QUESTIONS.get(playbook, [])}
+
+
+def test_pages_that_could_not_be_opened_are_counted_under_the_limits(tmp_path, monkeypatch):
+    class Closed:
+        def open(self, req, timeout=40):
+            """Refuse every page but one."""
+            if "opens" in req.full_url and opened:
+                return FakePage()
+            raise OSError("HTTP Error 403: Forbidden")
+
+    class FakePage(io.BytesIO):
+        headers, status = {"Content-Type": "text/plain"}, 200
+
+        def __init__(self):
+            super().__init__(b"The regulator closed the matter. " * 20)
+
+        def geturl(self):
+            return "https://opens.example/page"
+
+    opened, found, run = [], tmp_path / "found", tmp_path / "run"
+    monkeypatch.setattr(web, "public_host", lambda _: True)
+    monkeypatch.setattr(web.urllib.request, "build_opener", lambda *_: Closed())
+    addresses = [
+        "https://www.bls.gov/cpi",
+        "https://www.bls.gov/cpi",
+        "https://survey.example/a",
+        "https://opens.example/page",
+    ]
+    for address in (*addresses, "https://finviz.com/quote.ashx?t=EXM"):  # the last is refused by rule, not by the site
+        assert "error" in web.fetch_page(address, found, tmp_path / "cache")
+    opened.append(True)
+    assert "error" not in web.fetch_page("https://opens.example/page", found, tmp_path / "cache")
+    line = research.unopened_pages(found)
+    assert "could not open: 2." in line and "bls.gov" in line and "survey.example" not in line
+    assert research.unopened_pages(tmp_path / "none") == ""
+    run.mkdir()
+    finished_run(run)
+    for path in (found / "sources/web").glob("*.unopened"):
+        if not path.with_suffix(".json").exists():
+            (run / "sources/web").mkdir(exist_ok=True)
+            (run / "sources/web" / path.name).write_bytes(path.read_bytes())
+    assert line in pipeline.layout(run).read_text(encoding="utf-8")

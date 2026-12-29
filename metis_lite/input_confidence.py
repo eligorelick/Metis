@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import math
-import re
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import date
+from statistics import median_high
 from typing import Any
 
 from . import figures as financial
@@ -18,13 +18,15 @@ from .text import parse_number
 from .xbrl_facts import FOREIGN_ANNUALS, SOURCE_ID, filed_statement
 
 Row = dict[str, Any]
-SCALE_CONFLICT = "Matching numerals at different reporting scales require confirmation from the filing."
+SCALE_CONFLICT = (
+    "The filings give this figure at different scales, such as units in one place and thousands in another."
+)
 CONFLICT = "Comparable filed amounts disagree and their filing sequence or reporting scale is unresolved."
 RESTATED = "Restated history"
 SUPERSEDED = "Superseded by a later comparable filing."
 LEVELS = ("Estimated", "Standard", "Verified")
 GROUPS = {
-    "shares": {"common_shares_outstanding", "economic_common_shares"},
+    "shares": {"common_shares_outstanding"},
     "cash": financial.CASH_METRICS | {"statement_cash"},
     "debt": financial.DEBT_METRICS | {"statement_debt", "line_of_credit"},
     "preferred": {"statement_preferred", "preferred_equity"},
@@ -164,13 +166,6 @@ def comparison_key(row: Row) -> tuple[Any, ...]:
     )
 
 
-def _revision_note(row: Row, observations: Iterable[str]) -> str:
-    metric = financial.METRICS.get(row["metric"], row["metric"].replace("_", " "))
-    return f"Restated history for {metric} ending {row['period_end']}. Using the latest eligible filing. " + "; ".join(
-        observations
-    )
-
-
 def _unproven_scale(peers: list[Row], latest: list[Row]) -> bool:
     """Company Facts alone cannot distinguish an unchanged numeral retagged in different units."""
     if any(_authority(r).get("source") != SOURCE_ID for r in latest):
@@ -202,12 +197,7 @@ def _reconcile_sources(rows: list[Row]) -> None:
         if key in scopes:
             row.setdefault("scope", scopes[key])
         groups[comparison_key(row)].append(row)
-        if history := (row.get("reader_evidence") or {}).get("restated_history"):
-            _note([row], RESTATED, "selected", _revision_note(row, history), [row["id"]])
-        if (row.get("reader_verification") and row.get("reader_evidence")) or (
-            row.get("agent") == "filing_reader"
-            and row.get("check_reason") == "Independent exact filing location and agreement"
-        ):
+        if row.get("reader_verification") and row.get("reader_evidence"):
             _note([row], "independent filing readers", "passed", reader_agreement(row), [row["id"]])
     for peers in groups.values():
         if len(peers) < 2:
@@ -242,7 +232,9 @@ def _reconcile_sources(rows: list[Row]) -> None:
         observations = dict.fromkeys(
             (_authority(r)["filed"], _authority(r)["accession"], r["value"], r["unit"]) for r in peers
         )
-        reason = _revision_note(peers[-1], (f"{day} ({acc}): {value} {unit}" for day, acc, value, unit in observations))
+        metric, end = peers[-1]["metric"], peers[-1]["period_end"]
+        reason = f"Restated history for {financial.METRICS.get(metric, metric.replace('_', ' '))} ending {end}. Using the latest eligible filing. "
+        reason += "; ".join(f"{day} ({acc}): {value} {unit}" for day, acc, value, unit in observations)
         _note(peers, RESTATED, "selected", reason, refs)
         superseded = [
             {"filed": _authority(r)["filed"], "value": r["value"]} for r in peers if _authority(r)["filed"] < latest
@@ -350,6 +342,7 @@ def assess(
              not r.get("confidence_blocker") and r["metric"] in competing[row["metric"]] for r in rows):  # fmt: skip
             row["confidence_blocker"] = CONFLICT
     _exclude_gross_sales(rows)
+    _refuse_share_scale(rows)
     _reconcile_sources(rows)
     _period_checks(rows, structured)
     _scale_checks(rows, structured, splits, company.get("reporting_currency", ""))
@@ -366,6 +359,16 @@ def assess(
             row["confidence"] = "Verified"
             row["confidence_reason"] = "Two independent filing readers agreed and the evidence was rebound."
     return rows
+
+
+def _refuse_share_scale(rows: list[Row]) -> None:
+    """Refuse a share count filed hundreds of times below or above the company's usual count on its filing covers."""
+    metrics = GROUPS["shares"] | {"basic_shares", "diluted_shares"}
+    counts = [r for r in rows if r["metric"] in metrics and r["value"] > 0 and not _authority(r).get("dimensions")]
+    covers = [r["value"] for r in counts if _authority(r).get("basis") == "dei:EntityCommonStockSharesOutstanding"]
+    for row in counts if covers else []:
+        if not 1 / 500 < row["value"] / median_high(covers) < 500:
+            row["confidence_blocker"] = row["confidence_reason"] = SCALE_CONFLICT
 
 
 def _exclude_gross_sales(rows: list[Row]) -> None:
@@ -512,34 +515,21 @@ def valuation_share_counts(figures: list[Row], anchor: str, *, bank: bool = Fals
     cover = [r for r in figures if _authority(r).get("basis") == "dei:EntityCommonStockSharesOutstanding"]
     multiple = [r for r in figures if r["metric"] in GROUPS["shares"] and len(r.get("share_classes", [])) > 1]
     if valuation_share_restriction(figures):
-        listings = {a["accession"]: row["common_listings"] for row in figures
-                    if row.get("common_listings") and (a := _authority(row))}  # fmt: skip
-        net = [dict(r, common_listings=r.get("common_listings") or listings.get(_authority(r).get("accession"), []))
-               for r in figures if r["metric"] == "economic_common_shares" and r["period_end"] == anchor
-               and r.get("consolidated_treasury")]  # fmt: skip
-        return _filed_share_counts(net, anchor, ticker)
+        return None
     if multiple:
-        eps = [r for r in figures if r["metric"] == "diluted_eps"]
+        eps = [r for r in figures if r["metric"] in financial.SHARE_RIGHTS]
         return _filed_share_counts(multiple + eps, anchor, ticker)
     if (shares := _filed_share_counts(figures if bank else cover, anchor, ticker)) or bank:
         return shares
-    diluted = [r for r in figures if r["metric"] == "diluted_shares" and r["period_end"] <= anchor
-               and not r.get("confidence_blocker") and r["value"] > 0 and _authority(r).get("unit") == "shares"
-               and not _authority(r).get("dimensions") and not _authority(r).get("security_class")]  # fmt: skip
-    if not diluted:
-        return None
-
-    def key(row: Row) -> tuple[str, bool, str, str]:
-        """Order diluted counts by fiscal period and filing date."""
-        return (
-            row["period_end"],
-            row["period_type"] == "fiscal_year",
-            row.get("period_start", ""),
-            _authority(row)["filed"],
-        )
-
-    latest = max(map(key, diluted))
-    if selected := financial.same_value([r for r in diluted if key(r) == latest]):
+    periods: dict[tuple[str, bool, str, str], list[Row]] = defaultdict(list)
+    for r in figures:
+        a = _authority(r)
+        if (r["metric"] == "diluted_shares" and r["period_end"] <= anchor and not r.get("confidence_blocker")
+                and r["value"] > 0 and a.get("unit") == "shares" and not a.get("dimensions")
+                and not a.get("security_class")):  # fmt: skip
+            fiscal = r["period_type"] == "fiscal_year"
+            periods[r["period_end"], fiscal, r.get("period_start", ""), a["filed"]].append(r)
+    if periods and (selected := financial.same_value(periods[max(periods)])):
         end = selected["period_end"]
         known = _filed_share_counts(figures, anchor)
         comparisons = [known] if known and not split_between(figures, known["period_end"], end) else []
@@ -567,10 +557,6 @@ def split_between(rows: list[Row], first: str, last: str) -> bool:
     return any(low < day <= high for row in rows for day in row.get("share_split_dates", []))
 
 
-def _share_class(member: str) -> str:
-    return class_name(re.sub(r"(?:NoParValue|ParValue)(?=Member$)", "", member)) if member else ""
-
-
 def _filed_share_counts(figures: list[Row], anchor: str, ticker: str = "") -> Row | None:
     """Choose the latest complete filed count and collect alternatives relevant to the model date."""
     filings: dict[tuple[str, str, str, str], list[Row]] = defaultdict(list)
@@ -580,14 +566,14 @@ def _filed_share_counts(figures: list[Row], anchor: str, ticker: str = "") -> Ro
         if row["metric"] not in GROUPS["shares"] or a.get("unit") != "shares":
             continue
         member = next((v for k, v in a.get("dimensions", {}).items() if k.endswith("ClassOfStockAxis")), "")
-        security = _share_class(member or a.get("security_class", ""))
-        classes = sorted({_share_class(c) for c in row.get("share_classes", [])} - {""})
+        security = class_name(member or a.get("security_class", ""))
+        classes = sorted({class_name(c) for c in row.get("share_classes", [])} - {""})
         if security not in classes and "common" in classes and len(classes) > 1 and a.get("security_class") == "common":
             security = "common"
         elif security and security != "common" and classes == ["common"]:
             classes = []
         listings = [dict(entry, security_class=entry["security_class"] if entry["security_class"] in classes
-                         else _share_class(entry.get("class_member") or entry["security_class"]))
+                         else class_name(entry.get("class_member") or entry["security_class"]))
                     for entry in row.get("common_listings") or cover.get(a["accession"], [])]  # fmt: skip
         if a["basis"] == "dei:EntityCommonStockSharesOutstanding" and member and security not in classes:
             security = next((entry["security_class"] for entry in listings if entry.get("class_member") == member
@@ -597,7 +583,7 @@ def _filed_share_counts(figures: list[Row], anchor: str, ticker: str = "") -> Ro
             dict(row, authority=dict(a, security_class=security), share_classes=classes, common_listings=listings)
         )
     counts = []
-    eps = [r for r in figures if r["metric"] == "diluted_eps"]
+    eps = [r for r in figures if r["metric"] in financial.SHARE_RIGHTS]
     history = [r for rows in filings.values() for r in rows if len(r["share_classes"]) > 1]
     for (end, *_), group in sorted(filings.items(), reverse=True):
         evidence = [r for r in history if r["period_end"] != end]
@@ -633,27 +619,7 @@ def _filed_share_counts(figures: list[Row], anchor: str, ticker: str = "") -> Ro
                             and not split_between(group + alternative, c["period_end"], end)]  # fmt: skip
     if end != anchor or any(c["value"] != shares["value"] for c in shares["comparisons"]):
         shares["confidence"] = "Estimated"
-    shares["filed_inputs"] = {r["id"]: dict(_authority(r), period_type=r["period_type"])
-                              for r in figures if r["metric"] == "economic_common_shares" and r["id"] in shares["inputs"]}  # fmt: skip
     return shares
-
-
-def capitalization_check(shares: Row, price: Row) -> str:
-    """Compare dated common shares and close with an independent whole-company capitalization."""
-    cap = price.get("market_cap")
-    if not isinstance(cap, dict) or not cap.get("source") or cap.get("derived") or cap.get("scope") != "company":
-        return "unavailable"
-    if (
-        not all(price.get(k) and price[k] == cap.get(k) for k in ("ticker", "currency", "instrument", "date"))
-        or cap.get("as_of_date", cap["date"]) != price["date"]
-        or cap.get("security_class", "common") != "common"
-        or price.get("security_type") != "common_share"
-    ):
-        return "unavailable"
-    count, close, amount = shares.get("value", 0), price.get("price", 0), cap.get("value", 0)
-    if not all(type(x) in (int, float) and math.isfinite(x) and x > 0 for x in (count, close, amount)):
-        return "unavailable"
-    return "fail" if abs(count * close - amount) > 0.05 * amount else "pass"
 
 
 def standard_balance(figures: list[Row], metric: str, anchor: str) -> Row | None:
@@ -667,14 +633,14 @@ def standard_balance(figures: list[Row], metric: str, anchor: str) -> Row | None
         and r.get("period_type") == "balance_sheet_date"
         and r.get("confidence") in ("Standard", "Verified")
         and r.get("confidence_blocker") in (None, CONFLICT, SCALE_CONFLICT)
-        and not r.get("incompatible")
+        and not (r.get("incompatible") or r.get("held_for_others"))
         and _authority(r)
     ]
     scopes = {(_authority(r).get("cik"), r.get("unit")) for r in at}
     if len(scopes) != 1 or any(r.get("confidence_blocker") for r in at):
         return None
     if metric == "shares":
-        choice = financial.common_shares(at + [r for r in figures if r["metric"] == "diluted_eps"], anchor)
+        choice = financial.common_shares(at + [r for r in figures if r["metric"] in financial.SHARE_RIGHTS], anchor)
     elif metric in ("debt", "cash"):
         total = (financial.debt_total if metric == "debt" else financial.cash_total)(at)
         choice = dict(total) if total else None

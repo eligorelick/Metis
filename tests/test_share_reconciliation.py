@@ -1,7 +1,7 @@
 """Dated filing observations and listed common-share evidence."""
 
 from metis_lite.filing_inputs import _share_contexts
-from metis_lite.share_reconciliation import common_listings, listing_match
+from metis_lite.share_reconciliation import class_name, common_listings, listing_match
 
 
 def fact(tag, value, *, end="2025-12-31", dimensions=None, line="", start=""):
@@ -81,6 +81,22 @@ def test_explicit_net_equity_rollforward_takes_precedence_over_mistagged_issuanc
     ]
     result = _share_contexts(rows, "Shares are net of treasury shares.", "2025-12-31")
     assert [r["signed"] for r in result] == [90]
+
+
+def test_class_names_cover_the_wordings_companies_file():
+    names = {
+        "us-gaap:CommonClassAMember": "A",
+        "co:CapitalClassCMember": "C",
+        "co:CommonClassANonVotingMember": "A",
+        "co:CommonClassBVotingMember": "B",
+        "us-gaap:CommonStockMember": "common",
+        "co:CommonStockNoParValueMember": "common",
+        "co:CommonStockParValueMember": "common",
+        "co:SeriesAPreferredStockMember": "co:SeriesAPreferredStockMember",
+        "co:CommonClassAWarrantsMember": "co:CommonClassAWarrantsMember",
+        "": "",
+    }
+    assert {member: class_name(member) for member in names} == names
 
 
 def test_cover_listings_distinguish_common_class_from_preferred_and_debt():

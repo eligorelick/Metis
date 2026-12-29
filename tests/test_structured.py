@@ -13,6 +13,12 @@ from metis_lite.figures import SCALES
 from metis_lite.text import parse_number, passage_found
 
 
+@pytest.fixture(autouse=True)
+def sec_contact(monkeypatch):
+    """The saved SEC files are read through the client, which asks for a contact even when it stays offline."""
+    monkeypatch.setenv("EDGAR_CONTACT", "Example Tester tester@example.com")
+
+
 def fact(end: str, val: float, start: str = "", filed: str = "2026-02-06", form: str = "10-K") -> dict[str, Any]:
     return {"end": end, "val": val, "filed": filed, "form": form, **({"start": start} if start else {})}
 
@@ -69,7 +75,7 @@ def cash_statement(tmp_path, lines, *, notes="", changes="", investing="", year=
     (tmp_path / source["id"]).write_text(html_to_text(xml), encoding="utf-8")
     structured.cache_path(tmp_path, source["url"]).write_text(xml, encoding="utf-8")
     structured.cache_path(tmp_path, structured.COMPANY_FACTS.format(1)).write_text('{"cik": 1, "facts": {}}')
-    assert structured.download(1, "Example", "2026-03-01", tmp_path, tmp_path, cached_only=True)
+    assert structured.download(1, "Example", "2026-03-01", tmp_path, tmp_path)
     items = []
     structured.apply(tmp_path, items, False)
     return items, verify.load_sources(tmp_path)
@@ -255,11 +261,28 @@ def test_statement_changes_match_the_printed_effect_and_exclude_note_disclosures
     )
 
 
-@pytest.mark.parametrize("case", ["wrong-sign", "unknown", "note-only", "missing-tag"])
+def test_a_companys_own_line_takes_the_direction_its_statement_prints(tmp_path):
+    # Kroger's own prepaid tag files an increase of 166 that the statement prints as (166), a use of cash, while its
+    # own liability line of 20 is printed as 20, a source. Net capital used is 166 - 20 + 30 = 176.
+    changes = (
+        cash_cell("Prepaid and other current assets", "example:IncreaseDecreaseInPrepaidAssets", 166, outflow=True)
+        + cash_cell("Accrued incentives", "example:IncreaseDecreaseInAccruedIncentives", 20)
+        + cash_cell("Inventories", "IncreaseDecreaseInInventories", 30, outflow=True)
+    )
+    items, sources = cash_statement(tmp_path, "", changes=changes)
+    rows = [r for r in items if r["metric"] == "operating_capital_change"]
+    bound = binding.authorities(rows, sources, {"cik": 1, "as_of": "2026-03-01"})
+    assert len(bound) == 3
+    effects = [scenario_drivers._capital_effect({**r, "value": bound[r["id"]]["value"]}) for r in rows]
+    assert -sum(effects) == 176e6
+
+
+@pytest.mark.parametrize("case", ["standard-wrong-sign", "unknown", "note-only", "missing-tag"])
 def test_an_extension_cannot_fill_an_unverified_cash_flow_line(tmp_path, case):
     first = cash_cell("Receivables", "IncreaseDecreaseInAccountsReceivable", 749, outflow=True)
-    tag = "example:DisposalProceeds" if case == "unknown" else "example:IncreaseDecreaseInAdvances"
-    extra = cash_cell("Advances", tag, 268, outflow=case == "wrong-sign")
+    tags = {"unknown": "example:DisposalProceeds", "standard-wrong-sign": "IncreaseDecreaseInAccountsPayable"}
+    tag = tags.get(case, "example:IncreaseDecreaseInAdvances")
+    extra = cash_cell("Advances", tag, 268, outflow=case == "standard-wrong-sign")
     changes = first + ("<tr><td>Advances</td><td>268</td></tr>" if case in {"note-only", "missing-tag"} else extra)
     items, _ = cash_statement(tmp_path, "", changes=changes, notes=extra if case == "note-only" else "")
     assert not any(r["metric"] == "operating_capital_change" for r in items)
@@ -569,7 +592,7 @@ def test_noncurrent_debt_can_use_the_combined_line_when_no_separate_amount_is_fi
     (tmp_path / "sources/sec_index.json").write_text("[]", encoding="utf8")
     data = {"cik": 1, "facts": {"us-gaap": facts(tags)}}
     structured.cache_path(tmp_path, structured.COMPANY_FACTS.format(1)).write_text(json.dumps(data))
-    structured.download(1, "Example", "2026-03-01", tmp_path, tmp_path, cached_only=True)
+    structured.download(1, "Example", "2026-03-01", tmp_path, tmp_path)
     items = []
     structured.apply(tmp_path, items, False)
     valid = binding.authorities(items, verify.load_sources(tmp_path), {"cik": 1, "as_of": "2026-03-01"})
@@ -618,6 +641,24 @@ def test_primary_figures_come_from_filed_rows(run: Path) -> None:
             "current_debt_balance_sheet_date_2026-09-30", "interest_expense_fiscal_year_2025-12-31"} <= set(added)  # fmt: skip
     again = structured.apply(run, items, bank=False)  # a second pass over the same list adds nothing twice
     assert again["filled"] == 0 and len(items) == 8 + out["filled"]
+
+
+@pytest.mark.parametrize("bank", [False, True])
+def test_filed_equity_is_read_at_every_fiscal_year_end(tmp_path, bank):
+    # December 2026: the filed equity of earlier years was used for banks only. Elsewhere those years had the filing
+    # readers' figure, whose name differs from the tag, so growth in equity was refused as a changed definition.
+    source = {"accn": "0001-26-001", "filed": "2026-02-01"}
+    equity = [dict(fact(f"{n}-12-31", 100 * n * M), **source) for n in (2023, 2024, 2025)]
+    revenue = [dict(year(n, 10_000 * M), **source) for n in (2023, 2024, 2025)]
+    (tmp_path / "sources/sec").mkdir(parents=True)
+    (tmp_path / "sources/sec_index.json").write_text("[]", encoding="utf8")
+    data = {"cik": 1, "facts": {"us-gaap": facts({"StockholdersEquity": equity, "Revenues": revenue})}}
+    structured.cache_path(tmp_path, structured.COMPANY_FACTS.format(1)).write_text(json.dumps(data))
+    structured.download(1, "Example", "2026-03-01", tmp_path, tmp_path)
+    items: list[dict[str, Any]] = []
+    structured.apply(tmp_path, items, bank)
+    found = {it["period_end"]: it["definition"] for it in items if it["metric"] == "total_equity"}
+    assert found == {f"{n}-12-31": "StockholdersEquity" for n in (2023, 2024, 2025)}
 
 
 def test_untrusted_debt_quote_cannot_override_filed_borrowings(run: Path) -> None:

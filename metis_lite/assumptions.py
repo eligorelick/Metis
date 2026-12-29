@@ -14,7 +14,7 @@ YEARS = 10  # forecast years
 # Koller, Goedhart and Wessels, Valuation: growth above 20% typically fades rapidly.
 REVENUE_GROWTH_CAP = 20.0
 FEDERAL_TAX_RATE = 21.0  # The U.S. corporate rate, 26 U.S.C. 11(b). It tests a value and never sets one.
-POLICY_VERSION = "m4"
+POLICY_VERSION = "m5"
 REINVESTMENT = "reinvestment_per_added_sales"
 LONG_RUN = "long_run_reinvestment_per_added_sales"
 # Every driver of each method, in model order. Each comes from the company's filings or dated market evidence.
@@ -45,15 +45,6 @@ def parameter(
 
 
 def coverage(assumptions: dict[str, ScenarioAssumption]) -> AssumptionCoverage:
-    """Summarize the case-level provenance of the supplied assumptions by driver and source type."""
-    by_driver = {
-        name: {case: spec["source_type"] for case, spec in entry["cases"].items()}
-        for name, entry in assumptions.items()
-    }
-    counts = Counter(source for fields in by_driver.values() for source in fields.values())
-    return AssumptionCoverage(
-        universe="three case fields per versioned driver, including shared market rates",
-        fields=counts.total(),
-        counts=dict(counts),
-        by_driver=by_driver,
-    )
+    """Count the case values of the supplied assumptions by source type."""
+    counts = Counter(spec["source_type"] for entry in assumptions.values() for spec in entry["cases"].values())
+    return AssumptionCoverage(fields=counts.total(), counts=dict(counts))

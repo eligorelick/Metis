@@ -15,7 +15,8 @@
       "G07",
       "G10.01",
       "G10.02",
-      "G10.04"
+      "G10.04",
+      "G10.drugs.1"
     ],
     "filing_items": "1 1A 7 I-2",
     "focus": "The industry the company competes in, from sources outside the company. (1) The size of each market it sells into and its growth, with the source, the year and the definition of the market; two independent sources where they exist. (2) Market share: the company's and its main competitors', with source, year and definition. (3) What drives demand and cost, with the latest official statistics and their dates. (4) How the industry earns its returns: pricing, capacity, cyclicality and seasonality, barriers to entry, as established sources describe them. (5) Regulation in force and pending, with dates. (6) The changes under way (technology, consolidation, new entrants, trade policy). Use the web: official statistics, regulators, trade bodies and established industry and news sources. Prefer a source that gives a number, a date and a definition to one that gives an adjective. Another agent handles the named competitors. (7) Last, and briefly, the reference points for a cost of capital: an equity risk premium and a beta for the company's industry, each from a named, dated data set with that data set's definition, and the latest official figures for long-run growth and inflation with their dates.",
@@ -63,7 +64,7 @@
       "G08"
     ],
     "filing_items": "1 1A II-1A",
-    "focus": "Find the companies this company is compared with, by name. Do all three steps, whatever the first ones find: (1) competitors named in the competition section of its latest annual report (Item 1) and its risk factors; (2) the peer group in its proxy statement that it uses for pay comparison; (3) other companies' annual reports and established news sources that name this company as a competitor ({efts}; then read each hit's competition section, and use WebSearch with fetch_page for news). Give each named company its own claim whose passage names it: the sentence that names it as a competitor, or for a pay peer the line of the peer-group list that holds its name. Return in \"rivals\" up to eight companies, competitors from steps 1 and 3 before pay peers, each with its exchange ticker if it has one and the id of its own claim. A company that another one has acquired does not count. Also return claims on what the company says it competes on, where it says it is ahead or behind, and any move by a rival since the annual report that an established source reports (capacity, pricing, entry, a merger).",
+    "focus": "Find the companies this company is compared with, by name. Do all three steps, whatever the first ones find: (1) competitors named in the competition section of its latest annual report (Item 1) and its risk factors; (2) the peer group in its proxy statement that it uses for pay comparison; (3) other companies' annual reports and established news sources that name this company as a competitor ({efts}; then read each hit's competition section, and use WebSearch with fetch_page for news). Give each named company its own claim whose passage names it: the sentence that names it as a competitor, or for a pay peer the line of the peer-group list that holds its name. Return in \"rivals\" up to eight companies, competitors from steps 1 and 3 before pay peers, each with the listed company's name, the ticker of its US listing ('' if it has none) and the id of its own claim. If a company is both a competitor and a pay peer, list it once for each, each time with that basis and its own claim, filing passages first. Name at least one rival for each main line of business (a product or service, not a region), and say in the claim which line it is. A company that another one has acquired does not count. Also return claims on what the company says it competes on, where it says it is ahead or behind, and any move by a rival since the annual report that an established source reports (capacity, pricing, entry, a merger).",
     "tool_calls": 45,
     "budget": 2.5
   },
@@ -74,7 +75,7 @@
     ],
     "filing_items": "1 1A 7 I-2",
     "focus": "For each rival listed in the task, from its own annual report saved under sources/sec/ (rival-<TICKER>_ files): one claim on what it sells (\"question\": \"sells:<TICKER>\"), one on its strategy or latest move (\"question\": \"strategy:<TICKER>\"), each naming the rival. Also, where its report says so, what it says about competing with this company or in this company's market. For a rival with no saved report, give one claim on what it sells from an established web source, if one is found (\"question\": \"sells:<NAME>\").",
-    "tool_calls": 55,
-    "budget": 3.0
+    "tool_calls": 75,
+    "budget": 4.0
   }
 }

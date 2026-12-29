@@ -15,7 +15,7 @@ from typing import Any
 
 from . import captive_finance, meaning, sec, share_reconciliation, storage, xbrl_facts
 from .figures import Row
-from .filing_types import FilingSource
+from .filing_types import FILING_CONCEPTS, FilingSource
 from .reference_data import FILING_REFERENCE
 from .share_reconciliation import CommonListing
 from .text import html_to_text, parse_number
@@ -23,28 +23,15 @@ from .text import html_to_text, parse_number
 COVER_SHARES = "dei:EntityCommonStockSharesOutstanding"
 SHARE_COUNTS = {COVER_SHARES, "us-gaap:CommonStockSharesOutstanding"}
 INLINE_FIELDS = ("column", "dimensions", "decimals", "printed", "exponent")
-SHARE_FIELDS = {
-    "security_class": "",
-    "share_classes": [],
-    "consolidated_treasury": "",
-    "share_components": [],
-    "segment_components": [],
-}
-
 CURRENCY_NAMES: dict[str, str] = FILING_REFERENCE["currency_names"]
+_PATTERNS: dict[str, str] = FILING_CONCEPTS["patterns"]
 _CURRENCY_NAME = r"\b(?:" + "|".join(CURRENCY_NAMES) + r"|(?:u\.?s\.?|united states) dollars)\b"
 
 
 def declared_currency(text: str) -> str:
     """Return the ISO code of the currency declared in the filing text, or an empty string."""
     words = " ".join(text.split())
-    m = re.search(
-        r"(?:presentation currency (?:of (?:the |these )?consolidated financial statements )?(?:are both|is)|consolidated financial statements (?:are (?:presented|expressed) )?in)\s+("
-        + _CURRENCY_NAME
-        + r")",
-        words,
-        re.I,
-    )
+    m = re.search(_PATTERNS["declared_currency"].replace("{currency}", _CURRENCY_NAME), words, re.I)
     return CURRENCY_NAMES.get(m[1].casefold(), "USD") if m else ""
 
 
@@ -202,14 +189,14 @@ def include_filed_statements(
     eligible = sorted((s for s in sources.values() if xbrl_facts.statement_source(raw, s)), key=lambda s: s["filed"])
     for src, filing in cached_filings(run, cache, cik, eligible):
         rows = filing.facts
-        for r in rows:
-            if r["definition"] != "us-gaap:OperatingIncomeLoss":
-                continue
-            identity = r["unit"], r["period_start"], r["period_end"], r["signed"]
-            if not r["dimensions"]:
-                consolidated_operating.add(identity)
-            elif r["dimensions"] == {"srt:ConsolidationItemsAxis": "us-gaap:OperatingSegmentsMember"}:
-                segment_operating.add(identity)
+        company, segments = (
+            {(r["unit"], r["period_start"], r["period_end"], r["signed"]) for r in rows
+             if r["definition"] == "us-gaap:OperatingIncomeLoss" and r["dimensions"] == scope}
+            for scope in ({}, {"srt:ConsolidationItemsAxis": "us-gaap:OperatingSegmentsMember"})
+        )  # fmt: skip
+        if company or segments:  # the latest filing decides, as an earlier one may tag a segment total as the company's
+            segment_operating = (segment_operating | segments) - company
+            consolidated_operating = company
         text = html_to_text(filing.raw.decode("utf8", errors="replace"))
         if scorecard_rows is not None:
             scorecard_rows.extend(scorecard_disclosures(src, text, cik, facts=rows))
@@ -235,7 +222,7 @@ def include_filed_statements(
                 start=r["period_start"], end=r["period_end"], val=r["signed"], common_listings=listings if is_share else [],
                 accn=src["accession"], filed=src["filed"], form=src["form"],
                 **{k: r[k] for k in (*INLINE_FIELDS, "cash_flow", "cash_label", "segment_assets") if k in r},
-                **{k: r.get(k, default) for k, default in SHARE_FIELDS.items()},
+                **{k: r.get(k, default) for k, default in FILING_REFERENCE["share_fields"].items()},
             ))  # fmt: skip
     _filter_operating_scope(raw, segment_operating, consolidated_operating)
     _recheck_vintages(raw, cache, cik, as_of, sources)
@@ -362,11 +349,10 @@ def _filter_operating_scope(
     consolidated_operating: set[tuple[str, str, str, float]],
 ) -> None:
     """Reject feed observations contradicted by the filing's dimensional scope."""
-    segment_only = segment_operating - consolidated_operating
     operating = xbrl_facts.fact_units(raw, "OperatingIncomeLoss")
     for unit, candidates in operating.items():
         # A feed value proved only for a segment cannot establish consolidated operating income.
-        kept = [r for r in candidates if (unit, r.get("start", ""), r["end"], r["val"]) not in segment_only]
+        kept = [r for r in candidates if (unit, r.get("start", ""), r["end"], r["val"]) not in segment_operating]
         # A flattened segment series needs consolidated evidence before any of its older numbers are used.
         if not consolidated_operating and len(kept) != len(candidates):
             for key in operating:
@@ -376,7 +362,6 @@ def _filter_operating_scope(
 
 
 FILED_DATE = r"(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}"
-INTEGER = r"[\d,]+"
 
 
 def _day(printed: str) -> str:
@@ -386,16 +371,7 @@ def _day(printed: str) -> str:
 def split_disclosure(text: str) -> tuple[str, int, str] | None:
     """Return the split date, ratio and passage from the filing text when disclosed."""
     words = " ".join(text.split())
-    matches = list(
-        re.finditer(
-            rf"\b([a-z]+|\d+)-for-(?:one|1) stock split(?:, or the Stock Split,)? (?:of|in) "
-            rf"(?:our |the (?:company['’]s )?)?(?:issued (?:and outstanding )?)?common stock"
-            rf".{{0,720}}?received ([a-z]+|\d+) additional shares?(?: of common stock)?, "
-            rf"(?:which (?:were|was) )?distributed (?:after the close of (?:the )?market )?on ({FILED_DATE})",
-            words,
-            re.I,
-        )
-    )
+    matches = list(re.finditer(_PATTERNS["stock_split"].replace("{date}", FILED_DATE), words, re.I))
     if len(matches) != 1:
         return None
     match = matches[0]
@@ -406,84 +382,25 @@ def split_disclosure(text: str) -> tuple[str, int, str] | None:
     return _day(match[3]), ratio, match[0]
 
 
-def economic_share_balances(text: str, facts: list[dict[str, Any]]) -> list[tuple[str, int, str]]:
-    """Return dated common and Class B balances and their filing passages."""
-    table = re.search(
-        r"^Common stock \| Class B common stock \| Additional paid-in capital \| "
-        r"Treasury stock - Common and Class B \| Retained earnings[^\n]*\n"
-        r"Shares \| Amount \| Shares \| Amount \| Shares \| Amount\n"
-        r"(.*?)(?=^The accompanying notes|^CONSOLIDATED|\Z)",
-        text,
-        re.M | re.S,
-    )
-    if not table:
-        return []
-    eps: dict[tuple[str, str, str], dict[str, set[float]]] = defaultdict(lambda: defaultdict(set))
-    for fact in facts:
-        dims = fact["dimensions"]
-        if set(dims) == {share_reconciliation.CLASS_AXIS} and fact["definition"] == "us-gaap:EarningsPerShareDiluted":
-            security = share_reconciliation.class_name(dims[share_reconciliation.CLASS_AXIS])
-            eps[fact["period_end"], fact["period_start"], fact["unit"]][security].add(fact["signed"])
-    equal = {end for (end, start, unit), rows in eps.items() if unit.endswith("/shares")
-             and 349 <= xbrl_facts.period_days(start, end) <= 380 and set(rows) == {"common", "B"}
-             and rows["common"] == rows["B"] and len(rows["B"]) == 1 and 0 not in rows["B"]}  # fmt: skip
-    out = []
-    for row in re.finditer(
-        rf"^Balance as of ({FILED_DATE}) \| ({INTEGER}) \| [^|\n]+ \| ({INTEGER}) \| [^|\n]+"
-        rf" \| [^|\n]+ \| ({INTEGER}) \| ",
-        table[1],
-        re.M,
-    ):
-        common, class_b, treasury = (int(row[i].replace(",", "")) for i in (2, 3, 4))
-        day = _day(row[1])
-        if day in equal and (total := common + class_b - treasury):
-            out.append((day, total, f"{table[0].splitlines()[0]}. {row[0]}"))
-    return out
-
-
 def binding_cet1(text: str, end: str, *, quarterly: bool = False) -> tuple[str, float, float, str] | None:
     """Read the binding approach, actual ratio and buffered minimum from its two dated columns."""
     current = date.fromisoformat(end)
     day = re.escape(f"{current:%B} {current.day}, {current.year}")
-    binding_pattern = (
-        r"the (Standardized|Advanced) ratios (?:are|were) more binding than the "
-        r"(Standardized|Advanced) ratios with respect to the CET1(?: and Tier 1)? risk-based ratios\."
-        if quarterly
-        else r"the (Advanced|Standardized) risk-based ratios (?:became|were) more binding on the Firm "
-        r"than the (Advanced|Standardized) risk-based ratios[^.]*\."
-    )
-    bindings = list(re.finditer(rf"\bas of {day}, {binding_pattern}", " ".join(text.split()), re.I))
+    wording = FILING_CONCEPTS["cet1_disclosure"]["quarterly" if quarterly else "annual"]
+    patterns = {key: row.replace("{day}", day).replace("{date}", FILED_DATE) for key, row in wording.items()}
+    bindings = list(re.finditer(patterns["binding"], " ".join(text.split()), re.I))
     if not bindings or len({(m[1].lower(), m[2].lower()) for m in bindings}) != 1:
         return None
     binding = bindings[0]
     if binding[1].lower() == binding[2].lower():
         return None
-    note_ref = r"\((?P<note>[a-z])\)" if quarterly else r"(?:\(d\))?"
-    second_ref = r"\((?P=note)\)" if quarterly else note_ref
-    heading = (
-        r"^(The following tables? present the Firm[’']s risk-based capital metrics under both the "
-        r"Standardized and Advanced approaches[^\n]*)\n"
-        if quarterly
-        else ""
-    )
-    units = r"\(in millions, except ratios\)" if quarterly else r"[^\n]*?"
-    prior = r"(?P=prior)" if quarterly else FILED_DATE
-    buffer_caption = r"Represents minimum requirements and regulatory buffers applicable to the Firm"
-    template = (
-        rf"{heading}^Standardized \| Advanced\n{units} \| {day} \| (?P<prior>{FILED_DATE}) "
-        rf"\| Capital ratio requirements{note_ref} \| {day} \| {prior} "
-        rf"\| Capital ratio requirements{second_ref}\n"
-        r"(?:(?!^Standardized \| Advanced).){0,1500}?^CET1 capital ratio \| (?P<ratios>[^\n]+)"
-    )
     buffer = ""
-    if quarterly:
-        template += rf"\n(?:(?!^Standardized \| Advanced|^\([a-z]\)).){{0,1000}}?^\((?P=note)\){buffer_caption}\.[^\n]*"
-    else:
-        if not (note := re.search(rf"\(d\){buffer_caption} for the year ended {day}", text)):
+    if not quarterly:
+        if not (note := re.search(patterns["buffer"], text)):
             return None
         buffer = " " + note[0]
     observations = {}
-    for table in re.finditer(template, text, re.M | re.S):
+    for table in re.finditer(patterns["table"], text, re.M | re.S):
         cells = [cell.strip() for cell in table["ratios"].split("|")]
         if not quarterly:
             cells = [cell for cell in cells if not re.fullmatch(r"\([a-z]\)", cell)]
@@ -563,15 +480,6 @@ def _annual_scorecard_disclosures(text: str, end: str, facts: list[dict[str, Any
     if split := split_disclosure(text):
         day, ratio, passage = split
         add("share_split", "filing:issued common stock split", passage, (day, ratio, "ratio"))
-    for day, shares, passage in economic_share_balances(text, facts):
-        if shares > 0 and day <= end:
-            add(
-                "economic_common_shares",
-                "filing:issued common and Class B less treasury",
-                passage,
-                (day, shares, "shares"),
-                classes=("common", "B"),
-            )
     for row in _filed_basic_eps_numerators(facts, end):
         add("common_income_eps", "filing:parent income in the basic EPS reconciliation", row["eps_passage"], row)
 

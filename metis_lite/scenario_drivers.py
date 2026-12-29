@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+from collections.abc import Sequence
 from statistics import median
 from typing import Any, cast
 
@@ -16,17 +17,21 @@ from .financial_factors import Facts, Unavailable
 from .financial_history import primary_revenue, revenue_pair
 from .input_confidence import CONFLICT, GROUPS, revenue_comparative
 from .reference_data import REPORT_LABELS
-from .scenario_records import DriverEvidence, DriverObservation, ObservationPeriod, ScenarioAssumption
+from .scenario_records import DriverEvidence, DriverObservation, ScenarioAssumption
 from .xbrl_facts import capital_direction
 
 History = dict[str, list[DriverObservation]]
 SHOWN_CONFLICTS = {*GROUPS["shares"], "long_term_investments"}  # the model says when these filed amounts disagree
 TAX_BASES: dict[str, list[str]] = REPORT_LABELS["tax_bases"]  # each basis with its metric and formula, best first
+PARTIAL_PROFIT = 2.0  # percent of pretax income that profit after tax may differ from consolidated profit
 RATE_CAPS = {**dict.fromkeys([*TAX_BASES, "tax_rate"], 40), "payout_rate": 100}  # percent; none can be negative
 
 
-def rejection(name: str, value: float) -> str:
+def rejection(name: str, row: DriverObservation) -> str:
     """State why a historical value cannot set a forecast input."""
+    value = row["value"]
+    if row.get("rejection"):
+        return row["rejection"]
     if not math.isfinite(value):
         return "The ratio must be finite."
     if name in RATE_CAPS and not 0 <= value <= RATE_CAPS[name]:
@@ -110,19 +115,15 @@ def _annual_revenue_growth(earlier: Row, later: Row) -> DriverObservation | None
         return None
     days_a, days_b = scorecard_inputs.period_days(start_a, prior), scorecard_inputs.period_days(start_b, end)
     value_a, value_b = earlier["value"], later["value"]
-    formula = "fiscal-year revenue divided by preceding comparable fiscal-year revenue minus one"
+    formula, scale = "fiscal-year revenue divided by preceding comparable fiscal-year revenue minus one", 1
     if {days_a, days_b} == {364, 371}:
-        weeks_a, weeks_b = days_a // 7, days_b // 7
+        weeks_a, weeks_b, scale = days_a // 7, days_b // 7, 52
         value_a, value_b = value_a / weeks_a, value_b / weeks_b
         formula = f"revenue per week for {weeks_b} weeks divided by revenue per week for {weeks_a} weeks minus one"
     if not math.isfinite(value := 100 * (value_b / value_a - 1)):
         return None
     observation = _observation(value, [earlier, later], formula, end)
-    observation["amount"] = later["value"] - earlier["value"]
-    observation["periods"] = [
-        ObservationPeriod(start=start_a, end=prior, days=days_a),
-        ObservationPeriod(start=start_b, end=end, days=days_b),
-    ]
+    observation["amount"] = scale * (value_b - value_a)  # sales added over a year of normal length
     return observation
 
 
@@ -147,15 +148,7 @@ def _compatible(flow: dict[str, list[Row]], *metrics: str) -> list[Row]:
 
 def _capital_effect(row: Row) -> float:
     """Return the cash effect of a filed operating-capital increase, or zero for a concept outside the catalog."""
-    tag = (row.get("authority") or {}).get("basis", "")
-    return capital_direction(tag) * row["value"]
-
-
-def _operating_capital(flow: dict[str, list[Row]], start: str) -> list[Row]:
-    """Return a year's statement-checked operating-capital changes only when the whole set is usable."""
-    rows = flow.get("operating_capital_change", [])
-    usable = [r for r in rows if _compatible({"": [r]}, "") and period_start(r) == start and _capital_effect(r)]
-    return usable if rows and len(usable) == len(rows) == rows[0].get("components") else []
+    return row.get("direction", capital_direction((row.get("authority") or {}).get("basis", ""))) * row["value"]
 
 
 def _add(out: History, end: str, name: str, value: float, rows: list[Row], formula: str) -> None:
@@ -163,45 +156,78 @@ def _add(out: History, end: str, name: str, value: float, rows: list[Row], formu
         out.setdefault(name, []).append(_observation(value, rows, formula, end))
 
 
-def _tax_and_reinvestment(
-    flow: dict[str, list[Row]], metric: str, end: str, out: History, investment_by_tax: History
-) -> None:
-    direct_wc = "working_capital_investment" in flow
-    wc_terms = ("working_capital_investment",) if direct_wc else ()
-    invest_terms = ("operating_income", "capital_expenditures", "depreciation_amortization", *wc_terms)
+def _tax_rates(flow: dict[str, list[Row]], metric: str, end: str, out: History) -> None:
+    """Record a year's tax rate on each basis its filed figures support."""
     total = "statement_consolidated_pretax"
     scope = _compatible(flow, "pretax_income", "income_tax_expense", "consolidated_profit")
-    continuing_only = bool(scope and not _agrees([scope[0]], scope[1:]))
+    gap = abs(scope[0]["value"] - scope[1]["value"] - scope[2]["value"]) if scope else 0
+    partial = scope and not _agrees([scope[0]], scope[1:]) and gap > PARTIAL_PROFIT / 100 * abs(scope[0]["value"])
     for basis, (tax_metric, formula) in TAX_BASES.items():
         pretax = total if basis != "accrual" and total in flow else "pretax_income"
-        if basis != "accrual" and pretax != total and continuing_only:
-            continue
         taxes = _compatible(flow, metric, tax_metric, pretax)
         if not taxes or taxes[2]["value"] <= 0:
             continue
-        rate = taxes[1]["value"] / taxes[2]["value"]
-        _add(out, end, basis, 100 * rate, taxes[1:], formula)
-        if rejection(basis, 100 * rate):
-            continue
-        investment = _compatible(flow, *invest_terms, tax_metric, pretax)
-        if not investment or investment[0]["value"] <= 0 or rate >= 1:
-            continue
-        ebit, capex, depreciation = [f["value"] for f in investment[:3]]
-        wc_rows = investment[3:-2] or _operating_capital(flow, period_start(investment[0]))
-        if not wc_rows:
-            continue
-        wc, wc_formula = wc_rows[0]["value"], "filed noncash operating capital investment"
-        if not direct_wc:  # An asset increase uses cash and a liability increase supplies it.
-            wc = -sum(map(_capital_effect, wc_rows))
-            wc_formula = "filed increases in operating assets less increases in operating liabilities"
-            investment = [*investment[:3], *wc_rows, *investment[3:]]
-        # Capital released in one year is no recurring source of cash, so it counts as none.
-        net, wc_formula = max(abs(capex) - abs(depreciation) + wc, 0.0), wc_formula + ", not below zero"
-        share = 100 * net / (ebit * (1 - rate))
-        text = f"(cash capex - depreciation + {wc_formula}) / NOPAT using {formula}"
-        observation = _observation(share, investment, text, end)
-        observation["amount"] = net
-        investment_by_tax.setdefault(basis, []).append(observation)
+        _add(out, end, basis, 100 * taxes[1]["value"] / taxes[2]["value"], taxes[1:], formula)
+        if basis != "accrual" and pretax != total and partial:  # such as a discontinued business
+            out[basis][-1]["rejection"] = (
+                f"Profit after tax differs from consolidated profit by more than {PARTIAL_PROFIT:g}% of pretax income, "
+                "so the cash taxes can cover other profit."
+            )
+
+
+def _capital_change(flow: dict[str, list[Row]], start: str) -> tuple[float, list[Row], str]:
+    """Return a period's increase in operating capital with its filed rows, or no rows when one is missing."""
+    if "working_capital_investment" in flow:
+        rows = [row for row in _compatible(flow, "working_capital_investment") if period_start(row) == start]
+        return sum(row["value"] for row in rows), rows, "filed noncash operating capital investment"
+    filed = flow.get("operating_capital_change", [])  # an asset increase uses cash, a liability increase supplies it
+    rows = [r for r in filed if _compatible({"": [r]}, "") and period_start(r) == start and _capital_effect(r)]
+    if filed and not len(rows) == len(filed) == filed[0].get("components"):  # one unusable line voids the set
+        rows = []
+    formula = "filed increases in operating assets less increases in operating liabilities"
+    return -sum(map(_capital_effect, rows)), rows, formula
+
+
+def _new_capital(
+    flow: dict[str, list[Row]], end: str, added: float | None, change: float | None = None
+) -> list[DriverObservation]:
+    """Return a period's net new capital in dollars, which needs neither a profit nor a usable tax rate."""
+    spending = _compatible(flow, "revenue", "capital_expenditures", "depreciation_amortization")[1:]
+    filed, changes, formula = _capital_change(flow, period_start(spending[0])) if spending else (0.0, [], "")
+    if not changes:
+        return []
+    # Capital released in one year is no recurring source of cash, so it counts as none.
+    build = filed if change is None else change
+    if added and added > 0:  # added sales can't need more: the rest is another payment, such as a tax deposit
+        build = min(build, added)
+    net = max(abs(spending[0]["value"]) - abs(spending[1]["value"]) + build, 0.0)
+    return [_observation(net, [*spending, *changes], f"cash capex - depreciation + {formula}, not below zero", end)]
+
+
+def since_fiscal_year(parts: list[Row], figures: list[Row]) -> History:
+    """Measure sales growth and new capital in the months since the last fiscal year, or neither without both."""
+    if not parts or not all(r.get("period_start") for r in parts):
+        return {}
+    days = [scorecard_inputs.period_days(r["period_start"], r["period_end"]) for r in parts[1:]]
+    if min(days) < 180 or abs(days[0] - days[1]) > 1 or min(r["value"] for r in parts) <= 0:
+        return {}
+    rows, end = scorecard_inputs.with_spending_totals(figures), parts[1]["period_end"]
+    years, months = scorecard_inputs.period_metrics(rows), scorecard_inputs.period_metrics(rows, "year_to_date")
+    flows = [group.get(r["period_end"], {}) for group, r in zip((years, months, months), parts, strict=True)]
+    changes = [_capital_change(flow, r["period_start"]) for flow, r in zip(flows, parts, strict=True)]
+    if not all(filed for _, filed, _ in changes) or len({formula for *_, formula in changes}) != 1:
+        return {}
+    # Working capital is seasonal, so these months take their share of the change over the whole trailing year.
+    change = (changes[0][0] + changes[1][0] - changes[2][0]) * days[0] / 365
+    rate = 100 * (parts[1]["value"] / parts[2]["value"] - 1)
+    growth = _observation(
+        rate, parts[1:], "revenue divided by revenue of the same months a year earlier minus one", end
+    )
+    growth["amount"] = parts[1]["value"] - parts[2]["value"]
+    capital = _new_capital(flows[1], end, growth["amount"], change)
+    for point in (growth, *capital):
+        point["start"], point["trailing"] = parts[1]["period_start"], "year to date"
+    return {"revenue_growth": [growth], "new_capital": capital} if capital else {}
 
 
 def observations(figures: list[Row], anchor: str, bank: bool, company: Row | None = None) -> History:
@@ -210,7 +236,6 @@ def observations(figures: list[Row], anchor: str, bank: bool, company: Row | Non
     years = scorecard_inputs.period_metrics(scorecard_inputs.with_spending_totals(figures))
     ends = sorted(end for end, year in years.items() if metric in year and end <= anchor)[-6:]
     out: History = {}
-    investment_by_tax: History = {}
 
     if not bank and company and company.get("cik") and ends:
         facts = Facts(company, [r for r in figures if r["period_end"] <= anchor], [], {})
@@ -248,21 +273,24 @@ def observations(figures: list[Row], anchor: str, bank: bool, company: Row | Non
                         parts.append(extra[1])
                         distributions += sign * abs(extra[1]["value"])
                         terms.append(term)
-                _add(out, end, "payout_rate", 100 * distributions / main["value"], parts,
-                     "(" + " ".join(terms) + ") / positive common earnings")  # fmt: skip
+                _add(out, end, "payout_rate", min(100 * distributions / main["value"], 100), parts,
+                     "(" + " ".join(terms) + ") / positive common earnings, counting at most all of them")  # fmt: skip
             continue
         if main["value"] > 0 and (parts := _compatible(flow, metric, "operating_income")):
             margin = 100 * parts[1]["value"] / main["value"]
             _add(out, end, "operating_margin", margin, parts, "operating profit / revenue")
-        _tax_and_reinvestment(flow, metric, end, out, investment_by_tax)
-    samples = {basis: [row for row in out.get(basis, []) if not rejection(basis, row["value"])] for basis in TAX_BASES}
-    # Cash taxes first once three years support them. With fewer, the basis with the most years, and on a tie the
-    # filed effective rate, since one year's tax payments can fall in a different year from the profit they tax.
-    full = [basis for basis in TAX_BASES if len(samples[basis]) >= 3]
-    basis = full[0] if full else max(reversed(TAX_BASES), key=lambda name: len(samples[name]))
-    if samples[basis]:
+        _tax_rates(flow, metric, end, out)
+        added = next((o.get("amount") for o in out.get("revenue_growth", []) if o["end"] == end), None)
+        out.setdefault("new_capital", []).extend(_new_capital(flow, end, added))
+    samples = {basis: [row for row in out.get(basis, []) if not rejection(basis, row)] for basis in TAX_BASES}
+    # Cash taxes first when they cover the latest three years. Otherwise the basis with the most of those years, and on
+    # a tie the filed effective rate, since one year's tax payments can fall in a different year from the profit they tax.
+    latest = set(sorted({row["end"] for rows in samples.values() for row in rows})[-3:])
+    recent = {basis: len(latest & {row["end"] for row in rows}) for basis, rows in samples.items()}
+    full = [basis for basis in TAX_BASES if recent[basis] == 3]
+    basis = full[0] if full else max(reversed(TAX_BASES), key=lambda name: recent[name])
+    if samples[basis] and samples[basis][-1]["end"] >= ends[-3:][0]:  # an older rate says nothing about today's
         out["tax_rate"] = samples[basis]
-        out["reinvestment_rate"] = investment_by_tax.get(basis, [])
     return out
 
 
@@ -271,6 +299,11 @@ GAPS = REPORT_LABELS["driver_requirements"]
 # How the forecast uses each company driver, after the sentence that says which years set it.
 USES = REPORT_LABELS["driver_uses"]
 CAPITAL_RULES = REPORT_LABELS["capital_rules"]
+
+
+def _ended(obs: Sequence[DriverObservation]) -> str:
+    """Join the closing dates of the observations, naming a period that is no fiscal year."""
+    return _listed([f"{o['end']} ({o['trailing']})" if o.get("trailing") else o["end"] for o in obs])
 
 
 def _listed(ends: list[str]) -> str:
@@ -319,20 +352,19 @@ def _company_cases(name: str, obs: list[DriverObservation]) -> tuple[tuple[float
         sample = [_capped_growth(value) for value in sample]
     low, middle, high = sample[0], median(sample), sample[-1]
     worse = name == "tax_rate"  # a higher rate lowers the value, so the bear case takes the highest
-    span = f"{len(obs)} year{'s' if len(obs) > 1 else ''} (ended {_listed([o['end'] for o in obs])})"
-    if any(o.get("trailing") for o in obs):  # name the trailing twelve months as such
-        fiscal = [o["end"] for o in obs if not o.get("trailing")]
-        named = [f"the year{'s' if len(fiscal) > 1 else ''} ended {_listed(fiscal)}"] if fiscal else []
-        named += [f"the twelve months ended {o['end']}" for o in obs if o.get("trailing")]
-        span = f"{len(obs)} period{'s' if len(obs) > 1 else ''} ({' and '.join(named)})"
+    fiscal = [o for o in obs if not o.get("trailing")]
+    period = "year" if len(fiscal) == len(obs) else "period"
+    span = f"{len(obs)} usable {period}{'s' if len(obs) > 1 else ''} (ended {_ended(obs)})"
+    formula = (fiscal or obs)[-1]["formula"]
     rule = (f"The bear, base and bull cases take the {'highest' if worse else 'lowest'}, median and "
-            f"{'lowest' if worse else 'highest'} of the latest {span} of {obs[-1]['formula']}")  # fmt: skip
+            f"{'lowest' if worse else 'highest'} of the latest {span} of {formula}")  # fmt: skip
     if name == "payout_rate":  # a policy, not a result: retaining more adds value only above the cost of equity
         low = high = middle
-        rule = f"All three cases take the median of the latest {span} of {obs[-1]['formula']}"
+        rule = f"All three cases take the median of the latest {span} of {formula}"
     if any("per week" in o["formula"] for o in obs):
         rule += ", comparing 52- and 53-week years per week"
-    rule += "." + (f" {USES[name]}." if name in USES else "")
+    use = USES.get("accrual" if obs[-1]["formula"].startswith("accrual") else name)
+    rule += "." + (f" {use}." if use else "")
     return ((high, middle, low) if worse else (low, middle, high)), rule
 
 
@@ -340,7 +372,7 @@ def scenario_assumptions(history: History, bank: bool, as_of: str, rate: Row | N
     """Choose each scenario driver from evidence, leaving out a driver that no filed or market year supports."""
     selected: dict[str, ScenarioAssumption] = {}
     for name in DRIVERS[bank]:
-        obs = [o for o in history.get(name, []) if not rejection(name, o["value"])][-3:]
+        obs = [o for o in history.get(name, []) if not rejection(name, o)][-3:]
         if rate and name == rate["name"] and rate.get("derived") and rate.get("evidence"):
             evidence = [DriverEvidence(inputs=rate["evidence"], value=rate["base"], end=rate.get("model_date", as_of))]
             selected[name] = parameter(name, (rate["base"],) * 3, "market", rate["reason"], as_of, evidence)
@@ -350,10 +382,10 @@ def scenario_assumptions(history: History, bank: bool, as_of: str, rate: Row | N
         else:
             continue
         if rejected := [
-            DriverObservation(**row, rejection=why)
+            cast(DriverObservation, {**row, "rejection": why})
             for basis in (TAX_BASES if name == "tax_rate" else (name,))
             for row in history.get(basis, [])
-            if (why := rejection(basis, row["value"]))
+            if (why := rejection(basis, row))
         ]:
             selected[name]["rejected_observations"] = rejected
     if ("cost_of_equity" if bank else "discount_rate") in selected and (treasury := (rate or {}).get("risk_free")):
@@ -386,7 +418,7 @@ def competitive_capital(margin: float, tax: float, rate: float) -> float:
 def _reinvestment(selected: dict[str, ScenarioAssumption], history: History, as_of: str) -> None:
     """Set the net new capital each added dollar of sales needs, from the latest years that show both."""
     growth = {o["end"]: o for o in history.get("revenue_growth", [])}
-    pairs = [(growth[o["end"]], o) for o in history.get("reinvestment_rate", []) if o["end"] in growth][-3:]
+    pairs = [(growth[o["end"]], o) for o in history.get("new_capital", []) if o["end"] in growth][-3:]
     if not pairs:
         return
     inputs = list(dict.fromkeys(i for pair in pairs for o in pair for i in o["inputs"]))
@@ -394,13 +426,13 @@ def _reinvestment(selected: dict[str, ScenarioAssumption], history: History, as_
     # added sales toward zero and inflate the ratio, and shrinking sales release no capital in the forecast.
     grew = [(sales, o) for sales, o in pairs if sales.get("amount", 0.0) > 0]
     added = sum(sales["amount"] for sales, _ in grew)
-    value = 100 * sum(o.get("amount", 0.0) for _, o in grew) / added if grew else None
+    value = 100 * sum(o["value"] for _, o in grew) / added if grew else None
     if value is not None:
         used = list(dict.fromkeys(i for pair in grew for o in pair for i in o["inputs"]))
         evidence = [DriverEvidence(inputs=used, value=value, end=grew[-1][1]["end"])]
-        fell = [o["end"] for sales, o in pairs if sales.get("amount", 0.0) <= 0]
-        skipped = f" (sales did not grow in the year{'s' * (len(fell) > 1)} ended {_listed(fell)})" if fell else ""
-        rule = CAPITAL_RULES["measured"].format(_listed([o["end"] for _, o in grew]), skipped)
+        fell = [o for sales, o in pairs if sales.get("amount", 0.0) <= 0]
+        skipped = f" (sales did not grow in the period{'s' * (len(fell) > 1)} ended {_ended(fell)})" if fell else ""
+        rule = CAPITAL_RULES["measured"].format(_ended([o for _, o in grew]), skipped)
         selected[REINVESTMENT] = parameter(REINVESTMENT, (value,) * 3, "company", rule, as_of, evidence)
     if not all(name in selected for name in ("operating_margin", "tax_rate", "discount_rate")):
         return
@@ -412,7 +444,7 @@ def _reinvestment(selected: dict[str, ScenarioAssumption], history: History, as_
         rule = CAPITAL_RULES["continuing"]
     else:
         long_run = fair
-        rule = CAPITAL_RULES["no_growth"].format(_listed([o["end"] for _, o in pairs]))
+        rule = CAPITAL_RULES["no_growth"].format(_ended([o for _, o in pairs]))
     evidence = [DriverEvidence(inputs=market, value=long_run[1], end=pairs[-1][1]["end"])]
     if value is None:
         selected[REINVESTMENT] = parameter(REINVESTMENT, fair, "market", rule, as_of, evidence)

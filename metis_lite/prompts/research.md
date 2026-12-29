@@ -4,7 +4,12 @@ For each claim return its question, a unique ID, a single precise statement, its
 One claim states one fact. Every number, date, name and qualifier in the statement must be in its own passage
 (or the table headings and units above it); a separate checker rejects the whole claim when any part is not.
 When a fact needs a second passage, make it a second claim.
-Include the heading or units as context when the evidence is a table. Preserve issuer, reporting currency, fiscal
+context is one line of at most 40 words, copied character for character from above the passage and close to it in the
+same source (filing or web page): the heading, units line, segment, speaker, period or data provider that the passage
+lacks. Never write your own description there. Leave it empty if there is no such line, and then cut from the statement
+any name, date or period the passage does not give. One exception: when a web page gives a day, month or quarter without
+its year, add the year that the page's publication date makes certain. When a source reports a change in a gap, share or
+rank, also say who is ahead. Preserve issuer, reporting currency, fiscal
 period, share class, and the distinction between reported results, guidance and subsequent events. No future evidence. When filings of different dates give the same
 measure or the status of the same matter, report the latest one with its date.
 For each lawsuit, order, deal, approval, target and guidance item, look for a later status up to today, first from
@@ -19,7 +24,8 @@ supporting fact from the inference. Report material adverse evidence. Quote enou
 cause. From any one web page outside .gov sites take at most two passages of at most 20 words each, give the first
 the key figures (size, growth, share), and take further facts from other pages or the original publisher.
 Code performs all financial calculations. Do not supply your own ratios, forecasts, scores or target prices.
-Give the writer the facts a reader needs, including role start dates, comparable periods and what changed.
+Give the writer the facts a reader needs, including role start dates, comparable periods and what changed. A claim that names a
+person also gives the role the person had at that time, from the passage or its context line.
 If your output has an unanswered list, put each assigned question you leave without a claim there, with its ID, the reason and, in detail, what you
 searched and up to what date. Use not_applicable only when the question does not fit this company, and say why.
 Also list there a dated matter for which you looked and found nothing newer than the status you report.{tool_limit}

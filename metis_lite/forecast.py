@@ -27,7 +27,8 @@ def year_ends(run: Path, years: list[str], count: int) -> list[dt.date]:
             def close(year: int, month: int = month, day: int | None = day,
                       weekday: int = weekday, use_nearest: bool = pattern == nearest) -> dt.date:  # fmt: skip
                 """Apply the filing's weekday rule to the stated anchor or month end."""
-                base = dt.date(year, month, day or calendar.monthrange(year, month)[1])
+                days = day or calendar.monthrange(year, month)[1]  # February 29 is March 1 in most years
+                base = dt.date(year, month, 1) + dt.timedelta(days=days - 1)
                 offset = weekday - base.weekday()
                 return base + dt.timedelta(days=(offset + 3) % 7 - 3 if use_nearest else -(-offset % 7))
 

@@ -23,7 +23,8 @@ def fixture():
         "start": "",
         "end": end,
     }
-    return rp._Batch(packet, run_settings.reader_default("both")), answer
+    checker = {"checker_provider": "codex", "checker": {"model": "gpt-6.2-astra", "effort": "low"}}
+    return rp._Batch(packet, {**run_settings.reader_default(), **checker}), answer
 
 
 def events(model, response, usage=None):
@@ -259,7 +260,7 @@ def test_reader_transient_auth_raises_resumable_error(tmp_path, monkeypatch, fak
 
 def test_reader_captures_claude_cost_and_records_usage(tmp_path, monkeypatch, fake_clis):
     batch, answer = fixture()
-    batch = rp._Batch(batch.packet, run_settings.reader_default("claude"))
+    batch = rp._Batch(batch.packet, run_settings.reader_default())
     recorded = []
     stream = [
         {"type": "system", "subtype": "init", "apiKeySource": "none", "model": run_settings.OPUS, "tools": []},

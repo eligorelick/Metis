@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from metis_lite import narrative_checks, pipeline, publication, verify, writer
+from metis_lite import narrative_checks, pipeline, publication, verify, writer, writer_review
 
 FILING = (
     "Item 8. Financial Statements\n(In millions, except per share data) | 2025 | 2024\n"
@@ -82,7 +82,7 @@ def test_writer_sentence_checks() -> None:
     assert "banned" in writer.check_sentence({"text": "The stock looks undervalued.", "cites": ["a.c1"]}, ev)
 
 
-def test_layout_from_saved_files(tmp_path: Path) -> None:
+def test_layout_from_saved_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     run = make_run(tmp_path)
     items = verify.collect(run)
     verify.code_check(items, verify.load_sources(run), run)
@@ -101,7 +101,7 @@ def test_layout_from_saved_files(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="has not read"):  # no sentence review yet: nothing is published
         pipeline.layout(run)
     first = draft["sections"][0]["paragraphs"][0]["sentences"][0]
-    review_sha = pipeline.review_digest(
+    review_sha = writer_review.review_digest(
         draft,
         *pipeline.review_context(
             pipeline._read(run / "company.json"),
@@ -110,9 +110,10 @@ def test_layout_from_saved_files(tmp_path: Path) -> None:
             {},
             verify.load_sources(run),
             [],
+            {},
         ),
     )
-    review = {"complete": True, "version": pipeline.REVIEW_VERSION, "draft_sha": review_sha, "rewrites": {},
+    review = {"complete": True, "version": writer_review.REVIEW_VERSION, "draft_sha": review_sha, "rewrites": {},
               "verdicts": {writer.unit_key(first): {"verdict": "supported", "reason": "ok"}}}  # fmt: skip
     (run / "writer_review.json").write_text(json.dumps(review), encoding="utf-8")
     out = pipeline.layout(run)
@@ -122,13 +123,22 @@ def test_layout_from_saved_files(tmp_path: Path) -> None:
     assert "99 percent" not in page  # removed: a number not in its cited claim
     assert pipeline._read(run / "writer_checked.json")["dropped"][0]["text"] == "It earns 99 percent margins."
 
+    # Grades worked out by an earlier version's rules may not reproduce. Its published report then stays as it is.
+    score = dict(status="unbound", reason="changed", market={})
+    monkeypatch.setattr(pipeline.report_inputs.Inputs, "score", lambda *_: score)
+    receipt = pipeline._read(run / "publication.json")
+    pipeline._write(run / "publication.json", {**receipt, "version": 8})
+    with pytest.raises(RuntimeError, match="published report is unchanged"):
+        pipeline.layout(run)
+    assert out.read_text(encoding="utf-8") == page and pipeline.publication(run)[1] == out
+
 
 def test_layout_refuses_a_run_saved_by_an_earlier_method_in_plain_words(tmp_path: Path) -> None:
     run = make_run(tmp_path)
     (run / "company.json").write_text(json.dumps({"ticker": "EXM", "as_of": "2026-11-17"}), encoding="utf-8")
     (run / "valuation.json").write_text(json.dumps({"schema_version": "m3-3"}), encoding="utf-8")
     (run / "scorecard.json").write_text(json.dumps({"status": "calculated", "rubric_version": "0.8"}), encoding="utf-8")
-    with pytest.raises(RuntimeError, match="earlier valuation method. Use a new directory for a fresh report"):
+    with pytest.raises(RuntimeError, match="earlier valuation method. Run the report again"):
         pipeline.layout(run)
 
 
@@ -169,7 +179,7 @@ def test_uncited_cells_and_amount_sizes() -> None:
 
 def test_assumption_reasons_are_not_a_source_of_numbers() -> None:
     a = {"operating_margin": {"lower": 10, "base": 12, "upper": 14, "reason": "An implied margin of 11.8%."}}
-    ev = writer.evidence([], [], None, a)
+    ev = writer.evidence([], [], None, a, judgments={"scenario:base": {"kind": "scenario", "label": "Base scenario"}})
     assert "typed" in writer.check_sentence(
         {"text": "The base case uses 12%.", "cites": ["assumption:operating_margin"]}, ev
     )
@@ -275,19 +285,19 @@ def test_peer_selection_and_saved_reports_count_distinct_issuers(tmp_path, monke
         for i, t in enumerate(symbols)
     ]
     reports = {t: {"ticker": t, "cik": cik} for t, cik in zip(symbols, [1, "0000000001", 2, 2, 3, 4], strict=True)}
-    calls = []
+    saved_reports = []
 
-    def add_rival(ticker, *args, **kwargs):
-        calls.append(ticker)
-        return reports[ticker]
+    def find_rival(name, ticker, *args, **kwargs):
+        return {"report": reports[ticker]}
 
     (tmp_path / "agents").mkdir()
     (tmp_path / "agents/peers.json").write_text(json.dumps({"rivals": named}), encoding="utf-8")
-    monkeypatch.setattr(pipeline.sec, "add_rival", add_rival)
+    monkeypatch.setattr(pipeline.sec, "find_rival", find_rival)
+    monkeypatch.setattr(pipeline.sec, "add_rival", lambda report, *_: saved_reports.append(report["ticker"]))
     monkeypatch.setattr(pipeline, "MAX_RIVALS", 3)
     chosen = pipeline.pick_rivals(tmp_path, company, tmp_path, lambda *_: None)
     assert [r["ticker"] for r in chosen] == ["PRA", "NEXT", "LAST"]
-    assert "EXM.B" not in calls
+    assert saved_reports == ["PRA", "NEXT", "LAST"]  # one annual report per issuer, none of the company itself
     saved = [dict(r, report=reports[r["ticker"]]) for r in named]
     (tmp_path / "rivals.json").write_text(json.dumps(saved), encoding="utf-8")
     assert [r["ticker"] for r in pipeline.pick_rivals(tmp_path, company, tmp_path, print)] == ["PRA", "NEXT", "LAST"]
@@ -310,6 +320,16 @@ def test_competitor_margins_follow_the_financial_method(sic, playbook, bank):
     row = pipeline.rival_table(company, [], [], calcs, [])[0]
     assert row["margin_kind"] == ("Net margin" if bank else "Operating margin")
     assert row["revenue"]["text"] == ("$145 million" if bank else "")
+
+
+def test_the_rival_table_never_calls_an_older_year_the_latest_one():
+    sales, loss = (dict(id=f"s.{metric}", metric=metric, period_type="fiscal_year", period_end=end, value=value)
+                   for metric, end, value in (("revenue", "2023-12-31", 237), ("net_income", "2025-12-31", -83)))  # fmt: skip
+    company = dict(name="Example", ticker="EXM", sic="2834")
+    [row] = pipeline.rival_table(company, [], [], [], [sales])
+    assert (row["year"], row["revenue"]["cites"]) == ("2023-12-31", ["s.revenue"])
+    [row] = pipeline.rival_table(company, [], [], [], [sales, loss])
+    assert (row["year"], row["revenue"]["cites"]) == ("2025-12-31", [])
 
 
 @pytest.mark.parametrize(
@@ -408,11 +428,13 @@ def test_only_section_wide_units_and_same_table_headers() -> None:
 def test_a_claims_context_line_must_stand_above_its_passage() -> None:
     text = "\n".join(["Results by segment", "(in millions) | 2026 | 2025", "Widgets | 410 | 380",
                       *["filler line"] * 200, "Other table | 2026", "Gadgets | 55"])  # fmt: skip
-    assert verify.context_above("(in millions) | 2026 | 2025", "Widgets | 410 | 380", text)
-    assert not verify.context_above("Other table | 2026", "Widgets | 410 | 380", text)  # it stands below
-    assert not verify.context_above("(in millions) | 2026 | 2025", "Gadgets | 55", text)  # too far above
-    assert not verify.context_above("(in billions) | 2026 | 2025", "Widgets | 410 | 380", text)  # not in the source
-    assert not verify.context_above(" ".join(["word"] * 41), "Widgets | 410 | 380", text)  # too long
+    assert verify.context_problem("(in millions) | 2026 | 2025", "Widgets | 410 | 380", text) == ""
+    assert "not close above" in verify.context_problem("Other table | 2026", "Widgets | 410 | 380", text)  # below
+    assert "not close above" in verify.context_problem("(in millions) | 2026 | 2025", "Gadgets | 55", text)  # too far
+    assert "not in the source" in verify.context_problem("(in billions) | 2026 | 2025", "Widgets | 410 | 380", text)
+    assert "over 40 words" in verify.context_problem(" ".join(["word"] * 41), "Widgets | 410 | 380", text)
+    # An answer may leave the passage empty. The claim is then refused, and the run goes on.
+    assert "the passage is not" in verify.context_problem("(in millions) | 2026 | 2025", " ", text)
 
 
 def test_paragraph_headings_are_kept_only_when_short_and_plain() -> None:
@@ -476,7 +498,7 @@ def test_units_stated_once_above_the_notes_reach_a_table_far_below() -> None:
     assert "(amounts in millions, except share and per share data)" in near
     mixed = chr(10).join(["(in thousands)", *head, *["A sentence of the notes."] * 300, *table])
     assert "units line" not in verify.context_for("Widgets | 410 | 380", mixed)  # two scales above: not guessed
-    assert not verify.UNITS_LINE_RE.fullmatch("Revenue in millions rose because of higher volume in the year.")
+    assert not verify.UNITS["alone"].fullmatch("Revenue in millions rose because of higher volume in the year.")
 
 
 def test_bare_dollar_amounts_in_prose_get_the_filings_units_line() -> None:
@@ -543,7 +565,7 @@ def test_a_table_row_with_nothing_found_is_removed() -> None:
     kept = clean["sections"][0]["tables"][0]["rows"]
     assert [[c["text"] for c in r["cells"]] for r in kept] == [["GAAP EPS", "Increased", writer.MISSING]]
     content = report._narrative({"company": {}, "calcs": [], "figures": []}, clean["sections"])
-    assert "—" in "".join(content) and writer.MISSING not in "".join(content)
+    assert "Not found" in "".join(content) and writer.MISSING not in "".join(content)
 
 
 def test_second_hand_sites_are_not_sources(tmp_path: Path) -> None:
@@ -593,7 +615,7 @@ def test_report_limits_state_how_figures_were_derived(tmp_path: Path) -> None:
     first = {"text": "The company sells widgets to retailers.", "cites": ["business.c1"]}
     draft = {"sections": [{"key": "business", "tables": [], "paragraphs": [{"sentences": [first]}]}]}
     (run / "writer.json").write_text(json.dumps(draft), encoding="utf-8")
-    review_sha = pipeline.review_digest(
+    review_sha = writer_review.review_digest(
         draft,
         *pipeline.review_context(
             pipeline._read(run / "company.json"),
@@ -602,9 +624,10 @@ def test_report_limits_state_how_figures_were_derived(tmp_path: Path) -> None:
             {},
             verify.load_sources(run),
             [],
+            {},
         ),
     )
-    review = {"complete": True, "version": pipeline.REVIEW_VERSION, "draft_sha": review_sha, "rewrites": {},
+    review = {"complete": True, "version": writer_review.REVIEW_VERSION, "draft_sha": review_sha, "rewrites": {},
               "verdicts": {writer.unit_key(first): {"verdict": "supported", "reason": "ok"}}}  # fmt: skip
     (run / "writer_review.json").write_text(json.dumps(review), encoding="utf-8")
     checks = {"checked": 5, "confirmed": 3, "exact": 3, "filled": 12, "differs": ["Net income for the period to 2025-12-31: x."],
@@ -634,7 +657,7 @@ def test_required_section_endings_cannot_pass_with_sections_missing(missing: str
             "calcs": [],
             "rival_table": [],
         }
-        return pipeline.acceptance(run, [], {}, html)
+        return publication.acceptance(run, [], {}, html)
 
     assert acceptance(sections)["every section ends with a What this means paragraph"]
     assert acceptance(sections)["every section is present"]
@@ -668,7 +691,7 @@ def test_missing_endings_take_priority_and_explain_each_rejection() -> None:
         }
     }
     clean, _ = writer.check_report(draft, ev, review=review)
-    targets = writer.repair_targets(draft, clean, ev, review)
+    targets = writer.repair_targets(draft, clean, ev, review, [])
     ending = next(target for target in targets if target["kind"] == "ending" and target["section"] == "business")
     sentence = next(target for target in targets if target["kind"] == "sentence")
     assert targets.index(ending) < targets.index(sentence)
@@ -730,7 +753,7 @@ def test_targeted_writer_repair_resumes_at_checker(tmp_path, monkeypatch) -> Non
         tmp_path,
         company,
         writer.evidence([claim], []),
-        pipeline.review_context(company, [claim], [], {}, {}, []),
+        pipeline.review_context(company, [claim], [], {}, {}, [], {}),
     )
     section = clean["sections"][0]
     assert section["paragraphs"][0]["sentences"] == [supported, fixed]
@@ -755,7 +778,7 @@ def test_unfinished_writer_draft_prints_a_valid_report_command(tmp_path, monkeyp
     resumed = []
     monkeypatch.setattr(pipeline, "run", lambda ticker, path, log: resumed.append((ticker, path)) or path)
     monkeypatch.setattr(pipeline, "publication", lambda path: ("done", ""))
-    monkeypatch.setattr(pipeline, "print_acceptance", lambda path: 0)
+    monkeypatch.setattr(publication, "print_acceptance", lambda path: 0)
     assert cli.main([command, "EXM", str(tmp_path)]) == 0
     assert resumed == [("EXM", tmp_path)]
 
@@ -768,15 +791,17 @@ def test_sec_outage_for_one_rival_does_not_stop_the_run(tmp_path: Path, monkeypa
     (tmp_path / "agents" / "peers.json").write_text(json.dumps({"rivals": named}), encoding="utf-8")
     report = {"ticker": "LSTD", "filed": "2026-02-01"}
 
-    def add_rival(ticker: str, *_: Any, **__: Any) -> dict[str, Any]:
+    def find_rival(name: str, ticker: str, *_: Any, **__: Any) -> dict[str, Any]:
         if not ticker:
             raise ConnectionError("The SEC could not provide the address (<HTTPError 500>)")
-        return report
+        return {"report": report}
 
-    monkeypatch.setattr(pipeline.sec, "add_rival", add_rival)
+    monkeypatch.setattr(pipeline.sec, "find_rival", find_rival)
+    monkeypatch.setattr(pipeline.sec, "add_rival", lambda *_: None)
     logged: list[str] = []
     rivals = pipeline.pick_rivals(tmp_path, {"ticker": "EXM", "as_of": "2026-11-30"}, tmp_path, logged.append)
     assert [(r["name"], r["report"]) for r in rivals] == [("Listed Rival Inc.", report), ("Private Rival", None)]
+    assert rivals[1]["no_report"] == "download"
     assert any("Private Rival" in line and "HTTPError 500" in line for line in logged)
 
 
@@ -785,9 +810,10 @@ def test_local_file_error_while_saving_a_rival_stops_the_run(tmp_path: Path, mon
     named = [{"name": "Listed Rival Inc.", "ticker": "LSTD", "basis": "named as a competitor elsewhere", "claim": "C1"}]
     (tmp_path / "agents" / "peers.json").write_text(json.dumps({"rivals": named}), encoding="utf-8")
 
-    def add_rival(*_: Any, **__: Any) -> dict[str, Any]:
+    def add_rival(*_: Any, **__: Any) -> None:
         raise PermissionError(13, "Access is denied")
 
+    monkeypatch.setattr(pipeline.sec, "find_rival", lambda *_, **__: {"report": {"ticker": "LSTD", "cik": 9}})
     monkeypatch.setattr(pipeline.sec, "add_rival", add_rival)
     with pytest.raises(PermissionError):  # not a download failure: the rival must not be recorded as having no filing
         pipeline.pick_rivals(tmp_path, {"ticker": "EXM", "as_of": "2026-11-30"}, tmp_path, lambda *_: None)

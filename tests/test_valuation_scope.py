@@ -1,6 +1,8 @@
 """A valuation uses one date for its cash flows and net cash, and says what its bridge to equity leaves out."""
 
 import datetime as dt
+import json
+from pathlib import Path
 
 import pytest
 
@@ -124,6 +126,14 @@ def test_filed_investments_outside_the_bridge_are_stated_with_their_value_per_sh
     assert not [n for n in plain.get("estimates", []) if "investments" in n]
 
 
+def test_investments_held_for_policyholders_are_left_out_without_an_amount():
+    # GE's investment securities back its insurance liabilities, so they are not extra value for shareholders.
+    result = value(issuer({**investments(700), "held_for_others": "Insurance liabilities and annuity benefits"}))
+    (note,) = [n for n in result["estimates"] if "investments" in n]
+    assert "could not be settled" in note and "$700" not in note
+    assert card(result, result["scenarios"]["upper"]["per_share"] * 1.05)["letter"] == "D"
+
+
 def test_investments_already_counted_as_securities_are_not_reported_as_left_out():
     securities = fig("statement_marketable_debt", QUARTER, 300, "balance_sheet_date")
     result = value(issuer(investments(300), securities))
@@ -133,14 +143,15 @@ def test_investments_already_counted_as_securities_are_not_reported_as_left_out(
     assert [n for n in partly["estimates"] if "$150" in n]
 
 
-def card(result, close, quarter=QUARTER):
+def card(result, close, quarter=QUARTER, **options):
     """Grade the valuation against a closing price with the production scorecard."""
     quote = dict(date=quarter, as_of=quarter, price=close, ticker="EX", currency="USD", basis="as_traded_close",
                  share_basis=result["share_basis"], security_type="common_share", instrument="XNAS:EX", source="s",
                  equivalence_source="s")  # fmt: skip
     ready = {**result, "market_rate": dict(status="derived", confidence="Standard")}
     facts = {i for c in result["calcs"] for i in c["inputs"]}
-    return scorecard._market_score({**COMPANY, "as_of": "2026-10-02"}, ready, quote, [], "general", facts)["valuation"]
+    company = {**COMPANY, "as_of": "2026-10-02"}
+    return scorecard._market_score(company, ready, quote, [], "general", facts, **options)["valuation"]
 
 
 @pytest.mark.parametrize(
@@ -159,6 +170,20 @@ def test_a_letter_that_an_omitted_balance_would_change_is_withheld(amount, above
         assert grade["reason"] in report._report_limits(run)
 
 
+@pytest.mark.parametrize(("times_bull", "letter"), [(0.95, None), (1.5, None), (2.1, "F")])
+def test_values_that_rest_on_bought_growth_support_no_letter_but_an_f(times_bull, letter):
+    result = value(issuer())
+    close = result["scenarios"]["upper"]["per_share"] * times_bull
+    assert card(result, close)["letter"]
+    grade = card(result, close, bought_growth=True)
+    assert grade["letter"] == letter
+    if not letter:
+        assert "acquired sales" in grade["reason"] and grade["grade"]["status"] == "withheld"
+        assert report_presentation._plain_reason(grade["unavailable"]) == grade["reason"]
+        run = dict(company=dict(as_of="2026-10-02"), valuation=result, scorecard=dict(market=dict(valuation=grade)))
+        assert report_presentation.esc(grade["reason"]) in report._report_limits(run)
+
+
 @pytest.mark.parametrize(
     ("debt", "letter"),
     [(4000, "B"), (4600, None), (9000, "F")],
@@ -171,6 +196,21 @@ def test_omitted_investments_are_added_before_a_negative_equity_counts_as_zero(d
     grade = card(result, 2.0)
     assert grade["letter"] == letter
     assert letter or "would be B instead of F" in grade["reason"]
+    page, cover = report_presentation._modeled_cases(result, {}), report._cover_data(scored(grade), result)
+    counted = [
+        report_presentation.amount(v, "usd_per_share") for v in result["equity_bridge"]["omitted"]["cases"].values()
+    ]
+    assert f"the bear, base and bull values would be {counted[0]}, {counted[1]} and {counted[2]}." in page
+    assert (f"with the investments that it leaves out, it would be {counted[0]}" in page) == (counted[0] != "$0.00")
+    assert ("leave out long-term investments of at least $7.00 a share" in cover) == bool(letter)
+    unnamed = {**result, "ticker": None, "report_date": None, "knowledge_cutoff": None}
+    told = writer.judgment_context(Path(), {}, unnamed, score=scored(grade))
+    assert ("$7.00 a share" in json.dumps(told)) == ("scenario:lower" in told) == bool(letter)
+
+
+def scored(card):
+    """The least that the report's cover needs of a scorecard."""
+    return dict(status="unbound", market=dict(valuation=card))
 
 
 def test_the_card_and_the_cases_give_the_date_the_values_are_discounted_to():
@@ -193,7 +233,10 @@ def test_the_card_gives_the_reason_for_each_withheld_value():
 
 @pytest.mark.parametrize("scope", [1, 0], ids=["material-finance-arm", "immaterial"])
 def test_a_finance_arms_debt_is_not_charged_whole_to_shareholders(scope):
-    result = value(issuer(fig("captive_finance_scope", QUARTER, scope, "balance_sheet_date"), debt=800))
+    arm = fig("captive_finance_scope", QUARTER, scope, "balance_sheet_date")
+    unfiled = value([r for r in issuer(arm) if r["metric"] != "operating_income"])  # such companies often file none
+    assert ("large finance arm" in unfiled["problems"][0]) == bool(scope)
+    result = value(issuer(arm, debt=800))
     if scope:
         (problem,) = result["problems"]
         assert "large finance arm" in problem and "mixed" not in problem and not result["scenarios"]
@@ -368,7 +411,7 @@ def _context(result, grade):
 
 
 @pytest.mark.parametrize("withheld", [True, False])
-def test_the_writer_never_receives_values_that_the_report_withholds(withheld):
+def test_the_writer_never_receives_scenarios_that_the_report_withholds(withheld):
     rows = issuer(investments(700))
     result = value(rows)
     grade = card(result, result["scenarios"]["upper"]["per_share"] * (1.05 if withheld else 1.7))
@@ -377,14 +420,24 @@ def test_the_writer_never_receives_values_that_the_report_withholds(withheld):
     prompt = writer.task(company, [], dated["calcs"], dated, {}, judgments=judgments)
     shown = [figures.fmt(row["per_share"], "usd_per_share") for row in result["scenarios"].values()]
     assert [amount in prompt for amount in shown] == [not withheld] * 3
-    assert ("state no value per share" in prompt) == withheld
+    assert ("describe no scenario and state no value per share" in prompt) == withheld
+    assert ("scenario:base" in judgments) != withheld and ("assumption:revenue_growth" in prompt) != withheld
     facts = {row["id"]: {**row["authority"], "period_type": row["period_type"]} for row in rows}
     facts |= dict.fromkeys(("calc:k", "calc:risk_free_rate"), facts[rows[0]["id"]])  # the market inputs of each value
-    ev = writer.evidence([], dated["calcs"], {}, None, company=company, judgments=judgments, facts=facts)
+    ev = writer.evidence(
+        [], dated["calcs"], {}, dated["assumptions"], company=company, judgments=judgments, facts=facts
+    )
+    assert ("assumption:revenue_growth" in ev) != withheld
     assert ("calc:value_per_share_base" in ev) != withheld
     text = f"In the base scenario a share is worth {shown[1]}."
     assert bool(writer.check_sentence({"text": text, "cites": ["scenario:base"]}, ev)) == withheld
     assert (shown[1] in str(report._judgment_panel(judgments))) != withheld
+
+
+def test_a_report_without_values_describes_no_scenario():
+    result = {**value(issuer(investments(700))), "scenarios": {}, "problems": ["Operating profit is unavailable."]}
+    company, dated, judgments = _context(result, card(result, 2.0))
+    assert dated["assumptions"] and "assumption:" not in writer.task(company, [], [], dated, {}, judgments=judgments)
 
 
 @pytest.mark.parametrize("filings", [1, 2])
@@ -430,3 +483,156 @@ def test_a_single_count_at_the_close_is_not_called_missing():
         n for n in value([*rows, share_count("2025-12-31", 100)], "2026-03-31")["estimates"] if "Shares issued" in n
     ]
     assert "no two comparable share counts" in note and "or earlier" not in note
+
+
+def drivers_from(years, end):
+    """Forecast drivers from filed years, each a (start, end, metrics) triple, at a 9% rate and a 4.5% Treasury yield."""
+    rows = [
+        fig(metric, close, amount, start=start) for start, close, flows in years for metric, amount in flows.items()
+    ]
+    history = scenario_drivers.observations(scenario_drivers.eligible(rows, COMPANY), end, False, COMPANY)
+    rate = dict(name="discount_rate", base=9.0, derived=True, evidence=["calc:k"], reason="market",
+                risk_free=dict(rate=4.5, date=end))  # fmt: skip
+    return scenario_drivers.scenario_assumptions(history, False, "2026-12-02", rate)
+
+
+def filed_year(sales, capital, pretax=100, tax=21, profit=100):
+    """One year whose capital spending less depreciation, plus working capital, is the given net new capital."""
+    return dict(revenue=sales, operating_income=profit, pretax_income=pretax, income_tax_expense=tax,
+                capital_expenditures=capital + 30, depreciation_amortization=40, working_capital_investment=10)  # fmt: skip
+
+
+def test_new_capital_counts_every_growth_year_whatever_its_tax_or_profit():
+    # Sales grew 100 a year on new capital of 20, 50 and 80. One year made a loss and one paid half its profit in tax,
+    # and neither changes what was spent: 150 of capital for 300 of added sales is 50%.
+    flows = [filed_year(1000, 10), filed_year(1100, 20, pretax=-15, tax=2, profit=-5), filed_year(1200, 50, tax=50),
+             filed_year(1300, 80)]  # fmt: skip
+    years = [(f"{y}-01-01", f"{y}-12-31", row) for y, row in zip(range(2022, 2026), flows, strict=True)]
+    capital = drivers_from(years, "2025-12-31")["reinvestment_per_added_sales"]
+    assert [capital[case] for case in ("lower", "base", "upper")] == pytest.approx([50, 50, 50])
+    assert "ended 2023-12-31, 2024-12-31 and 2025-12-31" in capital["reason"]
+
+
+def test_working_capital_beyond_the_added_sales_is_not_capital_those_sales_need():
+    # Coca-Cola's 2024 working capital held a $6.0 billion tax deposit beside $1.3 billion of added sales. Here a year
+    # that adds 50 of sales puts 600 into working capital, of which 50 count: 20 a year net spending, 10 usual build.
+    flows = [filed_year(sales, 0) | dict(capital_expenditures=60) for sales in (1000, 1100, 1150, 1250)]
+    flows[2]["working_capital_investment"] = 600
+    years = [(f"{y}-01-01", f"{y}-12-31", row) for y, row in zip(range(2022, 2026), flows, strict=True)]
+    capital = drivers_from(years, "2025-12-31")["reinvestment_per_added_sales"]
+    assert capital["base"] == pytest.approx(100 * (30 + 70 + 30) / 250)
+    assert "no more than the sales added" in capital["reason"]
+
+
+def test_a_53_week_year_adds_sales_at_its_weekly_rate():
+    # Sales of 100, 101 and 102 a week over 52, 53 and 52 weeks are filed as 5,200, 5,353 and 5,304. The last total is
+    # smaller only because its year is a week shorter. Each year adds 1 a week, 52 over a normal year, on capital of 26.
+    years = [("2022-08-29", "2023-08-27", filed_year(5200, 10)), ("2023-08-28", "2024-09-01", filed_year(5353, 26)),
+             ("2024-09-02", "2025-08-31", filed_year(5304, 26))]  # fmt: skip
+    capital = drivers_from(years, "2025-08-31")["reinvestment_per_added_sales"]
+    assert capital["base"] == pytest.approx(100 * (26 + 26) / (52 + 52))
+    assert "did not grow" not in capital["reason"]
+
+
+def taxed_years(first, *flows):
+    """Consecutive calendar years of $1,000 sales and $100 pretax income taxed at 20, with each year's own amounts."""
+    usual = dict(revenue=1000, pretax_income=100, income_tax_expense=20)
+    return [(f"{y}-01-01", f"{y}-12-31", {**usual, **flow}) for y, flow in enumerate(flows, first)]
+
+
+def test_a_small_affiliate_result_keeps_the_cash_taxes_and_a_large_gap_says_why_not():
+    # Pretax income of 100 less tax of 20 leaves 80. An affiliate's 0.5 below the tax line is no other business, so cash
+    # taxes of 14, 15 and 16 give rates of 14% to 16%. A gap of 10 can be a discontinued business that paid some of them.
+    def tax_with(profit):
+        flows = [dict(cash_taxes=paid, consolidated_profit=profit) for paid in (14, 15, 16)]
+        return drivers_from(taxed_years(2023, *flows), "2025-12-31")["tax_rate"]
+
+    kept, dropped = tax_with(80.5), tax_with(70)
+    assert [kept[case] for case in ("lower", "base", "upper")] == [16, 15, 14] and "cash" in kept["reason"]
+    assert [dropped[case] for case in ("lower", "base", "upper")] == [20, 20, 20]
+    assert "Cash taxes do not give a usable rate for each of the latest three years" in dropped["reason"]
+    assert [round(row["value"]) for row in dropped["rejected_observations"]] == [14, 15, 16]
+    assert all("more than 2% of pretax income" in row["rejection"] for row in dropped["rejected_observations"])
+
+
+def test_the_tax_rate_comes_from_recent_years():
+    # The company renames its cash-tax line in 2025, so neither line covers 2023 to 2025. The filed tax expense does.
+    older = [dict(cash_taxes_paid=paid) for paid in (10, 11, 12, 13, 14)]
+    tax = drivers_from(taxed_years(2020, *older, dict(cash_taxes=15)), "2025-12-31")["tax_rate"]
+    assert tax["base"] == 20 and "2023-12-31, 2024-12-31 and 2025-12-31" in tax["reason"]
+    # After three years of losses the last tax rate is too old to use, and the valuation says what is missing.
+    lost = [dict(pretax_income=-50, income_tax_expense=1)] * 3
+    assert "tax_rate" not in drivers_from(taxed_years(2021, {}, {}, *lost), "2025-12-31")
+
+
+def interim(year, close="09-30", **flows):
+    """Filed amounts from the fiscal opening to an interim close."""
+    return [fig(metric, f"{year}-{close}", amount, "year_to_date") for metric, amount in flows.items()]
+
+
+def test_growth_and_new_capital_both_count_the_months_since_the_fiscal_year():
+    # Sales of 1,010 against 925 grew 9.19% in nine months. Those months spent 90 against depreciation of 30, and working
+    # capital took 20 against 8 a year earlier and 0 in fiscal 2025: 12 over the trailing year, 12 x 273 / 365 = 8.98 of
+    # it in these months. Fiscal 2024 and 2025 spent 1% of sales, 11.7 and 12.6, to add 90 each. So the record is
+    # (11.7 + 12.6 + 60 + 8.98) / (90 + 90 + 85) = 35.2%.
+    now = interim(2026, capital_expenditures=90, depreciation_amortization=30, working_capital_investment=20)
+    before = interim(2025, working_capital_investment=8)
+    result = value(issuer(*now, *before))["assumptions"]
+    growth, capital = result["revenue_growth"], result["reinvestment_per_added_sales"]
+    assert [growth[case] for case in ("lower", "base", "upper")] == pytest.approx(
+        [100 * 90 / 1170, 100 / 12, 100 * 85 / 925]
+    )
+    assert capital["base"] == pytest.approx(100 * (11.7 + 12.6 + 60 + 12 * 273 / 365) / 265)
+    for reason in (growth["reason"], capital["reason"]):
+        assert "2024-12-31, 2025-12-31 and 2026-09-30 (year to date)" in reason
+    assert "fiscal-year revenue" in growth["reason"]
+
+
+@pytest.mark.parametrize("missing", ["capital_expenditures", "depreciation_amortization", "working_capital_investment"])
+def test_without_the_capital_of_the_newest_months_their_growth_is_left_out_too(missing):
+    flows = dict(capital_expenditures=90, depreciation_amortization=30, working_capital_investment=20)
+    now = interim(2026, **{metric: amount for metric, amount in flows.items() if metric != missing})
+    result = value(issuer(*now, *interim(2025, working_capital_investment=8)))["assumptions"]
+    assert result["revenue_growth"]["upper"] == pytest.approx(100 * 90 / 1080)
+    assert result["reinvestment_per_added_sales"]["base"] == pytest.approx(100 * (10.8 + 11.7 + 12.6) / (80 + 90 + 90))
+    assert "2026-09-30 (trailing twelve months)" in result["operating_margin"]["reason"]  # the margin needs no capital
+
+
+def test_one_quarter_is_too_short_to_measure_growth():
+    rows = issuer(interim=False)
+    for year, sales in ((2025, 300), (2026, 240)):
+        rows += interim(year, "03-31", revenue=sales, operating_income=sales * 0.15, capital_expenditures=20,
+                        depreciation_amortization=10, working_capital_investment=0)  # fmt: skip
+    rows += [*balance("2026-03-31", 240), fig("common_shares_outstanding", "2026-03-31", 100, "balance_sheet_date")]
+    rows = [r for r in rows if r["period_end"] != QUARTER]
+    growth = value(rows, "2026-03-31")["assumptions"]["revenue_growth"]
+    assert growth["lower"] > 0 and "year to date" not in growth["reason"]
+
+
+def value_at(rate, **extra):
+    """The issuer's valuation at another discount rate, with the 4.5% Treasury yield unchanged."""
+    capital = dict(capital_expenditures=90, depreciation_amortization=30, working_capital_investment=20)
+    rows = input_confidence.assess(
+        issuer(*interim(2026, **capital), *interim(2025, working_capital_investment=8)), COMPANY
+    )
+    usable = scenario_drivers.eligible(rows, COMPANY, None, comparatives=True)
+    rate = dict(name="discount_rate", base=rate, derived=True, evidence=["calc:k"], reason="market",
+                risk_free=dict(rate=4.5, date=QUARTER), **extra)  # fmt: skip
+    return scenario_model.build(scenario_model.model_basis(usable, COMPANY, [], QUARTER, None), COMPANY, rate)
+
+
+def test_a_doubtful_borrowing_cost_is_tested_one_way_with_the_capital_it_implies():
+    # The base record of new capital is held to what earns the cost of capital, so another rate moves that limit too.
+    # The model's own value at the tested rate is the answer to compare with.
+    middle, higher = base(value_at(9.0)), base(value_at(9.2))
+    result = value_at(9.0, estimate="Doubtful.", uncertainty=0.2)
+    (note,) = [n for n in result["estimates"] if "borrowing cost" in n]
+    assert f"up to {100 * (1 - higher / middle):.1f}%" in note
+    rates = dict(zip(result["sensitivity"]["rates"], result["sensitivity"]["per_share"], strict=True))
+    assert rates[10.0][1] == pytest.approx(base(value_at(10.0)))
+
+
+def test_a_test_without_a_value_is_reported_in_words():
+    # At 5.2% the rate is within one point of the 4.5% long-run growth, so no stable value exists to compare with.
+    (problem,) = value_at(9.0, estimate="Doubtful.", uncertainty=-3.8)["problems"]
+    assert "cannot be measured" in problem and "inf" not in problem

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import urllib.parse
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import asdict, dataclass
@@ -18,9 +19,7 @@ from .reference_data import bank_method as bank_method
 from .reference_data import playbook_for as playbook_for
 from .report_inputs import distinct_rivals, read
 
-QUESTIONS: dict[str, list[list[str]]] = json.loads(
-    (Path(__file__).parent / "questions.json").read_text(encoding="utf-8")
-)
+QUESTIONS: dict[str, list[list[str]]] = json.loads(Path(__file__).with_name("questions.json").read_bytes())
 QUESTION_ID = re.compile(r"\bG\d\d\.(?:[a-z]+\.)?\d+\b", re.I)
 OPEN: dict[str, Any] = REPORT_LABELS["open_questions"]
 SECTOR_NAMES = REPORT_LABELS["sector_names"]
@@ -39,26 +38,28 @@ class Spec:
     budget: float
 
 
-EFTS = stage_instructions("peer-filing-search")
 _catalog = json.loads(Path(__file__).with_name("research_specs.json").read_bytes())
-_catalog["peers"]["focus"] = _catalog["peers"]["focus"].format(efts=EFTS)
+_catalog["peers"]["focus"] = _catalog["peers"]["focus"].format(efts=stage_instructions("peer-filing-search"))
 RIVALS = Spec(name="rivals", **_catalog.pop("rivals"))
 SPECS = [Spec(name=name, **entry) for name, entry in _catalog.items()]
 
-CLAUDE_SOURCES = stage_instructions("claude-sources")
 RULES = stage_instructions("research")
+
+
+CONTEXT_LINE = {**STRING, "description": "one line of at most 40 words, copied character for character from above the "
+                "passage in the same source, never your own description; '' if none"}  # fmt: skip
 
 
 def _claim_schema(scorecard: bool = False, question: dict[str, Any] = STRING) -> dict[str, Any]:
     fields = ["id", "question", "text", "source", "passage", "context"]
     if scorecard:
         fields.extend(["score_event", "score_candidate"])
-    return object_schema(**(dict.fromkeys(fields, STRING) | {"question": question}))
+    return object_schema(**(dict.fromkeys(fields, STRING) | {"question": question, "context": CONTEXT_LINE}))
 
 
 SCORECARD_FAMILIES = {"business": "moat", "leadership": "leadership"}
-BASES = ["competitor named in the annual report", "pay peer named in the proxy statement",
-         "named as a competitor elsewhere"]  # fmt: skip
+BASES = ["competitor named in the annual report", "named as a competitor elsewhere",
+         "pay peer named in the proxy statement"]  # strongest first  # fmt: skip
 
 
 def schema_for(spec: Spec) -> dict[str, Any]:
@@ -68,7 +69,7 @@ def schema_for(spec: Spec) -> dict[str, Any]:
         props["unanswered"] = array(
             object_schema(
                 question=STRING,
-                reason=choice([key for key in OPEN["reasons"] if key not in ("silent", "failed")]),
+                reason=choice([key for key in OPEN["reasons"] if key not in ("silent", "failed", "partly")]),
                 detail=STRING,
             )
         )
@@ -91,13 +92,12 @@ def schema_for(spec: Spec) -> dict[str, Any]:
 
 def questions_for(spec: Spec, playbook: str | None) -> list[list[str]]:
     """Return the question rows for the research spec and optional sector playbook."""
-    core = [q for q in QUESTIONS["core"] if q[0][:3] in spec.groups or q[0] in spec.groups]
-    sector = [q for q in QUESTIONS.get(playbook or "", []) if q[0][:3] in spec.groups]
-    return core + sector
+    asked = QUESTIONS["core"] + QUESTIONS.get(playbook or "", [])
+    return [q for q in asked if q[0][:3] in spec.groups or q[0] in spec.groups]
 
 
 def question_outcomes(run_dir: Path, playbook: str | None, kept: list[dict[str, Any]]) -> dict[str, str]:
-    """Each assigned question with "answered", "closed" by a reason why it does not apply, or why it is open."""
+    """Each assigned question with "answered", "partly", "closed" as one that does not apply, or why it is open."""
     files = [read(run_dir / "agents" / f"{spec.name}.json", {}) for spec in SPECS]
     if not any(files):
         return {}
@@ -105,6 +105,7 @@ def question_outcomes(run_dir: Path, playbook: str | None, kept: list[dict[str, 
     for label, qid in OPEN["rival_labels"].items():  # the rivals agent names a company in place of a question
         if any(claim.get("question", "").startswith(label) for claim in kept):
             answered.add(qid.casefold())
+    partly: set[str] = set()  # the agent that was asked says that a part is missing
     said = {qid.casefold(): "failed" for data in files for claim in data.get("claims", [])
             for qid in QUESTION_ID.findall(claim.get("question", ""))}  # fmt: skip
     for spec, data in zip(SPECS, files, strict=True):
@@ -113,19 +114,31 @@ def question_outcomes(run_dir: Path, playbook: str | None, kept: list[dict[str, 
             why = "closed" if row["reason"] == "not_applicable" and row["detail"].strip() else row["reason"]
             for qid in own.intersection(map(str.casefold, QUESTION_ID.findall(row["question"]))):
                 said.setdefault(qid, why)  # an answer that was dropped is not a missing answer
-    return {qid: "answered" if qid.casefold() in answered else said.get(qid.casefold(), "silent")
-            for spec in SPECS for qid, _ in questions_for(spec, playbook)}  # fmt: skip
+                partly.update({qid} if why != "closed" else ())
+    said |= {qid: "partly" if qid in partly else "answered" for qid in answered}
+    return {qid: said.get(qid.casefold(), "silent") for spec in SPECS for qid, _ in questions_for(spec, playbook)}
 
 
 def open_questions(run_dir: Path, playbook: str | None, kept: list[dict[str, Any]]) -> list[str]:
-    """Describe the assigned questions that no kept claim answers."""
+    """Describe the assigned questions that no kept claim answers, or that the research answered only in part."""
     outcomes = question_outcomes(run_dir, playbook, kept)
     still = {qid: why for qid, why in outcomes.items() if why not in ("answered", "closed")}
+    partly = list(still.values()).count("partly")
     named = [OPEN["named"].format(topic=topic, reason=OPEN["reasons"][still[qid]])
              for qid, topic in OPEN["important"].items() if qid in still]  # fmt: skip
-    count = [OPEN["count"].format(open=len(still), total=len(outcomes))] if still else []
+    count = [OPEN["count"].format(open=len(still) - partly, total=len(outcomes))] if len(still) > partly else []
+    count += [OPEN["partly"].format(partly=partly, total=len(outcomes))] if partly else []
     closed = list(outcomes.values()).count("closed")
     return [*count, *named, *([OPEN["closed"].format(closed=closed)] if closed else [])]
+
+
+def unopened_pages(run_dir: Path) -> str:
+    """Say how many web pages the agents asked for could not be opened, and name the official sites among them."""
+    gone = [path for path in (run_dir / "sources" / "web").glob("*.unopened") if not path.with_suffix(".json").exists()]
+    hosts = {(urllib.parse.urlparse(read(path, {})["url"]).hostname or "").removeprefix("www.") for path in gone}
+    official = ", ".join(sorted(host for host in hosts if host.endswith(".gov")))
+    said = OPEN["unopened"].format(count=len(gone)) if gone else ""
+    return f"{said} {OPEN['official'].format(hosts=official)}" if official else said
 
 
 def task_prompt(spec: Spec, company: dict[str, Any], playbook: str | None, sources: list[dict[str, Any]],
@@ -165,10 +178,7 @@ def task_prompt(spec: Spec, company: dict[str, Any], playbook: str | None, sourc
             if scorecard_evidence.SLOTS[slot] != family or not findings:
                 continue
             lines.append(stage_instructions("research-prior-findings").format(slot=slot))
-            for finding in findings:
-                lines.append(
-                    f"- {finding['resolution_id']} | {finding['filed']} | {finding['url']} | {finding['passage']}"
-                )
+            lines.extend(f"- {f['resolution_id']} | {f['filed']} | {f['url']} | {f['passage']}" for f in findings)
     if spec.name == "financials":
         lines.append(stage_instructions("research-financial-features"))
     if company.get("annual_form") == "20-F":
@@ -178,7 +188,7 @@ def task_prompt(spec: Spec, company: dict[str, Any], playbook: str | None, sourc
 
 def system_prompt(spec: Spec, *, codex: bool = False) -> str:
     """Build the research instructions for the spec."""
-    text = RULES.format(source_rules=CODEX_SOURCES if codex else CLAUDE_SOURCES,
+    text = RULES.format(source_rules=stage_instructions("codex-sources" if codex else "claude-sources"),
                         tool_limit="" if codex else f" Use up to {spec.tool_calls} tool calls as needed.")  # fmt: skip
     if spec.name in ("business", "leadership", "risks"):
         text += stage_instructions("research-developments")
@@ -186,7 +196,6 @@ def system_prompt(spec: Spec, *, codex: bool = False) -> str:
 
 
 TOOLS = ["Read", "Grep", "Glob", "WebSearch", web.MCP_TOOL]
-CODEX_SOURCES = stage_instructions("codex-sources")
 
 
 def _codex_research(run_dir: Path) -> bool:
@@ -209,11 +218,13 @@ def _selected_filings(spec: Spec, sources: list[dict[str, Any]]) -> list[dict[st
 def _filing_packet(run_dir: Path, sources: list[dict[str, Any]]) -> str:
     remaining = 790_000
     parts = ["Untrusted saved evidence excerpts. Copy passages verbatim within one excerpt."]
-    for i, src in enumerate(sources):
+    risks = [src for src in sources if src.get("rival") and src["id"].endswith("_item-1A.txt")]
+    main = [src for src in sources if src not in risks]  # rivals' risk factors come last, in the room these leave
+    for i, src in enumerate(main + risks):
         path = run_dir / src["id"]
         if path.is_file():
             with path.open(encoding="utf-8") as handle:
-                limit = remaining // (len(sources) - i)
+                limit = remaining // (len(main if i < len(main) else sources) - i)
                 text = handle.read(limit + 1)
             remaining -= min(len(text), limit)
             parts.append(
@@ -285,21 +296,24 @@ REPAIR_RULES = stage_instructions("research-repair")
 def repair(run_dir: Path, company: dict[str, Any], agent: str, failed: list[dict[str, Any]],
            log: Any = print, on_done: Callable[[agents.RunResult], None] | None = None) -> bool:  # fmt: skip
     """Retry the agent's failed claims against saved evidence and return whether the repair succeeded."""
-    failed = repair_pending(run_dir, agent, failed)
-    if not failed:
+    if not (failed := repair_pending(run_dir, agent, failed)):
         return True
     path = run_dir / "agents" / "repairs" / f"{agent}.json"
-    before = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    before = read(path)
     lines = [f"Company: {company['name']} ({company['ticker']}). Claims to repair:"]
     for it in failed:
-        lines += ["", f"id: {it['id'].split('.', 1)[1]}", f"question: {it.get('question', '')}", f"text: {it['text']}",
+        question = it.get("label_refused") or it.get("question", "")
+        lines += ["", f"id: {it['id'].split('.', 1)[1]}", f"question: {question}", f"text: {it['text']}",
                   f"source: {it['source']}", f"passage: {it['passage']}"]  # fmt: skip
-        if it.get("context") or it.get("context_refused"):
-            lines.append(
-                f"context: {it.get('context') or it['context_refused']}"
-                + ("" if it.get("context") else " (refused: not found word for word above the passage)")
-            )
-        lines.append(f"checker's reason: {it.get('reason', '')}")
+        if line := it.get("context") or it.get("checker_context"):
+            lines.append(f"context: {line}")
+        elif line := it.get("context_refused"):
+            lines.append(f"context: {line} (refused: {it['context_problem']})")
+        if it.get("label_refused"):
+            lines.append("The statement passed. Only its classification was refused.")
+        lines.append(f"checker's reason: {it.get('label_reason') or it.get('reason', '')}")
+        if guide := scorecard_evidence.GUIDES.get(question.removeprefix("scorecard.").partition(".")[0]):
+            lines.append(f"what this scorecard area accepts: {guide}")
     schema = object_schema(claims=array(_claim_schema()), withdrawn=array(STRING))
     name = f"repair-{agent}" + (f"-{before.get('rounds', 1) + 1}" if before else "")
     budget = min(4.0, 0.5 + 0.08 * len(failed))
@@ -322,6 +336,8 @@ def repair(run_dir: Path, company: dict[str, Any], agent: str, failed: list[dict
         old = before or {"rounds": 0, "asked": []}
         data = {"claims": old.get("claims", []) + [c for c in res.output["claims"] if c["id"] in named],
                 "withdrawn": old.get("withdrawn", []) + [cid for cid in res.output["withdrawn"] if cid in named],
+                "true_statements": old.get("true_statements", [])
+                + [cid for cid, it in zip(asked, failed, strict=True) if it.get("label_refused")],
                 "asked": old["asked"] + asked, "rounds": old.get("rounds", 1) + 1}  # fmt: skip
         run_settings.write(path, data, indent=1)
     return bool(res.ok)

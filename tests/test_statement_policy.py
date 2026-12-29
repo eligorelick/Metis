@@ -16,6 +16,12 @@ from metis_lite import (
 )
 
 
+@pytest.fixture(autouse=True)
+def sec_contact(monkeypatch):
+    """The saved SEC files are read through the client, which asks for a contact even when it stays offline."""
+    monkeypatch.setenv("EDGAR_CONTACT", "Example Tester tester@example.com")
+
+
 def test_annual_comparative_uses_frozen_primary_when_shared_cache_is_empty(tmp_path):
     from metis_lite import reader_inventory, sec
 
@@ -140,7 +146,7 @@ def test_earnings_accession_binds_in_feed_and_publication(tmp_path):
     (run / "sources/sec_index.json").write_text(json.dumps(index))
     url = "https://data.sec.gov/api/xbrl/companyfacts/CIK0000000001.json"
     (cache / hashlib.sha256(url.encode()).hexdigest()[:32]).write_text(json.dumps(raw))
-    assert structured.download(1, "Example", "2026-03-15", run, cache, cached_only=True) == 2
+    assert structured.download(1, "Example", "2026-03-15", run, cache) == 2
     data = json.loads((run / "structured.json").read_bytes())
     assert data["currency"] == "USD"
     assert [(r["form"], r["val"]) for r in data["rows"]] == [("10-K", 1000), ("8-K/A", -1)]
@@ -201,10 +207,10 @@ def test_scale_review_preserves_changed_balance_and_scoped_dimensionless_compari
         observation("revenue", 2025, 1e9),
         observation("diluted_eps", 2025, 2, "USD/shares"),
         observation("diluted_shares", 2025, 1e8, "shares"),
-        observation("reported_roe", 2025, 12, "percent"),
+        observation("cet1_ratio", 2025, 12, "percent"),
         observation("long_term_debt", 2024, 1e8, stock=True),
         observation("long_term_debt", 2025, 2e9, stock=True),
-        observation("reported_roe", 2024, 10, "percent"),
+        observation("cet1_ratio", 2024, 10, "percent"),
         observation("diluted_shares", 2024, 90, "shares", security_class="B"),
     ]
     assessed = input_confidence.assess(rows, company)
@@ -214,8 +220,8 @@ def test_scale_review_preserves_changed_balance_and_scoped_dimensionless_compari
     assert result["diluted_eps"]["scale vs revenue"]["detail"] == "Magnitude ratio 0.2."
     assert result["diluted_shares"]["scale vs revenue"]["detail"] == "Magnitude ratio 0.2."
     assert result["diluted_shares"]["scale vs prior year"]["status"] == "untested"
-    assert result["reported_roe"]["scale vs revenue"]["status"] == "untested"
-    assert result["reported_roe"]["scale vs prior year"]["status"] == "passed"
+    assert result["cet1_ratio"]["scale vs revenue"]["status"] == "untested"
+    assert result["cet1_ratio"]["scale vs prior year"]["status"] == "passed"
     debt = next(r for r in assessed if r["id"].startswith("long_term_debt-2025"))
     checks = result["long_term_debt"]
     assert checks["scale vs prior year"]["status"] == checks["filed scale"]["status"] == "review"

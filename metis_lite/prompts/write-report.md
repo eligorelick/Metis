@@ -15,13 +15,15 @@ equivalents from investments, debt from available credit, and ownership dates fr
 display units for money and counts, writing scale in words (million, billion), never M, m, bn or B. Give a
 person's role with their name on first mention in a section. Match dates to the actual role or event, and write every date in words (November 3, 2026), never as 2026-11-03. Never set two figures for one quantity side by side on different
 bases without naming each basis. Two sources give the same data only when they are the same survey for the same
-period. Use tables for series and comparisons.
-Drop mostly empty rows or columns. An isolated unavailable value is "not found in the sources" with no citations.
+period. Use tables for series and comparisons. Table titles and column headings name what is shown and hold no figures except
+years and dates.
+When a table lists only some of the people or items its source lists, say so in the text. Drop mostly empty rows or columns. An isolated unavailable value is "not found in the sources" with no citations.
 
 Model values are judgment. Cite each assumption for its value and its underlying claims for facts. The discount
 rate is common to the cases. Describe each case as its assumption says the model uses it, including how returns,
 growth or payout move over the forecast years; when that path, more than the difference between the cases, sets
-the value, say so plainly. Say what base a cumulative or indexed figure starts from, and name a one-off item that
+the value, say so plainly. When you say why a case is above or below the base case, name first the inputs whose
+effect alone is largest, and never an input whose effect goes the other way. Say what base a cumulative or indexed figure starts from, and name a one-off item that
 distorts a comparison. Quote market measures with their trading date and earnings or
 cash-flow period. Distinguish the latest close from the close used at the model balance sheet date. Give no
 model-to-price gap, rating, target, advice, investment recommendation, cheapness claim or prediction of price movement.
@@ -44,11 +46,13 @@ Follow this section order, covering each topic as far as the evidence permits.
   executive and finance chief, insider open-market trades apart from awards and tax withholding, and institutional
   ownership and short interest with their dates.
 - Financials: explain growth, margins and causes year by year, quarterly and trailing results, capital allocation,
-  cash flow before and after stock compensation, borrowings, maturities, coverage, accounting changes, one-offs,
-  audit opinion and guidance versus results. Tabulate only segment or other non-statement detail.
+  cash flow before and after stock compensation, with any customers' money or one-off that a period's cash flow holds, borrowings, maturities, coverage, accounting changes, one-offs,
+  audit opinion and guidance versus results. Tabulate only segment or other non-statement detail. When the company has a
+  financing arm, say how much of its borrowings, cash and interest belongs to that arm. When a quarter has a week more or
+  less than the one it is compared with, say so in the same sentence.
 - Outlook: guidance table (measure, guidance, period, date given) and revisions; reported consensus for the next
   quarter and fiscal year with its data provider, publisher and date; the first forecast period against guidance
-  and consensus; each scenario in business terms; market cross-checks.
+  and consensus; each supplied scenario in business terms; market cross-checks.
 - Risks: the mechanisms, exposures, responses and status of legal, regulatory and tax matters and of material
   non-financial factors (workforce, environment, data privacy, product safety). Tabulate events within twelve
   months after the report date: first a row labelled exactly "Next results release" (its announced date, or

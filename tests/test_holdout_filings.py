@@ -1,6 +1,7 @@
 """Regressions for filing scope and presentation in the M7 holdouts."""
 
 import hashlib
+from collections import defaultdict
 from pathlib import Path
 
 import pytest
@@ -10,13 +11,16 @@ from metis_lite.financial_history import figure_checks
 from metis_lite.same_date_claims import classify, debt_parts
 
 
-def test_segment_totals_do_not_backfill_consolidated_operating_profit(tmp_path: Path) -> None:
+@pytest.mark.parametrize("earlier", [False, True], ids=["one-filing", "corrected-by-a-later-filing"])
+def test_segment_totals_do_not_backfill_consolidated_operating_profit(tmp_path, earlier: Path) -> None:
+    """A segment total is not the company's operating income, even where an earlier filing tagged it as that."""
     url = "https://www.sec.gov/Archives/annual.htm"
     cache = tmp_path / "cache"
     cache.mkdir()
     (tmp_path / "sources").mkdir()
     src = dict(url=url, accession="annual", filed="2025-12-18", form="10-K", period="2025-11-02")
-    sec._write_index(tmp_path, [src])
+    older = dict(src, url=url + "?2024", accession="older", filed="2024-12-12", period="2024-10-27")
+    sec._write_index(tmp_path, [older, src] if earlier else [src])
     raw = {
         "cik": 1,
         "facts": {
@@ -39,20 +43,19 @@ def test_segment_totals_do_not_backfill_consolidated_operating_profit(tmp_path: 
         }
     }
     periods = [("2023-10-30", "2024-10-27", 9039), ("2022-10-31", "2023-10-29", 12958)]
-    inline = "".join(
-        f'<context id="c{i}"><identifier>1</identifier><segment>'
-        '<explicitMember dimension="srt:ConsolidationItemsAxis">us-gaap:OperatingSegmentsMember</explicitMember>'
-        f"</segment><startDate>{start}</startDate><endDate>{end}</endDate></context>"
-        f'<nonFraction name="us-gaap:OperatingIncomeLoss" contextRef="c{i}" unitRef="u">{value}</nonFraction>'
-        for i, (start, end, value) in enumerate(periods)
-    )
-    (cache / hashlib.sha256(url.encode()).hexdigest()[:32]).write_text(
-        f'<html><unit id="u"><measure>iso4217:USD</measure></unit>{inline}</html>', encoding="utf8"
-    )
+    axis = '<explicitMember dimension="srt:ConsolidationItemsAxis">us-gaap:OperatingSegmentsMember</explicitMember>'
+    for page, segment in ((url, f"<segment>{axis}</segment>"), (older["url"], "")):
+        inline = "".join(
+            f'<context id="c{i}"><identifier>1</identifier>{segment}'
+            f"<startDate>{start}</startDate><endDate>{end}</endDate></context>"
+            f'<nonFraction name="us-gaap:OperatingIncomeLoss" contextRef="c{i}" unitRef="u">{value}</nonFraction>'
+            for i, (start, end, value) in enumerate(periods)
+        )
+        (cache / hashlib.sha256(page.encode()).hexdigest()[:32]).write_text(
+            f'<html><unit id="u"><measure>iso4217:USD</measure></unit>{inline}</html>', encoding="utf8"
+        )
     filing_inputs.include_filed_statements(raw, tmp_path, cache, 1, "2026-11-25")
-    assert [
-        r["val"] for r in xbrl_facts.extract(raw, "2026-11-25", "USD")["rows"] if r["tag"] == "OperatingIncomeLoss"
-    ] == []
+    assert not any(xbrl_facts.fact_units(raw, "OperatingIncomeLoss").values())
 
 
 @pytest.mark.parametrize("confirmed_consolidated", [False, True])
@@ -89,7 +92,10 @@ def test_separately_filed_securitization_and_current_debt_are_disjoint() -> None
         ("Long-term borrowings", "LongTermDebtAndFinanceLeasesNoncurrent", 40_626),
     ]
     assert classify("Secured long-term borrowings", "SecuredDebt") is None
-    assert sum(debt_parts({str(classify(label, tag)): [amount] for label, tag, amount in rows})) == 63_836
+    found = defaultdict(list)
+    for label, tag, amount in rows:
+        found[classify(label, tag, "noncurrent")].append(amount)
+    assert sum(debt_parts(found)) == 63_836
 
 
 def test_eps_reconciliation_binds_filed_parent_numerator() -> None:
@@ -176,7 +182,18 @@ def test_chart_collapses_equivalent_observations_only(duplicate: int, count: int
     assert len(figs) == 3
 
 
-def test_finance_segment_assets_flag_consolidated_leverage_scope() -> None:
+@pytest.mark.parametrize(
+    ("member", "axes", "assets", "segment", "flagged"),
+    [
+        ("FinancialServicesSegmentMember", 2, 107_607, 70_300, True),  # Deere
+        ("HDFSSegmentMember", 1, 7_297, 3_484, True),  # Harley-Davidson Financial Services
+        ("FordCreditMember", 2, 292_484, 160_807, True),
+        ("GMFinancialSegmentMember", 2, 289_183, 139_296, True),
+        ("FinancialServicesMember", 1, 34_818, 3_251, False),  # D.R. Horton's mortgage arm is a tenth of its assets
+        ("GMNorthAmericaMember", 2, 289_183, 174_746, False),
+    ],
+)
+def test_finance_segment_assets_flag_consolidated_leverage_scope(member, axes, assets, segment, flagged) -> None:
     src = dict(accession="quarter", filed="2026-08-27", form="10-Q", period="2026-08-02", url="https://example.com")
     total = dict(
         definition="us-gaap:Assets",
@@ -184,21 +201,16 @@ def test_finance_segment_assets_flag_consolidated_leverage_scope() -> None:
         period_start="",
         period_end="2026-08-02",
         unit="USD",
-        signed=107_607_000_000,
+        signed=assets,
         dimensions={},
         column="consolidated",
     )
-    finance = dict(
-        total,
-        signed=70_300_000_000,
-        column="finance",
-        dimensions={
-            "srt:ConsolidationItemsAxis": "us-gaap:OperatingSegmentsMember",
-            "us-gaap:StatementBusinessSegmentsAxis": "ext:FinancialServicesSegmentMember",
-        },
-    )
+    dimensions = {"us-gaap:StatementBusinessSegmentsAxis": "ext:" + member}
+    if axes == 2:
+        dimensions["srt:ConsolidationItemsAxis"] = "us-gaap:OperatingSegmentsMember"
+    finance = dict(total, signed=segment, column="finance", dimensions=dimensions)
     rows = filing_inputs.scorecard_disclosures(src, "", 1, facts=[total, finance])
-    assert [(r["scorecard_revision_metric"], r["val"]) for r in rows] == [("captive_finance_scope", 1)]
+    assert [(r["scorecard_revision_metric"], r["val"]) for r in rows] == [("captive_finance_scope", 1)] * flagged
 
 
 def test_cover_facts_feed_without_a_verified_inline_context_is_ignored() -> None:

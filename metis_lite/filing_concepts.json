@@ -1,4 +1,21 @@
 {
+  "patterns": {
+    "gross_interest": "(?:total )?(?:gross )?interest (?:expense(?: on (?:borrowings|debt))?|on (?:borrowings|debt))",
+    "month_day": "\\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.? \\d{1,2}\\b",
+    "statement_heading": "^(?:(?:unaudited|condensed|consolidated|combined|interim|comparative|the)\\s+)*(?:balance sheets?|statements? of (?:financial position|operations|income|earnings|cash flows?|equity|changes in equity|stockholders|shareholders|comprehensive))\\b",
+    "note_heading": "^(?:notes to .*financial statements|note\\s+\\d{1,2}[a-z]?\\b|\\(?\\d{1,2}[a-z]?\\)?[.:-]?\\s*[A-Z])",
+    "debt_note": "\\b(?:debt|borrowings|financing arrangements|credit facilit(?:y|ies)|leases?|interest expense|segment information)\\b",
+    "bank_note": "\\b(?:regulatory capital|capital adequacy|capital ratios?|credit quality|loans?|charge.offs)\\b",
+    "preferred_line": "^(?:(?:non)?redeemable )?(?:series \\w+ )?(?:convertible )?(?:preferred|preference) (?:stock|shares|equity)\\b",
+    "parent_component": "CommonStock|(?:Convertible)?PreferredStock|AdditionalPaidInCapital|RetainedEarnings|AccumulatedOtherComprehensive|TreasuryStock",
+    "undrawn": "\\bno (?:amounts outstanding|outstanding (?:debt|borrowings)|borrowings)\\b|\\bamounts outstanding under .{0,250}\\bwere zero\\b",
+    "excise_tag": "^(?!.*(?:exclud|except|otherthan).*excise).*(?:excise.*(?:tax|dut)|(?:tax|dut).*excise)",
+    "eps_class": "\\b(?:per (equivalent )?class ([A-Z]) (?:common )?shares?|per share of class ([A-Z]) common stock)\\b|^class ([A-Z])(?: common (?:stock|shares?))?$",
+    "results_index_title": "^(?:Current report \\(8-K\\)|Amended current report \\(8-K/A\\)) filed [\\d-]+ \\(items ([0-9., ]+)\\)",
+    "declared_currency": "(?:presentation currency (?:of (?:the |these )?consolidated financial statements )?(?:are both|is)|consolidated financial statements (?:are (?:presented|expressed) )?in)\\s+({currency})",
+    "stock_split": "\\b([a-z]+|\\d+)-for-(?:one|1) stock split(?:, or the Stock Split,)? (?:of|in) (?:our |the (?:company['\u2019]s )?)?(?:issued (?:and outstanding )?)?common stock.{0,720}?received ([a-z]+|\\d+) additional shares?(?: of common stock)?, (?:which (?:were|was) )?distributed (?:after the close of (?:the )?market )?on ({date})"
+  },
+  "primary_fields": ["scope", "share_classes", "common_listings", "eps_equivalent", "consolidated_treasury", "gross_sales", "gross_sales_basis", "unreconciled_excise", "decimals"],
   "credit_tags": {
     "FinancingReceivableExcludingAccruedInterestAllowanceForCreditLossWriteoffAfterRecovery": [
       "net_chargeoffs",
@@ -37,6 +54,10 @@
       "Revenue from contracts with customers"
     ]
   },
+  "capex_totals": [
+    "PaymentsToAcquireProductiveAssets",
+    "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets"
+  ],
   "capex_components": [
     [
       "PaymentsToAcquirePropertyPlantAndEquipment",
@@ -163,8 +184,14 @@
     "statement_preferred": "primary balance sheet parent preferred carrying equity",
     "statement_interest": "primary income statement interest expense",
     "statement_consolidated_pretax": "consolidated net income plus consolidated income tax expense",
-    "redeemable_minority": "balance-sheet carrying amount of redeemable noncontrolling interests"
+    "redeemable_minority": "balance-sheet carrying amount of redeemable noncontrolling interests",
+    "long_term_investments": "long-term investments and stakes in other companies"
   },
+  "noncurrent_marketable_tags": [
+    "AvailableForSaleSecuritiesDebtSecuritiesNoncurrent",
+    "DebtSecuritiesAvailableForSaleExcludingAccruedInterestNoncurrent",
+    "MarketableSecuritiesNoncurrent"
+  ],
   "investment_tags": [
     "AvailableForSaleSecuritiesDebtSecuritiesCurrent",
     "DebtSecuritiesAvailableForSaleExcludingAccruedInterestCurrent",
@@ -200,59 +227,14 @@
     "NotesAndLoansPayable": "short",
     "CommercialPaper": "short"
   },
-  "labelled_components": {
-    "LongTermDebtToFinancingTrusts": [
-      [
-        "long-term debt to financing trusts"
-      ],
-      "noncurrent"
-    ],
-    "ConvertibleLongTermNotesPayable": [
-      [
-        "convertible notes",
-        "convertible notes, net",
-        "convertible notes, net of current portion",
-        "convertible senior notes",
-        "convertible senior notes, net",
-        "convertible senior notes, net of current portion"
-      ],
-      "noncurrent"
-    ],
-    "EquitySecuritiesFvNi": [
-      [
-        "marketable equity securities"
-      ],
-      "marketable_equity"
-    ],
-    "AvailableForSaleSecuritiesDebtSecuritiesNoncurrent": [
-      [
-        "long-term marketable investments"
-      ],
-      "marketable_debt"
-    ],
-    "MarketableSecuritiesNoncurrent": [
-      [
-        "marketable securities",
-        "non-current marketable securities"
-      ],
-      "marketable_debt"
-    ],
-    "LongTermDebtAndFinanceLeasesNoncurrent": [
-      [
-        "long-term borrowings",
-        "long-term debt",
-        "long-term debt and financing obligation"
-      ],
-      "noncurrent"
-    ],
-    "LongTermDebt": [
-      [
-        "borrowings",
-        "debt",
-        "long-term debt"
-      ],
-      "noncurrent"
-    ]
+  "face_captions": {
+    "cash": "cash(?: and (?:cash )?equivalents)?",
+    "investments": "(?:(?:short.term|current|marketable|temporary|investment|debt|other|and) )*(?:investments|securities)",
+    "held_for_others": "restrict|pledg|collateral|customer|client|settlement|segregat|escrow|held (?:for|by|in)|funds receivable|affiliate|trust",
+    "stakes": "\\b(?:investments?|non-?marketable)\\b|^equity in net assets of",
+    "not_stakes": "other .*assets|lease|real estate|propert|receivable|loan|financ|fund|tax|restrict|pledg|collateral|customer|client|trust|held (?:for|by)|escrow",
+    "owed_to_others": "^(?!total).*(?:insurance liabilit|polic(?:y|ies)\\b|policyholder|client funds?|customer accounts|due to customers|settlement obligations)",
+    "not_borrowed": "^total\\b|accrued|interest payable|accounts payable|deferred|derivative|issuance|warrant|held for sale|customer|receivable"
   },
   "components": {
     "capital_expenditures": "Each investing cash-flow row purchasing or adding productive assets, including PP&E, revenue equipment, rental fleet and capitalized software. Use gross purchases whenever shown. Use a filed net purchase line only when the filing provides no separate purchase and disposal lines for those assets.",
@@ -273,6 +255,52 @@
     "operating_expenses": "Total operating expenses below gross profit",
     "interest_expense": "Gross interest expense on borrowings before interest income. Use the gross note row if net on the face.",
     "asset_disposal_proceeds": "Proceeds from disposals of productive assets"
+  },
+  "acquisition_tags": {
+    "PaymentsToAcquireBusinessesNetOfCashAcquired": [
+      "acquisition_payments",
+      "Cash paid for businesses"
+    ],
+    "PaymentsToAcquireBusinessesGross": [
+      "acquisition_price",
+      "Price paid for businesses in a note"
+    ],
+    "PaymentsToAcquireBusinessesAndInterestInAffiliates": [
+      "acquisition_payments",
+      "Cash paid for businesses"
+    ],
+    "PaymentsForProceedsFromBusinessesAndInterestInAffiliates": [
+      "acquisition_payments",
+      "Cash paid for businesses"
+    ],
+    "OtherPaymentsToAcquireBusinesses": [
+      "acquisition_payments",
+      "Cash paid for businesses"
+    ],
+    "ifrs-full:CashFlowsUsedInObtainingControlOfSubsidiariesOrOtherBusinessesClassifiedAsInvestingActivities": [
+      "acquisition_payments",
+      "Cash paid for businesses"
+    ],
+    "StockIssuedDuringPeriodValueAcquisitions": [
+      "acquisition_shares",
+      "Shares issued for businesses"
+    ],
+    "GoodwillAcquiredDuringPeriod": [
+      "goodwill_acquired",
+      "Goodwill acquired during the year"
+    ],
+    "ifrs-full:AdditionalRecognitionGoodwill": [
+      "goodwill_acquired",
+      "Goodwill acquired during the year"
+    ],
+    "Goodwill": [
+      "goodwill",
+      "Goodwill"
+    ],
+    "ifrs-full:Goodwill": [
+      "goodwill",
+      "Goodwill"
+    ]
   },
   "additional_tags": {
     "CommonStockSharesOutstanding": [
@@ -304,16 +332,8 @@
     "cet1_minimum": [
       "\\b(?:CET1|common equity tier 1)\\b.{0,100}\\b(?:minimum|required|requirement)\\b",
       "\\binclud(?:es|ing)\\b.{0,55}\\bbuffers?\\b"
-    ],
-    "cet1_stressed_ratio": [
-      "\\bstressed (?:CET1|common equity tier 1) (?:capital )?ratio\\b",
-      "\\b(?:unrealized|unrecognized)\\b"
     ]
   },
-  "interest_components": [
-    ["interest expense of financial products", "FinancingInterestExpense", "FinancialProductsMember"],
-    ["interest expense excluding financial products", "InterestExpenseNonoperating", "AllOtherExcludingFinancialProductsMember"]
-  ],
   "debt_note_components": {
     "DebtLongtermAndShorttermCombinedAmount": "statement_debt",
     "LongTermDebtCurrent": "maturity",
@@ -332,16 +352,6 @@
     "TemporaryEquityCarryingAmount",
     "TemporaryEquityCarryingAmountAttributableToParent"
   ],
-  "debt_instruments": {
-    "us-gaap:LoansPayable": ["term loans", "loans payable", "term loans payable"],
-    "us-gaap:NotesPayable": ["notes payable", "senior notes payable", "unsecured notes payable"],
-    "us-gaap:SecuredDebt": ["mortgages payable", "mortgage loans payable", "secured debt"],
-    "us-gaap:UnsecuredDebt": ["unsecured debt", "unsecured notes"],
-    "RevolvingCreditFacilityAndCommercialPaper": [
-      "revolving credit facility and commercial paper",
-      "revolving credit facilities and commercial paper"
-    ]
-  },
   "primary_tags": {
     "PaymentsToAcquirePropertyAndEquipment": "capital_expenditures",
     "PaymentsForCapitalImprovements": "capital_expenditures",
@@ -359,13 +369,6 @@
     "EarningsPerShareDiluted",
     "NetCashProvidedByUsedInOperatingActivities"
   ],
-  "unclassified_payables": [
-    "AccountsPayable",
-    "AccountsPayableAndAccruedLiabilitiesCurrentAndNoncurrent",
-    "BelowMarketLeaseNet",
-    "DividendsPayableCurrentAndNoncurrent",
-    "OtherLiabilities"
-  ],
   "other_liability_components": [
     "DeferredCreditsAndOtherLiabilities",
     "FinanceLeaseLiability",
@@ -375,9 +378,11 @@
   ],
   "separate_liabilities": [
     "AccountsPayableCurrent",
+    "AccruedIncomeTaxes",
     "AccruedIncomeTaxesCurrent",
     "AccruedIncomeTaxesNoncurrent",
     "AccruedSalariesAndBenefitsCurrent",
+    "AccruedSalariesCurrent",
     "ContractWithCustomerLiabilityCurrent",
     "ContractWithCustomerLiabilityNoncurrent",
     "CurrentEmployeeBenefitLiabilities",
@@ -388,7 +393,8 @@
     "EmployeeRelatedLiabilitiesCurrent",
     "IncomeTaxesPayable",
     "OperatingLeaseLiabilityCurrent",
-    "OperatingLeaseLiabilityNoncurrent"
+    "OperatingLeaseLiabilityNoncurrent",
+    "TaxesPayableCurrent"
   ],
   "zero_claim_tags": {
     "statement_debt": [
@@ -397,7 +403,11 @@
       "DebtInstrument",
       "DebtCurrent",
       "DebtNoncurrent",
-      "SecuredDebt",
+      "DebtAnd(?:Capital|Finance)Lease",
+      "(?:Secured|Subordinated|Convertible)Debt",
+      "(?:Senior|Convertible|LongTerm|Subordinated)Notes",
+      "LoansPayable",
+      "FederalHomeLoanBank",
       "Borrowing",
       "Notes(?:AndLoans)?Payable",
       "BankLoan",
@@ -412,5 +422,16 @@
       "^EquityAttributableToNoncontrollingInterests?$"
     ],
     "preferred": ["^(?:(?:Non)?Redeemable|Convertible)?(?:Preferred(?:Stock|Shares|Equity)|PreferenceShares)"]
+  },
+  "cet1_disclosure": {
+    "annual": {
+      "binding": "\\bas of {day}, the (Advanced|Standardized) risk-based ratios (?:became|were) more binding on the Firm than the (Advanced|Standardized) risk-based ratios[^.]*\\.",
+      "table": "^Standardized \\| Advanced\\n[^\\n]*? \\| {day} \\| (?P<prior>{date}) \\| Capital ratio requirements(?:\\(d\\))? \\| {day} \\| {date} \\| Capital ratio requirements(?:\\(d\\))?\\n(?:(?!^Standardized \\| Advanced).){0,1500}?^CET1 capital ratio \\| (?P<ratios>[^\\n]+)",
+      "buffer": "\\(d\\)Represents minimum requirements and regulatory buffers applicable to the Firm for the year ended {day}"
+    },
+    "quarterly": {
+      "binding": "\\bas of {day}, the (Standardized|Advanced) ratios (?:are|were) more binding than the (Standardized|Advanced) ratios with respect to the CET1(?: and Tier 1)? risk-based ratios\\.",
+      "table": "^(The following tables? present the Firm[\u2019']s risk-based capital metrics under both the Standardized and Advanced approaches[^\\n]*)\\n^Standardized \\| Advanced\\n\\(in millions, except ratios\\) \\| {day} \\| (?P<prior>{date}) \\| Capital ratio requirements\\((?P<note>[a-z])\\) \\| {day} \\| (?P=prior) \\| Capital ratio requirements\\((?P=note)\\)\\n(?:(?!^Standardized \\| Advanced).){0,1500}?^CET1 capital ratio \\| (?P<ratios>[^\\n]+)\\n(?:(?!^Standardized \\| Advanced|^\\([a-z]\\)).){0,1000}?^\\((?P=note)\\)Represents minimum requirements and regulatory buffers applicable to the Firm\\.[^\\n]*"
+    }
   }
 }

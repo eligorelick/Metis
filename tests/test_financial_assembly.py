@@ -203,42 +203,34 @@ def test_complete_disjoint_classes_and_filed_eps():
     assert input_confidence.standard_balance(input_confidence.assess([a, b], company), "shares", day) is None
 
 
-def test_common_company_cap_requires_independent_comparable_market_observation():
+def _one_eps(share, average, **eps_by_class):
+    """One diluted EPS and one average for the whole company, with any figures filed for a single class."""
+    whole = {**share, "id": "eps", "authority": {**share["authority"], "security_class": "", "dimensions": {}}}
+    eps = _filed_eps(whole)[0]
+    count = {**eps, "id": "average", "metric": "diluted_shares", "value": average, "unit": "shares", "currency": ""}
+    count["authority"] = {**eps["authority"], "metric": "diluted_shares", "value": average, "unit": "shares"}
+    named = [{**eps, "id": f"eps-{name}", "value": value, "authority": {**eps["authority"], "security_class": name}}
+             for name, value in eps_by_class.items()]  # fmt: skip
+    return [eps, count, *named]
+
+
+@pytest.mark.parametrize(
+    ("average", "by_class", "counted"),
+    [
+        (126, {}, True),  # Meta, Nike: one diluted EPS for both classes, over an average of all their shares
+        (126, {"A": 2.01, "B": 2.0}, True),  # Alphabet: figures for each class that differ by a rounded cent
+        (126, {"A": 2.0, "B": 1.8}, False),  # one class earns a tenth less
+        (90, {}, False),  # the average leaves one class out, so that class may have votes only
+        (425, {}, False),  # one class counts for several shares
+    ],
+)
+def test_one_diluted_eps_over_all_shares_proves_that_classes_are_equal(average, by_class, counted):
     day = "2026-10-03"
-    price = dict(
-        ticker="S-A", date="2026-10-02", instrument="XNYS:S-A", currency="USD", price=10, security_type="common_share"
-    )
-    cap = dict(
-        ticker="S-A",
-        date=price["date"],
-        as_of_date=day,
-        instrument=price["instrument"],
-        currency="USD",
-        value=1250,
-        scope="company",
-        source="independent provider",
-    )
-
-    rows = [_class_row("A", 90), _class_row("B", 35)]
-    shares = figures.common_shares(rows + _filed_eps(*rows), day)
-    assert shares["class_counts"] == {"A": 90, "B": 35}
-    cap["as_of_date"] = price["date"]
-
-    def check(observation):
-        return input_confidence.capitalization_check(shares, {**price, "market_cap": observation})
-
-    assert check(cap) == "pass"
-    assert check({**cap, "value": 1200}) == "pass"
-    assert check({**cap, "value": 1100}) == "fail"
-    for bad in [
-        {},
-        {**cap, "as_of_date": "2026-09-30"},
-        {**cap, "scope": "symbol"},
-        {**cap, "currency": "CAD"},
-        {**cap, "instrument": "XNYS:S-B"},
-        {**cap, "derived": True},
-    ]:
-        assert check(bad) == "unavailable"
+    a, b = _class_row("A", 90), _class_row("B", 35)
+    shares = figures.common_shares([a, b, *_one_eps(a, average, **by_class)], day)
+    assert bool(shares) is counted
+    if counted:
+        assert shares["value"] == 125 and set(shares["ids"]) == {a["id"], b["id"], "eps-eps", "average"}
 
 
 def test_a_share_count_the_readers_confirmed_keeps_the_listing_on_its_filing_cover():

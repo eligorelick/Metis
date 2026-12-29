@@ -8,7 +8,7 @@
 - **Limits of this report** counts the research questions that ended without a supported answer and names the important ones, such as pending legal decisions, debt maturities and current guidance. It also counts the questions that a research agent closed as not applicable. Research agents now say why they could not answer a question. `python tools/question_coverage.py RUN_DIR` prints the same counts for saved runs.
 - A page on a U.S. government site can show that a filed weakness ended, as a later company filing can. A news report that it ended appears beside the finding and leaves the grade unchanged.
 - Beside the business letter, the report gives the letters that no points and full points for the missing parts would lead to. Beside the valuation letter, it says when a price 5% lower or higher would change it or leave it blank.
-- When the base case taxes profit below the 21% U.S. federal rate, the report also shows its value at 21%. The limits say when the forecast's growth includes acquired sales.
+- When the base case taxes profit below the 21% U.S. federal rate, the report also shows its value at 21%. The valuation letter and values are withheld when the forecast's growth may come from acquired businesses, unless the letter is an F even so.
 - The appendix calls its source list “Sources of all accepted evidence”, because it includes sources that the text does not cite.
 - Price returns and trend grades use the same trading dates. The 52-week range and dividend yield keep their own cutoffs when the anniversary falls on a weekend. A missing peer quote or damaged dividend history leaves the other measures available.
 - Peer comparisons count each issuer once across share classes. Bank reports use a consistent definition of revenue and margin throughout the report. Bank ratios and valuations now check the same equity balances.
@@ -26,9 +26,80 @@
 - Revenue growth and share dilution are graded for insurers, REITs and other companies on the research-only route. Margins, cash flow, leverage and the business grade stay withheld there.
 - A moat finding about one business of a company with several counts only when that business is at least a tenth of revenue or operating profit, a Métis scoring convention. A move under one percent in one quarter is not a finding. Lawsuits, verdicts, accidents and disasters no longer count as missed plans.
 - `python -m metis_lite switch-model RUN_DIR STAGE MODEL` moves the research, writing or checking stage of an unfinished report to another model of the same subscription, such as when one model reaches its usage limit. The switch is recorded with the report's settings. The filing reader's pair stays fixed, because its sealed answers are keyed to that pair.
+- The profitability grade uses the operating margin of three fiscal years together and names them, so one charge or one very good year no longer decides it.
+- Asset managers, insurance brokers, property agents, exchanges and similar fee businesses can get business grades. When the filed balance sheet shows deposits or other money held for clients above 5% of total assets, the grades stay blank and the reason names the line.
+- The capital allocation grade of companies other than banks is now called share count change, which is what it measures. Credit for buybacks grows from 90% to 100% free cash flow cover in place of a jump at 100%, and the report prints the cover or names the amount it could not read.
+- The balance sheet grade of a company that loses money and burns cash takes the years of cash left into account. With less than two years it cannot be above a C, and with less than one it cannot be above a D.
+- A good finding filed under two evidence areas now counts in one of them. Before, it left both areas without a grade. Several findings of one direction from one web page count as one in competitive advantage.
+- A share count filed at the wrong scale, such as 716.4 shares for 716.4 million, is no longer used in values, grades or tables.
+- One adverse evidence area no longer gives competitive advantage an F while the other two are unknown. Its findings are still shown.
+- An unfinished report whose values or grades came from earlier rules is valued and graded again when it resumes, and keeps its research. A finished one keeps its published file.
+- The same operating margin earns the same profitability grade in every industry except general merchandise and food stores, and the report names the scale. Software, chip, machinery and car companies had scales of their own that similar companies under a neighboring industry code did not get.
+- Every report shows all of its sections. A section without checked text says so, and **Limits of this report** names each subject, such as debt or upcoming events, for which the report shows no checked fact.
+- Métis no longer asks Yahoo Finance for a company's total market value to compare with its own. Yahoo returned no such value for any company tried, so the comparison never ran.
 
 ### Fixes
 
+- The checker sees the name of the segment a table row belongs to, and the years and units of a quote that spans a heading and its row. Units stated once for all notes, as Kroger does, are recognised. A quotation is no longer lost when a second one from the same page is refused.
+- The writer can explain the bear and bull values with the amount per share that each changed input alone adds to or removes from the base value. Before, it saw only differences without a unit.
+- A paragraph heading is judged on every paragraph under it, and one repaired sentence no longer costs a section its other repairs.
+- True statements are no longer refused for naming a credit rating with its agency and debt, a month whose day the source prints, or two figures of one foreign company.
+- A report whose filing reader was stopped by a usage limit under version 0.3.0 or earlier can't be resumed. Start a new one.
+- **Limits of this report** counts the web pages that the research could not open and names the official sites among them.
+- When a report shows no values, its text no longer describes bear, base and bull scenarios. The writer was given the unused assumptions, so a report on Deere described sales falling for ever although no valuation was made.
+- A segment total that an old filing tagged as the company's operating income is dropped once a later filing tags it as a segment total. Deere's operating margin, EBITDA and interest cover were built on such a total.
+- Foreign companies that file property and intangible purchases as one line, such as SAP, get a cash generation grade. Their report said that no capital spending was filed.
+- Companies that file one earnings per share for all their share classes, such as Alphabet, Meta and Nike, get a share count and values. Their report said that the filings lacked a complete share count.
+- A company whose share count is supported by its earnings per share can get a valuation letter. Those figures were never counted as evidence, so the letter stayed blank with an untrue reason.
+- When Métis could not work out a figure such as debt, cash or a bank's capital ratio, the reason under a blank grade says so. It no longer says that the filings lack it.
+- The amount paid for other businesses uses the goodwill that the filings say was acquired. Before, a rise caused by exchange rates counted as purchases, as for Equinix in 2025.
+- Growth and cash generation are graded only up to the latest fiscal year. When that year's sales were missing, they were graded on older years: Geron got an F for its sales of 2020 to 2023 while its new drug was selling. No value starts from an older year, and the table of rivals no longer calls one the latest.
+- Money a company received for a share of its future royalties or sales counts as debt, as U.S. accounting rules require. It was missing from net debt, and its cost made the rate on the other borrowings look twice as high.
+- A weakness that a company repaired no longer counts as open because later filings repeat both in their risk factors. Geron's leadership grade was F for a control weakness that its auditor had confirmed as repaired.
+- When a valuation is withheld, the report keeps the net cash that it worked out. Every loss-making company was told that its debt and cash “were not established” when they were. Its enterprise value over sales is now shown, and the discount rate leaves out its cash.
+- Free cash flow, EBITDA and interest cover are worked out for a year whose total sales are missing, and no chart of sales stops at an older year.
+- A web page that is kept up to date carries the day of its last change beside its first date. A market-size page updated in August 2026 was described as “dated February 17, 2020”.
+- Reports on drug makers now research the main trial result and serious side effects of each main product, and which uses a rival's sales cover. For every rival, the research asks which one-time item made up much of its latest revenue or profit.
+- The month-end price chart shows cents for a share under $10.
+- Long-term marketable debt securities filed under the name that leaves out accrued interest count in net cash. Geron's $51.0 million was left out.
+- For a company with a large finance arm, the report gives that arm as the reason for the missing valuation, and the grades that rest on free cash flow say that it is included.
+- A result that met a stated plan is printed with the plan. When no enterprise value can be worked out, the report no longer says that the share count is missing. A report whose cost is not fully known says so in words.
+- An SEC address that does not exist no longer stops a report. The SEC answers some with “403”, as it does when asked too often, and Métis then paused all its SEC requests for 10 to 70 minutes. A research agent now hears at once that the page could not be opened.
+- Reports on drug makers now research what happened to sales after earlier products lost protection. That question was never given to an agent.
+- Debt and cash read every balance-sheet line that its caption or tag identifies, such as Beyond Meat's three borrowing lines, Delta's fuel card obligation and Boeing's short-term investments. A borrowing line that cannot be placed withholds the whole amount instead of leaving a partial one.
+- Withdrawn accounts (Form 8-K, Item 4.02) withhold the financial grades and the values, a bankruptcy (Item 1.03) withholds the values, and a signed cash purchase of the company withholds the valuation letter. The report gives the date and the reason.
+- Finance leases with their own balance-sheet lines are always deducted, and leases that a debt line names are not deducted again. Financing obligations count as borrowings. A company whose only mention of finance leases is a combined debt tag no longer gets a possible lease claim worth billions. Finance arms such as Harley-Davidson's, Ford's and GM's are recognized.
+- A company that moved to a new SEC number and has no annual report there yet, such as ExxonMobil, stops with that reason and the date.
+- The test of whether stakes in other companies would change the valuation letter reads the balance-sheet line, or the notes when no line shows them, and states the amount as a minimum. It now covers Alphabet, Amazon and Nvidia.
+- A checked passage is printed once under its factor. When the forecast years use more cash than they bring in, the report says that all of the value comes later instead of printing a share above 100%.
+- Capital spending printed in two tables of one filing is deducted once. Harley-Davidson's was deducted twice, which lowered its cash generation and business grades.
+- A one-time payment inside working capital, such as Coca-Cola's tax deposit, no longer counts as capital that sales growth needs. The increase counts up to the sales added in the same period.
+- A purchase in the first year compared no longer withholds the values, because the forecast uses no growth from that year. The amount paid for businesses follows the cash flow statement.
+- When reported sales fell, the report says that the lost sales of a business count as a decline if the company sold one.
+- A bank that paid out more than it earned keeps that year in its payout rate, held at 100%. Before, an older year took its place and the report called it one of the latest.
+- An amount written with a currency code, such as “EUR 36.8 billion”, can no longer be restated in dollars. Before, the currency check read only symbols such as € and C$.
+- When an input for the values is missing, the report says that Métis could not establish it. It no longer says that no evidence supports it, because the filing can hold it in a form that code cannot read.
+- **Limits of this report** calls a question “not fully answered” instead of open, because another section can hold part of the answer. It also counts the questions that the research answered only in part and names the important ones, such as the next results date and market shares. One checked fact no longer hides that the rest was not found.
+- Charts draw every bar after a year with a loss, and two dates in the same year get different labels.
+- A table no longer disappears because Métis rewrote an amount in another scale. A refused table heading or row label is named in the repair request instead of the cells under it. The “Next results release” row stays, with “Not found” when no date is supported.
+- Each rule that withholds a grade or value gives its own reason. When only the bear or bull case is missing, the report and the report list say so instead of calling the whole valuation unavailable.
+- The search of filings for leadership weaknesses also finds fines in other currencies, penalties, consent decrees, prosecution and integrity agreements, warning letters, votes written as words, shares without votes, staggered boards and controls that were not effective.
+- That search now also finds share classes with a small fraction of a vote and boards described as members divided into three classes.
+- Dilution is no longer measured on a share count rounded to figures such as 1.8 billion, or on one that includes shares the company bought back and holds. Boeing showed no dilution for that reason.
+- One sentence dropped as a repeat no longer costs its paragraph the heading or the report a repair request. A claim with an empty passage is refused instead of stopping the run.
+- The checker now sees the line a web claim quotes from above its passage, when code finds it there. The report does not print it.
+- A web page is dated only from its own article. A promoted story's date is no longer used, and a page with conflicting dates is undated.
+- Laying out a finished report from an earlier version again keeps the published file when its grades no longer reproduce under the new rules. Text that only the new checks accept appears in new reports.
+- An amount is refused when its digits match the filing only at another scale, such as “$81,412 million” for “$81,412 thousand”. A table title that states a figure, such as “Net sales of $812M”, no longer passes as a product name.
+- An amount in Canadian, Australian, Hong Kong or other dollars no longer supports the same amount written in U.S. dollars.
+- Named competitors now come before pay peers in the rival table, which holds up to eight companies. The note under it names each rival left out and why.
+- A rival's ticker is used only when it belongs to the company named. A business inside a larger company, such as GEICO or AWS, no longer shows the whole group's figures, and the note names the company its ticker belongs to. P/E is no longer shown where the quoted share is a depositary share.
+- Beside a bank, a rival without net interest income shows its filed revenue, marked as such. A bank beside another kind of company is marked too. Growth that compares a 53-week year with a 52-week year is marked in the rival table.
+- A repair request gives the true reason a context line was refused, and the log counts refused lines.
+- A company whose fiscal year ends near February 29, such as Rite Aid, no longer stops the report with a date error.
+- On Windows, two reports that download filings at the same moment no longer stop with a permission error.
+- The growth grade is checked against what the filings show the company paid for other businesses, not against the wording of one sentence. It is withheld only when leaving that amount out of sales would lower the letter, and the report then gives both letters. Shrinking companies keep their F. Banks get the same check.
+- Share counts, equity and revenue that agree in value are no longer refused because their internal names differ. More companies have dilution measured on year-end share counts over three years.
 - Updating Métis while it is open no longer empties the model lists in Settings. The running app keeps the page it started with, and opening Métis again replaces it with the new version. Open pages then reload, and a report in progress keeps running. An app that was updated but not opened again asks for that before it starts a report.
 - A version from before this change can't be replaced this way, so the new one opens at the next address, such as `http://127.0.0.1:8643/`. Settings at the old address says so.
 - Opening Métis several times at once leaves one copy running. On Windows, two or three could share one address. When another program has the address, Métis opens at the next one.
@@ -36,6 +107,13 @@
 - Settings opens without waiting for the Codex connection check. The connection status and model lists fill in when the checks finish.
 - A valuation uses one date for its forecast, discounting and net cash. When only an earlier fiscal close has comparable sales and operating profit, the net cash of that close is used. The values are withheld when the gap, or shares issued or bought back since then, could move the middle value by more than 5%. The test counts debt, and the report says when the filings do not allow that comparison.
 - Values are withheld when options, awards and convertibles would lower the value per share by more than 5%, or when the company has a large finance arm, which the model cannot value separately.
+- The forecast measures new capital in every year sales grew, including a year with a loss or an unusual tax rate, counts the sales added next to a 53-week year per week, and reads a company's own working-capital line in the direction its statement prints. A report saved by an earlier version keeps its values and cannot be laid out again.
+- Cash taxes set the forecast's tax rate only when they cover the latest three years, and a small result printed below the tax line no longer discards them. The report says when and why the filed tax expense is used instead.
+- Sales growth and new capital in the forecast count the months since the last fiscal year, both or neither. Before, only the opening sales and margin did.
+- The cost of debt is interest over average borrowings and never below the Treasury yield. A doubtful rate is tested in the direction it can be wrong, so ordinary older debt no longer hides the values of a sound borrower, and a weak borrower is tested up to its cost of equity.
+- The discount rate leaves out the cash that the model adds to the value of the business separately. Companies with much cash get a higher rate and lower values.
+- Under “What would match the share price?”, the report sets the yearly return the model requires beside the one the price implies, and says when a price lies above or below every value tested instead of “No single match”. Growth in the forecast fades with time, so the value no longer drops as a fiscal year runs on.
+- The limits of a report with values say how often past results ended inside the range of the three-year cases.
 - Filed long-term investments left out of the values are stated per share, after the securities of the same date that the values count, with a link to the filed amounts. The valuation letter and values are withheld when adding them would change the letter. When the filed amounts conflict, the report says the investments are left out.
 - When the valuation letter is withheld, the writer and the sentence checker no longer receive the case values, so the text cannot state a value that the report leaves out.
 - Provider output that is cut off or unreadable no longer ends a run for good, unless the damaged text shows paid use. Signing out of Claude or reaching its usage limit no longer counts as a failed attempt at a stage. A timeout does, unless the usage limit was reached first.
@@ -48,7 +126,20 @@
 - When a web page and the company's own filings give the same large amount, the writer and the checker see what the filings say about it.
 - A web page is judged by the address it ends on after a redirect. An undated page saved more than a day after the report's date no longer supports the text.
 - A report needs four named rivals with at least one verified figure each to be Final. Rivals without figures no longer count.
-- A table cell that failed its check says so instead of looking like missing data.
+- Companies listed on Cboe's own exchange get a closing price, price trend and P/E. The SEC and filing covers name that exchange in ways Métis did not know.
+- When the market value is missing, the report says that no filed share count could be matched to the close. Before, it said that the price could not be verified, even beside a verified price.
+- On a computer screen, the price, key figures and quarterly tables no longer hide their last columns.
+- A date printed as 03/31/2026, as in ownership filings, supports the same date in words. A date with two readings, such as 03/04/2026, still supports neither.
+- Exchanges, brokers, asset managers and similar companies get a note under their key figures and rival table: cash flow can include customers' money, and revenue and margins can include fees passed on to others. Research agents are asked for such money in the latest year to date too.
+- The key figures show current borrowings when a filing gives them, not only the current part of long-term debt.
+- An old order or fine counts against leadership only when the passage shows its year or that it is still open.
+- A report without a valuation no longer prints a table of missing multiples, and it names a strongest and a weakest factor only when their scores differ.
+- **Limits of this report** says that part of an answer is missing, and its topics name analysts' estimates and refinancing, which it had left out.
+- A table cell that failed its check says so instead of looking like missing data, and a cell for which nothing was found says “Not found”.
+- Beside an adverse finding, the report shows what else was checked about the same event, such as a court ruling that cut or annulled a fine. Before, Amazon's two European fines appeared in the grades without the rulings that the report's own risk section gave.
+- A true finding whose grade label is refused goes back to its research agent once. If the label still fails, the statement stays as ordinary research. The same holds for a finding from an undated web page, which was lost before.
+- When the values leave out long-term investments, the cover says so and the report gives the bear, base and bull values with them. A bear value of $0 now says that debt and other claims exceed the value of the business, not that the equity is worth nothing.
+- The check of the base case at a 21% tax rate keeps the model's own rule that new capital after year ten earns at least its cost. The text on the bear case says that new capital can earn less than it costs.
 - A grade can draw on filings outside the narrative. The evidence panel now resolves those extra records, including bank capital, credit quality and payout figures, against the original filing data.
 - Source links open the specific SEC filing when the filing identifier is known. Web citations distinguish the publication date from the time the page was saved.
 - The report identifies assumptions calculated by the program, distinguishes ungraded evidence from a zero score, and avoids repeating the same filing under a calculation.

@@ -10,12 +10,13 @@ import json
 import os
 import re
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
 from calendar import monthrange
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
@@ -25,7 +26,7 @@ from .filing_types import FilingDetails, FilingSource
 from .reference_data import FILING_REFERENCE, SOURCE_REFERENCE
 from .source_records import response_body
 from .storage import write, write_bytes, write_evidence
-from .text import display_name, html_to_text
+from .text import display_name, html_to_text, name_pattern
 
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env"  # optional settings file in the program folder
 MIN_INTERVAL = 0.5  # at most 2 requests a second
@@ -127,12 +128,15 @@ class SecClient:
 
     def _with_gate(self, change: Any) -> float:
         """Run change(gate, now) on the shared gate state under a lock file that every process respects."""
-        lock, state = self.cache_dir / "_gate.lock", self.cache_dir / "_gate.json"
+        lock, state, denied = self.cache_dir / "_gate.lock", self.cache_dir / "_gate.json", 0
         while True:
             try:
                 fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                 break
-            except FileExistsError:
+            except (FileExistsError, PermissionError) as exc:
+                denied += isinstance(exc, PermissionError)  # Windows says this while a released lock is being deleted
+                if denied > 200:  # ten seconds of it means the folder itself is closed to us
+                    raise
                 with contextlib.suppress(OSError):
                     if time.time() - lock.stat().st_mtime > 30:  # left behind by a killed process
                         lock.unlink()
@@ -164,7 +168,8 @@ class SecClient:
                 break
             except (OSError, http.client.BadStatusLine, zlib.error, json.JSONDecodeError, UnicodeError) as exc:
                 code = getattr(exc, "code", 599)  # no HTTP status: the connection failed or the body was damaged
-                if code in (403, 429, 503):
+                # The SEC also answers 403 for one address it does not serve, such as one an agent guessed.
+                if code in (429, 503) or code == 403 and self.waits:
                     raise SecRefused(f"HTTP {code}") from exc
                 if code < 500 or not wait:  # a download failure, told apart from an error in a local file
                     raise ConnectionError(f"The SEC could not provide {url} ({exc!r})") from exc
@@ -275,15 +280,16 @@ def select_filings(filings: list[Filing], as_of: str = "") -> list[Filing]:
     annual = next((f for f in by_date if f.form in (*FORM_10K, "20-F", "40-F")), None)
     # An unsupported annual form cannot anchor a current report under the available filing methods.
     if annual is None or annual.form == "40-F":
-        raise RuntimeError("No supported annual report on Form 10-K or 20-F was found.")
+        moved = max((f.filed for f in by_date if f.form == "8-K12B" and not annual), default="")
+        note = f" The company moved to a new SEC number on {moved} and has filed none under it yet." if moved else ""
+        raise RuntimeError(f"No supported annual report on Form 10-K or 20-F was found.{note}")
     # A foreign annual anchors a separate series of amendments and interim reports.
     if annual.form == "20-F":
         return [
             annual,
             *(f for f in reversed(by_date) if f.form in ("6-K", "6-K/A", "20-F/A") and f.filed >= annual.filed),
         ]
-    quarter = next((f for f in by_date if f.form in FORM_10Q), None)
-    chosen = [annual, quarter] if quarter else [annual]
+    chosen = [annual, *[f for f in by_date if f.form in FORM_10Q][:1]]
     proxies = [f for f in by_date if f.form in FORM_PROXY]
     floor = min(annual.filed, proxy_floor(as_of or by_date[0].filed))
     chosen.extend([f for f in proxies if f.filed >= floor] or proxies[:1])
@@ -291,7 +297,8 @@ def select_filings(filings: list[Filing], as_of: str = "") -> list[Filing]:
     chosen += [
         f
         for f in reversed(by_date)
-        if f.filed >= annual.filed and f.accession not in have and f.form in (*FORM_8K, *FORM_10Q, "10-K/A", "10-Q/A")
+        if f.accession not in have
+        and (f.filed >= annual.filed and f.form in (*FORM_8K, *FORM_10Q, "10-K/A", "10-Q/A") or "1.03" in f.items)
     ]
     return chosen
 
@@ -321,27 +328,10 @@ def parse_index(html: str) -> list[tuple[str, str, str]]:
     return rows
 
 
-HEAD_RE = re.compile(
-    r"^\s*(?:PART\s+(I{1,3}|IV)\b[\s.,:\-\u2014\u2013|]*)?ITEM\s*(\d{1,2}[A-C]?)\s*[.:\-\u2014\u2013|]", re.I
-)
-PART_RE = re.compile(r"^\s*PART\s+(I{1,3}|IV)\b", re.I)
-PAGE_REFERENCE = re.compile(r"\bon pages?\s+\d+(?:\s*[-–—]\s*\d+)?\s+of (?:this|the) form\s+\S+\s+for\b", re.I)
-
-
-Q_WORDS = [(word, part) for word, part in FILING_REFERENCE["quarter_heading_parts"]]
-
-
-def _q_part(heading: str, item: str) -> str:
-    """The part of a 10-Q an Item belongs to, read from its heading words; '' when they do not say."""
-    low = heading.lower()
-    return next((part for words, part in Q_WORDS if words in low and f"{part}-{item}" in ITEM_NAMES_10Q), "")
-
-
-CONTENTS_ENTRY = re.compile(
-    r"\|\s*\d{1,3}\s*\|?\s*$"
-)  # a table-of-contents row ends on its page: "Item 7: | MD&A | 30"
-
-
+HEADINGS = {key: re.compile(pattern, re.I) for key, pattern in FILING_REFERENCE["section_headings"].items()}
+Q_WORDS: list[list[str]] = FILING_REFERENCE["quarter_heading_parts"]
+# A table-of-contents row ends on its page: "Item 7: | MD&A | 30"
+CONTENTS_ENTRY = re.compile(r"\|\s*\d{1,3}\s*\|?\s*$")
 SUBSTANTIAL_ITEM = 400  # characters; longer than any table-of-contents row
 
 
@@ -373,15 +363,6 @@ def _filing_order_heads(heads: list[tuple[int, str]], length: int, order: list[s
     return out[::-1]
 
 
-def _longest_per_item(heads: list[tuple[int, str]], length: int) -> dict[str, tuple[int, int]]:
-    """Where each Item's longest stretch starts and its size, for a filing not printed in the form's Item order."""
-    best: dict[str, tuple[int, int]] = {}
-    for (start, key), (end, _) in pairwise([*heads, (length, "")]):
-        if key not in best or end - start > best[key][1]:
-            best[key] = (start, end - start)
-    return best
-
-
 def split_sections(text: str, form: str) -> list[tuple[str, str, str]]:
     """Split 10-K or 10-Q text into (item key, title, text) tuples in filing order."""
     quarterly = form in FORM_10Q
@@ -392,25 +373,28 @@ def split_sections(text: str, form: str) -> list[tuple[str, str, str]]:
     for line in text.splitlines(keepends=True):
         start = offset
         offset += len(line)
-        heading = HEAD_RE.match(line)
+        heading = HEADINGS["item"].match(line)
         if heading is None:
-            if standalone_part := PART_RE.match(line):
+            if standalone_part := HEADINGS["part"].match(line):
                 part = standalone_part[1].upper()
             continue
-        if PAGE_REFERENCE.search(line[heading.end() :]) or CONTENTS_ENTRY.search(line[heading.end() :]):
+        if HEADINGS["page_reference"].search(line[heading.end() :]) or CONTENTS_ENTRY.search(line[heading.end() :]):
             continue
         part, item = (heading[1] or part).upper(), heading[2].upper()
-        key = f"{_q_part(line, item) or part}-{item}" if quarterly else item
+        # The words of a 10-Q heading name the Item's part, when they say; otherwise it is the last part printed.
+        named = (p for words, p in Q_WORDS if words in line.lower() and f"{p}-{item}" in names)
+        key = f"{next(named, part)}-{item}" if quarterly else item
         if key in names:
             heads.append((start, key))
     if not heads:
         return [("full", "Full document", text)]
     starts = _filing_order_heads(heads, len(text), list(names))
-    kept = {key for _, key in starts}
-    for key, (start, size) in _longest_per_item(heads, len(text)).items():
-        # printed out of form order, as in a cross-reference 10-K: add it, keeping the form-order run for the rest
-        if size >= SUBSTANTIAL_ITEM and key not in kept:
-            starts.append((start, key))
+    spans = [(end - start, start, key) for (start, key), (end, _) in pairwise([*heads, (len(text), "")])]
+    for missing in {key for _, key in heads} - {key for _, key in starts}:
+        # printed out of form order, as in a cross-reference 10-K: add its longest stretch to the form-order run
+        size, start, _ = max((span for span in spans if span[2] == missing), key=lambda span: span[0])
+        if size >= SUBSTANTIAL_ITEM:
+            starts.append((start, missing))
     starts.sort()
     out: list[tuple[str, str, str]] = []
     if starts[0][0]:
@@ -447,10 +431,9 @@ def _save_filing(client: SecClient, f: Filing, cik: int, run_dir: Path, index: l
     who = f"{meta['filer']}: " if meta.get("filer") else ""
     if f.form in FORM_10K + FORM_10Q:
         parts = split_sections(text, f.form)
-        found = {k for k, _, _ in parts}
-        for key, sect_title, body in parts:  # a filing with none of the wanted Items found is kept whole
-            if not items or key in items or not (found & set(items)):
-                save(f"item-{key}", body, url, f"{who}{title} filed {f.filed}: {sect_title}")
+        wanted = [part for key in items for part in parts if part[0] == key]
+        for key, sect_title, body in wanted or parts:  # a filing with none of the wanted Items found is kept whole
+            save(f"item-{key}", body, url, f"{who}{title} filed {f.filed}: {sect_title}")
         return
     label = f"{title} filed {f.filed}" + (f" (items {f.items})" if f.items else "")
     save("main", text, url, label)
@@ -460,13 +443,9 @@ def _save_filing(client: SecClient, f: Filing, cik: int, run_dir: Path, index: l
         extension = Path(path).suffix.lower()
         if extension in {".htm", ".html", ".txt"} and kind.upper().startswith("EX-99"):
             ex_url = base + path.rsplit("/", 1)[-1]  # a joint filing's index links a co-registrant's copy
-            raw = client.get(ex_url).decode("utf-8", errors="replace")
-            save(
-                kind.lower().replace(".", "-"),
-                raw if extension == ".txt" else html_to_text(raw),
-                ex_url,
-                f"{label}, exhibit {kind}: {desc}",
-            )
+            body = client.get(ex_url).decode("utf-8", errors="replace")
+            body = body if extension == ".txt" else html_to_text(body)
+            save(kind.lower().replace(".", "-"), body, ex_url, f"{label}, exhibit {kind}: {desc}")
 
 
 def _read_index(run_dir: Path) -> list[FilingSource]:
@@ -495,50 +474,124 @@ def add_history(cik: int, run_dir: Path, cache_dir: Path, log: Any = print, *, a
     return len(new)
 
 
-NAME_SUFFIX = re.compile(r"\([^)]*\)|[,.&]|\b(inc|incorporated|corp|corporation|co|company|llc|ltd|plc|lp|the)\b", re.I)
+NAMES = {key: re.compile(pattern, re.I) for key, pattern in FILING_REFERENCE["company_names"].items()}
+BRAND_USES = 20  # times a filer's annual report must print a brand before the filer counts as the company behind it
+
+
+def _name_words(name: str) -> list[str]:
+    """A company name's words without accents, punctuation, a bracketed note or its legal form."""
+    plain = NAMES["noise"].sub("", unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode())
+    return NAMES["legal_form"].sub(" ", re.sub(r"\W+", " ", plain)).upper().split()
+
+
+def _within(name: str, title: str) -> bool:
+    """Whether the title contains every word of the name or begins with its letters, as Exxon Mobil does ExxonMobil."""
+    words, full = (_name_words(NAMES["bank"].sub("bank", text)) for text in (name, title))
+    short, joined = "".join(words), "".join(full)
+    return bool(words) and (set(words) <= set(full) or short == joined or len(short) > 4 and joined.startswith(short))
+
+
+def _abroad(name: str, title: str) -> bool:
+    """Whether the name has only a foreign legal form and the filer a US one: Merck KGaA is not Merck & Co., Inc."""
+    name, title = (NAMES["noise"].sub("", text) for text in (name, title))
+    foreign, domestic = NAMES["foreign_form"].search, NAMES["domestic_form"].search
+    return bool(foreign(name) and domestic(title)) and not (domestic(name) or foreign(title))
+
+
+def _only_issuer(issuers: Iterable[tuple[int, str]], name: str) -> int | None:
+    wanted = "".join(_name_words(name))
+    same = {cik for cik, title in issuers if wanted == "".join(_name_words(title)) and not _abroad(name, title)}
+    return same.pop() if wanted and len(same) == 1 else None
 
 
 def lookup_cik_by_name(client: SecClient, name: str) -> int | None:
     """Return a CIK only when a unique EDGAR issuer name matches after removing company suffixes."""
-    words = NAME_SUFFIX.sub(" ", name).upper().split()
-    if not words:
+    if not (words := _name_words(name)):
         return None
     data = client.get_json("https://efts.sec.gov/LATEST/search-index?keysTyped=" + urllib.parse.quote(" ".join(words)))
-    found = {int(hit["_id"]) for hit in data.get("hits", {}).get("hits", [])
-             if NAME_SUFFIX.sub(" ", hit.get("_source", {}).get("entity", "")).upper().split() == words}  # fmt: skip
-    return found.pop() if len(found) == 1 else None
+    hits = data.get("hits", {}).get("hits", [])
+    return _only_issuer([(int(hit["_id"]), hit.get("_source", {}).get("entity", "")) for hit in hits], name)
 
 
-def add_rival(
-    ticker: str, run_dir: Path, cache_dir: Path, log: Any = print, name: str = "", *, as_of: str = ""
-) -> dict[str, Any] | None:
-    """Save a rival's latest annual filing by ticker or name and return its filing metadata, if found."""
+def _latest_annual(client: SecClient, cik: int, as_of: str) -> tuple[dict[str, Any], Filing | None, str]:
+    """A filer's SEC record, and its latest annual report with the text on one line, if filed within 15 months."""
+    subs, cutoff = client.get_json(f"{SUBMISSIONS}CIK{cik:010d}.json"), as_of or dt.date.today().isoformat()
+    annuals = [f for f in filing_window(client, subs, cutoff, 1) if f.form in (*FORM_10K, "20-F", "40-F")]
+    latest = max((f for f in annuals if f.filed >= proxy_floor(cutoff)), key=lambda f: f.filed, default=None)
+    text = client.get(latest.directory(cik) + latest.primary).decode("utf-8", errors="replace") if latest else ""
+    return subs, latest, html_to_text(text).replace("\n", " ")
+
+
+def _own_name(name: str, filer: dict[str, Any], text: str) -> bool:
+    """Whether a filer goes by this name: its initials, or a name its report gives beside "we" or "the Company"."""
+    letters, printed = "".join(_name_words(name)), name_pattern(name)
+    initials = "".join(word[0] for word in _name_words(filer["name"]) if word != "OF")
+    shortened = len(letters) > 1 and initials.startswith(letters) and re.search(printed, text)
+    return bool(shortened or re.search(NAMES["own_name"].pattern.replace("NAME", printed), text, re.I))
+
+
+def _behind(name: str, filer: dict[str, Any], text: str) -> bool:
+    """Whether the name is a filer's earlier one, or a brand it prints as often as its own, as Alphabet does Google."""
+    printed = name_pattern(name)
+    if re.search(NAMES["unit"].pattern.replace("NAME", printed), text):
+        return False  # defined apart from the filer, as Lumen does Level 3: only a part of it
+    if any(_within(name, old["name"]) for old in filer.get("formerNames") or []):
+        return True
+    words, plain = _name_words(filer["name"]), re.sub("['\u2019]", "", text)  # the SEC writes KOHLS, its report Kohl's
+    own = max(len(re.findall(name_pattern(part), plain, re.I)) for part in (*words, " ".join(words)))
+    return len(re.findall(printed, plain)) >= max(BRAND_USES, own)
+
+
+def _depositary(form: str, text: str) -> bool:
+    """Whether a report's cover registers American depositary shares. Banks also list depositary preferred shares."""
+    cover = NAMES["registered"].search(text)  # a 20-F's contents page always mentions them, under Item 12
+    kind = "20-F depositary" if form == "20-F" else "depositary"
+    return bool(NAMES[kind].search(cover[1] if cover else text[:12_000]))
+
+
+def find_rival(name: str, ticker: str, cache_dir: Path, log: Any = print, *, as_of: str = "") -> dict[str, Any]:
+    """Match a named rival to its SEC filer: the name and ticker to show and its annual report, or why it has none."""
     client = SecClient(cache_dir, log=log)
-    try:
-        found = lookup_cik(client, ticker) if ticker else lookup_cik_by_name(client, name)
-    except RuntimeError as exc:  # no company has this ticker; a refusal still stops the run
-        if isinstance(exc, SecRefused):
-            raise
-        found = None
-    if found is None:
-        return None
-    cik, ticker = found, ticker or f"CIK{found}"
-    subs = client.get_json(f"{SUBMISSIONS}CIK{cik:010d}.json")
-    filings = filing_window(client, subs, as_of, 1)
-    annual = max((f for f in filings if f.form in (*FORM_10K, "20-F", "40-F")), key=lambda f: f.filed, default=None)
+    short, group = re.split(r"\s*\(", name)[0], False  # the row names the company, not a business in brackets
+    directory, symbol = ticker_directory(client), ticker.strip().upper()
+    own, title = directory.get(symbol.replace(".", "-"), (0, ""))
+    fits = own and not _abroad(name, title)
+    # An exact name comes before a ticker that fits only in part: "GE Vernova" is not General Electric.
+    cik = own if fits and _within(short, title) else _only_issuer(directory.values(), short)
+    if not cik and fits and _name_words(short):
+        filer, _, text = _latest_annual(client, own, as_of)
+        goes_by = _own_name(short, filer, text)
+        group = not goes_by and _behind(short, filer, text)
+        cik = own if goes_by or group else None
+    if not (cik := cik or lookup_cik_by_name(client, short)):  # a ticker the SEC does not list can stay as a label
+        if own:
+            return {"name": short, "ticker": "", "report": None, "no_report": "ticker", "owner": display_name(title)}
+        return {"name": name, "ticker": symbol, "report": None, "no_report": "filing"}
+    if cik != own:
+        symbol = next((key for key, (issuer, _) in directory.items() if issuer == cik), f"CIK{cik}")
+    filer, annual, text = _latest_annual(client, cik, as_of)
     if annual is None:
-        return None
+        return {"name": name, "ticker": symbol, "report": None, "no_report": "filing"}
+    report = {"ticker": symbol, "name": filer["name"] or symbol, "cik": cik, "filed": annual.filed, "period": annual.report_date,
+              "accession": annual.accession, "form": annual.form, "primary": annual.primary,
+              "sic": str(filer.get("sic", "")), "depositary": _depositary(annual.form, text)}  # fmt: skip
+    shown = f"{display_name(filer['name'], text)} ({short})" if group else short
+    return {"name": shown, "ticker": symbol, "report": report, "group": group}
+
+
+def add_rival(report: dict[str, Any], run_dir: Path, cache_dir: Path, log: Any = print) -> None:
+    """Save the annual report found for a rival, with its risk factors last."""
+    client, cik, ticker = SecClient(cache_dir, log=log), report["cik"], report["ticker"]
     index = _read_index(run_dir)
-    if not any(s.get("rival") == ticker.upper() and s.get("accession") == annual.accession for s in index):
-        _save_filing(client, annual, cik, run_dir, index, prefix=f"rival-{ticker.upper()}_",
-                     extra={"filer": subs.get("name", ticker), "rival": ticker.upper()}, items=("1", "7", "8"))  # fmt: skip
+    if not any(s.get("rival") == ticker and s.get("accession") == report["accession"] for s in index):
+        annual = Filing(report["form"], report["accession"], report["filed"], report["period"], report["primary"], "")
+        _save_filing(client, annual, cik, run_dir, index, prefix=f"rival-{ticker}_",
+                     extra={"filer": report["name"], "rival": ticker}, items=("1", "7", "8", "1A"))  # fmt: skip
         _write_index(run_dir, index)
     try:
         client.get_json(COMPANY_FACTS.format(cik))
     except (OSError, ValueError, SecRefused) as exc:
         log(f"Company Facts unavailable for {ticker} ({type(exc).__name__}); using the saved annual filing.")
-    return {"ticker": ticker.upper(), "name": subs.get("name", ticker), "cik": cik, "filed": annual.filed,
-            "period": annual.report_date, "accession": annual.accession}  # fmt: skip
 
 
 def current_filings(
@@ -561,7 +614,7 @@ def current_filings(
         "sic": str(subs.get("sic", "")), "sic_description": subs.get("sicDescription", ""),
         "fiscal_year_end": subs.get("fiscalYearEnd", ""), "exchanges": subs.get("exchanges", []),
         "listed_tickers": subs.get("tickers", []),
-        "sec_requests": client.requests, "annual_form": filings[0].form,
+        "sec_requests": client.requests, "annual_form": filings[0].form, "depositary": _depositary(filings[0].form, annual),
     }  # fmt: skip
     _write_index(run_dir, index)
     log(f"Saved {len(index)} filing texts ({client.requests} SEC requests).")

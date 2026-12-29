@@ -74,7 +74,7 @@
   ],
   [
    "G02.04",
-   "For the latest interim period: what changed against the same period a year earlier, and why?"
+   "For the latest quarter and interim period: what changed against the same period a year earlier, and why? Does either have an extra week?"
   ],
   [
    "G02.05",
@@ -138,7 +138,7 @@
   ],
   [
    "G03.08",
-   "Borrowings: each instrument with amount, rate and maturity; repayments due by year; covenants; undrawn facilities"
+   "Borrowings: each instrument with amount, rate and maturity; repayments due by year; covenants; undrawn facilities; with a finance arm, the borrowings, cash and interest expense of that arm and of the rest"
   ],
   [
    "G03.09",
@@ -194,7 +194,7 @@
   ],
   [
    "G04.02",
-   "Transactions announced or completed: acquisitions, disposals, financings, buyback programmes, with terms, amounts and expected close"
+   "Transactions announced or completed: acquisitions, disposals, financings, buyback programmes, with terms, amounts and expected close. For the last three fiscal years, also the price of each large acquisition, or the filing's own statement about all of a year's acquisitions together"
   ],
   [
    "G04.03",
@@ -354,7 +354,7 @@
   ],
   [
    "G07.10",
-   "The cost and supply of the main inputs: the official price series and its latest value"
+   "The cost and supply of the main inputs: the official price series, named in words and not only by its code, and its latest value"
   ],
   [
    "G07.11",
@@ -366,7 +366,7 @@
   ],
   [
    "G08.02",
-   "For each candidate: included or excluded under the peer rules, with the rule id"
+   "Which named companies were left out of the eight, and why?"
   ],
   [
    "G08.03",
@@ -386,7 +386,7 @@
   ],
   [
    "G08.07",
-   "How does each competitor define the sector measure and any profit measure of its own?"
+   "How does each competitor define the sector measure and any profit measure of its own, and which one-time fee, gain or charge made up a large part of its latest annual revenue or profit?"
   ],
   [
    "G08.08",
@@ -467,10 +467,6 @@
   [
    "G10.04",
    "Official series for long-run growth and inflation: latest values and dates"
-  ],
-  [
-   "G10.05",
-   "Only when no vendor is connected: a share price reported on a saved page of an accepted source, with its date"
   ],
   [
    "G10.06",
@@ -702,7 +698,7 @@
  "drugs": [
   [
    "G01.drugs.1",
-   "For each marketed product (every member of product_sales and every other product Item 1 says is on sale): the active ingredient, the approved uses, who holds the approval, the date of first approval in the United States and in each other main market, how it is given, who prescribes it, and how it is sold (own sales force, a partner, distributors, specialty pharmacies)"
+   "For each marketed product (every member of product_sales and every other product Item 1 says is on sale): the active ingredient, the approved uses, who holds the approval, the date of first approval in the United States and in each other main market, how it is given, who prescribes it, how it is sold (own sales force, a partner, distributors, specialty pharmacies), and for each main product the main result of its pivotal trial against the comparison group and its most common serious side effects"
   ],
   [
    "G01.drugs.2",
@@ -766,7 +762,7 @@
   ],
   [
    "G07.drugs.1",
-   "For each product above one tenth of revenue and each late-stage candidate: the disease, the number of patients and of treated patients with source and year, the usual treatment, and the marketed products it competes with, with their sales from their makers' filings"
+   "For each product above one tenth of revenue and each late-stage candidate: the disease, the number of patients and of treated patients with source and year, the usual treatment, and the marketed products it competes with, with their sales from their makers' filings and every approved use that those sales cover"
   ],
   [
    "G07.drugs.2",
@@ -782,10 +778,6 @@
   ],
   [
    "G10.drugs.1",
-   "The basis of each probability: a published study of clinical development success rates (title, publisher, publication date, years of data) and the rate it gives for the candidate's phase and its disease area or kind of medicine"
-  ],
-  [
-   "G10.drugs.2",
    "Evidence for the fall in sales after loss of exclusivity: the company's own products that lost it (sales in the years before and after, from its filings), comparable products in rivals' filings, and official analyses of generic and biosimilar entry"
   ]
  ],

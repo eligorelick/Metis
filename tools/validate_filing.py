@@ -25,7 +25,6 @@ from metis_lite import (  # noqa: E402
     pipeline,
     reader_inventory,
     report_inputs,
-    scenario_model,
     scorecard,
     sec,
     structured,
@@ -76,8 +75,7 @@ def summarize(
         raise RuntimeError(f"Layout scenario evidence differs from estimates: expected {expected}, rendered {shown}.")
     facts = binding.authorities(pipeline._read(run / "claims.json"), sources, company)
     market_facts = pipeline.market_metrics.market_authorities(valuation, company)
-    bridge_facts = scenario_model.bridge_authorities(valuation)
-    bound = binding.calc_authorities(history + valuation["calcs"], {**facts, **bridge_facts, **market_facts})
+    bound = binding.calc_authorities(history + valuation["calcs"], {**facts, **market_facts})
     fiscal = score["fiscal_year_end"]
     balance = max((f["period_end"] for f in figures if f["period_type"] == "balance_sheet_date"), default="")
     financial = [
@@ -97,7 +95,6 @@ def summarize(
         "publication": state,
         "html": html.name,
         "fiscal_year_end": fiscal,
-        "fiscal_year_days": score["fiscal_year_days"],
         "latest_balance_sheet_date": balance or None,
         "financial": financial,
         "fiscal_calculations": [row for row in history if fiscal and row["id"].endswith(fiscal)],
@@ -127,9 +124,8 @@ def summarize(
                 key: valuation.get(key)
                 for key in (
                     "method",
-                    "measurement_date",
+                    "valuation_date",
                     "fiscal_anchor",
-                    "base_period",
                     "start_note",
                     "research_only",
                     "problems",
@@ -240,7 +236,7 @@ def publish(
         treasury.model_yield(run, anchor)
         valuation = pipeline.estimate(run, company, figs, history, calcs, sources)
     figs = pipeline._assess_figures(run, company, items, sources)
-    contexts.trace(calcs + valuation["calcs"], figs, scenario_model.bridge_authorities(valuation))
+    contexts.trace(calcs + valuation["calcs"], figs)
     price = market.scorecard_price(run, company, valuation)
     score = scorecard.save(run, company, figs, calcs, kept, sources, valuation, price)
     for name, data in {

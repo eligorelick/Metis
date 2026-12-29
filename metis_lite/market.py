@@ -19,7 +19,7 @@ from .verify import write_json
 
 BETA_VERSION = 2
 SNAPSHOT_VERSION = 2  # Separate calendar-year returns from the 52-week high and low.
-BETA_COUNTS = {1: (45, 52), BETA_VERSION: (104, 260)}
+BETA_WEEKS = 104, 260  # the fewest and most weekly returns a beta may use
 BETA_WINDOW = dt.timedelta(weeks=262)
 BETA_BASIS = "split-only price returns (cash dividends excluded)"
 # A leap year, seven days of closing-date staleness and seven days of anniversary tolerance.
@@ -29,11 +29,6 @@ RELEASE_DISABLED = "Market data is disabled for release validation."
 VENUE_MISMATCH = "The Yahoo Finance exchange did not match the SEC listing. A venue change could not be verified."
 FILING_ONLY = "Market data is disabled for this filing-only report."
 LISTING_MICS: dict[str, str] = FILING_REFERENCE["listing_mics"]
-
-
-def release_disabled(run_dir: Path) -> bool:
-    """Return whether the run is pinned to the release validation policy."""
-    return (run_settings.snapshot(run_dir) or {}).get("validation_policy") == run_settings.VALIDATION_POLICY
 
 
 def automatic_source(run_dir: Path, company: Row) -> str | None:
@@ -76,7 +71,7 @@ def _listing(company: Row) -> tuple[str, bool, str]:
     tickers = company.get("listed_tickers") or []
     exchanges = company.get("exchanges") or []
     mics = {
-        LISTING_MICS.get(exchange.upper())
+        LISTING_MICS.get((exchange or "").upper())
         for listed, exchange in zip(tickers, exchanges, strict=False)
         if listed.upper().replace(".", "-") == symbol
     }
@@ -139,20 +134,15 @@ def _verified_history(path: Path, captured: Row, company: Row, limit: dt.datetim
         if not history:
             return bool(captured.get("history_error"))
         instrument, _, _ = _listing(company)
-        adjusted = history[-1].get("adjustment_available_at")
-        legacy = captured["schema_version"] == 1
-        if not legacy and (not adjusted or not isinstance(captured.get("splits"), list)):
-            return False
+        adjusted = history[-1]["adjustment_available_at"]
         splits = [
             (market_yahoo._instant(s["effective_at"]), market_yahoo._positive(s["new_shares_per_old_share"]))
-            for s in captured.get("splits", [])
+            for s in captured["splits"]
         ]
-        expected = dict(ticker=company["ticker"], currency="USD", instrument=instrument)
-        if adjusted:
-            expected = _session_fields(captured, instrument, adjusted)
-            if (basis := market_yahoo._instant(adjusted)) > min(limit, market_yahoo._instant(captured["fetched_at"])):
-                return False
-            limit = basis
+        expected = _session_fields(captured, instrument, adjusted)
+        if (basis := market_yahoo._instant(adjusted)) > min(limit, market_yahoo._instant(captured["fetched_at"])):
+            return False
+        limit = basis
         prior = dt.date.min
         for row in history:
             day = _day(row["date"])
@@ -161,10 +151,8 @@ def _verified_history(path: Path, captured: Row, company: Row, limit: dt.datetim
             if not prior < day == close.date() or close > limit or not expected.items() <= row.items():
                 return False
             prior = day
-            if not adjusted and "price" not in row and "basis" not in row:  # Older snapshots stored only raw closes.
-                continue
             factor = math.prod(ratio for stamp, ratio in splits if stamp > close)
-            if not adjusted or not math.isclose(market_yahoo._positive(row["price"]) * factor, raw):
+            if not math.isclose(market_yahoo._positive(row["price"]) * factor, raw):
                 return False
         return all(stamp <= limit for stamp, _ in splits)
     except (market_yahoo.MarketError, AttributeError, KeyError, OSError, TypeError, ValueError, OverflowError):
@@ -208,7 +196,7 @@ def _session_quote(captured: Row, company: Row, valuation: Row, limit: dt.dateti
             "equivalence_source": f"SEC issuer listing and filed common shares ({listing_source})",
         }  # fmt: skip
     except (market_yahoo.MarketError, KeyError, TypeError, ValueError, OverflowError):
-        return {"error": "The closing price or filed share basis could not be verified."}
+        return {"error": "No filed share count could be matched to the close, so the market value is left out."}
 
 
 def _identity(company: Row) -> Row:
@@ -218,8 +206,7 @@ def _identity(company: Row) -> Row:
 
 
 def _matches(captured: Row, company: Row) -> bool:
-    version = captured.get("schema_version")
-    return type(version) is int and version in (1, SNAPSHOT_VERSION) and _identity(company).items() <= captured.items()
+    return captured.get("schema_version") == SNAPSHOT_VERSION and _identity(company).items() <= captured.items()
 
 
 def _yahoo_snapshot(company: Row, valuation: Row, peers: Mapping[str, str]) -> Row:
@@ -229,7 +216,7 @@ def _yahoo_snapshot(company: Row, valuation: Row, peers: Mapping[str, str]) -> R
     result = dict(_identity(company), schema_version=SNAPSHOT_VERSION, model_date=anchor, history=[])
     try:
         limit = market_yahoo.cutoff(company)
-        instrument, common_listing, listing_source = _listing(company)
+        instrument, _, _ = _listing(company)
         first = limit.date() - dt.timedelta(days=TECHNICAL_HISTORY_DAYS)
         start = min(first, _day(anchor) - dt.timedelta(days=7)) if anchor else first
         chart = market_yahoo.chart(ticker, start)
@@ -269,18 +256,14 @@ def _yahoo_snapshot(company: Row, valuation: Row, peers: Mapping[str, str]) -> R
         except (market_yahoo.MarketError, ValueError, OverflowError) as exc:
             record = {"error": str(exc) or "Yahoo Finance returned an invalid close."}
         result.setdefault("comparisons", {})[key] = record
-
-    latest = _session_quote(result, company, valuation, limit)
-    if latest.get("price") and (cap := market_yahoo.quarterly_cap(ticker, _day(latest["date"]))):
-        scope = cap.get("scope") or ("company" if common_listing and len(shares.get("classes", [])) <= 1 else "symbol")
-        result["market_cap"] = {**cap, "date": cap["as_of_date"], "instrument": instrument, "scope": scope}
     return result
 
 
 def snapshot(run_dir: Path, company: Row, valuation: Row, *, materialize: bool = False) -> tuple[Row, list[Row]]:
     """Return the independently dated quote and price history; fetch missing inputs only when requested."""
     if not automatic_source(run_dir, company):
-        reason = RELEASE_DISABLED if release_disabled(run_dir) else FILING_ONLY
+        policy = (run_settings.snapshot(run_dir) or {}).get("validation_policy")
+        reason = RELEASE_DISABLED if policy == run_settings.VALIDATION_POLICY else FILING_ONLY
         return {"error": reason, "history_error": reason}, []
     path = run_dir / "market_snapshot.json"
     history_path = run_dir / "market_history.json"
@@ -316,8 +299,6 @@ def snapshot(run_dir: Path, company: Row, valuation: Row, *, materialize: bool =
     price = _session_quote(captured, company, valuation, limit)
     if price.get("price"):
         price["model_quote"] = _session_quote(captured, company, valuation, limit, anchor or "")
-        if cap := captured.get("market_cap"):
-            price["market_cap"] = cap
     return price, history
 
 
@@ -340,11 +321,8 @@ def _paired_returns(s: dict[str, float], i: dict[str, float]) -> list[tuple[str,
 def beta_window_slope(beta: Row, anchor: str) -> float | None:
     """Check the window and regress the paired weekly stock returns on the benchmark returns."""
     rows = beta.get("observations")
-    version = beta.get("estimator_version", 1)
-    if not isinstance(rows, list) or type(version) is not int or version not in BETA_COUNTS:
-        return None
-    minimum, maximum = BETA_COUNTS[version]
-    if len(rows) != beta.get("weeks") or not minimum <= len(rows) <= maximum:
+    minimum, maximum = BETA_WEEKS
+    if not isinstance(rows, list) or len(rows) != beta.get("weeks") or not minimum <= len(rows) <= maximum:
         return None
     try:
         model = _day(anchor)
@@ -352,19 +330,16 @@ def beta_window_slope(beta: Row, anchor: str) -> float | None:
         starts = [_day(row["start_date"]) for row in rows]
         stock = [row["stock_return"] for row in rows]
         benchmark = [row["benchmark_return"] for row in rows]
-        if version == BETA_VERSION:
-            basis = market_yahoo._instant(beta["adjustment_basis"])
-            available = market_yahoo._instant(beta["end_available_at"])
-            fetched = min(market_yahoo._instant(beta[k]) for k in ("fetched_at", "benchmark_fetched_at"))
-            limit = min(market_yahoo.cutoff(beta, now=fetched), market_yahoo.cutoff({"as_of": anchor}, now=fetched))
-            if (
-                beta["basis"] != BETA_BASIS
-                or starts[0] < model - BETA_WINDOW
-                or not available.astimezone(dt.UTC) <= basis.astimezone(dt.UTC) <= limit.astimezone(dt.UTC)
-                or dates[-1] != available.astimezone(market_yahoo.eastern()).date()
-            ):
-                return None
-        elif not 330 <= (dates[-1] - starts[0]).days <= 373:
+        basis = market_yahoo._instant(beta["adjustment_basis"])
+        available = market_yahoo._instant(beta["end_available_at"])
+        fetched = min(market_yahoo._instant(beta[k]) for k in ("fetched_at", "benchmark_fetched_at"))
+        limit = min(market_yahoo.cutoff(beta, now=fetched), market_yahoo.cutoff({"as_of": anchor}, now=fetched))
+        if (
+            beta["basis"] != BETA_BASIS
+            or starts[0] < model - BETA_WINDOW
+            or not available.astimezone(dt.UTC) <= basis.astimezone(dt.UTC) <= limit.astimezone(dt.UTC)
+            or dates[-1] != available.astimezone(market_yahoo.eastern()).date()
+        ):
             return None
     except (KeyError, TypeError, ValueError, market_yahoo.MarketError):
         return None
@@ -400,7 +375,7 @@ def model_beta(run_dir: Path, company: Row, model_date: str, *, cached_only: boo
             return {"error": VENUE_MISMATCH}
         if any(data.get(key) != value for key, value in identity.items()):
             return {"error": "The saved Yahoo Finance beta does not match the model date or issuer."}
-        if not cached_only and data.get("estimator_version") != BETA_VERSION:
+        if data.get("estimator_version") != BETA_VERSION:
             return {"error": "The saved beta uses an older estimator. Use a new report directory for a fresh run."}
         if cached_only or path.exists():
             return data
@@ -421,7 +396,7 @@ def model_beta(run_dir: Path, company: Row, model_date: str, *, cached_only: boo
             {day.isoformat(): chart.on_basis(price, cutoff) for day, price in chart.through(cutoff).items()}
             for chart in (stock, spy)
         ]
-        minimum, maximum = BETA_COUNTS[BETA_VERSION]
+        minimum, maximum = BETA_WEEKS
         pairs = _paired_returns(*series)[-maximum:]
         if not pairs:
             raise market_yahoo.MarketError(f"Yahoo Finance beta requires at least {minimum} paired weekly returns.")

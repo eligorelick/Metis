@@ -224,20 +224,6 @@ def test_a_fifty_two_week_high_excludes_an_older_anniversary_close():
     assert got["price_return"]["value"] == pytest.approx(100 * (PRICE["price"] / 800 - 1))
 
 
-def test_a_reviewed_annual_range_survives_only_when_it_also_proves_the_52_week_extreme():
-    old = snapshot(schema_version=1)
-    fresh = calcs(snapshot(schema_version=2))
-    replay = calcs(old)
-    for key in ("price_high", "price_low"):
-        assert replay[key]["value"] == fresh[key]["value"]
-        assert "from 2025-01-30" in replay[key]["formula"]
-        assert "from 2025-01-31" in fresh[key]["formula"]
-    earlier = next(r for r in old["history"] if r["date"] == "2025-01-30")
-    for key, outside in (("price_high", 800), ("price_low", 0.01)):
-        earlier["price"] = outside
-        assert calcs(old)[key] == fresh[key]
-
-
 def test_market_value_does_not_describe_diluted_period_average_as_shares_outstanding():
     val = {"shares": {**VAL["shares"], "diluted": True, "confidence": "Estimated"}}
     rows = market_metrics.price_calcs(snapshot(), PRICE, val, FIGS, COMPANY, [])
@@ -311,6 +297,9 @@ def test_saved_closes_bind_the_calculations_and_render_the_block_and_rival_colum
         ev.update(k.get("market") or {})
         ev["calc:" + k["id"]] = {"label": k["label"], "display": k["display"]}
     html = report_presentation._market_grade_block({}, ev) + report_presentation._price_block(ev)
+    history = {"points": [("2026-11-30", 1.02), ("2026-12-28", 0.99)], "omitted": [], "url": "https://example.com"}
+    penny = report_presentation._price_block({**ev, "market:history": history})
+    assert ">1.02<" in penny and ">0.99<" in penny  # not "1" for both
     assert "Month-end closes" in html and "<svg" in html and "calc:price_drawdown" in html and "to_earnings" not in html
     # A number in a calculation's own label ("50 sessions", "52-week") is not a new number; its dates are not numbers.
     checked = narrative_checks.evidence([], rows, facts=facts)

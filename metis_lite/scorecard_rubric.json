@@ -1,4 +1,5 @@
 {
+  "hypothetical_pattern": "(?:\\b(?:if|whether) (?:we|the company|our auditor|a regulator) (?:were to|were unable to|would)|\\b(?:could|may|might|would) (?:be|have|identify|result in|constitute|lead to)|\\b(?:no|not)(?: identified)? (?:such |any |a )?(?:material weakness(?:es)?|disagreements?|related party transactions?)|\\b(?:do|does|did) not (?:depend|rely))",
   "method": {
     "business_basis": "Observed points over observed weight, given at least four financial factors.",
     "minimum_observed_fundamentals": 4,
@@ -30,7 +31,7 @@
       "capital_loss",
       "capital_stress"
     ],
-    "capital_allocation": [
+    "share_count_change": [
       "split"
     ]
   },
@@ -46,8 +47,14 @@
       ]
     },
     "profitability": {
-      "label": "Sector profitability",
-      "knots": []
+      "label": "Operating margin of three fiscal years",
+      "knots": [
+        -10,
+        0,
+        8,
+        18,
+        55
+      ]
     },
     "cash_generation": {
       "label": "Three-year free cash flow margin (general anchors)",
@@ -69,7 +76,7 @@
         -20
       ]
     },
-    "capital_allocation": {
+    "share_count_change": {
       "label": "Three-year annualized economic share dilution",
       "knots": [
         12,
@@ -154,47 +161,71 @@
     "share_repurchases": "Completed common buybacks",
     "common_income": "Common earnings"
   },
-  "operating_margin_benchmark": {
-    "benchmark_vintage": "2026-01",
-    "benchmark_url": "https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/margin.html",
-    "benchmark_field": "Pre-tax Unadjusted Operating Margin"
-  },
   "factor_notes": {
     "fifty_three_weeks": "Compared revenue on a 52-week basis over three fiscal years. Multiplied the filed 53-week revenue for {end} by 52/53. The other endpoint spans 52 weeks.",
     "lease_floor": "The displayed net debt ratio is a lower bound because additional finance leases may be owed.",
     "industrial_debt": "Uses external industrial debt and industrial cash and liquid investments. Assets equal consolidated assets less gross captive-finance assets. All net consolidation adjustments are assigned to industrial assets.",
-    "bank_payout": "Consult the separate binding CET1 requirement and buffer before interpreting payout capacity."
+    "financing_included": "Free cash flow includes the company's financing business. Equipment bought to lease to customers can count as capital spending, which lowers it.",
+    "bank_payout": "Consult the separate binding CET1 requirement and buffer before interpreting payout capacity.",
+    "latest_margin": "The operating margin of the year ended {end} alone was {margin:.1f}%.",
+    "others_money": "The balance sheet shows more than 5% of total assets as money held for or owed to others. The largest such line is “{label}”, {amount}. The general grades for profit, cash and debt do not fit such a company: that money enters its assets, debts and cash flow, and its revenue can include fees that it passes on.",
+    "section_unread": "The lines behind the filed {name} could not be read.",
+    "others_money_unknown": " So it is not known whether this company holds other people's money.",
+    "no_buyback_credit": "Buybacks earn no extra credit, so this grade cannot be above a C. {reason}",
+    "buyback_cover": "Free cash flow covered {cover}% of the dividends and buybacks of these years. Below 100% this grade cannot be above a B, and at 90% or less it cannot be above a C.",
+    "nothing_paid": "The filed cash flow statements show no dividends or buybacks.",
+    "payout_unread": "The filed cash flow statement does not settle the {name} of the year ended {end}.",
+    "cash_burn": "Three fiscal years together show an operating loss and negative free cash flow. At that yearly outflow, all cash and investments on the balance sheet of {end} last {years:.1f} years. Below two years this grade cannot be above a C, and below one year it cannot be above a D.",
+    "general_scale": "This grade uses the general scale, where a C starts at a margin of {start:g}%.",
+    "store_scale": "This grade uses the scale for {label}, where a C starts at the group's average margin of {average:g}% (NYU Stern, January 2026).",
+    "purchases": "The filings show purchases of other businesses worth about {share:.1f}% of the latest year's revenue since the first year compared began.",
+    "purchases_kept": "Growth uses reported revenue. Taking that much off the latest year would not change this letter. Part of a price, such as one paid in shares, can be missing from the amount.",
+    "sold_businesses": "Growth uses reported revenue. If the company sold a business, the loss of its sales counts as a decline.",
+    "purchases_refused": "Without that much revenue the growth letter would be {low} instead of {letter}, and the passages cited do not settle how much the businesses added, so a rule withholds the growth grade.",
+    "unsized_purchase": "The filings mention an acquisition, but not what it cost or that it was too small to matter, so a rule withholds the growth grade."
   },
-  "operating_margin_cohorts": {
-    "5331": {
-      "label": "Retail (General)",
-      "count": 23,
-      "margin": 6.8
+  "fee_businesses": {
+    "6200": "exchanges and other security and commodity services",
+    "6211": "security brokers and dealers",
+    "6282": "investment advice",
+    "6411": "insurance agents and brokers",
+    "6531": "real estate agents and managers",
+    "6794": "patent owners and franchisors"
+  },
+  "others_money": "^(?!separate account).*\\b(?:deposits?|clients?|customers?|members?|policy|policyholders?|insurance|fiduciary|clearing|performance bonds?|collateral|repurchase|loaned|(?:securities|instruments) sold|consolidated)\\b",
+  "others_money_limit": 5,
+  "cash_and_investments": "^(?!.*\\brestricted\\b).*\\b(?:cash|investments?|marketable|securities|treasury bills|time deposits)\\b",
+  "payout_lines": {
+    "dividends_paid": ["dividends", "dividend|distribution"],
+    "share_repurchases": ["buybacks", "treasury|buyback|(?:repurchase|purchase|buy|acqui|retire|redemption|redeem)\\w*\\b.*\\b(?:shares?|stock|units?)\\b|\\b(?:shares?|stock|units?)\\b.*(?:repurchase|acqui|retire|redeem)"]
+  },
+  "store_margin_scales": {
+    "53": {
+      "label": "general merchandise stores",
+      "average": 6.8,
+      "knots": [
+        -5,
+        0,
+        6.8,
+        8.8,
+        11.9
+      ]
     },
-    "5411": {
-      "label": "Retail (Grocery and Food)",
-      "count": 15,
-      "margin": 2.29
-    },
-    "3674": {
-      "label": "Semiconductor",
-      "count": 66,
-      "margin": 35.33
-    },
-    "3531": {
-      "label": "Machinery",
-      "count": 105,
-      "margin": 15.86
-    },
-    "3711": {
-      "label": "Auto & Truck",
-      "count": 33,
-      "margin": 2.32
-    },
-    "7372": {
-      "label": "Software (System & Application)",
-      "count": 309,
-      "margin": 32.98
+    "54": {
+      "label": "food stores",
+      "average": 2.29,
+      "knots": [
+        -5,
+        0,
+        2.29,
+        4.29,
+        7.29
+      ]
     }
+  },
+  "delivery_patterns": {
+    "plan": "\\b{measure}(?:,? and it is our (?:current intention|plan) to spend| (?:is|are) expected to be) \\$(?P<low>[\\d,.]+)(?: to \\$(?P<high>[\\d,.]+))? (?:in|during) fiscal (?P<year>20\\d{2})",
+    "outcome": "\\bin (?:fiscal )?(?P<year>20\\d{2}),? we spent \\$(?P<low>[\\d,.]+) on {measure}\\b",
+    "annual_amount": "\\b{measure} (?:was|were) \\$(?P<low>[\\d,.]+) (?:in|during) fiscal (?P<year>20\\d{2})"
   }
 }

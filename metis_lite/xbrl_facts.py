@@ -17,6 +17,7 @@ from typing import Any
 
 from . import share_reconciliation
 from .figures import MAGNITUDES, METRICS, _precision, cik, one_year_apart
+from .filing_types import FILING_CONCEPTS
 from .reference_data import FILING_REFERENCE
 
 AGENT = "sec_data"  # the "agent" named on figures code read from the structured data
@@ -54,7 +55,7 @@ FOREIGN_STATEMENTS = FOREIGN_ANNUALS | {"6-K"}
 
 
 def capital_direction(tag: str) -> int:
-    """Return the cash sign for a change. Issuer extensions require a matching signed statement row."""
+    """Return the cash sign for a change. A company's own tag takes its sign from the statement row instead."""
     return 1 if CHANGE_EXTENSION.fullmatch(tag) else OPERATING_CAPITAL_EFFECTS.get(tag.removeprefix("us-gaap:"), 0)
 
 
@@ -68,19 +69,8 @@ def earnings_filing(source: Mapping[str, Any], cik: str) -> bool:
     accession = source.get("accession", "")
     if source.get("form", "").removesuffix("/A") != "8-K" or not re.fullmatch(r"\d{10}-\d{2}-\d{6}", accession):
         return False
-    title = re.match(
-        r"^(?:Current report \(8-K\)|Amended current report \(8-K/A\)) filed [\d-]+ \(items ([0-9., ]+)\)",
-        source.get("title", ""),
-        re.I,
-    )
+    title = re.match(FILING_CONCEPTS["patterns"]["results_index_title"], source.get("title", ""), re.I)
     items = source.get("items") or (title[1] if title else "")
-    if not items:
-        # Legacy frozen inventories retained the primary text but omitted the SEC items field.
-        content = source.get("content", "")
-        if re.search(r"^FORM 8-K(?:/A)?[ \t]*$", content[:2500], re.I | re.M) and re.search(
-            r"^Item 2\.02[.| \t]*\s*Results of Operations and Financial Condition[. \t]*$", content, re.I | re.M
-        ):
-            items = "2.02"
     return "2.02" in re.split(r"[,\s]+", items) and bool(
         re.fullmatch(
             rf"https://www\.sec\.gov/Archives/edgar/data/0*{re.escape(cik.lstrip('0'))}/{accession.replace('-', '')}/[^/?#]+",
@@ -317,7 +307,7 @@ def statement_unit(metric: str, currency: str) -> str:
     """Return the dimension used to read, request and validate a statement metric."""
     if metric in {"diluted_shares", "basic_shares", "common_shares_outstanding", "preferred_shares"}:
         return "shares"
-    if metric in {"reported_roe", "cet1_ratio", "cet1_minimum"}:
+    if metric in {"cet1_ratio", "cet1_minimum"}:
         return "percent"
     return f"{currency}/shares" if currency and metric == "diluted_eps" else currency
 
@@ -325,14 +315,15 @@ def statement_unit(metric: str, currency: str) -> str:
 @cache
 def statement_concepts() -> dict[str, tuple[str, str]]:
     """Tag to revision metric and printed label, in the order of the filed statement."""
-    from .scorecard_inputs import BORROWING_TAGS, CAPEX_TAGS, CAPITAL_TAGS, CREDIT_TAGS, DECLARED_DIVIDEND_TAGS
+    from . import scorecard_inputs as inputs
 
     concepts: dict[str, tuple[str, str]] = {}
     for metric, tags in TAGS.items():
         for tag in tags:
             concepts.setdefault(tag, (metric, METRICS[metric]))
-    scorecard = {**CAPITAL_TAGS, **CREDIT_TAGS, **DECLARED_DIVIDEND_TAGS, **BORROWING_TAGS, **CAPEX_TAGS}
-    for tag, (metric, label) in scorecard.items():
+    groups = (inputs.CAPITAL_TAGS, inputs.CREDIT_TAGS, inputs.DECLARED_DIVIDEND_TAGS, inputs.BORROWING_TAGS,
+              inputs.CAPEX_TAGS, inputs.ACQUISITION_TAGS)  # fmt: skip
+    for tag, (metric, label) in itertools.chain.from_iterable(group.items() for group in groups):
         concepts[tag] = metric, concepts.get(tag, ("", label))[1]
     for tag, label in HELPERS.items():
         concepts[tag] = concepts.get(tag, ("", ""))[0], label

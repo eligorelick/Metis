@@ -52,19 +52,15 @@ def main() -> None:
         card = scorecard.build(company, rows, calcs, sources=sources)
         cards[ticker] = card
         entry = next(factor for factor in card["factors"] if factor["id"] == "profitability")
-        previous = old_margin(scorecard.Facts(company, rows, [])) if card["route"] == "general" else "—"
+        previous = old_margin(scorecard.Facts(company, rows, [], sources)) if card["route"] == "general" else "—"
         grade = label(entry["grade"])
         if entry["score"] is None:
             signal = entry["reason"]
         else:
-            measurement = entry.get("measurement", {})
-            sector = f" · {measurement['sector']} ({measurement['benchmark_percent']:.2f}% norm)" if measurement else ""
-            signal = f"{entry['label']} {entry['value']:.3f}%{sector} ({entry['score']:.3f} points)"
-            method = measurement.get("method", "bank profitability")
+            signal = f"{entry['label']} {entry['value']:.3f}% ({entry['score']:.3f} points)"
+            method = "bank profitability" if card["route"] == "bank" else "operating margin"
             observations.setdefault(method, []).append((entry["score"], grade))
         print(f"| {ticker} | {card['as_of']} | {previous} | {PRIOR_PROFIT_GRADES[ticker]} | {signal} | {grade} |")
-        if ticker == "COST":
-            print(f"<!-- Costco measurement {entry.get('measurement', {})} -->")
 
     print(
         "\n| Issuer | Fundamentals | Growth | Profit | Cash / credit | Balance sheet | Allocation | Moat | "

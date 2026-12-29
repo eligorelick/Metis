@@ -15,24 +15,27 @@ from .figures import Row, cik, fmt
 from .narrative_checks import (
     BLANK_CELL,
     HEADING,
+    REPEAT,
     SECTIONS,
     _display_key,
     _paragraphs,
     _review_reason,
     _units,
+    bad_headings,
     cell_where,
     check_sentence,
     evidence,
+    repeats,
+    scenarios_shown,
     style_amounts,
     typed_statement,
     unit_key,
-    values_withheld,
 )
 from .narrative_checks import MISSING as MISSING
 from .narrative_checks import check_report as check_report
 from .output_schema import STRING, array, choice, stage_instructions
 from .output_schema import record as object_schema
-from .source_records import SourceIndex
+from .source_records import SourceIndex, page_day
 from .text import normalize
 
 RULES = stage_instructions("write-report")
@@ -40,7 +43,6 @@ REPAIR_RULES = RULES + stage_instructions("writer-repair")
 SENTENCE_RULES = stage_instructions("check-sentences")
 JUDGMENT_CHECK_RULES = stage_instructions("checking-judgments")
 JUDGMENT_RULES = stage_instructions("writing-judgments")
-JUDGMENT_VERSION = 1
 SENTENCE = object_schema(text=STRING, cites=array(STRING))
 PARAGRAPH = object_schema(heading=STRING, sentences=array(SENTENCE))
 
@@ -69,7 +71,7 @@ def _grade_records(saved: Mapping[str, Any]) -> Iterator[tuple[str, str, Row]]:
         if "slots" in factor:
             record["slots"] = [
                 {**_selected(slot, "id", "reason"), "findings": [
-                    _selected(f, "id", "stance", "source", "filed", "passage", "reason")
+                    _selected(f, "id", "stance", "source", "filed", "passage", "reason", "developments")
                     for f in [*slot["findings"], *slot["adverse"]]]}
                 for slot in factor["slots"]
             ]  # fmt: skip
@@ -87,7 +89,9 @@ def judgment_context(
 ) -> dict[str, Row]:
     """Project the saved, issuer-specific code results into stable writer evidence IDs."""
     result: dict[str, Row] = {}
-    saved: Mapping[str, Any] = scorecard.load(run_dir) if score is None else score
+    saved: Mapping[str, Any] = score or {}
+    if score is None and (run_dir / scorecard.FILENAME).is_file():
+        saved = scorecard.load(run_dir)
     ticker, as_of, cutoff = company.get("ticker"), company.get("as_of"), company.get("cutoff") or company.get("as_of")
     if (
         saved.get("status") == "calculated"
@@ -97,44 +101,35 @@ def judgment_context(
         for name, label, record in _grade_records(saved):
             result["grade:" + name] = {"kind": "grade", "label": label, "record": record}
     letter = (saved.get("market") or {}).get("valuation") or {}
-    shown = letter.get("status") == "graded"  # the report hides the values when it withholds the letter
     expected = {"ticker": ticker, "report_date": as_of, "knowledge_cutoff": cutoff}
-    if any(val.get(key, value) != value for key, value in expected.items()):
+    # The report shows no scenario when it withholds the valuation letter.
+    if letter.get("status") != "graded" or any(val.get(key, value) != value for key, value in expected.items()):
         return result
     for case in ("lower", "base", "upper"):
-        outcome = (val.get("scenarios") or {}).get(case)
-        if not outcome:
+        if not (outcome := (val.get("scenarios") or {}).get(case)):
             continue
         parameters = {
             f"assumption:{name}": {
-                **_selected(assumption, "reason", "convention", "evidence_gap"),
-                **((assumption.get("cases") or {}).get(case) or {"inputs": assumption.get("evidence", [])}),
+                "reason": assumption["reason"],
+                **assumption["cases"][case],
                 "value": fmt(assumption[case], "percent"),
             }
             for name, assumption in (val.get("assumptions") or {}).items()
-            if case in assumption
         }
-        result[f"scenario:{case}"] = {
-            "kind": "scenario",
-            "case": case,
-            "label": f"{case.title()} scenario",
-            "record": {
-                **({"per_share": fmt(outcome["per_share"], "usd_per_share")} if shown else {}),
-                **_selected(outcome, "driver_delta_from_base"),
-                "assumptions": parameters,
-                "limitations": _selected(val, "method", "problems", "assumption_coverage", "market_status"),
-            },
+        effects = {
+            name: f"{'adds' if effect > 0 else 'removes'} {fmt(abs(effect), 'usd_per_share')} per share"
+            for name, effect in outcome.get("value_effects", {}).items()
+            if abs(effect) >= 0.005
         }
+        record = {
+            "per_share": fmt(outcome["per_share"], "usd_per_share"),
+            "each_input_alone_against_the_base_value": effects,
+            "assumptions": parameters,
+            "limitations": _selected(val, "method", "problems", "assumption_coverage", "market_status", "estimates"),
+        }
+        label = f"{case.title()} scenario"
+        result[f"scenario:{case}"] = {"kind": "scenario", "case": case, "label": label, "record": record}
     return result
-
-
-def draft_judgments(
-    draft: Row, run_dir: Path, company: Row, val: Row, *, score: Mapping[str, Any] | None = None
-) -> dict[str, Row]:
-    """Legacy and code-only drafts do not require writer judgment evidence."""
-    if draft.get("judgment_version") != JUDGMENT_VERSION:
-        return {}
-    return judgment_context(run_dir, company, val, score=score)
 
 
 def sentence_rules(judgments: dict[str, Row] | None = None) -> str:
@@ -150,10 +145,7 @@ def _evidence_text(cid: str, item: Row, sources: SourceIndex, *, checking: bool)
     if kind == "assumption":
         a = item["record"]
         values = ", ".join(f"{case} {value}" for case, value in item["shown"].items())
-        basis = "stated convention" if a.get("convention") else "analyst judgment"
-        return (
-            f"{cid} ({basis}): {values}. Rationale (judgment): {a.get('reason', '')}. Inputs: {a.get('evidence', [])}"
-        )
+        return f"{cid} (assumption worked out by code): {values}. Method: {a['reason']}. Inputs: {a['evidence']}"
     if kind == "calc":
         k = item["atom"]
         statement = f"{cid}: {typed_statement(item)}"
@@ -166,7 +158,7 @@ def _evidence_text(cid: str, item: Row, sources: SourceIndex, *, checking: bool)
     if source.get("kind") == "sec":
         origin = f"{source.get('title', '')}, filed {source.get('filed') or 'date unavailable'}"
     else:
-        origin = f"Web publisher: {source.get('host', '')}. Published: {source.get('published') or 'date unavailable'}"
+        origin = f"Web publisher: {source.get('host', '')}. Published: {page_day(source) or 'date unavailable'}"
     statement = typed_statement(item) or claim["text"]
     display = f" [display: {claim['display']}]" if "atom" not in item and claim.get("display") else ""
     parts = [f"{cid} | {claim.get('agent', '')} | {origin} | {statement}{display}"]
@@ -197,7 +189,7 @@ def bound_review_jobs(report: Row, bound: Row, sources: SourceIndex, digest: str
     return list(jobs.values())
 
 
-def repair_targets(draft: Row, clean: Row, ev: Row, review: Row) -> list[Row]:
+def repair_targets(draft: Row, clean: Row, ev: Row, review: Row, dropped: list[dict[str, str]]) -> list[Row]:
     """Locate deficiencies in the original draft, using the checked report as the preservation baseline."""
     baseline = {s["key"]: s for s in clean["sections"]}
     original = {s["key"]: s for s in draft["sections"]}
@@ -206,6 +198,7 @@ def repair_targets(draft: Row, clean: Row, ev: Row, review: Row) -> list[Row]:
     for key, _ in SECTIONS:
         sec = original.get(key, {})
         rendered = {unit_key(x, where) for _, x, where in _units(baseline.get(key, {}))}
+        repeated = {d["text"] for d in dropped if d["reason"] == REPEAT and d["section"] == key}  # these need no repair
 
         def add(kind: str, path: list[Any], old: Any, reason: str, *, key: str = key, **placement: Any) -> None:
             """Register the location and reason for one requested repair."""
@@ -216,9 +209,8 @@ def repair_targets(draft: Row, clean: Row, ev: Row, review: Row) -> list[Row]:
             add("paragraph", ["paragraphs", 0], {}, "The required section body is missing.")
         for path, para in _paragraphs(sec):
             sentences = para.get("sentences", [])
-            rejected = {
-                i: why for i, x in enumerate(sentences) if (why := check_sentence(x, ev) or _review_reason(verdicts, x))
-            }
+            rejected = {i: why for i, x in enumerate(sentences) if x["text"] not in repeated
+                        and (why := check_sentence(x, ev) or _review_reason(verdicts, x))}  # fmt: skip
             if not any(i not in rejected and _display_key(x) in rendered for i, x in enumerate(sentences)):
                 kind = "ending" if path == ["meaning"] else "paragraph"
                 add(kind, path, para, "No checked sentences remain here.", rejected=rejected)
@@ -227,14 +219,20 @@ def repair_targets(draft: Row, clean: Row, ev: Row, review: Row) -> list[Row]:
                 add("sentence", [*path, "sentences", i], sentences[i], reason, heading=para.get("heading", ""))
         if key == "competitors":
             continue
+        labels = {d["text"]: d["why"] for d in dropped if "why" in d and d["section"] == key}
         for t, table in enumerate(sec.get("tables", [])):
-            for r, row in enumerate(table["rows"]):
-                for i, cell in enumerate(row["cells"][1:], start=1):
+            faults = list(bad_headings(table, ev))  # the table goes with its heading, whatever its cells say
+            for path, text, reason in faults:
+                add("heading", ["tables", t, *path], text, reason, columns=table["columns"])
+            for r, row in enumerate([] if faults else table["rows"]):
+                for i, cell in enumerate(row["cells"]):
                     where = cell_where(table, row, i)
-                    if _display_key(cell, where) in rendered and not _review_reason(verdicts, cell, where):
+                    reason = check_sentence(cell, ev) or _review_reason(verdicts, cell, where)
+                    if i == 0:  # a sound cell is left alone when only its row's label failed
+                        reason = labels.get(cell["text"], "")
+                    if not reason:
                         continue
-                    reason = "The cell did not survive checking."
-                    if not cell["cites"] and BLANK_CELL.fullmatch(cell["text"].strip()):  # the writer abstained
+                    if i and not cell["cites"] and BLANK_CELL.fullmatch(cell["text"].strip()):  # the writer abstained
                         reason = "Fill only if verified evidence supplies this exact value."
                     add("cell", ["tables", t, "rows", r, "cells", i], cell, reason, where=where, row=row["cells"])
     return sorted(targets, key=lambda target: target["kind"] not in ("ending", "paragraph"))
@@ -251,6 +249,8 @@ def apply_repairs(draft: Row, baseline: Row, targets: list[Row], repairs: Row) -
     proposed: set[str] = set()
     for target in targets:
         fragment = repairs.get(target["id"])
+        if fragment and target["kind"] == "heading" and fragment["heading"]:  # the new wording may come in either field
+            fragment = {**fragment, "sentences": [{"text": fragment["heading"], "cites": []}]}
         if not fragment or not fragment["sentences"]:
             continue
         key = target["section"]
@@ -267,6 +267,8 @@ def apply_repairs(draft: Row, baseline: Row, targets: list[Row], repairs: Row) -
             continue
         else:
             value = fragment["sentences"][0]
+        if target["kind"] == "heading":
+            value = value["text"]
         if target["kind"] == "cell" and (not value["cites"] or BLANK_CELL.fullmatch(value["text"].strip())):
             continue
         proposed.update(_display_key(x, target.get("where", "")) for x in fragment["sentences"])
@@ -285,11 +287,13 @@ def apply_repairs(draft: Row, baseline: Row, targets: list[Row], repairs: Row) -
 
 
 def retain_verified(draft: Row, patched: Row, before: Row, after: Row) -> Row:
-    """Reject a section's patch if it displaces checked prose or cells through a structural check."""
+    """Reject a section's patch if it displaces checked prose or cells, unless new prose holds what it displaced."""
 
-    def units(section: Row) -> Counter[tuple[str, str]]:
-        """Count checked units by content and placement within a section."""
-        return Counter((k, unit_key(x, where)) for k, x, where in _units(section) if x["cites"] and k != HEADING)
+    def units(section: Row) -> Counter[tuple[str, str, str]]:
+        """Count checked units by kind, placement and wording within a section."""
+        return Counter(
+            (k, unit_key(x, where), x["text"]) for k, x, where in _units(section) if x["cites"] and k != HEADING
+        )
 
     prior = {s["key"]: units(s) for s in before["sections"]}
     current = {s["key"]: units(s) for s in after["sections"]}
@@ -297,11 +301,19 @@ def retain_verified(draft: Row, patched: Row, before: Row, after: Row) -> Row:
     result = []
     for sec in patched["sections"]:
         survived = current.get(sec["key"], Counter())
-        if survived and not prior.get(sec["key"], Counter()) - survived:
+        lost = prior.get(sec["key"], Counter()) - survived
+        prose = [text for kind, _, text in survived if kind == "paragraph"]
+        if survived and all(kind == "paragraph" and any(repeats(text, x) for x in prose) for kind, _, text in lost):
             result.append(sec)
         elif sec["key"] in originals:
             result.append(originals[sec["key"]])
     return {**draft, "sections": result}
+
+
+def _run_writer(run_dir: Path, name: str, **options: Any) -> agents.RunResult:
+    """Run a writing stage, which gets its evidence in the prompt: no tools and an empty working folder."""
+    folders = {"cwd": run_dir / "check" / "empty", "log_dir": run_dir / "agents" / "logs"}
+    return agents.run_stage(run_dir, "writing", name, tools=[], max_budget=10.00, **folders, **options)
 
 
 def request_repairs(
@@ -317,19 +329,8 @@ def request_repairs(
         + "\nComplete missing paragraphs first. For endings, connect cited facts in qualitative prose.\nRepair slots:\n"
         + json.dumps(slots, ensure_ascii=False)
     )
-    res = agents.run_stage(
-        run_dir,
-        "writing",
-        "writer-repair",
-        prompt=prompt,
-        system_prompt=REPAIR_RULES,
-        schema=output,
-        cwd=run_dir / "check" / "empty",
-        log_dir=run_dir / "agents" / "logs",
-        tools=[],
-        max_turns=4,
-        max_budget=10.00,
-        timeout=30 * 60,
+    res = _run_writer(
+        run_dir, "writer-repair", prompt=prompt, system_prompt=REPAIR_RULES, schema=output, max_turns=4, timeout=30 * 60
     )
     agents.require_meter(res, record)
     log("  " + res.line())
@@ -357,13 +358,11 @@ def task(company: Row, claims: list[Row], calcs: list[Row],
         lines.append("Named rivals (ticker | name | how named | claim):")
         lines.extend(f"- {r['ticker'] or '-'} | {r['name']} | {r['basis']} | {r['claim']}" for r in rivals)
     lines.append(f"Valuation method (judgment): {val.get('method', '')}.")
-    if val.get("research_only"):
+    if not scenarios_shown(judgments):
+        reasons = val.get("problems") or [val.get("research_only") or "the valuation letter is withheld."]
         lines.append(
-            "Research-only report. Discuss verified operating evidence without a per-share valuation. "
-            + val["research_only"]
+            "Valuation not available, so describe no scenario and state no value per share: " + "; ".join(reasons)
         )
-    if reasons := val.get("problems") or values_withheld(judgments) and ["the valuation letter is withheld."]:
-        lines.append("Valuation not available, so state no value per share: " + "; ".join(reasons))
     return "\n".join(lines) + "\n"
 
 
@@ -378,12 +377,10 @@ def write(run_dir: Path, company: Row, claims: list[Row], calcs: list[Row],
     if out.exists() and json.loads(out.read_text(encoding="utf-8")).get("input_sha") == key:
         return None  # the saved draft was written from exactly this evidence
     (run_dir / "check" / "empty").mkdir(parents=True, exist_ok=True)
-    res = agents.run_stage(run_dir, "writing", "writer", prompt=prompt,
-                            system_prompt=RULES, schema=schema(), cwd=run_dir / "check" / "empty",
-                            log_dir=run_dir / "agents" / "logs", tools=[], max_turns=6, max_budget=10.00,
-                            timeout=60 * 60)  # fmt: skip
+    res = _run_writer(
+        run_dir, "writer", prompt=prompt, system_prompt=RULES, schema=schema(), max_turns=6, timeout=60 * 60
+    )
     log("  " + res.line())
     if res.ok:
-        marker = {"judgment_version": JUDGMENT_VERSION} if judgments else {}
-        verify.write_json(out, {"input_sha": key, **res.output, **marker})
+        verify.write_json(out, {"input_sha": key, **res.output})
     return res

@@ -15,8 +15,6 @@ from pathlib import Path
 from typing import Any, TypeGuard
 
 from . import claude_transport, codex_auth, codex_transport, provider_auth, run_settings, web
-from .run_settings import FABLE as FABLE
-from .run_settings import OPUS as OPUS
 
 
 @dataclass
@@ -49,7 +47,7 @@ class RunResult:
         """Format this stage's elapsed time, model, metered cost and result for the log."""
         state = "ok" if self.ok else f"FAILED ({self.error[:120]})"
         price = cost_label(self.cost_usd)
-        return f"{self.name}: {self.seconds / 60:.1f} min, {price} list price, {self.model}, {state}"
+        return f"{self.name}: {self.seconds / 60:.1f} min, {price} at list prices, {self.model}, {state}"
 
     def to_json(self) -> dict[str, Any]:
         """Return this stage's usage record without its structured output."""
@@ -61,7 +59,7 @@ MISSING_USAGE = "Provider usage is unknown."
 
 def cost_label(cost: float | None) -> str:
     """Format the USD cost for display, including an unknown cost."""
-    return "Unknown" if cost is None else f"${cost:.2f}"
+    return "an unknown amount" if cost is None else f"${cost:.2f}"
 
 
 def total_cost(entries: list[dict[str, Any]]) -> float | None:
@@ -125,9 +123,7 @@ def require_history(run_dir: Path, *, resume: bool = False) -> list[dict[str, An
         reader_policy = saved.get("filing_reader") if row.get("validation_stage") == "filing_reader" else None
         role = "checker" if str(row.get("name", "")).endswith("checker") else "reader"
         if reader_policy and role in reader_policy:
-            from . import reader_provider
-
-            choice = {**reader_policy[role], "provider": reader_provider.role_provider(reader_policy, role)}
+            choice = {**reader_policy[role], "provider": run_settings.role_provider(reader_policy, role)}
         if choice.get("provider") == "codex":
             # a stage moved to another model after a usage limit keeps rows from each model it ran on
             allowed = (

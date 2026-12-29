@@ -117,12 +117,10 @@ class FilingDocument(HTMLParser):
             self.open_facts.append((len(self.parts), attributes))
         if self.physical_rows and tag == "a" and (href := attributes.get("href")):
             self.links.add(href)
-        if not self.physical_rows and tag == "tr":
+        if tag == ("table" if self.physical_rows else "tr"):
             self._finish_block()
-            self.tables.append(_Table())
-        elif self.physical_rows and tag == "table":
-            self._flush()
-            self.lines.append("[table]")
+            if self.physical_rows:
+                self.lines.append("[table]")
             self.tables.append(_Table())
         elif tag in CELL_TAGS and self.tables:
             if self.physical_rows:
@@ -229,6 +227,8 @@ def wrap(line: str) -> list[str]:
 def html_to_text(raw: str) -> str:
     """Convert the supplied HTML into readable text with table rows."""
     raw = re.sub(r"<ix:header>.*?</ix:header>", " ", raw, flags=re.S | re.I)
+    end = raw.rfind(">") + 1  # tags that are never closed after this point would take the parser hours
+    raw = raw[:end] + re.split(r"<(?=[a-zA-Z/!])", raw[end:], maxsplit=1)[0]
     parser = FilingDocument(physical_rows=False)
     parser.feed(raw)
     return html.unescape(parser.finish())
@@ -289,11 +289,15 @@ def parse_number(text: str) -> float | None:
     return -v if neg else v
 
 
+def name_pattern(name: str) -> str:
+    """Match a company name whatever punctuation a filing prints between its words."""
+    return r"\b" + r"[^\w\n]{0,3}".join(map(re.escape, re.findall(r"\w+", name))) + r"\b"
+
+
 def display_name(name: str, filing: str = "") -> str:
     """Write an SEC company name the way its own filing most often does, else with conventional capitals."""
     name = re.sub(r"\s*/[A-Z]{2,}/?$", "", name.strip())
-    words = r"[^\w\n]{0,3}".join(map(re.escape, re.findall(r"\w+", name)))
-    written = [s for s in re.findall(rf"\b{words}\b\.?", filing, re.I) if s not in (s.upper(), s.lower())]
+    written = [s for s in re.findall(rf"{name_pattern(name)}\.?", filing, re.I) if s not in (s.upper(), s.lower())]
     if written or name != name.upper():
         return max(written, key=written.count) if written else name
     small = ("OF", "AND", "THE", "FOR")

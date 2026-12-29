@@ -5,23 +5,15 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Iterator, Mapping
-from pathlib import Path
 from typing import Any, TypeVar
 
-from .figures import filed_authority
 from .reader_ixbrl import decode_number, parse_document
-from .sec import _read_index
 
 T = TypeVar("T")
 FactKey = tuple[str, str, str]
 Fact = dict[str, Any]
 EPS_TAGS = ("NetIncomeLoss", "WeightedAverageNumberOfSharesOutstandingBasic", "EarningsPerShareBasic")
 _EPS_TAGS = {f"us-gaap:{tag}" for tag in EPS_TAGS}
-
-
-def annual_years(cells: list[str]) -> list[str]:
-    """Recognize an exact row of fiscal-year labels."""
-    return cells if all(re.fullmatch(r"(?:19|20)\d\d", cell) for cell in cells) else []
 
 
 def table_rows(root: ET.Element) -> Iterator[list[ET.Element]]:
@@ -140,59 +132,3 @@ def _filing_facts(root: ET.Element, namespaces: dict[str, str]) -> list[Fact]:
             exponent=exponent, decimals=e.get("decimals", ""), row_text="",
         ) | details.get(e, {}))  # fmt: skip
     return facts
-
-
-def reported_returns(run: Path, items: list[dict[str, Any]]) -> None:
-    """Add reported return figures parsed directly from the saved filings."""
-    annual = {
-        i["period_end"][:4]: i
-        for i in items
-        if i.get("period_type") == "fiscal_year"
-        and i.get("period_start")
-        and not i.get("company")
-        and i.get("status", "kept") == "kept"
-        and not i.get("incompatible")
-    }
-    sources = {s["id"]: s for s in _read_index(run)}
-    seen = set()
-    for p in sorted((run / "sources/sec").glob("10-K_*_item-*.txt"), reverse=True):
-        source = p.relative_to(run).as_posix()
-        meta: Mapping[str, Any] = sources.get(source, {})
-        years: list[str] = []
-        for line in p.read_text("utf8").splitlines():
-            cells = [c.strip() for c in line.split("|")]
-            if len(cells) < 2:
-                years = []
-            elif columns := annual_years(cells):
-                years = columns
-            elif (
-                re.fullmatch(r"return on average common (?:shareholders. )?equity", cells[0], re.I)
-                and len(cells) == len(years) + 1
-            ):
-                for year, cell in zip(years, cells[1:], strict=True):
-                    base = annual.get(year)
-                    if not base or year in seen or not re.fullmatch(r"-?\d+(?:\.\d+)?%?", cell):
-                        continue
-                    seen.add(year)
-                    printed = cell.rstrip("%")
-                    number = float(printed)
-                    basis = "reported return on average common equity"
-                    authority = filed_authority(
-                        cik=str(base["issuer"]), metric="reported_roe", basis=basis,
-                        start=base["period_start"], end=base["period_end"],
-                        filed=meta.get("filed", ""), accession=meta.get("accession", ""),
-                        unit="percent", scale="units", value=number, source=source, passage=line,
-                    )  # fmt: skip
-                    if authority:
-                        authority["column"] = year
-                    items.append({
-                        **({"authority": authority} if authority else {}),
-                        **{k: base[k] for k in ("issuer", "period_start", "period_end", "period_type", "company")},
-                        "id": "filing.roe_" + year, "agent": "filing", "type": "figure", "question": "figures",
-                        "metric": "reported_roe", "definition": basis, "sign_convention": "as printed",
-                        "value": printed, "number": number, "scale": "units", "unit": "percent", "currency": "",
-                        "filing": p.name, "filed": p.name.split("_")[1], "source": source, "source_kind": "sec",
-                        "passage": line, "context": " | ".join(years),
-                        "status": "kept", "checker": "code, filing row and year column",
-                        "text": f"Reported return on average common equity in {year} was {printed}%.",
-                    })  # fmt: skip

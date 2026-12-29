@@ -39,35 +39,17 @@ def test_report_defaults_are_validated():
         raise AssertionError("invalid effort accepted")
 
 
-@pytest.mark.parametrize(
-    "case,checker,enabled",
-    [
-        ("both", "gpt-6.2-astra", True),
-        ("claude", "claude-opus-5-5", False),
-        ("codex", "gpt-6.2-sol", True),
-        ("none", "claude-opus-5-5", False),
-    ],
-)
-def test_automatic_routes_follow_sign_in_and_calibration(case, checker, enabled, monkeypatch):
-    monkeypatch.setattr(
-        run_settings,
-        "FILING_MODELS",
-        {
-            "both": (run_settings.OPUS, "gpt-6.2-astra"),
-            "claude": None,
-            "codex": ("gpt-6.2-astra", "gpt-6.2-sol"),
-        },
-    )
-    plan = run_settings.initial({}, case)
-    assert plan["report"]["checking"]["model"] == checker
-    assert ("filing_reader" in plan) == enabled
-    if enabled:
-        assert plan["filing_reader"]["checker"]["model"] == checker
-    if case == "both":
-        assert run_settings._billing(plan) == {"claude": "claude-subscription", "codex": "chatgpt"}
-    assert plan["report"]["research"]["model"] == ("gpt-6.2-astra" if case == "codex" else run_settings.OPUS)
-    assert plan["report"]["writing"]["model"] == ("gpt-6.2-sol" if case == "codex" else run_settings.FABLE)
-    assert "filing_reader" not in run_settings.initial({"filing_reader_mode": "disabled"}, case)
+def test_default_plan_and_a_filing_pair_on_two_subscriptions():
+    plan = run_settings.initial({})
+    models = (run_settings.OPUS, run_settings.FABLE, run_settings.OPUS)
+    assert [plan["report"][stage]["model"] for stage in run_settings.STAGES] == list(models)
+    assert run_settings._billing(plan) == {"claude": "claude-subscription"}
+    pair = {**run_settings.reader_default(), "checker_provider": "codex"}
+    pair["checker"] = {"model": "gpt-6.2-astra", "effort": "low"}
+    mixed = run_settings.initial({"filing_reader": pair})
+    assert mixed["filing_reader"] == pair
+    assert run_settings._billing(mixed) == {"claude": "claude-subscription", "codex": "chatgpt"}
+    assert "filing_reader" not in run_settings.initial({"filing_reader": pair, "filing_reader_mode": "disabled"})
 
 
 def test_retired_saved_choice_cannot_silently_replace_a_provider():
@@ -133,9 +115,9 @@ def test_claude_only_actual_research_writer_and_checker(fake_clis, tmp_path, mon
     monkeypatch.setenv("OPENAI_IDENTITY_TOKEN_FILE", "synthetic-path")
     monkeypatch.setenv("FMP_API_KEY", "synthetic-fmp")
     report = run_settings.defaults()
-    report["research"].update(model=agents.OPUS, effort="medium")
-    report["writing"].update(model=agents.FABLE, effort="low")
-    report["checking"].update(provider="claude", model=agents.OPUS, effort="high")
+    report["research"].update(model=run_settings.OPUS, effort="medium")
+    report["writing"].update(model=run_settings.FABLE, effort="low")
+    report["checking"].update(provider="claude", model=run_settings.OPUS, effort="high")
     run = tmp_path / "report"
     snapshot(run, report, {"claude": "claude-subscription"})
     (run / "sources").mkdir()
@@ -159,9 +141,9 @@ def test_claude_only_actual_research_writer_and_checker(fake_clis, tmp_path, mon
     launches = [row["args"] for row in rows if "--print" in row["args"]]
     assert len([row for row in rows if row["args"][:2] == ["auth", "status"]]) == 2 * len(launches)
     assert [(args[args.index("--model") + 1], args[args.index("--effort") + 1]) for args in launches] == [
-        (agents.OPUS, "medium"),
-        (agents.FABLE, "low"),
-        (agents.OPUS, "high"),
+        (run_settings.OPUS, "medium"),
+        (run_settings.FABLE, "low"),
+        (run_settings.OPUS, "high"),
     ]
     assert "--mcp-config" in launches[0]
     for log in run.rglob("*.err"):
@@ -208,7 +190,7 @@ def test_app_resume_pins_settings_and_billing(fake_clis, tmp_path, monkeypatch):
 
     a = app.App(tmp_path, tmp_path / "settings.json")
     plan = run_settings.defaults()
-    plan["checking"].update(provider="claude", model=agents.OPUS, effort="low")
+    plan["checking"].update(provider="claude", model=run_settings.OPUS, effort="low")
     assert not a.save_settings({"report": plan, "name": "Original", "email": "original@example.com"})
     real_popen = app.subprocess.Popen
     contacts = []
@@ -254,7 +236,7 @@ def test_research_pipeline_keeps_exact_citations(fake_clis, tmp_path, monkeypatc
 
     run = tmp_path / "report"
     plan = run_settings.defaults()
-    plan["checking"].update(provider="claude", model=agents.FABLE)
+    plan["checking"].update(provider="claude", model=run_settings.FABLE)
     billing = {"claude": "claude-subscription"}
     snapshot(run, plan, billing)
     source = "sources/sec/10-K_item-1.txt"
@@ -313,16 +295,14 @@ def test_research_pipeline_keeps_exact_citations(fake_clis, tmp_path, monkeypatc
     assert {row["provider"] for row in rows} == set(billing)
 
 
-def test_fable_checks_filing_figures_but_never_every_sentence(monkeypatch):
-    monkeypatch.setitem(run_settings.FILING_MODELS, "claude", (run_settings.OPUS, run_settings.FABLE))
-    plan = run_settings.initial({}, "claude")
+def test_fable_checks_filing_figures_but_never_every_sentence(claude_reader_pair):
+    plan = run_settings.initial({})
     assert plan["filing_reader"]["checker"]["model"] == run_settings.FABLE
     assert plan["report"]["checking"]["model"] == run_settings.OPUS
     assert plan["report"]["writing"]["model"] == run_settings.FABLE
 
 
-def test_automatic_claude_filing_reader_avoids_fable_when_report_does(monkeypatch):
-    monkeypatch.setitem(run_settings.FILING_MODELS, "claude", (run_settings.OPUS, run_settings.FABLE))
+def test_automatic_claude_filing_reader_avoids_fable_when_report_does(claude_reader_pair):
     report = {
         "research": {"provider": "claude", "model": run_settings.OPUS, "effort": "high"},
         "writing": {"provider": "claude", "model": run_settings.OPUS, "effort": "high"},
@@ -395,7 +375,7 @@ def test_a_started_report_can_move_one_stage_to_another_model_of_the_same_subscr
     # When one model reaches its own usage limit, an unfinished report can finish its stages on another.
     with pytest.raises(ValueError, match="hasn't started"):
         run_settings.switch_model(tmp_path, "research", run_settings.SONNET)
-    policy = run_settings.reader_default("claude")
+    policy = run_settings.reader_default()
     run_settings.write(tmp_path / run_settings.SNAPSHOT, {
         "report": run_settings.defaults(), "billing": {"claude": "claude-subscription"},
         "edgar_contact": "Example test@example.com", "filing_reader": policy,

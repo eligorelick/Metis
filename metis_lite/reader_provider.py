@@ -10,8 +10,9 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any
 
 from . import (
     agents,
@@ -24,37 +25,8 @@ from . import (
 from .claude_transport import unique_json as _read_json
 from .reader_inventory import canonical as _json
 from .reader_inventory import json_digest as _digest
+from .run_settings import ROLES, role_provider
 from .text import normalize
-
-Role = Literal["reader", "checker"]
-Provider = Literal["claude", "codex"]
-
-
-def role_provider(policy: Mapping[str, Any], role: str) -> Provider:
-    """Resolve each filing role while accepting legacy one-provider policies."""
-    provider = policy.get("checker_provider", policy["provider"]) if role == "checker" else policy["provider"]
-    if provider not in ("claude", "codex"):
-        raise ValueError("Choose a supported subscription for each filing role.")
-    return cast(Provider, provider)
-
-
-def validate_policy(policy: Any) -> dict[str, Any]:
-    """Validate independent, distinct filing models at low effort."""
-    if (
-        not isinstance(policy, dict)
-        or set(policy) - {"provider", "checker_provider", *ROLES}
-        or not {"provider", *ROLES} <= set(policy)
-    ):
-        raise ValueError("Choose providers and models for both filing roles.")
-    for role in ROLES:
-        provider = role_provider(policy, role)
-        choice = policy[role]
-        if not isinstance(choice, dict) or choice.keys() != {"model", "effort"} or choice["effort"] != "low":
-            raise ValueError("Filing roles require a model at low effort.")
-        run_settings.validate_choice(role, {**choice, "provider": provider})
-    if policy["reader"]["model"] == policy["checker"]["model"]:
-        raise ValueError("Reader and checker require distinct models.")
-    return policy
 
 
 class ReaderProviderError(ValueError):
@@ -77,9 +49,7 @@ _REPORT_ENVIRONMENT: ContextVar[Mapping[str, str] | None] = ContextVar("reader_r
 _ON_DONE: ContextVar[Callable[[agents.RunResult], None] | None] = ContextVar("reader_on_done", default=None)
 
 
-def record_usage(callback: Callable[[agents.RunResult], None] | None) -> AbstractContextManager[None]:
-    """Record fresh filing-reader attempts alongside ordinary report stage usage."""
-    return provider_auth.scoped(_ON_DONE, callback)
+record_usage = partial(provider_auth.scoped, _ON_DONE)  # counts fresh reader attempts with the report's own usage
 
 
 def _object(value: Any) -> dict[str, Any]:
@@ -116,7 +86,6 @@ def _environment() -> dict[str, str]:
 
 
 TIMEOUT = 240
-ROLES: tuple[Role, Role] = ("reader", "checker")
 SYSTEM = output_schema.stage_instructions("statement-reader")
 _TEXT = output_schema.STRING
 SCHEMA = output_schema.record(answers=output_schema.array(output_schema.record(
@@ -240,7 +209,7 @@ class _Batch:
         self.requests = {q["id"]: bool(q.get("components")) for q in packet["requests"]}
         self.key = _digest([SYSTEM, SCHEMA, self.prompt, policy])
 
-    def answers(self, role: Role, output: Any, usage: dict[str, int] | None) -> list[Answer]:
+    def answers(self, role: str, output: Any, usage: dict[str, int] | None) -> list[Answer]:
         """Parse unique signed transcriptions for each requested measure or component."""
         try:
             if isinstance(output, str):
@@ -271,7 +240,7 @@ class _Batch:
         ]  # fmt: skip
 
 
-def _saved(path: Path, batch: _Batch, role: Role) -> dict[str, Any]:
+def _saved(path: Path, batch: _Batch, role: str) -> dict[str, Any]:
     sealed = _object(_read_json(path.read_text(encoding="utf-8")))
     record = _object(sealed.get("record"))
     if (
@@ -292,7 +261,7 @@ def _saved(path: Path, batch: _Batch, role: Role) -> dict[str, Any]:
     return record
 
 
-def _pin(root: Path, provider: Provider, identity: str, *, fresh: bool = False) -> None:
+def _pin(root: Path, provider: str, identity: str, *, fresh: bool = False) -> None:
     path = root / f"account-{provider}.json"
     if fresh and not path.exists():
         run_settings.write(path, {"account": identity}, immutable=True)
@@ -300,7 +269,7 @@ def _pin(root: Path, provider: Provider, identity: str, *, fresh: bool = False) 
         raise SubscriptionStop("The issuer's filing reader subscription account changed.")
 
 
-def _generate(run: Path, state: Path, batch: _Batch, role: Role) -> dict[str, Any]:
+def _generate(run: Path, state: Path, batch: _Batch, role: str) -> dict[str, Any]:
     account = ""
     provider = role_provider(batch.policy, role)
 

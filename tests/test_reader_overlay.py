@@ -228,11 +228,14 @@ def test_primary_binding_withholds_disagreement_and_reopens_archived_answers(tmp
     monkeypatch.setattr(reader_provider.agents, "run_provider", run)
     if case.startswith("codex"):
         catalog = {"codex-one": ["low"], "codex-two": ["low", "high"]}
-        policy = run_settings.initial({"report": run_settings.defaults("codex")}, catalog)["filing_reader"]
+        choice = {"provider": "codex", "model": "codex-one", "effort": "high"}
+        policy = run_settings.initial({"report": dict.fromkeys(run_settings.STAGES, choice)}, catalog)["filing_reader"]
         if case == "codex-claude":
             policy.update(checker_provider="claude", checker={"model": run_settings.OPUS, "effort": "low"})
     else:
-        policy = run_settings.reader_default(case)
+        policy = run_settings.reader_default()
+        if case == "both":
+            policy.update(checker_provider="codex", checker={"model": "gpt-6.2-astra", "effort": "low"})
     monkeypatch.setattr(run_settings, "snapshot", lambda _: {"filing_reader": policy})
     first = pipeline.own_figures(original)
     _, _, sources = pipeline._reader_figures(tmp_path, company, original, first, [], {}, {}, lambda _: None)
@@ -278,7 +281,7 @@ def test_primary_binding_withholds_disagreement_and_reopens_archived_answers(tmp
 
 def test_judgment_evidence_cannot_restore_a_pruned_calculation(tmp_path, monkeypatch):
     run = saved_run(tmp_path)
-    draft = {"input_sha": "synthetic", "sections": [], "judgment_version": pipeline.writer.JUDGMENT_VERSION}
+    draft = {"input_sha": "synthetic", "sections": []}
     verify.write_json(run / "writer.json", draft)
     claim = {"id": "tampered"}
     verify.write_json(run / "valuation.json", {"calcs": [claim]})
@@ -295,7 +298,7 @@ def test_judgment_evidence_cannot_restore_a_pruned_calculation(tmp_path, monkeyp
         return run
 
     monkeypatch.setattr(pipeline.writer, "evidence", evidence)
-    monkeypatch.setattr(pipeline.writer, "draft_judgments", lambda *a, **k: {"grade:business": {"label": "Business"}})
+    monkeypatch.setattr(pipeline.writer, "judgment_context", lambda *a, **k: {"grade:business": {"label": "Business"}})
     monkeypatch.setattr(pipeline, "_bind_layout_evidence", bind)
     monkeypatch.setattr(pipeline, "_publish_report", publish)
     assert pipeline.layout(run) == run
@@ -318,8 +321,14 @@ def test_a_passing_file_error_at_start_does_not_stop_the_reader_for_good(tmp_pat
         reader.check_stop(tmp_path, verify_existing=True)
     assert not (tmp_path / ".reader-stop.json").exists()
     reader.check_stop(tmp_path, verify_existing=True)  # the next start reads the archive again
+
     # A subscription stop is still kept for every later start.
-    reader._error(tmp_path, reader_provider.SubscriptionStop("The included usage limit was reached."))
+    def stop(run, company, *, generate):
+        raise reader_provider.SubscriptionStop("The included usage limit was reached.")
+
+    monkeypatch.setattr(reader, "_replay", stop)
+    with pytest.raises(reader.ReaderOverlayError, match="limit was reached"):
+        reader.read_inputs(tmp_path, {}, [], {})
     with pytest.raises(reader.ReaderOverlayError, match="previously stopped"):
         reader.check_stop(tmp_path, verify_existing=True)
 
@@ -357,18 +366,6 @@ def test_resumable_reader_error_does_not_brick_run_and_legacy_limit_recovers(tmp
         reader.read_inputs(tmp_path, {}, [], {})
     assert not (tmp_path / ".reader-stop.json").exists() and not (tmp_path / reader.DECISIONS).exists()
     assert reader.read_inputs(tmp_path, {}, [], {})[0] == []
-
-    # An existing run bricked by the legacy included-limit stop recovers automatically on resume.
-    legacy = {
-        "fatal": "Claude reported an included usage limit.",
-        "provider_stop": True,
-        "subscription_stop": True,
-    }
-    run_settings.write(tmp_path / ".reader-stop.json", legacy)
-    run_settings.write(tmp_path / reader.DECISIONS, legacy)
-    assert reader.legacy_limit_stop(tmp_path)
-    reader.check_stop(tmp_path)
-    assert not (tmp_path / ".reader-stop.json").exists() and not (tmp_path / reader.DECISIONS).exists()
 
 
 def test_a_figure_one_reader_located_and_the_filing_tag_seconded_is_attributed_that_way():

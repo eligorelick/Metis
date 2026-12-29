@@ -45,11 +45,6 @@ def payload(rows, *, symbol="COST", exchange="NMS", type_="EQUITY", splits=(), d
     return BytesIO(json.dumps({"chart": {"result": [result], "error": None}}).encode())
 
 
-@pytest.fixture(autouse=True)
-def no_independent_capitalization(monkeypatch):
-    monkeypatch.setattr(market_yahoo, "quarterly_cap", lambda *_: None)
-
-
 @pytest.mark.parametrize(
     "change",
     [
@@ -251,6 +246,23 @@ def test_yahoo_split_basis_uses_absolute_instants_during_fall_back(monkeypatch):
         assert chart.on_basis(10, market_yahoo.cutoff({"as_of": cutoff})) == expected
 
 
+@pytest.mark.parametrize("named", ["CBOE", "Cboe BZX", "CboeBZX"])
+def test_a_company_listed_on_the_cboe_exchange_gets_its_prices(tmp_path, monkeypatch, named):
+    rows = [("2023-06-13", 33, 33), ("2023-06-14", 34, 34)]
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: payload(rows, exchange="BTS"))
+    listed = dict(VALUATION["shares"], common_listings=[{"symbol": "COST", "exchange": named, "class": "common"}])
+    company = {**COMPANY, "exchanges": [named]}
+    assert market._filed_venue_matches("COST", listed, "BATS")
+    assert market.scorecard_price(tmp_path, company, VALUATION)["price"] == 34.0
+
+
+def test_a_company_without_a_filed_share_count_keeps_its_closes_and_says_what_is_left_out(tmp_path, monkeypatch):
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: payload([("2023-06-14", 34, 34)]))
+    price, history = market.snapshot(tmp_path, COMPANY, {"research_only": "No model."}, materialize=True)
+    assert [row["price"] for row in history] == [34.0]
+    assert price["error"] == "No filed share count could be matched to the close, so the market value is left out."
+
+
 def test_market_snapshot_undoes_future_splits_and_preserves_ex_date_basis(tmp_path, monkeypatch):
     requests = []
 
@@ -338,12 +350,19 @@ def test_yahoo_failure_preserves_reason_without_sensitive_data(tmp_path, monkeyp
     assert json.loads((tmp_path / "market_history.json").read_bytes()) == []
 
 
+def test_a_ticker_that_the_sec_lists_without_an_exchange_gets_a_reason(tmp_path):
+    company = {**COMPANY, "exchanges": [None]}  # as for 144 tickers in the SEC's list of December 2026
+    assert (
+        "could not be matched to a supported exchange" in market.scorecard_price(tmp_path, company, VALUATION)["error"]
+    )
+
+
 def test_default_and_approved_release_use_yahoo(tmp_path, monkeypatch):
     monkeypatch.delenv("METIS_MARKET_SOURCE", raising=False)
     assert run_settings.initial({"edgar_contact": "Fixture"})["market_source"] == "yahoo"
     directory = release_validation._pin(tmp_path, {"general": "COST", "bank": "JPM"}, "general", "Fixture")
     assert run_settings.snapshot(directory)["market_source"] == "yahoo"
-    assert market.release_disabled(directory)
+    assert run_settings.snapshot(directory)["validation_policy"] == run_settings.VALIDATION_POLICY
     assert market.automatic_source(directory, COMPANY) == "yahoo"
 
 
@@ -409,41 +428,18 @@ def test_versioned_beta_uses_one_chart_per_symbol_and_replays(tmp_path, monkeypa
     assert calls == ["COST", "SPY"]
 
 
-@pytest.mark.parametrize("final_error", [False, True])
-def test_legacy_beta_receipts_replay_without_refresh(tmp_path, monkeypatch, final_error):
-    from metis_lite.market_metrics import _usable_beta
-
-    day = dt.date(2023, 6, 9)
-    ends = [day - dt.timedelta(weeks=i) for i in reversed(range(52))]
-    observations = [
-        dict(
-            start_date=(end - dt.timedelta(weeks=1)).isoformat(),
-            date=end.isoformat(),
-            stock_return=2 * (-1) ** index / 100,
-            benchmark_return=(-1) ** index / 100,
-        )
-        for index, end in enumerate(ends)
-    ]
-    date = "2023-06-13"
+def test_a_beta_saved_by_an_older_estimator_is_refused_and_kept(tmp_path, monkeypatch):
+    identity = {k: COMPANY[k] for k in ("ticker", "cik", "as_of")}
+    date = VALUATION["valuation_date"]
     record = dict(
-        market_source="yahoo",
-        ticker="COST",
-        cik="909832",
-        model_date=date,
-        as_of=COMPANY["as_of"],
-        cutoff=COMPANY["as_of"],
+        identity, cik=str(COMPANY["cik"]), market_source="yahoo", model_date=date, cutoff=COMPANY["as_of"], raw=2
     )
-    if final_error:
-        record.update(error="Yahoo Finance SPY returns have no variation for a beta estimate.")
-    else:
-        record.update(raw=2, end=day.isoformat(), weeks=52, index="SPY", source="legacy", observations=observations)
     path = tmp_path / "yahoo-beta.json"
     path.write_text(json.dumps(record), encoding="utf-8")
     saved = path.read_bytes()
     monkeypatch.setattr(market_yahoo, "_open", lambda *args, **kwargs: pytest.fail("archived evidence refreshed"))
-    assert market.model_beta(tmp_path, COMPANY, date, cached_only=True) == record
-    assert "error" in market.model_beta(tmp_path, COMPANY, date)
-    assert _usable_beta(record, date) is not final_error
+    for cached_only in (True, False):
+        assert "older estimator" in market.model_beta(tmp_path, COMPANY, date, cached_only=cached_only)["error"]
     assert path.read_bytes() == saved
 
 

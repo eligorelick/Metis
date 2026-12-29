@@ -5,7 +5,15 @@ from datetime import date
 import pytest
 from test_calc import fig
 
-from metis_lite import market, report, report_presentation, scenario_model, scorecard, valuation, verify
+from metis_lite import (
+    market,
+    report_presentation,
+    report_valuation,
+    scenario_model,
+    scorecard,
+    valuation,
+    verify,
+)
 from metis_lite.assumptions import DRIVERS, LONG_RUN, REINVESTMENT, SCENARIOS, parameter
 
 DATE = "2024-12-29"
@@ -178,6 +186,28 @@ def test_unaligned_start_forecasts_full_years_from_the_last_filed_close(ticker, 
         assert result["scenarios"]["base"]["rows"][0]["duration"] == 1
 
 
+def test_a_latest_fiscal_year_without_sales_gives_no_value_from_an_older_one():
+    # The filings give the loss for 2025 but no total sales: a value must not rest on the sales of 2024.
+    rows = _forecast_fixture("2024-12-31", "2025-12-31", aligned=False)
+    assert scenario_model.build(scenario_model.model_basis(rows, COMPANY, [], ""), COMPANY, None)["starting_state"]
+    loss = {**fig("net_income", "2025-12-31", -83), "authority": {"start": "2025-01-01"}}
+    result = scenario_model.build(scenario_model.model_basis([*rows, loss], COMPANY, [], ""), COMPANY, None)
+    assert result["fiscal_anchor"] == "2025-12-31" and not result["scenarios"]
+    assert "operating profit and sales are unavailable for the fiscal year ended 2025-12-31" in result["problems"][0]
+
+
+def test_a_withheld_valuation_keeps_the_net_cash_that_the_filings_give():
+    """A loss-making company has no tax rate and so no forecast, but its enterprise value is still known."""
+    rows = _forecast_fixture("2024-12-31", "2025-12-31", aligned=False)
+    loss = {**fig("net_income", "2025-12-31", -83), "authority": {"start": "2025-01-01"}}
+    for figs in (rows, [*rows, loss]):  # a missing forecast input, then no sales to start from
+        basis = scenario_model.model_basis(figs, COMPANY, [], "2025-12-31")
+        result = scenario_model.build(basis, COMPANY, None)
+        assert result["problems"] and not result["scenarios"]
+        assert result["equity_bridge"]["period_end"] in ("2024-12-31", "2025-12-31")
+        assert result["equity_bridge"]["value"] == 10
+
+
 @pytest.mark.parametrize(
     ("ticker", "claim", "bound", "material"),
     [
@@ -247,7 +277,7 @@ def test_valuation_selects_a_complete_filed_balance_sheet(annual_lease, quarter_
     latest_cash["context"] = "[Finance lease upper bound 10 USD: filed carrying rows]"
     ends = [date(year, 12, 31) for year in range(2026, 2036)]
     result = scenario_model.build(scenario_model.model_basis(figs, COMPANY, ends, quarter), COMPANY, None)
-    assert result["valuation_date"] == result["measurement_date"] == result["discount_anchor"] == chosen
+    assert result["valuation_date"] == result["discount_anchor"] == chosen
     assert result["starting_state"]["end"] == result["shares"]["period_end"] == chosen
     assert result["shares"]["value"] == shares
     bridge = result["equity_bridge"]
@@ -274,7 +304,7 @@ def test_valuation_selects_a_complete_filed_balance_sheet(annual_lease, quarter_
         security_type="common_share",
         share_basis=result["share_basis"],
     )
-    scenario_model.add_market_cross_checks(result, quote)
+    scenario_model.add_market_cross_checks(result, quote, [])
     assert result["market_relative"]["date"] == chosen
 
 
@@ -327,17 +357,16 @@ def test_later_filed_cover_count_checks_the_dated_denominator(tmp_path, ticker, 
     assert result["shares"]["value"] == cover
     assert result["shares"]["period_end"] == later
     val = dict(result, market_rate=dict(status="derived", confidence="Standard"))
+    fetched, read_at = "2026-11-25T18:00:00-05:00", {"source_url": "https://prices.example/chart"}
+    snap = dict(schema_version=market.SNAPSHOT_VERSION, ticker=ticker, cik="1", as_of=COMPANY["as_of"],
+                cutoff=COMPANY["as_of"], market_source="yahoo", model_date=annual, splits=[], fetched_at=fetched, **read_at)  # fmt: skip
     history = [
-        dict(ticker=ticker, date=day, raw_close=15, currency="USD", instrument=f"XNYS:{ticker}",
-             source="exchange", available_at=day + "T16:00:00-05:00")
+        dict(market._session_fields(snap, f"XNYS:{ticker}", fetched), date=day, raw_close=15, price=15,
+             available_at=day + "T16:00:00-05:00")
         for day in (annual, "2026-11-25")
     ]  # fmt: skip
     verify.write_json(tmp_path / "market_history.json", history)
-    verify.write_json(
-        tmp_path / "market_snapshot.json",
-        dict(schema_version=1, ticker=ticker, cik="1", as_of=COMPANY["as_of"], cutoff=COMPANY["as_of"],
-             market_source="yahoo", model_date=annual, history=history),
-    )  # fmt: skip
+    verify.write_json(tmp_path / "market_snapshot.json", dict(snap, history=history))
     quote, _ = market.snapshot(tmp_path, company, val)
     assert "error" not in quote
     assert quote["model_quote"]["date"] == annual
@@ -416,9 +445,10 @@ def test_deficit_floors_cases_sensitivity_and_market_comparison():
     assert case["enterprise_value"] + model.bridge["value"] == pytest.approx(455.396e6 * 1.1**0.5 - 763.8e6)
     assert case["equity_value"] == 0
     assert case["per_share"] == 0
+    record = parameter(REINVESTMENT, (0.0,) * 3, "company", "The filed record", DATE, [])
     result = dict(
-        assumptions={},
-        assumption_coverage={"fields": 0, "counts": {}, "universe": "test"},
+        assumptions={REINVESTMENT: record},
+        assumption_coverage={"fields": 0, "counts": {}},
         problems=[],
         valuation_date=DATE,
         knowledge_cutoff=DATE,
@@ -432,8 +462,8 @@ def test_deficit_floors_cases_sensitivity_and_market_comparison():
     )
     scenario_model._publish_cases(result, model, {key: dict(case) for key in SCENARIOS})
     assert result["sensitivity"]["per_share"] == [[0.0] * 3] * 5
-    assert "shortfall. Common equity is $0." in report_presentation.case_block(result, {})
-    assert "common equity a value of $0" in report.sensitivity_block(result)
+    assert "so the model value is $0." in report_presentation.case_block(result, {})
+    assert "common equity a value of $0" in report_valuation.sensitivity_block(result)
     scenario_model.add_market_cross_checks(
         result,
         dict(
@@ -448,6 +478,7 @@ def test_deficit_floors_cases_sensitivity_and_market_comparison():
             security_type="common_share",
             share_basis=result["share_basis"],
         ),
+        [],
     )
     assert result["market_relative"]["base_to_price"] == -1
     assert result["calcs"][-1]["id"] == "implied_revenue_growth"
@@ -494,10 +525,10 @@ def test_infeasible_terminal_margin_keeps_other_cases_only_beside_a_base_case(mo
         ("2026-05-31", "2026-08-31", 0.095, False),  # NKE 2026-08-31, low debt weight.
         ("2026-08-30", "2026-11-22", 0.01, False),  # COST FY2026 10-K, high equity weight.
         ("2025-12-31", "2026-09-30", 0.79, True),  # CAT 2026-09-30 10-Q, debt-heavy stress.
-        # No comparable interest expense: the whole range from a 4.2% risk-free rate to a 10.3% cost of equity
-        # is carried, weighted by the debt share of capital and (1 - 21% tax).
-        ("2025-12-30", "2026-09-29", 0.0527 / 11.05 * 0.79 * 6.1, False),  # TXRH: $52.7M borrowings, ~$11B equity.
-        ("2025-12-31", "2026-09-30", 30.3 / 192.0 * 0.79 * 6.1, True),  # UNP: $30.3B borrowings, $161.7B equity.
+        # No filed interest: the range from a 10.3% cost of equity down to a 4.2% risk-free rate is carried,
+        # weighted by the debt share of capital and (1 - 21% tax).
+        ("2025-12-30", "2026-09-29", -0.0527 / 11.05 * 0.79 * 6.1, False),  # TXRH: $52.7M borrowings, ~$11B equity.
+        ("2025-12-31", "2026-09-30", -30.3 / 192.0 * 0.79 * 6.1, True),  # UNP: $30.3B borrowings, $161.7B equity.
     ],
 )
 def test_quarterly_borrowing_cost_estimate_uses_base_case_materiality(annual, quarter, uncertainty, withheld):
@@ -617,6 +648,9 @@ def test_bank_payout_accounts_for_net_common_buybacks(dividend_metric, basis):
         equity.extend([fig("total_equity", end, book, stock=True), fig("preferred_equity", end, 0, stock=True)])
     payout = scenario_drivers.observations([*equity, *flows], day, True)["payout_rate"][-1]
     assert payout["value"] == 60
+    generous = [{**f, "value": 150} if f["metric"] == "share_repurchases" else f for f in flows]
+    held = scenario_drivers.observations([*equity, *generous], day, True)["payout_rate"][-1]
+    assert held["value"] == 100 and "at most all of them" in held["formula"]  # kept, so an older year can't replace it
     assert set(payout["inputs"]) == {f["id"] for f in flows}
     drivers = dict(
         return_on_equity=10, terminal_roe=10, payout_rate=payout["value"], cost_of_equity=10, long_term_growth=2

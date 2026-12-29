@@ -1,34 +1,11 @@
 import datetime as dt
 
 import pytest
+from test_calc import a_beta
 
 from metis_lite import pipeline
 from metis_lite.assumptions import DRIVERS, LONG_RUN, REINVESTMENT, parameter
 from metis_lite.scenario_records import DriverEvidence
-
-
-@pytest.mark.parametrize("problem", ["missing", "null", "conflict", "other-date", "other-symbol", "valid"])
-def test_independent_market_capitalization_requires_one_matching_observation(monkeypatch, problem):
-    from metis_lite import market_yahoo
-
-    point = dict(currencyCode="USD", asOfDate="2025-12-31", reportedValue={"raw": 123.0})
-    result = dict(meta={"symbol": ["TST"]}, quarterlyMarketCap=[point])
-    if problem == "null":
-        result["quarterlyMarketCap"] = [None]
-    elif problem == "missing":
-        result["meta"] = None
-    elif problem == "other-date":
-        point["asOfDate"] = "2025-12-30"
-    elif problem == "other-symbol":
-        result["meta"] = {"symbol": ["OTHER"]}
-    elif problem == "conflict":
-        result["quarterlyMarketCap"].append(dict(point, reportedValue={"raw": 124}))
-    monkeypatch.setattr(market_yahoo, "_get", lambda url: {"timeseries": {"result": [result]}})
-    cap = market_yahoo.quarterly_cap("TST", dt.date(2025, 12, 31))
-    if problem == "valid":
-        assert (cap["value"], cap["as_of_date"], cap["ticker"]) == (123.0, "2025-12-31", "TST")
-    else:
-        assert cap == {}
 
 
 def test_market_equity_identifies_a_diluted_average(monkeypatch):
@@ -39,8 +16,8 @@ def test_market_equity_identifies_a_diluted_average(monkeypatch):
     val = {"valuation_date": day, "shares": shares}
     monkeypatch.setattr(market_metrics, "_usable_beta", lambda *_: True)
     rate = {"rate": 4.0, "date": day, "source": "fixture"}
-    beta = {"raw": 1.0, "index": "SPY", "weeks": 52, "end": day, "source": "fixture"}
-    record = market_metrics.model_capital([], [], val, {"price": 8, "date": day}, rate, beta, bank=True)
+    beta = a_beta(1.0, day)
+    record = market_metrics.model_capital([], [], val, {"price": 8, "date": day}, rate, beta, bank=True, bridge={})
     equity = next(r for r in record["calculations"] if r["id"] == "model_market_equity")
     assert equity["value"] == 800
     assert "diluted weighted-average" in equity["formula"] and "Estimated" in equity["label"]
@@ -53,10 +30,10 @@ def test_capital_cost_rejects_stale_or_future_market_inputs(monkeypatch, field, 
     anchor = "2025-12-31"
     val = {"valuation_date": anchor, "shares": {"value": 100, "inputs": ["shares"], "period_end": anchor}}
     monkeypatch.setattr(market_metrics, "_usable_beta", lambda *_: True)
-    beta = {"raw": 1.0, "index": "SPY", "weeks": 52, "end": anchor, "source": "fixture"}
+    beta = a_beta(1.0, anchor)
     rate = {"rate": 4, "date": day if field == "rate" else anchor, "source": "fixture"}
     price = {"price": 8, "date": day if field == "price" else anchor, "source": "fixture"}
-    record = market_metrics.model_capital([], [], val, price, rate, beta, bank=True)
+    record = market_metrics.model_capital([], [], val, price, rate, beta, bank=True, bridge={})
     assert record["status"] == "unavailable"
 
 
@@ -65,8 +42,8 @@ def test_beta_requires_recent_returns_from_distinct_adjacent_weeks():
 
     end = dt.date(2025, 12, 26)
     observations = []
-    for i in range(52):
-        day = end - dt.timedelta(weeks=51 - i)
+    for i in range(104):
+        day = end - dt.timedelta(weeks=103 - i)
         market = (-1) ** i * 0.01
         observations.append(
             dict(
@@ -76,7 +53,10 @@ def test_beta_requires_recent_returns_from_distinct_adjacent_weeks():
                 benchmark_return=market,
             )
         )
-    beta = dict(raw=2, end=end.isoformat(), source="fixture", weeks=52, index="SPY", observations=observations)
+    beta = dict(raw=2, end=end.isoformat(), source="fixture", weeks=104, index="SPY", observations=observations)
+    beta.update(basis=pipeline.market.BETA_BASIS, adjustment_basis="2025-12-31T23:59:59-05:00", as_of="2026-02-27")
+    beta.update(dict.fromkeys(("fetched_at", "benchmark_fetched_at"), "2026-02-27T17:00:00-05:00"))
+    beta["end_available_at"] = "2025-12-26T16:00:00-05:00"
     assert _usable_beta(beta, "2025-12-31")
     assert not _usable_beta({**beta, "raw": 1}, "2025-12-31")
     assert not _usable_beta({**beta, "observations": observations[:-1]}, "2025-12-31")
@@ -314,14 +294,14 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
     )
 
     def quote_fixture(run, firm, val):
+        fetched = "2026-02-27T18:00:00-05:00"
+        read_at = dict(ticker=firm["ticker"], source_url="https://prices.example/chart", fetched_at=fetched)
         history = [
             dict(
-                ticker=firm["ticker"],
-                instrument="XNYS:" + firm["ticker"],
+                pipeline.market._session_fields(read_at, "XNYS:" + firm["ticker"], fetched),
                 date=day,
                 raw_close=close,
-                currency="USD",
-                source="Dated fixture exchange close",
+                price=close,
                 available_at=day + "T16:00:00-05:00",
             )
             for day, close in [("2025-12-30", 140.0), ("2026-02-27", 150.0)]
@@ -330,8 +310,9 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
         pipeline._write(
             run / "market_snapshot.json",
             dict(
-                schema_version=1,
-                ticker=firm["ticker"],
+                **read_at,
+                schema_version=pipeline.market.SNAPSHOT_VERSION,
+                splits=[],
                 cik=str(firm["cik"]),
                 as_of=firm["as_of"],
                 cutoff=firm["as_of"],
@@ -398,7 +379,7 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
     pipeline._write(gated / "writer.json", {"sections": []})
     assert pipeline.finish(gated, company, claims, [], print, None)
     gated_val = json.loads((gated / "valuation.json").read_bytes())
-    growth = "No evidence supports the revenue growth, which needs two consecutive years of comparable filed revenue."
+    growth = "Métis could not establish the revenue growth. It needs two consecutive years of comparable filed revenue."
     assert growth in gated_val["problems"] and not gated_val["scenarios"] and "range" not in gated_val
     assert pipeline.scorecard.load(gated)["market"]["valuation"]["status"] != "graded"
     page = pipeline.layout(gated).read_text(encoding="utf-8")
@@ -407,7 +388,7 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
     assert "Valuation range unavailable." in page.split('<h2 id="model">')[0]
     assert 'href="#limits"' in page
     prompt = pipeline.writer.task(company, [], [], gated_val, {}, [])
-    assert "Valuation not available, so state no value per share: " + growth in prompt
+    assert "Valuation not available, so describe no scenario and state no value per share: " + growth in prompt
     down = tmp_path / "DOWN"  # AMZN, December 2026: the Treasury feed was down, and no later step can repeat its error
     down.mkdir()
     pipeline._write(down / "company.json", company)
@@ -442,7 +423,7 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
         record = val["market_rate"]
         cap_rows = {row["id"]: row for row in record["calculations"]}
         ke = 4.18 + (0.67 * slope + 0.33) * 5
-        wacc = (1400 * ke + 50 * 5 * 0.79) / 1450
+        wacc = (1400 * ke + 50 * 5 * 0.79 - 30 * 4.18) / 1420  # cash of 30 earns the Treasury yield
         assert cap_rows["cost_of_capital"]["value"] == pytest.approx(wacc)
         assert cap_rows["model_market_equity"]["value"] == 1400
         assert val["scenarios"]["base"]["drivers"]["discount_rate"] == round(wacc, 1)
@@ -552,7 +533,7 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
     assert "No comparable interest expense was filed" in fallback["market_rate"]["rate"]["estimate"]
 
 
-def test_debt_cost_uses_interest_period_borrowings_and_rejects_stale_expense():
+def test_debt_cost_uses_average_borrowings_and_never_falls_below_the_treasury_yield():
     from test_calc import fig
 
     from metis_lite import market_metrics
@@ -563,21 +544,86 @@ def test_debt_cost_uses_interest_period_borrowings_and_rejects_stale_expense():
         fig("statement_debt", prior, 20, "balance_sheet_date"),
     ]
     rates = {"date": model, "rate": 4}
-    beta = {"raw": 1, "weeks": 52, "end": model}
+    beta = a_beta(1, model)
     stale = fig("interest_expense", "2019-12-31", 5)
     result = market_metrics.cost_of_capital(debt + [stale], None, 1000, rates, beta, False)
-    # Stale interest never sets a measured rate; the unfiled-interest range applies instead.
+    # Stale interest never sets a measured rate, so the cost of equity stands in and lower rates are tested.
     assert next(c for c in result if c.id == "cost_of_debt").formula.startswith("the cost of equity")
     recent = {**fig("interest_expense", model, 6), "period_start": "2025-01-01"}
     result = market_metrics.cost_of_capital(debt + [stale, recent], None, 1000, rates, beta, False)
     kd = next(c for c in result if c.id == "cost_of_debt")
-    assert kd.value == 6 and kd.inputs == [recent["id"], debt[0]["id"]]
+    # Borrowings rose from 20 to 100 in the year, 60 on average, so interest of 6 is 10% of what was owed, not 6%.
+    assert kd.value == 10 and kd.inputs == [recent["id"], debt[1]["id"], debt[0]["id"]]
     assert not kd.estimate and kd.uncertainty == 0
-    # Interest of 2 on closing borrowings of 100 is below the 4% Treasury yield: borrowings likely rose during the
-    # year, so the rate is an estimate and the range up to the risk-free rate goes to the materiality test.
+    # Interest of 2 on 60 is 3.33%, less than the 4% the Treasury pays, so new debt costs more than the record shows.
+    # The rate is set at 4% and tested one point higher, or up to the 9% cost of equity when profit covers interest
+    # fewer than three times or its cover is unknown.
     low = {**recent, "value": 2}
-    result = market_metrics.cost_of_capital(debt + [low], None, 1000, rates, beta, False)
-    kd = next(c for c in result if c.id == "cost_of_debt")
-    assert kd.value == 2 and kd.uncertainty == 2 and "below the risk-free rate of 4.00%" in kd.estimate
-    wacc = next(c for c in result if c.id == "cost_of_capital")
-    assert wacc.estimate == kd.estimate and wacc.uncertainty == pytest.approx(100 / 1100 * 0.79 * 2)
+    for profit, tested in ((6, 1), (5.9, 5), (None, 5)):
+        income = [] if profit is None else [{**fig("operating_income", model, profit), "period_start": "2025-01-01"}]
+        result = market_metrics.cost_of_capital([*debt, low, *income], None, 1000, rates, beta, False)
+        kd = next(c for c in result if c.id == "cost_of_debt")
+        assert kd.value == 4 and kd.uncertainty == pytest.approx(tested)
+        assert "3.33%" in kd.estimate and f"tested up to {4 + tested:.2f}%" in kd.estimate
+        wacc = next(c for c in result if c.id == "cost_of_capital")
+        assert wacc.estimate == kd.estimate and wacc.uncertainty == pytest.approx(100 / 1100 * 0.79 * tested)
+
+
+def test_the_rate_for_the_business_leaves_out_the_cash_the_model_adds_separately():
+    from test_calc import fig
+
+    from metis_lite import market_metrics
+
+    day = "2025-12-31"
+    figs = [fig("statement_debt", day, 100, "balance_sheet_date"),
+            {**fig("interest_expense", day, 6), "period_start": "2025-01-01"}]  # fmt: skip
+
+    def capital(cash, debt=figs):
+        bridge = {"components": [dict(name="cash and current liquid investments", value=cash - 50, inputs=["c"]),
+                                 dict(name="noncurrent marketable debt securities", value=50, inputs=["n"]),
+                                 dict(name="noncontrolling equity", value=12, inputs=["d"]),  # a deficit, not cash
+                                 dict(name="carrying borrowings", value=-100, inputs=["d"])]}  # fmt: skip
+        rows = market_metrics.cost_of_capital(debt, None, 1000, {"date": day, "rate": 4},
+                                              a_beta(1, day), False, bridge=bridge)  # fmt: skip
+        return {row.id: row for row in rows}
+
+    # Shares of 1,000 cost 9% and debt of 100 costs 6% before 21% tax. Cash of 300 earns the 4% Treasury yield, so the
+    # business itself, worth 800, must earn (90 + 4.74 - 12) / 800 = 10.34%, not the 8.61% of shares and debt alone.
+    rate = capital(300)["cost_of_capital"]
+    assert rate.value == pytest.approx((90 + 4.74 - 12) / 800 * 100)
+    assert "cost of equity x 125.0% + cost of debt x (1 - tax rate) x 12.5% - Treasury yield x 37.5%" in rate.formula
+    assert {"c", "n", "calc:risk_free_rate"} <= set(rate.inputs) and "d" not in rate.inputs and not rate.estimate
+    # Above half of the 1,100, a small error in the market value moves the rate a lot, so it is an estimate.
+    assert not capital(550)["cost_of_capital"].estimate
+    assert "more than half" in capital(551)["cost_of_capital"].estimate
+    assert "cost_of_capital" not in capital(1100)  # the market puts no value on the business
+    free = [fig("statement_debt", day, 0, "balance_sheet_date")]
+    assert capital(200, free)["cost_of_capital"].value == pytest.approx((90 - 8) / 800 * 100)
+
+
+def test_a_discount_rate_below_the_treasury_yield_is_refused():
+    from metis_lite.figures import Calc
+    from metis_lite.market_metrics import derived_rate
+
+    calcs = [
+        Calc(name, name, value, "percent", "x", [])
+        for name, value in (("risk_free_rate", 5.3), ("cost_of_capital", 5.2))
+    ]
+    assert derived_rate(calcs, False) is None  # no company is a safer borrower than the Treasury
+    calcs[1].value = 5.3
+    assert (derived_rate(calcs, False) or {})["base"] == 5.3
+
+
+def test_a_year_end_near_february_29_has_a_date_in_every_year(tmp_path):
+    """Rite Aid closes on the "Saturday closest to February 29 or March 1". That day stopped the whole report."""
+    from metis_lite import forecast
+
+    (tmp_path / "sources/sec").mkdir(parents=True)
+    rule = "Our fiscal year ends on the Saturday closest to February 29 or March 1."
+    (tmp_path / "sources/sec/10-K_2023-05-01_item-8.txt").write_text(rule, encoding="utf-8")
+    closes = ["2020-02-29", "2021-02-27", "2022-02-26", "2023-03-04"]
+    assert [d.isoformat() for d in forecast.year_ends(tmp_path, closes, 3)] == [
+        "2024-03-02",
+        "2025-03-01",
+        "2026-02-28",
+    ]

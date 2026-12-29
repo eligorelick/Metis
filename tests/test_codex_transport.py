@@ -9,6 +9,15 @@ import pytest
 
 from metis_lite import agents, app, codex_auth, codex_transport, provider_auth, research, run_settings, verify, web
 
+CODEX_PLAN = {
+    stage: {"provider": "codex", "model": model, "effort": effort}
+    for stage, model, effort in (
+        ("research", codex_transport.ASTRA, "high"),
+        ("writing", codex_transport.SOL, "medium"),
+        ("checking", codex_transport.ASTRA, "high"),
+    )
+}
+
 FAKE = r"""
 import json, os, sys, time
 from pathlib import Path
@@ -604,7 +613,7 @@ def test_app_resume_after_incomplete_chatgpt_attempt(
     run_settings.write(run / "company.json", {"ticker": ticker})
     run_settings.write(
         run / "run_settings.json",
-        {"report": run_settings.defaults("codex"), "edgar_contact": "Example", "billing": {"codex": "chatgpt"}},
+        {"report": CODEX_PLAN, "edgar_contact": "Example", "billing": {"codex": "chatgpt"}},
     )
     run_settings.pin_account(run, identity, "codex")
     run_settings.write(
@@ -652,7 +661,7 @@ def test_missing_cli_never_starts_a_login_executable(tmp_path, monkeypatch):
 def test_all_codex_settings_offer_a_pair_only_with_two_eligible_models(tmp_path, fake_codex):
     route, _ = fake_codex
     settings = app.App(tmp_path, tmp_path / "settings.json")
-    run_settings.write(settings.settings_file, {"report": run_settings.defaults("codex"), "edgar_contact": "Example"})
+    run_settings.write(settings.settings_file, {"report": CODEX_PLAN, "edgar_contact": "Example"})
     for behavior, paired in (("single-model", False), ("standard", True)):
         route(behavior)
         view = settings.settings_view()

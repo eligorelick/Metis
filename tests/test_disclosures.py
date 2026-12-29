@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 from test_price_checks import evidence, model
 
-from metis_lite import financial_factors, report, report_presentation, scenario_model, scorecard
+from metis_lite import report, report_presentation, scenario_drivers, scenario_model, scorecard
+from metis_lite.assumptions import LONG_RUN
 
 
 def business(*scores):
@@ -59,7 +60,10 @@ def test_a_tax_rate_below_the_federal_rate_is_tested_at_the_federal_rate(tax, sh
     page = report_presentation.case_block(val, ev)
     assert ("calc:taxed_base" in ev) == shown and page.count("U.S. federal rate of 21%") == shown  # once, base only
     if shown:
-        assert ev["calc:taxed_base"]["value"] == pytest.approx(scenario_model.case_price(val, "base", tax_rate=21))
+        a = row["drivers"]
+        fair = scenario_drivers.competitive_capital(a["operating_margin"], 21, a["discount_rate"])
+        rules = {"tax_rate": 21, LONG_RUN: min(a[LONG_RUN], fair)}  # new capital still earns at least its cost
+        assert ev["calc:taxed_base"]["value"] == pytest.approx(scenario_model.case_price(val, "base", **rules))
         assert ev["calc:taxed_base"]["value"] < row["per_share"]
     assert "calc:competitive_base" in ev  # the other check still appears
 
@@ -67,22 +71,75 @@ def test_a_tax_rate_below_the_federal_rate_is_tested_at_the_federal_rate(tax, sh
 @pytest.mark.parametrize("bought", [True, False])
 @pytest.mark.parametrize("graded", [True, False])
 def test_a_forecast_of_bought_growth_says_so_beside_visible_values(bought, graded):
-    reason = financial_factors.BOUGHT_GROWTH if bought else "Revenue is unavailable."
-    run = dict(company=dict(as_of="2026-12-02"), valuation=dict(schema_version="m4", scenarios={"base": {}}),
-               scorecard=dict(status="calculated", factors=[dict(id="growth", unavailable=[reason])],
-                              market=dict(valuation=dict(status="graded" if graded else "unavailable"))))  # fmt: skip
+    valuation = dict(schema_version="m5", scenarios={"base": {}}, method="discounted cash flow to the firm")
+    letter = dict(status="graded" if graded else "unavailable", bought_growth=bought)
+    run = dict(company=dict(as_of="2026-12-02"), valuation=valuation,
+               scorecard=dict(status="calculated", factors=[], market=dict(valuation=letter)))  # fmt: skip
     assert any("acquired sales" in line for line in report._report_limits(run)) == (bought and graded)
+
+
+@pytest.mark.parametrize(("lowest", "graded"), [(-6.0, True), (-6.0, False), (2.0, True)])
+def test_a_forecast_of_falling_sales_says_that_sold_businesses_count(lowest, graded):
+    valuation = dict(schema_version="m5", scenarios={"base": {}}, method="discounted cash flow to the firm",
+                     assumptions=dict(revenue_growth=dict(lower=lowest)))  # fmt: skip
+    run = dict(company=dict(as_of="2026-12-02"), valuation=valuation,
+               scorecard=dict(status="calculated", factors=[], market=dict(valuation=dict(status="graded" if graded else "unavailable"))))  # fmt: skip
+    assert any("If it sold a business" in line for line in report._report_limits(run)) == (lowest < 0 and graded)
+
+
+@pytest.mark.parametrize(
+    ("method", "letter", "shown"),
+    [("discounted cash flow to the firm", "graded", True), ("discounted cash flow to the firm", "unavailable", False),
+     ("residual income on opening common equity", "graded", False)],
+)  # fmt: skip
+def test_the_limits_give_the_measured_record_of_the_cases_beside_visible_values(method, letter, shown):
+    run = dict(company=dict(as_of="2026-12-02"), valuation=dict(schema_version="m5", scenarios={"base": {}}, method=method),
+               scorecard=dict(status="calculated", factors=[], market=dict(valuation=dict(status=letter))))  # fmt: skip
+    record = [line for line in report._report_limits(run) if "44%, 40% and 37%" in line]
+    assert bool(record) == shown and all("not the value per share" in line for line in record)
 
 
 @pytest.mark.parametrize("valuation", [{}, dict(schema_version="m4", scenarios={}, research_only="A utility.")])
 def test_a_report_without_values_does_not_warn_that_its_values_are_too_high(valuation):
     run = dict(company=dict(as_of="2026-12-02"), valuation=valuation,
-               scorecard=dict(status="calculated", factors=[dict(id="growth", unavailable=[financial_factors.BOUGHT_GROWTH])],
-                              market=dict(valuation=dict(status="unavailable", unavailable=["No values."]))))  # fmt: skip
+               scorecard=dict(status="calculated", factors=[], market=dict(valuation=dict(
+                   status="unavailable", unavailable=["No values."], bought_growth=True))))  # fmt: skip
     limits = report._report_limits(run)
     assert not any("acquired sales" in line for line in limits) and "No values." not in limits
+    assert not any("Scenario values" in line for line in limits)
     run["scorecard"]["market"]["valuation"] = {}  # an older scorecard without a valuation letter
     assert not any("acquired sales" in line for line in report._report_limits(run))
+
+
+def _message(node):
+    """The text of a constant or formatted message, with a sample date in place of each value."""
+    if isinstance(node, ast.JoinedStr):
+        return "".join(str(part.value) if isinstance(part, ast.Constant) else "2025-12-31" for part in node.values)
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
+
+
+def test_every_reason_the_code_gives_for_a_blank_grade_reaches_the_reader():
+    """A rule that withholds a grade must not be reported as missing information."""
+    generic = report_presentation._plain_reason(["No reader wording exists for this."], grade=False)
+    limits = report_presentation._LABELS["method_limits"].values()
+    reasons = [scenario_model.OUT_OF_ORDER, *limits]
+    for module in Path(scorecard.__file__).parent.glob("*.py"):
+        for node in ast.walk(ast.parse(module.read_text(encoding="utf-8"))):
+            named = isinstance(node, ast.Call) and getattr(node.func, "id", "") in ("Unavailable", "MarketError")
+            reasons += [text for text in map(_message, node.args[:1]) if text] if named else []
+    assert len(reasons) > 40
+    assert [r for r in reasons if report_presentation._plain_reason([r], grade=False) == generic] == []
+    for limit in limits:  # a method limit is shown as written, in the valuation and beside its grade
+        assert report_presentation._plain_reason([limit]) == limit
+
+
+def test_a_missing_outer_case_is_listed_beside_visible_values():
+    why = "Bear case unavailable. The operating margin leaves no positive terminal cash flow."
+    run = dict(company=dict(as_of="2026-12-02"), scorecard=dict(market=dict(valuation=dict(status="graded"))),
+               valuation=dict(schema_version="m4", scenarios={"base": {}}, case_problems=dict(lower=why)))  # fmt: skip
+    assert report._report_limits(run).count(why) == 1
+    run["scorecard"]["market"]["valuation"] = dict(status="unavailable", unavailable=["No rate.", why])
+    assert report._report_limits(run).count(why) == 1
 
 
 def test_every_saved_message_is_filled_with_the_names_it_uses():

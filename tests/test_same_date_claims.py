@@ -2,22 +2,22 @@ import hashlib
 import json
 
 import pytest
+from test_calc import a_beta
 from test_scorecard import COMPANY, factors, fig
 
 from metis_lite.binding import _bridge_amount
 from metis_lite.figures import Calc
 from metis_lite.filing_inputs import cache_path
+from metis_lite.filing_recovery import reported_interest
 from metis_lite.market_metrics import cost_of_capital
 from metis_lite.same_date_claims import (
     BASES,
-    _reported_interest,
     _saved_statements,
     _statement_claims,
     apply_report,
     classify,
     debt_parts,
     finance_lease_scope,
-    preferred_fact,
 )
 from metis_lite.scenario_model import _bridge
 from metis_lite.scorecard import build
@@ -96,7 +96,7 @@ def test_gross_interest_from_part_of_net_interest_disclosure():
        contextRef="p" unitRef="u">50</nonFraction></td></tr></table><p>Included in Interest (income) expense, net was
        interest income related to the Company's investment portfolio of $<nonFraction name="us-gaap:InvestmentIncomeInterest"
        contextRef="p" unitRef="u">278</nonFraction> million.</p></html>"""
-    (claim,) = _reported_interest(InlineFiling(raw.encode(), 320187), source, 320187, "USD")
+    (claim,) = reported_interest(InlineFiling(raw.encode(), 320187), source, 320187, "USD")
     assert claim["number"] == 228
     assert "InvestmentIncomeInterest" in claim["context"]
 
@@ -211,6 +211,9 @@ def test_scorecard_and_equity_bridge_use_the_same_filed_lease_placement(
         # AAPL's FY2026 balance sheet: $80.2 billion of noncurrent marketable securities beside $56.7 billion current.
         (("Marketable securities", "MarketableSecuritiesCurrent", 5070),
          "Marketable securities", "MarketableSecuritiesNoncurrent", 80213),
+        # Geron's September 2026 balance sheet uses the names that leave out accrued interest.
+        (("Current marketable securities", "DebtSecuritiesAvailableForSaleExcludingAccruedInterestCurrent", 5070),
+         "Noncurrent marketable securities", "DebtSecuritiesAvailableForSaleExcludingAccruedInterestNoncurrent", 51),
     ],
 )  # fmt: skip
 def test_filed_noncurrent_securities_are_separate_from_current_cash(current, label, tag, amount):
@@ -457,8 +460,8 @@ def test_dated_claim_estimate_uses_latest_balance_and_current_filed_bound(metric
 def test_classifies_only_carrying_debt_and_current_liquid_investments():
     assert classify("Debt due after one year (Note 14)", "LongTermDebtAndCapitalLeaseObligations") == "noncurrent"
     assert classify("Loans and notes payable", "NotesAndLoansPayable") == "short"
-    assert classify("Convertible senior notes", "ConvertibleLongTermNotesPayable") == "noncurrent"
-    assert classify("Convertible notes, net", "ConvertibleLongTermNotesPayable") == "noncurrent"
+    assert classify("Convertible senior notes", "ConvertibleLongTermNotesPayable", "noncurrent") == "noncurrent"
+    assert classify("Convertible notes, net", "ConvertibleLongTermNotesPayable", "noncurrent") == "noncurrent"
     assert classify("Fair value of convertible notes", "ConvertibleLongTermNotesPayable") is None
     assert classify("Convertible senior notes", "ConvertibleLongTermNotesPayableFairValue") is None
     assert classify("Long-term debt fair value", "LongTermDebtFairValue") is None
@@ -470,13 +473,6 @@ def test_debt_parts_require_a_current_side_and_never_add_short_to_current_total(
     assert debt_parts({"noncurrent": [30], "current_total": [8], "short": [3]}) == [30, 8]
     assert debt_parts({"noncurrent": [30], "maturity": [5], "short": [3]}) == [30, 5, 3]
     assert debt_parts({"noncurrent": [30], "short": [3]}) == []
-
-
-def test_preferred_fact_uses_carrying_value_and_rejects_rounded_redemption_amount():
-    assert preferred_fact("Preferred stock, $0.01 par value", "PreferredStockRedeemableAndNonRedeemableValue")
-    assert preferred_fact("Preferred stock, Series A", "PreferredStockValue")
-    assert not preferred_fact("Redeemable preferred stock", "TemporaryEquityCarryingAmount")
-    assert not preferred_fact("Noncontrolling interest", "PreferredStockValue")
 
 
 def unclassified_statement(debt, *, total=150, extra=(), lease_total=24, finance=9, other_note=(), other_cell=""):
@@ -528,6 +524,21 @@ def unclassified_statement(debt, *, total=150, extra=(), lease_total=24, finance
 
 
 @pytest.mark.parametrize(
+    ("label", "tag", "preferred"),
+    [
+        ("Preferred stock, $0.01 par value", "us-gaap:PreferredStockRedeemableAndNonRedeemableValue", True),
+        ("Preferred stock, Series A", "us-gaap:PreferredStockValue", True),
+        ("Redeemable preferred stock", "us-gaap:TemporaryEquityCarryingAmountAttributableToParent", True),
+        ("Noncontrolling interest", "us-gaap:PreferredStockValue", False),
+        ("Preferred stock", "abc:Other", False),
+    ],
+)
+def test_preferred_stock_needs_both_its_caption_and_its_tag(label, tag, preferred):
+    rows = unclassified_statement([], extra=[(label, tag, 7)])
+    assert ("statement_preferred" in rows) is preferred
+
+
+@pytest.mark.parametrize(
     "debt",
     [
         [("Notes payable, net", "us-gaap:NotesPayable", 85), ("Term loans", "us-gaap:LoansPayable", 15)],
@@ -545,11 +556,11 @@ def test_unclassified_borrowings_and_finance_leases_must_reconcile_separately(de
     assert borrowing["number"] == 100 and len(borrowing["context"].splitlines()) == len(debt)
     assert finance_lease_scope([borrowing], {})[0] == "outside debt"
     assert "OtherLiabilities" in borrowing["context"]
+    named = unclassified_statement(debt, extra=[("Subordinated borrowing", "abc:Funding", 8)], total=158)
+    assert named["statement_debt"]["number"] == 108
     for broken in [
         dict(total=160),
-        dict(extra=[("Subordinated borrowing", "abc:Funding", 8)], total=158),
         dict(extra=[("Term loans", "us-gaap:LoansPayable", 13)], total=163),
-        dict(extra=[("Total current liabilities", "us-gaap:LiabilitiesCurrent", 24)], total=174),
     ]:
         assert "statement_debt" not in unclassified_statement(debt, **broken)
     broken_note = unclassified_statement(debt, lease_total=25)
@@ -557,21 +568,21 @@ def test_unclassified_borrowings_and_finance_leases_must_reconcile_separately(de
 
 
 @pytest.mark.parametrize(
-    "cell",
+    ("cell", "expected"),
     [
-        "2",
-        '<nonFraction name="us-gaap:LoansPayable" contextRef="dim" unitRef="usd">2</nonFraction>',
-        '<nonFraction name="us-gaap:LoansPayable" contextRef="other" unitRef="usd">2</nonFraction>',
+        ("2", None),
+        ('<nonFraction name="us-gaap:LoansPayable" contextRef="dim" unitRef="usd">2</nonFraction>', None),
+        ('<nonFraction name="us-gaap:LoansPayable" contextRef="other" unitRef="usd">2</nonFraction>', 102),
     ],
 )
-def test_rounding_cannot_hide_an_unclassified_liability(cell):
+def test_rounding_cannot_hide_an_unclassified_liability(cell, expected):
     rows = unclassified_statement([("Notes payable", "us-gaap:NotesPayable", 100)], total=152, other_cell=cell)
-    assert "statement_debt" not in rows
+    assert rows.get("statement_debt", {}).get("number") == expected
 
 
-def test_instrument_borrowings_reject_similar_local_tags_and_ambiguous_notes():
+def test_instrument_borrowings_accept_a_company_tag_but_no_ambiguous_note():
     assert "statement_debt" not in unclassified_statement([], total=50)
-    assert "statement_debt" not in unclassified_statement([("Notes payable", "abc:NotesPayable", 100)])
+    assert unclassified_statement([("Notes payable", "abc:NotesPayable", 100)])["statement_debt"]["number"] == 100
     debt = [("Notes payable", "us-gaap:NotesPayable", 100)]
     rows = unclassified_statement(debt, other_note=[("Finance leases", "us-gaap:FinanceLeaseLiability", 7)])
     assert finance_lease_scope([rows["statement_debt"]], {})[0] == "unknown"
@@ -725,7 +736,7 @@ def test_bridge_binding_recomputes_parts_and_accepts_windows_newlines():
         assert _bridge_amount(dict(context=context), {**authority, "passage": passage}, source) == expected
 
 
-def test_cash_paid_for_interest_does_not_establish_accrual_borrowing_cost():
+def test_cash_paid_for_interest_sets_the_cost_of_debt_only_without_a_filed_expense():
     debt = dict(
         id="debt",
         metric="statement_debt",
@@ -747,9 +758,14 @@ def test_cash_paid_for_interest_does_not_establish_accrual_borrowing_cost():
     )
     cap = Calc("market_value", "Market equity", 100_000, "usd", "", [])
     rf = {"date": "2026-05-29", "rate": 4.3}
-    beta = {"raw": 1, "weeks": 52, "end": "2026-05-29"}
+    beta = a_beta(1, "2026-05-29")
     got = cost_of_capital([debt, cash], None, cap.value, rf, beta, False)
-    assert next(c for c in got if c.id == "cost_of_debt").formula.startswith("the cost of equity")
+    kd = next(c for c in got if c.id == "cost_of_debt")
+    # 323 paid on 7,942 owed is 4.07%, below the 4.3% yield, which is still nearer than the cost of equity.
+    assert kd.value == 4.3 and "4.07%" in kd.estimate and "cash interest paid" in kd.formula
+    expense = {**cash, "id": "interest", "metric": "interest_expense", "value": 400}
+    got = cost_of_capital([debt, cash, expense], None, cap.value, rf, beta, False)
+    assert next(c for c in got if c.id == "cost_of_debt").value == 400 / 7942 * 100
 
 
 def test_capital_cost_uses_comparable_trailing_interest_at_quarter():
@@ -785,11 +801,11 @@ def test_capital_cost_uses_comparable_trailing_interest_at_quarter():
     ]
     cap = Calc("market_value", "Market equity", 1000, "usd", "", [])
     rf = {"date": "2026-07-24", "rate": 4.3}
-    beta = {"raw": 1, "weeks": 52, "end": "2026-07-24"}
+    beta = a_beta(1, "2026-07-24")
     result = cost_of_capital(fs, None, cap.value, rf, beta, False)
     kd = next(c for c in result if c.id == "cost_of_debt")
-    assert kd.inputs == ["fy", "cur", "prev", "debt"]
-    assert kd.value == 464 / 33366 * 100
+    assert kd.inputs == ["calc:risk_free_rate", "fy", "cur", "prev", "debt"]
+    assert kd.value == 4.3 and f"{464 / 33366 * 100:.2f}%" in kd.estimate
     fs[2]["definition"] = "FinancingInterestExpense"
     financing = next(c for c in cost_of_capital(fs, None, cap.value, rf, beta, False) if c.id == "cost_of_debt")
     assert financing.formula.startswith("the cost of equity")
@@ -804,21 +820,23 @@ def test_capital_cost_uses_comparable_trailing_interest_at_quarter():
     ]
     result = cost_of_capital(fs + statement, None, cap.value, rf, beta, False)
     kd = next(c for c in result if c.id == "cost_of_debt")
-    assert kd.inputs == ["statement_fy", "statement_cur", "statement_prev", "debt"]
+    assert kd.inputs == ["calc:risk_free_rate", "statement_fy", "statement_cur", "statement_prev", "debt"]
 
 
 @pytest.mark.parametrize(
     ("fiscal", "anchor", "expense", "debt", "expected"),
     [
         # NKE FY2026 10-K 0000320187-26-000088 and 1Q 10-Q 0000320187-26-000193.
-        ("2026-05-31", "2026-08-31", 228, 7942, 228 / 7942 * 100),
+        ("2026-05-31", "2026-08-31", 228, 7942, 228 / ((7961 + 7942) / 2) * 100),
         # COST FY2026 10-K 0000909832-26-000093, a same-year control.
         ("2026-08-30", "2026-08-30", 145, 6162, 145 / 6162 * 100),
         # DIS FY2026 10-K 0001744489-26-000066, a dated gross-interest comparison.
         ("2026-10-03", "2026-10-03", 1906, 44473, 1906 / 44473 * 100),
     ],
 )
-def test_cost_of_debt_uses_latest_fiscal_closing_debt_as_quarter_fallback(fiscal, anchor, expense, debt, expected):
+def test_cost_of_debt_uses_the_borrowings_of_the_latest_fiscal_year_as_quarter_fallback(
+    fiscal, anchor, expense, debt, expected
+):
     from test_calc import fig as calc_fig
 
     from metis_lite.market_metrics import derived_rate
@@ -832,15 +850,13 @@ def test_cost_of_debt_uses_latest_fiscal_closing_debt_as_quarter_fallback(fiscal
         figs[1]["period_start"] = "2025-06-01"
         figs.extend([opening, calc_fig("statement_debt", anchor, 7893, "balance_sheet_date")])
     calcs = cost_of_capital(figs, None, 100_000, {"date": anchor, "rate": 4},
-                            {"raw": 1, "weeks": 52, "end": anchor}, False, model_date=anchor)  # fmt: skip
+                            a_beta(1, anchor), False, model_date=anchor)  # fmt: skip
     kd = next(c for c in calcs if c.id == "cost_of_debt")
-    assert kd.value == pytest.approx(expected)
+    assert kd.value == pytest.approx(max(expected, 4))
     rate = derived_rate(calcs, False)
-    if anchor != fiscal:
-        assert fiscal in rate["estimate"] and anchor in rate["estimate"]
-        assert rate["uncertainty"] > 0
-    elif expected < 4:  # COST's older fixed coupons sit below the 4% Treasury yield, so that range is tested.
-        assert "below the risk-free rate of 4.00%" in rate["estimate"] and rate["uncertainty"] > 0
+    assert fiscal in kd.formula
+    if expected < 4:  # older fixed coupons sit below the 4% Treasury yield
+        assert f"{expected:.2f}%" in rate["estimate"] and rate["uncertainty"] > 0
     else:
         assert "estimate" not in rate
 

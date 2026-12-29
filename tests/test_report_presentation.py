@@ -1,6 +1,8 @@
 """Presentation and publication tests for the saved M5 records."""
 
+import re
 from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
 from test_report_integrity import saved_run
@@ -124,6 +126,13 @@ def test_factor_evidence_preserves_zero_and_explains_missing_areas_as_text() -> 
     assert "Existing contracts renewed." in text and "[" not in text and "None" not in text
 
 
+def test_business_note_keeps_the_capital_of_a_name_after_a_colon() -> None:
+    reason = "Same-period external industrial debt, liquidity and assets for captive finance could not be reconciled."
+    blank = {"id": "balance_sheet", "label": "Balance sheet", "score": None, "reason": reason, "unavailable": [reason]}
+    note = report_presentation.business_note({"business": {"status": "graded"}, "factors": [blank]})  # type: ignore
+    assert "Balance sheet was not graded: Métis could not read" in note
+
+
 def test_business_note_says_in_plain_sentences_what_could_not_be_graded() -> None:
     none, hit = "No substantiated economic finding.", "One or more adverse checklist candidates remain unclassified."
     moat = [_slot("retention", None, none), _slot("pricing", None, hit), _slot("cost_distribution", 100, "")]
@@ -140,18 +149,18 @@ def test_business_note_says_in_plain_sentences_what_could_not_be_graded() -> Non
     ]
     card = {"business": {"status": "graded", "letter": "B", "reason": ""}, "factors": factors}
     assert report_presentation.business_note(card) == (  # type: ignore[arg-type]
-        "Graded on 5 of 7 factors. Growth was not graded: sales figures are missing or cover different parts of the "
-        "company across years. Leadership and governance was not graded: the research found too little checked "
+        "Graded on 5 of 7 factors. Growth was not graded: an acquisition may account for much of the sales growth, "
+        "so a rule withholds the growth grade. Leadership and governance was not graded: the research found too little checked "
         "evidence for this grade. Within moat, customer retention and switching costs was not graded: the research "
         "found too little checked evidence for this grade. Within moat, pricing durability was not graded: a filing "
-        "passage that may show a weakness has not been reviewed."
+        "passage that may show a weakness was not settled by a checked finding."
     )
     full = [_factor(f["id"], "graded", f.get("slots"), score=60.0, label=f["label"]) for f in factors]
     full[-1]["slots"] = [_slot(slot, 100, "") for slot in ("controls_audit", "rights_related", "delivery")]
     assert report_presentation.business_note({**card, "factors": full}) == (  # type: ignore[arg-type]
         "Graded on all 7 factors. Within moat, customer retention and switching costs was not graded: the research "
         "found too little checked evidence for this grade. Within moat, pricing durability was not graded: a filing "
-        "passage that may show a weakness has not been reviewed."
+        "passage that may show a weakness was not settled by a checked finding."
     )
     withheld = {"status": "withheld", "letter": None, "reason": "Only 3 of the 5 financial factors could be measured."}
     assert report_presentation.business_note({**card, "business": withheld}) == withheld["reason"]  # type: ignore[arg-type]
@@ -167,6 +176,8 @@ def test_summary_names_a_qualitative_factor_once_and_labels_its_finding() -> Non
         in html
     )
     assert f'<span class="origin">AI judgment</span>{finding}' in html
+    for factors in ([margin], [margin, {**leadership, "score": 20.0}]):  # one factor or a tie has no strongest
+        assert "strongest" not in report_presentation.explain({"factors": factors}, {"name": "Costco"}, {}, {})  # type: ignore[typeddict-item]
 
 
 def test_grade_box_prints_each_finding_once_without_a_repeated_stance_or_calculated_tag() -> None:
@@ -211,7 +222,7 @@ def test_rival_table_leaves_out_dash_only_rows_and_says_once_how_rivals_were_nam
     bank = report.rival_block([{**row("JPM", revenue="$182.45 billion"), "margin_kind": "Net margin"}, row("Citi")])
     assert "For a bank, revenue is net interest income" in bank
     css = report.CSS
-    assert "td.n,.analyst tbody th{white-space:nowrap}" in css and ".narrative td.n" not in css
+    assert "td.n{white-space:nowrap}" in css and ".narrative td.n" not in css and ".analyst tbody th{" not in css
 
 
 def test_cover_labels_the_three_model_values_and_puts_the_close_on_its_own_row() -> None:
@@ -238,7 +249,7 @@ def test_large_amounts_read_in_trillions() -> None:
 
 
 def test_withheld_reasons_keep_the_saved_cause_and_read_as_sentences() -> None:
-    missing = "No evidence supports the discount rate, which needs a dated Treasury yield."
+    missing = "Métis could not establish the discount rate. It needs a dated Treasury yield."
     assert (
         report_presentation._plain_reason([missing, "The Treasury feed is down."])
         == missing + " The grade is withheld."
@@ -247,6 +258,25 @@ def test_withheld_reasons_keep_the_saved_cause_and_read_as_sentences() -> None:
     assert dated == "The financial figures needed for this grade are missing or cannot be compared for March 31, 2026."
     undated = report_presentation._plain_reason(["No eligible fiscal-year observations."], grade=False)
     assert undated == "The financial figures needed for this grade are missing or cannot be compared."
+
+
+@pytest.mark.parametrize(
+    ("reason", "printed"),
+    [
+        ("Filed carrying borrowings could not be established", "Métis could not work out from the filings how much the company owed"),
+        ("Filed cash and current liquid investments could not be established", "Métis could not work out from the filings how much cash and short-term investments the company held"),
+        ("Filed preferred equity could not be established", "Métis found no reliable balance in the filings for an item that affects share value"),
+        ("No eligible cet1_ratio for", "Métis could not read the bank's CET1 capital ratio from the filings for"),
+        ("No eligible common_cash_dividends_declared for", "Métis could not read the dividends declared on common shares from the filings for"),
+        ("No eligible gross_loans for", "Métis could not read the bank's total loans from the filings for"),
+        ("No eligible filed capital spending or zero for", "Métis could not read capital spending from the filings for"),
+        ("No eligible operating income for", "The filings give no operating income for the whole company that can be used for"),
+    ],
+)  # fmt: skip
+def test_a_figure_that_was_not_read_is_not_blamed_on_the_filings(reason: str, printed: str) -> None:
+    dated = reason if reason.endswith(" for") else reason + " at"
+    when = " December 31, 2025." if printed.endswith(" for") else " on December 31, 2025."
+    assert report_presentation._plain_reason([f"{dated} 2025-12-31."], grade=False) == printed + when
 
 
 def test_financial_inputs_show_each_dated_amount_once_and_label_reader_rows_plainly() -> None:
@@ -282,7 +312,7 @@ def test_estimated_historical_balance_displays_sensitivity_beside_component() ->
         "equity_bridge": {"components": [row]},
         "scenarios": {k: case for k in ("lower", "base", "upper")},
         "assumptions": {},
-        "assumption_coverage": {"counts": {}, "fields": 0, "universe": "test"},
+        "assumption_coverage": {"counts": {}, "fields": 0},
     }
     rendered = report_presentation.case_block(val, {})
     assert "carrying borrowings $0 as of 2025-12-31." in rendered
@@ -368,7 +398,7 @@ def test_layout_withholds_per_share_values_on_research_routes(tmp_path: Path, is
                 "Filed carrying borrowings could not be established at 2026-09-30",
                 "Filed carrying borrowings could not be established at 2026-03-31",
             ],
-            "The filings do not establish how much the company owed on September 30, 2026 and March 31, 2026",
+            "Métis could not work out from the filings how much the company owed on September 30, 2026 and March 31, 2026",
         ),
         (
             "NWSA",
@@ -467,7 +497,7 @@ def test_charts_deduplicate_fiscal_years_across_issuer_cik_padding():
         {"id": "free_cash_flow_2025-12-31", "value": 22.0, "unit": "usd"},
     ]
     html = report.charts(figs, calcs)
-    assert html.count(">2024</text>") == 3 and html.count(">2025</text>") == 3
+    assert html.count(">2024-12</text>") == 3 and html.count(">2025-12</text>") == 3
 
 
 def test_verification_strip_excludes_filing_figures():
@@ -488,3 +518,26 @@ def test_verification_strip_excludes_filing_figures():
     strip = report._verification_strip(run)
     assert "1 research claims checked, 0 dropped." in strip
     assert "filing row" not in strip
+
+
+@pytest.mark.parametrize("values", [(-5.0, 7.0, 9.0), (5.0, -7.0, 9.0), (5.0, 7.0, -9.0), (-5.0, -7.0, -9.0)])
+def test_a_negative_year_does_not_hide_the_bars_after_it(values: tuple[float, ...]) -> None:
+    years = ("2023-12-31", "2024-12-31", "2025-12-31")
+    figs = [
+        {"metric": "revenue", "period_type": "fiscal_year", "period_end": end, "value": 100.0 + i, "currency": "USD"}
+        for i, end in enumerate(years)
+    ]
+    calcs = [{"id": f"free_cash_flow_{end}", "value": v, "unit": "usd"} for end, v in zip(years, values, strict=True)]
+    for drawing in re.findall(r"<svg.*?</svg>", report.charts(figs, calcs)):
+        # A browser drops everything after an attribute value that runs into the closing slash.
+        ElementTree.fromstring(drawing)
+        assert drawing.count("<rect") == 3
+
+
+def test_two_fiscal_years_ending_in_one_calendar_year_are_labelled_apart() -> None:
+    figs = [
+        {"metric": "revenue", "period_type": "fiscal_year", "period_end": end, "value": value, "currency": "USD"}
+        for end, value in (("2022-01-01", 90.0), ("2022-12-31", 95.0), ("2023-12-30", 99.0))
+    ]
+    html = report.charts(figs, [])
+    assert ">2022-01</text>" in html and ">2022-12</text>" in html and ">2023-12</text>" in html

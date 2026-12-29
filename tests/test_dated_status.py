@@ -47,6 +47,24 @@ def test_a_news_report_that_a_filed_matter_ended_is_shown_beside_the_finding_it_
     assert "published 2026-02-12" in card and "remains subject" in card
 
 
+@pytest.mark.parametrize(
+    "label", ["", "scorecard.delivery.mixed"], ids=["statement-only", "mixed-reading-that-does-not-count"]
+)
+def test_what_else_was_checked_about_the_same_event_stands_beside_the_finding(label):
+    sources, claims = evidence()
+    claims[1].update(question=label, label_refused=not label)  # overturned, but sent back to the regulator
+    result, slot = judged(sources, claims)
+    assert slot["score"] == 0 and [d["id"] for f in slot["adverse"] for d in f["developments"]] == ["end"]
+    leadership = factors(result)["leadership"]
+    shown = report_presentation.factor_block(leadership, sources, {})
+    for page in (shown, report_presentation.explain(result, COMPANY, sources, {})):
+        assert page.index("remains subject") < page.index("Also reported") < page.index("The OCC terminated its 2024")
+    for changes in ({"event": "a different order"}, {"published": "2026-01-15"}):  # another matter, an older page
+        sources, claims = evidence(**changes)
+        claims[1].update(question="", label_refused=True)
+        assert not any("developments" in f for f in judged(sources, claims)[1]["adverse"])
+
+
 def test_the_regulators_own_document_confirms_the_end():
     sources, claims = evidence(host="www.occ.gov")
     _, slot = judged(sources, claims)
@@ -105,6 +123,27 @@ def test_a_filing_carried_from_an_earlier_report_ends_the_same_way(tmp_path, mon
         scorecard.save(tmp_path / run, COMPANY, [], [], items, sources, {}, {}, history_root=tmp_path)
         [slot] = [s for s in factors(scorecard.load(tmp_path / run))["leadership"]["slots"] if s["id"] == "delivery"]
         assert bool(slot["adverse"]) == active
+
+
+def test_a_result_that_met_a_plan_is_shown_with_that_plan():
+    texts = {"plan": "In February the bank forecast net income of $4 billion to $5 billion for 2025.",
+             "other": "The bank plans to open 40 branches by 2028.", "result": "Net income was $4.8 billion in 2025."}  # fmt: skip
+    items = dict(zip(texts, ("_item-8.txt", "_item-9A.txt", "_item-9.txt"), strict=True))
+    sources = {
+        sid: source(sid, texts[name], "2026-02-01" if name == "result" else "2025-02-01") for name, sid in items.items()
+    }
+    sources["_item-1A.txt"] = source("_item-1A.txt", "Annual filing.")
+    claims = [
+        dict(id=name, type="claim", status="passage ok", source=items[name], passage=text, text=text,
+             score_event="branches" if name == "other" else "net income 2025",
+             question="scorecard.delivery." + ("favorable" if name == "result" else "screened"))
+        for name, text in texts.items()
+    ]  # fmt: skip
+    result, slot = judged(sources, claims, kept=tuple(texts))
+    assert slot["score"] == 100
+    card = report_presentation.factor_block(factors(result)["leadership"], sources, {})
+    assert f"Earlier plan · {texts['plan']}" in card and card.index(texts["plan"]) < card.index(texts["result"])
+    assert texts["other"] not in card  # a plan without a result shows nothing
 
 
 FILED = "The bank expects adjusted expense of about $105 billion in 2026."
@@ -226,6 +265,25 @@ def test_a_filing_that_repeats_the_weakness_after_its_end_keeps_it_open(filed, o
     _, slot = judged(sources, claims, history=history)
     assert bool(slot["adverse"]) == open_still
     assert bool(slot["resolved_findings"]) != open_still
+
+
+PAST = "In 2024 the bank entered into a consent order with the OCC over its trade surveillance program."
+REPAIRED = "The bank entered into a consent order with the OCC in 2024, which the OCC terminated on February 10, 2026."
+
+
+@pytest.mark.parametrize("quoted", ["_item-Q1.txt", "_item-Q2.txt"], ids=["same-filing", "later-filing"])
+def test_a_filing_that_recalls_the_weakness_and_repeats_its_end_does_not_reopen_it(quoted):
+    """Risk factors repeat an old weakness and its repair, in the same words, in each filing after it."""
+    sources, claims = evidence()
+    for sid, filed in (("_item-Q1.txt", "2026-02-12"), ("_item-Q2.txt", "2026-02-17")):
+        sources[sid] = {**source(sid, PAST + "\n\n" + REPAIRED), "filed": filed, "form": "10-Q"}
+    found = scorecard_evidence.checklist(COMPANY, sources)["delivery"]["candidates"]
+    named = {row["sightings"][0]["passage"]: row["id"] for row in found}
+    claims[0].update(source=quoted, passage=PAST, text=PAST, score_candidate=named[PAST])
+    claims[1].update(source="_item-Q1.txt", passage=REPAIRED, text=REPAIRED, score_candidate=named[REPAIRED])
+    _, slot = judged(sources, claims)
+    assert PAST in verify.item_block(claims[1], sources, "Example")  # the checker judges the end against it
+    assert not slot["adverse"] and len(slot["resolved_findings"]) == 1
 
 
 NEWS = "Regulators imposed a consent order on the bank over its trade surveillance in 2024."

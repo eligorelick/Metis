@@ -6,17 +6,20 @@ import hashlib
 import math
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import date, timedelta
 from itertools import chain
 from pathlib import Path
 from typing import Any
 
 from . import filing_inputs, meaning, scorecard_inputs, sec, share_reconciliation, xbrl_facts
-from .figures import METRICS, SCALES
+from .figures import METRICS, SCALES, Row
 from .filing_inputs import cell_text as _text
-from .filing_types import FILING_CONCEPTS, FilingSource, filed_figure, row_authority
+from .filing_types import FILING_CONCEPTS, DatedFact, FilingSource, filed_figure, row_authority
+from .meaning import InlineFiling
 from .reference_data import FILING_REFERENCE, bank_method
+from .same_date_claims import _claim, _row_text
 
 TABLE_PREFIX = "sources/sec/dated-table-"
 REPORT_BASES: dict[str, str] = FILING_REFERENCE["report_bases"]
@@ -24,10 +27,8 @@ REPORT_BASES: dict[str, str] = FILING_REFERENCE["report_bases"]
 
 SOURCE_FIELDS = ("url", "accession", "filed")
 LINEAGE_FIELDS = ("definition", "column", "signed", *SOURCE_FIELDS, "period_start", "period_end", "issuer", "unit", "row", "exponent")  # fmt: skip
-PRIMARY_FIELDS = (  # qualifiers carried from a primary statement cell onto its published figure
-    "scope", "share_classes", "common_listings", "eps_equivalent", "consolidated_treasury",
-    "gross_sales", "gross_sales_basis", "unreconciled_excise", "decimals",
-)  # fmt: skip
+# Qualifiers carried from a primary statement cell onto its published figure.
+PRIMARY_FIELDS: list[str] = FILING_CONCEPTS["primary_fields"]
 COMMON_INCOME = "us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic"
 COMMON_INCOME_LABEL = "net income available to common stockholders"
 TAGGED_INCOME = {
@@ -75,10 +76,8 @@ def _annual_table(
     ending = f"ended {period_end:%B} {period_end.day}".lower()
     if not re.search(rf"\byears? {ending}\b", header):
         return []
-    years = []
-    for line in lines[:4]:
-        if years := meaning.annual_years([c for c in line if c and ending not in c.lower()]):
-            break
+    headings = ([c for c in line if c and ending not in c.lower()] for line in lines[:4])
+    years = next((row for row in headings if row and all(re.fullmatch(r"(?:19|20)\d\d", c) for c in row)), [])
     if not years or int(years[0]) != period_end.year:
         return []
     out = []
@@ -194,9 +193,7 @@ PRIMARY_TAGS = {
 }
 
 
-_EXCISE_TAG = re.compile(
-    r"^(?!.*(?:exclud|except|otherthan).*excise).*(?:excise.*(?:tax|dut)|(?:tax|dut).*excise)", re.I
-)
+_EXCISE_TAG = re.compile(FILING_CONCEPTS["patterns"]["excise_tag"], re.I)
 _EXCISE_ROW = re.compile(r"^(?:less[: ]+)?(?:sales and )?excise (?:tax\w*|dut\w*)\b", re.I)
 _AFTER_SALES = set(FILING_REFERENCE["tags_after_sales"])
 
@@ -251,11 +248,7 @@ def _net_sales(
     return found | unproven
 
 
-_EPS_CLASS = re.compile(
-    r"\b(?:per (equivalent )?class ([A-Z]) (?:common )?shares?|per share of class ([A-Z]) common stock)\b"
-    r"|^class ([A-Z])(?: common (?:stock|shares?))?$",
-    re.I,
-)
+_EPS_CLASS = re.compile(FILING_CONCEPTS["patterns"]["eps_class"], re.I)
 
 
 def _class_eps(
@@ -426,6 +419,79 @@ def save_report_rows(
         filing_inputs.save_excerpt(run, excerpt, "\n".join(lines) + "\n")
         by_id = {r["id"]: r for r in recovered}
         items[:] = [*by_id.values(), *(r for r in items if r["id"] not in by_id)]
+
+
+_GROSS_INTEREST = {"us-gaap:InterestExpense", "us-gaap:InterestExpenseNonoperating"}
+
+
+def _interest_from_net(filing: InlineFiling, facts: dict[meaning.FactKey, Any]) -> list[DatedFact]:
+    net_tag, income_tag = "us-gaap:InterestIncomeExpenseNonoperatingNet", "us-gaap:InvestmentIncomeInterest"
+    incomes = {
+        (f["period_start"], f["period_end"], f["column"]): (f["signed"], _text(node))
+        for node in filing.root.iter() if node.tag.endswith(("}p", "}div", "}tr", "p", "div", "tr"))
+        and re.match(r"Included in Interest .*?\bnet was interest income\b", _text(node), re.I)
+        for f in meaning.row_facts(node, facts) if f["definition"] == income_tag and not f["dimensions"]
+    }  # fmt: skip
+    return [
+        DatedFact(income - f["signed"], "InvestmentIncomeInterest less InterestIncomeExpenseNonoperatingNet",
+                  f["period_end"], f["column"], f"{note} / Net interest income: {f['signed']:g}", start=f["period_start"])
+        for f in facts.values() if f["definition"] == net_tag and not f["dimensions"]
+        and (pair := incomes.get((f["period_start"], f["period_end"], f["column"])))
+        and (income := pair[0]) > f["signed"] and (note := pair[1])
+    ]  # fmt: skip
+
+
+def reported_interest(filing: InlineFiling, source: FilingSource, cik: int, currency: str) -> list[Row]:
+    """Use the one consolidated expense that the income statement prints for a period, or work it out from net interest."""
+    facts = meaning.fact_index(f for f in filing.dated_facts(source["period"], currency) if f["period_start"])
+    gross: dict[tuple[str, str], list[DatedFact]] = defaultdict(list)
+    for table in meaning.table_rows(filing.root):
+        names = {n.get("name") for row in table for n in row.iterfind(".//{*}nonFraction")}
+        income_statement = "us-gaap:IncomeTaxExpenseBenefit" in names and names & {
+            "us-gaap:NetIncomeLoss",
+            "us-gaap:ProfitLoss",
+        }
+        for row in filter(len, table):
+            if not income_statement or _text(row[0]).casefold() != "interest expense":
+                continue
+            for f in meaning.row_facts(row, facts):
+                name, start, end = f["definition"], f["period_start"], f["period_end"]
+                if name in _GROSS_INTEREST and not f["dimensions"]:
+                    fact = DatedFact(
+                        abs(f["signed"]), name.split(":")[-1], end, f["column"], _row_text(row), start=start
+                    )
+                    gross[start, end].append(fact)
+    candidates = {
+        period: claim
+        for period, parts in gross.items()
+        if len({f.value for f in parts}) == 1
+        and (claim := _claim(parts[:1], "statement_interest", source, cik, currency))
+    }
+    for fact in _interest_from_net(filing, facts):
+        if claim := _claim([fact], "statement_interest", source, cik, currency):
+            candidates.setdefault((fact.start, fact.date), claim)
+    return [
+        candidates[min(p for p in candidates if p[1] == end)] for end in dict.fromkeys(day for _, day in candidates)
+    ]
+
+
+def consolidated_pretax(document: InlineFiling, source: FilingSource, cik: int, currency: str) -> Iterator[Row]:
+    """Add the filed income tax to consolidated net income when one filing gives both for the same year."""
+    tags = (
+        "us-gaap:ProfitLoss",
+        "us-gaap:IncomeTaxExpenseBenefitContinuingOperationsDiscontinuedOperationsExtraordinaryItems",
+    )
+    periods: dict[tuple[str, str], dict[str, dict[float, DatedFact]]] = defaultdict(lambda: defaultdict(dict))
+    for f in document.dated_facts(source["period"], currency):
+        start, end, tag = f["period_start"], f["period_end"], f["definition"]
+        if tag not in tags or f["dimensions"] or not 349 <= xbrl_facts.period_days(start, end) <= 379:
+            continue
+        citation = f["row_text"] or f["printed"]
+        periods[start, end][tag][f["signed"]] = DatedFact(f["signed"], tag, end, f["column"], citation, start=start)
+    for rows in periods.values():
+        parts = [next(iter(rows[tag].values())) for tag in tags if len(rows[tag]) == 1]
+        if len(parts) == len(tags) and (claim := _claim(parts, "statement_consolidated_pretax", source, cik, currency)):
+            yield claim
 
 
 def apply_report(run: Path, cache: Path, company: dict[str, Any], items: list[dict[str, Any]]) -> None:

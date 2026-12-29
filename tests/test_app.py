@@ -21,7 +21,7 @@ import pytest
 from playwright import sync_api
 
 from metis_lite import app as app_mod
-from metis_lite import pipeline, report, runlock, runner, verify, writer
+from metis_lite import pipeline, report, runlock, runner, verify, writer, writer_review
 from metis_lite.publication import partial_reason
 from metis_lite.text import display_name
 
@@ -83,7 +83,7 @@ def finished_run(d: Path) -> None:
     first = {"text": "The company sells widgets to retailers.", "cites": ["business.c1"]}
     draft = {"sections": [{"key": "business", "tables": [], "paragraphs": [{"sentences": [first]}]}]}
     (d / "writer.json").write_text(json.dumps(draft), encoding="utf-8")
-    review_sha = pipeline.review_digest(
+    review_sha = writer_review.review_digest(
         draft,
         *pipeline.review_context(
             pipeline._read(d / "company.json"),
@@ -92,9 +92,10 @@ def finished_run(d: Path) -> None:
             {},
             verify.load_sources(d),
             [],
+            {},
         ),
     )
-    review = {"complete": True, "version": pipeline.REVIEW_VERSION, "draft_sha": review_sha, "rewrites": {},
+    review = {"complete": True, "version": writer_review.REVIEW_VERSION, "draft_sha": review_sha, "rewrites": {},
               "verdicts": {writer.unit_key(first): {"verdict": "supported", "reason": "ok"}}}  # fmt: skip
     (d / "writer_review.json").write_text(json.dumps(review), encoding="utf-8")
     pipeline.layout(d)
@@ -312,8 +313,30 @@ def test_partial_reason_prioritizes_the_missing_rate_over_dependent_forecasts() 
         "No evidence supports the terminal growth, which needs a dated Treasury yield.",
     ]
     assert partial_reason(missing, {"problems": problems}) == (
-        "Valuation range unavailable. Missing evidence for discount rate."
+        "Valuation range unavailable. Métis could not establish the discount rate."
     )
+
+
+def test_a_missing_outer_case_is_not_called_a_missing_valuation() -> None:
+    why = "Bear case unavailable. The operating margin leaves no positive terminal cash flow."
+    missing = ["valuation range computed in three scenarios"]
+    valuation = {"scenarios": {"base": {}, "upper": {}}, "case_problems": {"lower": why}, "problems": []}
+    assert partial_reason(missing, valuation) == why
+    assert partial_reason(missing, {**valuation, "scenarios": {}}) == "Valuation range unavailable."
+
+
+def test_the_report_list_gives_the_same_partial_reason_as_the_report(tmp_path: Path, app: app_mod.App) -> None:
+    why = "Bear case unavailable. The operating margin leaves no positive terminal cash flow."
+    saved = tmp_path / "EXM-2026-11-17"
+    shutil.copytree(app.runs_root / saved.name, saved)
+    files = {"valuation.json": {"scenarios": {"base": {}}, "case_problems": {"lower": why}, "problems": []},
+             "publication.json": {"state": "partial", "file": "EXM-report.html",
+                                  "missing_checks": ["valuation range computed in three scenarios"]}}  # fmt: skip
+    for name, value in files.items():
+        (saved / name).write_text(json.dumps(value), encoding="utf-8")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(app_mod.pipeline, "publication", lambda run: ("partial", saved / "EXM-report.html"))
+        assert app._state(saved)[0]["reason"] == why
 
 
 @pytest.mark.parametrize(
@@ -343,7 +366,7 @@ def test_saved_report_states(tmp_path: Path, app: app_mod.App, browser: Any, sta
                     missing = "valuation range computed in three scenarios"
                     (d / "acceptance.json").write_text(json.dumps({missing: False}), encoding="utf8")
                     publication["missing_checks"] = [missing]
-                    problem = "No evidence supports the reinvestment per added sales, which needs a year of data."
+                    problem = "Métis could not establish the reinvestment per added sales. It needs a year of data."
                     (d / "valuation.json").write_text(json.dumps({"problems": [problem]}), encoding="utf8")
                 if state == "verified":
                     (d / "acceptance.json").write_text(json.dumps({"every section is present": True}), encoding="utf8")
@@ -353,7 +376,10 @@ def test_saved_report_states(tmp_path: Path, app: app_mod.App, browser: Any, sta
             entry = page.get_by_role("link", name=f"Example Widgets Corp, {label}")
             if state == "partial":
                 sync_api.expect(entry).to_contain_text("Valuation range unavailable.")
-                sync_api.expect(entry).to_have_accessible_description("Valuation range unavailable.")
+                why = (
+                    "Valuation range unavailable. Métis could not establish the reinvestment per dollar of added sales."
+                )
+                sync_api.expect(entry).to_have_accessible_description(why)
             entry.press("Enter")
             if state in ("tampered", "inconsistent"):
                 sync_api.expect(page.get_by_role("status").filter(has_text=label)).to_be_visible()
@@ -946,7 +972,7 @@ def test_black_workspace_layout(app, browser, width, direction):
             page.get_by_text("Research coverage", exact=False).first.click()
             assert page.locator("#research-coverage").get_attribute("open") is not None
             page.goto(base + "/#/report/EXM-2026-11-17")
-            body = page.frame_locator("#frame").locator("body")
+            body = page.frame_locator("#frame").locator("body:has(h1)")
             body.wait_for()
             assert body.evaluate("(node) => getComputedStyle(node).backgroundColor") == "rgb(0, 0, 0)"
             page.emulate_media(media="print")
@@ -978,7 +1004,7 @@ def test_theme_selection_applies_to_workspace_and_reader(app, browser, width):
             expect(body).to_have_css("background-color", white)
             page.goto(base + "/#/report/EXM-2026-11-17")
             report = page.frame_locator("#frame").locator("main")
-            reader = page.frame_locator("#frame").locator("body")
+            reader = page.frame_locator("#frame").locator("body:has(h1)")
             expect(report).to_be_visible()
             expect(reader).to_have_css("background-color", white)
             theme.select_option("auto")
@@ -1227,19 +1253,13 @@ def test_detail_claims_steps_coverage_activity_and_permanent_stop(tmp_path: Path
     )
     detail = a.detail(d)
     assert (detail["claims"], detail["kept"], detail["found"]) == (2, 1, 2)
-    # Permanent reader stop hides Resume and refuses resuming; legacy limit stop stays resumable.
+    # Permanent reader stop hides Resume and refuses resuming.
     app_mod.run_settings.write(
         d / ".reader-stop.json", {"fatal": "Claude reported overage.", "provider_stop": True, "subscription_stop": True}
     )
     detail = a.detail(d)
     assert detail["permanent_stop"] is True and detail["action"] == ""
     assert "permanently" in a.resume(d)["error"]
-    app_mod.run_settings.write(
-        d / ".reader-stop.json",
-        {"fatal": "Claude reported an included usage limit.", "provider_stop": True, "subscription_stop": True},
-    )
-    detail = a.detail(d)
-    assert detail["permanent_stop"] is False and detail["action"] == "resume"
 
     # UI minutes() rounding and non-Fable automatic filing-reader preview.
     with serve(a) as base:

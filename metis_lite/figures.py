@@ -266,34 +266,8 @@ def reconciled_groups(rows: list[Row], key: Callable[[Row], str] = itemgetter("m
     groups: dict[str, list[Row]] = {}
     for row in rows:
         groups.setdefault(key(row), []).append(row)
-    selected = {}
-    for name, group in groups.items():
-        if not (first := same_value(group)):
-            return None
-        selected[name] = first
-    return selected
-
-
-class StructuredMatch(TypedDict):
-    """The reconciliation result for a figure compared with SEC fact rows."""
-
-    status: str
-    tag: NotRequired[str]
-
-
-class DerivationInput(TypedDict):
-    """An identified filed fact used to derive a figure."""
-
-    id: str
-    authority: FigureAuthority
-
-
-class FigureDerivation(TypedDict):
-    """The formula and cited filing facts behind a derived figure."""
-
-    formula: str
-    inputs: list[str]
-    figures: list[DerivationInput]
+    selected = {name: first for name, group in groups.items() if (first := same_value(group))}
+    return selected if len(selected) == len(groups) else None
 
 
 class FiledFigure(TypedDict):
@@ -325,9 +299,9 @@ class FiledFigure(TypedDict):
     checker: str
     check_reason: str
     text: NotRequired[str]
-    structured: NotRequired[StructuredMatch]
+    structured: NotRequired[dict[str, str]]
     authority: NotRequired[FigureAuthority]
-    derivation: NotRequired[FigureDerivation]
+    derivation: NotRequired[Row]
     decimals: NotRequired[str]
     share_classes: NotRequired[list[str]]
     common_listings: NotRequired[list[CommonListing]]
@@ -344,15 +318,6 @@ class BridgeTotal(TypedDict):
     formula: str
     cik: str
     currency: str
-
-
-class TrailingTotal(TypedDict):
-    """A trailing-twelve-month amount and its fiscal-year and interim inputs."""
-
-    value: float
-    period_end: str
-    basis: tuple[str, ...]
-    ids: list[str]
 
 
 def _result(parts: list[Row], end: str) -> BridgeTotal:
@@ -374,11 +339,6 @@ def _result(parts: list[Row], end: str) -> BridgeTotal:
     )
 
 
-def _share_count(used: list[Row], end: str, classes: Iterable[str]) -> Row:
-    """Total a dated common share count, identified by its first part, with its sorted classes."""
-    return {**_result(used, end), "id": used[0]["id"], "period_type": "balance_sheet_date", "classes": sorted(classes)}
-
-
 def _reconcile(rows: dict[str, Row], total: str, first: str, second: str) -> list[Row]:
     parts = [rows[m] for m in (first, second) if m in rows]
     filed = rows.get(total)
@@ -394,21 +354,6 @@ def cash_total(figs: list[Row]) -> BridgeTotal | None:
     """Reconcile cash and short-term investments from the latest usable filing figures."""
     end, at = _bridge_rows(figs, CASH_METRICS | {"statement_cash"})
     if statement := same_value([f for f in at if f["metric"] == "statement_cash"]):
-        context = statement.get("context", "").splitlines()
-        if len(context) == 1 and context[0].split(" | ")[1:2] == ["CashAndCashEquivalentsAtCarryingValue"]:
-            claim = statement["authority"]
-            peers = [f for f in at if f["authority"].get("accession") == claim.get("accession")]
-            if claim.get("accession") and any(
-                f["metric"] == "short_term_investments"
-                and f["authority"].get("basis") == "us-gaap:ShortTermInvestments"
-                for f in peers
-            ):
-                rows = reconciled_groups([f for f in peers if f["metric"] != "statement_cash"])
-                if not rows or "cash_and_equivalents" not in rows:
-                    return None
-                if not _agrees([statement], [rows["cash_and_equivalents"]]) or not _reconcile(rows, *CASH_PARTS):
-                    return None
-                return _result([statement, rows["short_term_investments"]], end)
         return _result([statement], end)
     rows = reconciled_groups(at)
     parts = _reconcile(rows, *CASH_PARTS) if rows else []
@@ -420,8 +365,7 @@ def debt_total(figs: list[Row]) -> BridgeTotal | None:
     end, at = _bridge_rows(figs, DEBT_METRICS | {"statement_debt", "line_of_credit"})
     if statement := same_value([f for f in at if f["metric"] == "statement_debt"]):
         return _result([statement], end)
-    rows = reconciled_groups(at)
-    if not rows:
+    if not (rows := reconciled_groups(at)):
         return None
     total, current, short = (rows.get(k) for k in ("long_term_debt_total", "current_borrowings", "short_borrowings"))
     short = short or rows.get("line_of_credit")
@@ -440,21 +384,12 @@ def debt_total(figs: list[Row]) -> BridgeTotal | None:
         if total and (short or not maturity) and not _agrees(combined, [total, *([short] if short else [])]):
             return None
         return _result(combined, end)
-    if not total or not maturity:
-        return None
-    if short:
-        return _result([total, short], end)
-    result = _result([total, current, maturity], end)
-    result["value"] = total["value"] + current["value"] - maturity["value"]
-    result["formula"] = result["what"] = (
-        "long-term debt including current maturities + total current borrowings - current portion of long-term debt"
-    )
-    return result
+    return None  # the current and noncurrent parts do not meet in one total
 
 
 def with_treasury_treatment(rows: list[Row], sources: Row, company: Row) -> list[Row]:
     """Bind consolidated treasury treatment to its own eligible filing."""
-    if not sources or not any(r["metric"] in {"common_shares_outstanding", "economic_common_shares"} for r in rows):
+    if not sources or not any(r["metric"] == "common_shares_outstanding" for r in rows):
         return rows
     treasury = {}
     issuer, excluded = cik(company.get("cik")), excluded_accessions(company)
@@ -475,52 +410,40 @@ def with_treasury_treatment(rows: list[Row], sources: Row, company: Row) -> list
             treasury[accession] = treatment
     return [
         dict(r, consolidated_treasury=matched)
-        if r["metric"] in {"common_shares_outstanding", "economic_common_shares"}
+        if r["metric"] == "common_shares_outstanding"
         and (matched := treasury.get(((r.get("authority") or r).get("accession") or "").replace("-", "")))
         else r
         for r in rows
     ]
 
 
-def common_shares(figs: list[Row], end: str) -> Row | None:
-    """Count disjoint filed common classes once and identify any economic-rights qualification."""
-    dated = [r for r in figs if r["period_end"] == end and r["period_type"] == "balance_sheet_date"]
-    parts = [r for r in dated if r["metric"] == "common_shares_outstanding"]
-    components = _class_shares(parts, end, figs)
-    reported = [r for r in dated if r["metric"] == "economic_common_shares"]
-    if not reported:
-        return components
-    if any((r.get("authority") or {}).get("unit") != "shares" or not r.get("share_classes") for r in reported):
-        return None
-    scopes = {(_scope(r), tuple(sorted(r["share_classes"]))) for r in reported}
-    total = same_value(reported)
-    if not total or total["value"] <= 0 or len(scopes) != 1:
-        return None
-    if parts and (
-        not components
-        or set(total["share_classes"]) != set(components["classes"])
-        or any(_scope(total) != _scope(r) for r in parts)
-        or not _agrees([total], [{"value": components["value"], "decimals": components.get("decimals", "")}])
-    ):
-        return None
-    result = {**(components or {}), **_share_count([total], end, total["share_classes"])}
-    if components:
-        result["formula"] += ". " + components["formula"]
-    if total.get("common_listings"):
-        result["common_listings"] = total["common_listings"]
-    return result
-
-
+SHARE_RIGHTS = ("diluted_eps", "diluted_shares")
 EPS_CENT = 0.005  # half a cent per reported EPS
 EPS_RATIO_SLACK = 0.005  # also require agreement within half a percent for inferred ratios
+ONE_EPS_SLACK = 0.05  # buybacks, new shares and options move a period's average away from a dated count
+
+
+def _one_eps(figures: list[Row], accession: str, count: float) -> list[str]:
+    """Prove that classes have equal rights: one filing gives one diluted EPS, over an average of about all shares."""
+    rows = [r for r in figures if r["metric"] in SHARE_RIGHTS and not r.get("confidence_blocker")
+            and (r.get("authority") or {}).get("accession") == accession]  # fmt: skip
+    rows = [r for r in rows if r["period_end"] == max(row["period_end"] for row in rows)]
+    whole = [r for r in rows if not r["authority"].get("security_class")]
+    averages = [r["value"] for r in whole if r["metric"] == "diluted_shares"]
+    eps = {r["period_start"]: r["value"] for r in whole if r["metric"] == "diluted_eps"}
+    same = [math.isclose(r["value"], eps[r["period_start"]], rel_tol=EPS_RATIO_SLACK, abs_tol=2 * EPS_CENT)
+            for r in rows if r["metric"] == "diluted_eps" and r["period_start"] in eps]  # fmt: skip
+    same += [math.isclose(average, count, rel_tol=ONE_EPS_SLACK) for average in averages]
+    return [r["id"] for r in whole] if averages and eps and all(same) else []
 
 
 def _class_rights(
-    figures: list[Row], source: Row, classes: set[str], end: str
+    figures: list[Row], source: Row, classes: dict[str, float], end: str
 ) -> tuple[dict[str, int], list[str], str] | None:
-    """Reconcile filed equivalents and same-filing EPS before combining classes."""
-    equivalent = _equivalent_ratios(figures, source["cik"], classes)
-    if equivalent is None:
+    """Reconcile filed equivalents and same-filing EPS before combining classes, given each class's count."""
+    if same := _one_eps(figures, source["accession"], sum(classes.values())):
+        return {}, same, "equal"
+    if (equivalent := _equivalent_ratios(figures, source["cik"], set(classes))) is None:
         return None
     ratios, proof = equivalent
     filed = bool(ratios)
@@ -538,7 +461,7 @@ def _class_rights(
         selected = reconciled_groups(rows, lambda r: r["authority"]["security_class"])
         if not selected:
             return None
-        if set(selected) != classes:
+        if set(selected) != set(classes):
             continue
         if not filed and not seen and any(stop != (r.get("filing_period", stop) if cover else end) for r in rows):
             return None
@@ -598,10 +521,10 @@ def _equivalent_ratios(figs: list[Row], cik: str, active: set[str]) -> tuple[dic
             return None
         name, letter = equivalent[0]
         other = next(iter(active - {letter}))
-        own, rest, total = by[letter]["value"], by[other]["value"], by[name]["value"]
-        if min(own, rest, total - own) <= 0:
+        own, rest = by[letter]["value"], by[other]["value"]
+        balance = by[name]["value"] - own
+        if min(own, rest, balance) <= 0:
             return None
-        balance = total - own
         n = round(max(rest, balance) / min(rest, balance))
         if n < 2 or abs((rest / n if rest > balance else rest * n) - balance) > 1:
             return None
@@ -615,15 +538,13 @@ def _equivalent_ratios(figs: list[Row], cik: str, active: set[str]) -> tuple[dic
     return {name: n if name == high else 1 for name in active}, proof
 
 
-def _class_shares(dated: list[Row], end: str, figs: list[Row]) -> Row | None:
-    _, rows = _bridge_rows(dated, {"common_shares_outstanding"})
-    if not rows or any(f["authority"]["unit"] != "shares" for f in rows):
-        return None
-    if len({f["authority"]["accession"] for f in rows}) != 1:
+def common_shares(figs: list[Row], end: str) -> Row | None:
+    """Count disjoint filed common classes once and identify any economic-rights qualification."""
+    _, rows = _bridge_rows([r for r in figs if r["period_end"] == end], {"common_shares_outstanding"})
+    if {f["authority"]["unit"] for f in rows} != {"shares"} or len({f["authority"]["accession"] for f in rows}) != 1:
         return None
     classes = {c for f in rows for c in f.get("share_classes", [])}
-    selected = reconciled_groups(rows, lambda f: f["authority"].get("security_class", ""))
-    if not selected:
+    if not (selected := reconciled_groups(rows, lambda f: f["authority"].get("security_class", ""))):
         return None
     total = selected.pop("", None)
     classes.update(selected)
@@ -637,14 +558,11 @@ def _class_shares(dated: list[Row], end: str, figs: list[Row]) -> Row | None:
     parts = list(selected.values())
     if len(classes) > 1 and set(selected) != classes:
         return None
-    active = {name for name, row in selected.items() if row["value"] > 0}
-    ratios: dict[str, int] = {}
-    basis = ""
-    proof: list[str] = []
-    if len(active) > 1:
-        if not (rights := _class_rights(figs, rows[0]["authority"], active, end)):
-            return None
-        ratios, proof, basis = rights
+    active = {name: row["value"] for name, row in selected.items() if row["value"] > 0}
+    rights = _class_rights(figs, rows[0]["authority"], active, end) if len(active) > 1 else ({}, [], "")
+    if not rights:
+        return None
+    ratios, proof, basis = rights
     if total and parts and not _agrees([total], parts):
         return None
     used = [selected[name] for name in sorted(active)] if proof else ([total] if total else parts)
@@ -652,7 +570,7 @@ def _class_shares(dated: list[Row], end: str, figs: list[Row]) -> Row | None:
         used = [{**row, "value": row["value"] * ratios[name]} for name, row in zip(sorted(ratios), used, strict=True)]
     if not used or sum(f["value"] for f in used) <= 0:
         return None
-    result = _share_count(used, end, classes)
+    result: Row = _result(used, end) | dict(id=used[0]["id"], period_type="balance_sheet_date", classes=sorted(classes))
     if len(classes) > 1:
         result["class_counts"] = {name: r["value"] for name, r in selected.items()}
     result["ids"] += list(dict.fromkeys(i for i in proof if i not in result["ids"]))
@@ -682,8 +600,7 @@ def tax_signs(figs: list[Row]) -> dict[str, float]:
     for f in figs:
         if f["metric"] != "income_tax_expense" or not f["value"]:
             continue
-        pre = first.get(("pretax_income", f["period_type"], f["period_end"]))
-        ni = first.get(("net_income", f["period_type"], f["period_end"]))
+        pre, ni = (first.get((m, f["period_type"], f["period_end"])) for m in ("pretax_income", "net_income"))
         if not pre or not ni or len({(_scope(v), v.get("period_start")) for v in (f, pre, ni)}) != 1:
             continue
         size = abs(f["value"])
@@ -731,7 +648,7 @@ def trailing_parts(figs: list[Row], metric: str) -> list[Row]:
     return parts
 
 
-def trailing(figs: list[Row], metric: str) -> TrailingTotal | None:
+def trailing(figs: list[Row], metric: str) -> Row | None:
     """Return the trailing total of an additive flow where all three periods are available."""
     if not (parts := trailing_parts(figs, metric)):
         return None

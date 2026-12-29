@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 from test_pipeline import make_run
 
-from metis_lite import binding, pipeline, publication, verify, writer
+from metis_lite import binding, pipeline, publication, verify, writer, writer_review
+from metis_lite.reference_data import REPORT_LABELS
 
 
 @pytest.mark.parametrize("record", [None, [], {"id": "web", "url": 3}, {"url": "https://example.org"}])
@@ -206,7 +207,7 @@ def test_a_cited_figure_keeps_its_display_and_date_in_natural_wording(tmp_path: 
 
 def test_saved_review_is_invalid_after_draft_edit() -> None:
     draft = {"input_sha": "same-input", "sections": []}
-    rv = {"version": pipeline.REVIEW_VERSION, "complete": True, "draft_sha": pipeline.review_digest(draft)}
+    rv = {"version": writer_review.REVIEW_VERSION, "complete": True, "draft_sha": writer_review.review_digest(draft)}
     changed = json.loads(json.dumps(draft))
     changed["sections"].append({"key": "business", "paragraphs": []})
     assert pipeline.review_matches(rv, draft)
@@ -224,15 +225,16 @@ def write_review(run: Path, draft: dict, verdicts: dict) -> None:
         extras + val.get("calcs", []),
         val,
         verify.load_sources(run),
-        pipeline._read(run / "rivals.json", []),
+        list(pipeline.report_inputs.named_rivals(company, pipeline._read(run / "rivals.json", []), kept)),
+        writer.judgment_context(run, company, val),
     )
     pipeline._write(run / "writer.json", draft)
     pipeline._write(
         run / "writer_review.json",
         dict(
             complete=True,
-            version=pipeline.REVIEW_VERSION,
-            draft_sha=pipeline.review_digest(draft, *inputs),
+            version=writer_review.REVIEW_VERSION,
+            draft_sha=writer_review.review_digest(draft, *inputs),
             rewrites={},
             verdicts=verdicts,
         ),
@@ -311,13 +313,14 @@ def test_reports_progress_from_partial_to_verified(tmp_path: Path) -> None:
     from metis_lite import financial_history
 
     pipeline._write(run / "calcs.json", [asdict(k) for k in financial_history.rival_calcs(pipeline.own_figures(peers, rival=True))])  # fmt: skip
+    limitation = REPORT_LABELS["method_limits"]["utility"]
     company = {
         **pipeline._read(run / "company.json"),
-        "research_only": "Filed coverage only.",
+        "research_only": limitation,
         "market_source": "filing-only",
     }
     pipeline._write(run / "company.json", company)
-    valuation = {"research_only": "Filed coverage only.", "calcs": [], "assumptions": {}, "scenarios": {}}
+    valuation = {"research_only": limitation, "calcs": [], "assumptions": {}, "scenarios": {}}
     pipeline._write(run / "valuation.json", valuation)
     sentence = {"text": passage, "cites": [claim["id"]]}
     meaning = {"text": "These firms give customers alternatives.", "cites": [claim["id"]]}
@@ -409,7 +412,6 @@ def test_a_saved_model_that_no_longer_matches_lays_out_as_partial(tmp_path, monk
     pipeline._write(run / "valuation.json", {"ticker": "EXM", "scenarios": {"base": {"per_share": 10.0}}})
     draft = {
         "input_sha": "same-input",
-        "judgment_version": writer.JUDGMENT_VERSION,
         "sections": [
             {
                 "key": "summary",
@@ -419,12 +421,18 @@ def test_a_saved_model_that_no_longer_matches_lays_out_as_partial(tmp_path, monk
         ],
     }
     pipeline._write(run / "writer.json", draft)
-    monkeypatch.setattr(writer.scorecard, "load", lambda run_dir: {})  # no saved grades in this fixture
+    graded = {"market": {"valuation": {"status": "graded"}}}  # the only saved grade in this fixture
+    pipeline._write(run / writer.scorecard.FILENAME, graded)
+    monkeypatch.setattr(writer.scorecard, "load", lambda run_dir: graded)
     val = pipeline._read(run / "valuation.json")
-    inputs = pipeline.review_context(company, [], val.get("calcs", []), val, verify.load_sources(run), [])
-    inputs = pipeline._judgment_review_context(inputs, draft, writer.draft_judgments(draft, run, company, val))
+    judgments = writer.judgment_context(run, company, val)
+    inputs = pipeline.review_context(company, [], val.get("calcs", []), val, verify.load_sources(run), [], judgments)
     assert "scenario:base" in inputs[-2]
-    rv = {"complete": True, "version": pipeline.REVIEW_VERSION, "draft_sha": pipeline.review_digest(draft, *inputs)}
+    rv = {
+        "complete": True,
+        "version": writer_review.REVIEW_VERSION,
+        "draft_sha": writer_review.review_digest(draft, *inputs),
+    }
     pipeline._write(run / "writer_review.json", {**rv, "rewrites": {}, "verdicts": {}})
     monkeypatch.setattr(pipeline.report_inputs.Inputs, "model_matches", lambda self, val: False)
     out = pipeline.layout(run)

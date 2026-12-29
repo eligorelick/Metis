@@ -16,18 +16,17 @@ from .scorecard_evidence import _checked_source, own_sources
 from .xbrl_facts import fact_scope
 
 # Scope-specific concepts. Generic provisions and gross charge-offs are different measures.
-CREDIT_TAGS, DECLARED_DIVIDEND_TAGS, REVENUE_TAGS, BORROWING_TAGS, CAPITAL_TAGS, ADDITIONAL_TAGS = (
+CREDIT_TAGS, DECLARED_DIVIDEND_TAGS, REVENUE_TAGS, BORROWING_TAGS, CAPITAL_TAGS, ADDITIONAL_TAGS, ACQUISITION_TAGS = (
     {key: (metric, label) for key, (metric, label) in FILING_CONCEPTS[group + "_tags"].items()}
-    for group in ("credit", "declared_dividend", "revenue", "borrowing", "capital", "additional")
+    for group in ("credit", "declared_dividend", "revenue", "borrowing", "capital", "additional", "acquisition")
 )
 REVENUE_TOTALS = ("Revenues", "RegulatedAndUnregulatedOperatingRevenue", "Revenue", "SalesRevenueNet")
-CAPEX_COMPONENTS = tuple(tuple(group) for group in FILING_CONCEPTS["capex_components"])
+CAPEX_COMPONENTS, CAPEX_TOTALS = FILING_CONCEPTS["capex_components"], FILING_CONCEPTS["capex_totals"]
 CAPEX_TAGS = {
-    tag: ("capital_expenditures", "Capital spending")
-    for tag in ("PaymentsToAcquireProductiveAssets", *(tag for group in CAPEX_COMPONENTS for tag in group))
+    tag: ("capital_expenditures", "Capital spending") for group in (CAPEX_TOTALS, *CAPEX_COMPONENTS) for tag in group
 }
 EXTRA_TAGS = REVENUE_TAGS | CREDIT_TAGS | DECLARED_DIVIDEND_TAGS | CAPITAL_TAGS | ADDITIONAL_TAGS
-SCORECARD_TAGS = EXTRA_TAGS | BORROWING_TAGS | CAPEX_TAGS
+SCORECARD_TAGS = EXTRA_TAGS | BORROWING_TAGS | CAPEX_TAGS | ACQUISITION_TAGS
 SCORECARD_TAGS.update(dict.fromkeys(REVENUE_TOTALS, ("revenue", "Reported revenue")))
 SCORECARD_TAGS["WeightedAverageNumberOfDilutedSharesOutstanding"] = ("diluted_shares", "Diluted shares")
 
@@ -78,10 +77,10 @@ def spending_groups(rows: list[Row]) -> list[list[Row]]:
         tag = row["authority"]["basis"].split(":")[-1]
         if tag == "PaymentsToAcquirePropertyAndEquipment":
             tag = "PaymentsToAcquirePropertyPlantAndEquipment"
-        if primary and tag != "PaymentsToAcquireProductiveAssets":
-            tag = row["context"]
+        if primary and tag not in CAPEX_TOTALS:
+            tag += f" {row['value']}"  # one filed fact can be printed in two tables
         tags.setdefault(tag, []).append(row)
-    if total := tags.get("PaymentsToAcquireProductiveAssets"):
+    if total := next((tags[tag] for tag in CAPEX_TOTALS if tag in tags), None):
         if primary and any(abs(r["value"]) > abs(total[0]["value"]) for r in rows):
             return []
         return [total]
@@ -115,13 +114,13 @@ def with_spending_totals(figures: list[Row]) -> list[Row]:
     return out
 
 
-def consolidated(row: dict[str, Any]) -> bool:
+def consolidated(row: Row) -> bool:
     """Exclude dimensioned and security-class observations from company totals."""
     authority = row.get("authority") or {}
     return not authority.get("dimensions") and not authority.get("security_class")
 
 
-def filing_form(row: Row, sources: dict[str, Any]) -> str:
+def filing_form(row: Row, sources: Row) -> str:
     """Read the statement form from its saved source or structured citation."""
     a = row.get("authority") or {}
     cited, filed, _ = a.get("passage", "").rsplit(" | ", 1)[-1].partition(" filed ")
@@ -136,7 +135,7 @@ def perimeter(row: Row) -> str:
     return row.get("scope") or a.get("scope") or question.get("scope") or "consolidated"
 
 
-def saved_inputs(run_dir: Path, sources: dict[str, Any]) -> list[dict[str, Any]]:
+def saved_inputs(run_dir: Path, sources: Row) -> list[Row]:
     """Load archived operational input rows whose source records are present."""
     lines = set(sources.get(SOURCE, {}).get("content", "").splitlines())
     path = run_dir / "structured.json"
@@ -157,7 +156,7 @@ def _filed_measure(figure_id: str, authority: FigureAuthority, kind: str, approa
     )  # fmt: skip
 
 
-def typed_rows(rows: list[dict[str, Any]], lines: set[str]) -> list[dict[str, Any]]:
+def typed_rows(rows: list[Row], lines: set[str]) -> list[Row]:
     """Filter disclosure rows to supported metrics and exact saved source passages."""
     revisions = {
         (r["tag"], fact_scope(r)): r["scorecard_revision_metric"]
@@ -191,9 +190,7 @@ def typed_rows(rows: list[dict[str, Any]], lines: set[str]) -> list[dict[str, An
 CET1_LABELS = FILING_CONCEPTS["cet1_labels"]
 
 
-def regulatory_inputs(
-    company: dict[str, Any], sources: dict[str, Any], claims: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
+def regulatory_inputs(company: Row, sources: Row, claims: list[Row]) -> list[Row]:
     """Derive regulatory capital rows from archived bank disclosures and checked claims."""
     out = []
     filed = own_sources(company, sources)

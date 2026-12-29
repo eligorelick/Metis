@@ -3,7 +3,8 @@ from contextlib import closing
 
 import pytest
 
-from metis_lite import pipeline, report, scorecard, sec, writer
+from metis_lite import pipeline, publication, report, scorecard, sec, writer
+from metis_lite.reference_data import REPORT_LABELS
 
 CHECK = "every written sentence was read by the checker against what it cites"
 
@@ -27,9 +28,9 @@ def test_publication_rechecks_quoted_numbers_and_words_after_a_source_changes(qu
     }
     claim = dict(type="claim", status="kept", checker="reviewer", source="filing", passage=quoted)
     check = "every kept claim passed the passage check and the checker"
-    assert pipeline.acceptance(run, [claim], {}, "")[check]
+    assert publication.acceptance(run, [claim], {}, "")[check]
     source["content"] = changed
-    assert not pipeline.acceptance(run, [claim], {}, "")[check]
+    assert not publication.acceptance(run, [claim], {}, "")[check]
 
 
 def test_scorecard_history_rejects_a_foreign_report_under_the_local_cik(tmp_path):
@@ -145,7 +146,7 @@ def test_final_uses_the_rendered_report(tmp_path, monkeypatch, case):
         "calcs": [],
         "figures": [],
         "sources": sources,
-        "valuation": {"research_only": "This issuer has no eligible valuation method."},
+        "valuation": {"research_only": REPORT_LABELS["method_limits"]["insurer"]},
         "scorecard": card,
         "review": review,
         "claims": [claim],
@@ -234,7 +235,7 @@ def test_final_uses_the_rendered_report(tmp_path, monkeypatch, case):
             assert "latest fiscal year ended 2026-01-31" in page
             assert "latest fiscal year ended 2026-08-30" not in page
         assert "Report integrity: Final." in page
-        assert "Grade withheld" in page and "This issuer has no eligible valuation method." in page
+        assert "Grade withheld" in page and REPORT_LABELS["method_limits"]["insurer"] in page
         appendix = page.split('<h2 id="appendix">', 1)[1]
         assert "research claims checked" in appendix and "agent runs took" in appendix
         assert "Private rejected draft" not in page
@@ -266,3 +267,12 @@ def test_any_agent_may_cite_a_rivals_own_filing_about_that_rival():
     assert not publication._issuer_matches(
         run, cited("peers", "sources/sec/own.txt"), page
     )  # filed as the company's own
+
+
+def test_a_reason_inside_a_sentence_keeps_the_name_metis(tmp_path):
+    problems = ["The company has a large finance arm.", "Métis could not establish the operating margin."]
+    company = {"as_of": "2026-12-29", "sic": "3523"}
+    missing, _ = publication._layout_coverage(tmp_path, company, {}, [], {"problems": problems}, 5)
+    assert missing[-1] == (
+        "the valuation range (the company has a large finance arm; Métis could not establish the operating margin)"
+    )

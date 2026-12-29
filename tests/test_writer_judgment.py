@@ -2,7 +2,8 @@ import json
 
 import pytest
 
-from metis_lite import agents, report, scorecard, writer
+from metis_lite import agents, report, run_settings, scorecard, writer
+from metis_lite.assumptions import parameter
 
 ISSUERS = [
     (
@@ -99,7 +100,7 @@ def test_draft_and_independent_review_receive_saved_judgment_evidence(tmp_path, 
     # Synthetic model assumptions exercise three distinct precomputed case bindings.
     cases = ("lower", "base", "upper")
     val = {
-        "assumptions": {driver: {"lower": 3, "base": 5, "upper": 8, "reason": "Synthetic model convention"}},
+        "assumptions": {driver: parameter(driver, (3, 5, 8), "company", "Synthetic rule", company["as_of"], [])},
         "scenarios": {
             case: {"per_share": per_share, "primary_driver": driver}
             for case, per_share in zip(cases, (40, 70, 100), strict=True)
@@ -115,7 +116,7 @@ def test_draft_and_independent_review_receive_saved_judgment_evidence(tmp_path, 
     }
     unsupported = {"text": "The synthetic policy review reduced cash flow.", "cites": ["risks.c1"]}
     sentences = [
-        {"text": f"The {case} scenario uses the synthetic convention for {metric}.", "cites": [f"scenario:{case}"]}
+        {"text": f"The {case} scenario uses the synthetic rule for {metric}.", "cites": [f"scenario:{case}"]}
         for case in cases
     ]
     link = {"text": driver_link, "cites": ["scenario:lower", f"assumption:{driver}", "business.c1"]}
@@ -144,19 +145,18 @@ def test_draft_and_independent_review_receive_saved_judgment_evidence(tmp_path, 
         calls.append(prompt)
         assert all(s in prompt for s in (filed, fact, "2026-11-14", '"status": "withheld"', "grade:factor:moat"))
         assert all(f"scenario:{case}" in prompt for case in cases)
-        return agents.RunResult(stage, agents.OPUS, True, 0.0, 0.0, {"sections": sections})
+        return agents.RunResult(stage, run_settings.OPUS, True, 0.0, 0.0, {"sections": sections})
 
     monkeypatch.setattr(agents, "run_stage", write_stage)
     assert writer.write(tmp_path, company, claims, [], val, sources).ok
     assert writer.write(tmp_path, company, claims, [], val, sources) is None
     assert len(calls) == 1
     draft = json.loads((tmp_path / "writer.json").read_bytes())
-    contexts = writer.draft_judgments(draft, tmp_path, company, val)
-    assert not writer.draft_judgments({"sections": []}, tmp_path, company, val)
+    contexts = writer.judgment_context(tmp_path, company, val)
     assert contexts["grade:business"]["record"]["grade"] == derived["business"]
     display_score = scorecard.load(tmp_path)
     display_score["market"]["technicals"].update(source_url="https://synthetic.example", instrument=ticker)
-    assert writer.draft_judgments(draft, tmp_path, company, val, score=display_score) == contexts
+    assert writer.judgment_context(tmp_path, company, val, score=display_score) == contexts
     assert [
         contexts[f"scenario:{case}"]["record"]["assumptions"][f"assumption:{driver}"]["value"] for case in cases
     ] == ["3.0%", "5.0%", "8.0%"]
@@ -168,7 +168,7 @@ def test_draft_and_independent_review_receive_saved_judgment_evidence(tmp_path, 
     assert writer.check_sentence({**own, "text": f"The lower scenario assumes {metric} of 3%."}, ev)
     shared = {"text": f"The {metric} assumption is 3.0%, 5.0% and 8.0%.", "cites": [f"assumption:{driver}"]}
     assert not writer.check_sentence(shared, ev)
-    assert "lower 3.0%, base 5.0%, upper 8.0%" in calls[0]
+    assert "(assumption worked out by code): lower 3.0%, base 5.0%, upper 8.0%. Method: Synthetic rule" in calls[0]
     assert writer.check_sentence({**own, "text": "The lower scenario is weaker than the upper scenario."}, ev) == ""
     assert writer.check_sentence({**own, "text": "The upper scenario is stronger than the lower scenario."}, ev)
     draft_clean, dropped = writer.check_report(draft, ev)

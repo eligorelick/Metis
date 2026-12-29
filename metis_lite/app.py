@@ -19,9 +19,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import agents, brand, claude_transport, codex_auth, pipeline, reader, run_settings, runlock, runner, sec
+from . import agents, brand, claude_transport, codex_auth, pipeline, run_settings, runlock, runner, sec
 from .publication import partial_reason
-from .reader_provider import validate_policy
 from .reference_data import REPORT_LABELS
 from .report import research_claims
 from .text import company_name, display_name
@@ -51,11 +50,7 @@ for mark, text in {"<!-- brand lockup -->": brand.lockup_svg(), "/* shared palet
     PAGES["index.html"] = PAGES["index.html"].replace(mark.encode(), text.encode())
 
 AGENTS: list[tuple[str, str]] = list(REPORT_LABELS["research_agents"].items())
-STEPS = [(tuple(markers), text) for markers, text in REPORT_LABELS["progress_steps"]]
-
-
-def _permanent_reader_stop(d: Path) -> bool:
-    return (d / ".reader-stop.json").is_file() and not reader.legacy_limit_stop(d)
+STEPS = [(tuple(markers), text, short) for markers, text, short in REPORT_LABELS["progress_steps"]]
 
 
 def _step_done(d: Path, index: int) -> bool:
@@ -146,12 +141,12 @@ class App:
                     if body["filing_reader"] is None:
                         data.pop("filing_reader", None)
                     else:
-                        data["filing_reader"] = validate_policy(body["filing_reader"])
+                        data["filing_reader"] = run_settings.validate_policy(body["filing_reader"])
                 if "filing_reader_mode" in body:
                     data["filing_reader_mode"] = run_settings.reader_mode(body["filing_reader_mode"])
                 if {"report", "filing_reader", "filing_reader_mode"} & body.keys():
                     report = run_settings.validate(data.get("report", {}), partial=True)
-                    reader = validate_policy(data["filing_reader"]) if "filing_reader" in data else None
+                    reader = run_settings.validate_policy(data["filing_reader"]) if "filing_reader" in data else None
                     policy = None if data.get("filing_reader_mode") == "disabled" else reader
                     routes = run_settings.choices({"report": report, "filing_reader": policy})
                     codex = any(choice["provider"] == "codex" for choice in routes)
@@ -181,7 +176,7 @@ class App:
             return {"error": str(error)}
         warnings = []
         validators = {"report": lambda plan: run_settings.validate(plan, partial=True), "filing_reader_mode": run_settings.reader_mode,
-                      "filing_reader": validate_policy}  # fmt: skip
+                      "filing_reader": run_settings.validate_policy}  # fmt: skip
         for key, validate in validators.items():
             if key in data:
                 try:
@@ -199,7 +194,7 @@ class App:
                 "contact_configured": bool(settings["edgar_contact"]), "market_source": settings["market_source"], "warning": " ".join(warnings),
                 "filing_reader": {"mode": data.get("filing_reader_mode", "automatic"),
                                   "custom": data.get("filing_reader"), "policy": settings.get("filing_reader"),
-                                  "default": run_settings.reader_default("claude")}}  # fmt: skip
+                                  "default": run_settings.reader_default()}}  # fmt: skip
 
     def setup(self) -> list[dict[str, str]]:
         """Return the missing prerequisites for the currently selected report defaults."""
@@ -331,7 +326,8 @@ class App:
         cancelled = state == "stopped" and str(status.get("error", "")).startswith("Cancelled.")
         labels = {"verified": "Completed", "partial": "Partial report", "failed": "Integrity failed"}
         label = "In progress" if alive else labels.get(integrity, "Cancelled" if cancelled else "Stopped")
-        reason = partial_reason(marker.get("missing_checks")) if integrity == "partial" and not alive else ""
+        partial = integrity == "partial" and not alive
+        reason = partial_reason(marker.get("missing_checks"), _json(d / "valuation.json")) if partial else ""
         updated = max(_modified(d / name) for name in ("", "app_run.json", "usage.json", "acceptance.json"))
         return {"id": d.name, "ticker": _label(company.get("ticker"), ticker), "name": company_name(company) or ticker,
                 "date": date, "state": state, "label": label, "reason": reason, "claims": len(claims), "kept": kept, "checked": checked,
@@ -351,11 +347,14 @@ class App:
         if (elapsed is not None and started and running and status.get("state") in ("running", "starting")
                 and state.get("accounted_app_start") != started):  # fmt: skip
             elapsed += max(0.0, time.time() - started)
-        reached = [i for i, (markers, _) in enumerate(STEPS) if any(line.startswith(markers) for line in log)]
+        reached = [i for i, (markers, *_) in enumerate(STEPS) if any(line.startswith(markers) for line in log)]
         first_missing = next((i for i in range(len(STEPS)) if not _step_done(d, i)), len(STEPS) - 1)
         current = len(STEPS) if base["state"] == "finished" else max(reached, default=first_missing)
         states = ["done"] * current + ["active" if running else "stopped"] + ["waiting"] * len(STEPS)
-        steps = [{"label": label, "state": state} for (_, label), state in zip(STEPS, states, strict=False)]
+        steps = [
+            {"label": label, "short": short, "state": state}
+            for (_, label, short), state in zip(STEPS, states, strict=False)
+        ]
         attempts = {entry["name"]: entry for entry in usage or [] if isinstance(entry.get("name"), str)}
         latest_usage = _modified(d / "usage.json")
         rivals_list = _json(d / "rivals.json", list)
@@ -378,7 +377,7 @@ class App:
             else:
                 state_name = "failed" if attempts.get(name, {}).get("ok") is False else "waiting"
             research.append({"name": label, "state": state_name})
-        permanent_stop = not running and _permanent_reader_stop(d)
+        permanent_stop = not running and (d / ".reader-stop.json").is_file()
         if base["report"]:
             action = "open"
         elif (status.get("issuer_error") or permanent_stop) and not running:
@@ -407,7 +406,7 @@ class App:
         with self._start_lock:  # one start at a time: two clicks or two tabs never start two runs
             if problem := _issuer_error(d):
                 return {"error": problem}
-            if run_name is not None and _permanent_reader_stop(d):
+            if run_name is not None and (d / ".reader-stop.json").is_file():
                 return {"error": "The filing reader stopped permanently on this run. Start a new report instead."}
             running = self._running_pid(d, runner.read_status(d)) is not None
             if running or d.exists() and (run_name is None or pipeline.publication(d)[1]):

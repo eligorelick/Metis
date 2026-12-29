@@ -237,34 +237,3 @@ def chart(ticker: str, start: dt.date, *, instrument_type: str = "EQUITY") -> Ch
                                          interval="1d", events="div,splits", includePrePost="false"))  # fmt: skip
     url = f"{HOST}{CHART_PATH}{urllib.parse.quote(key)}?{query}"
     return _parse(_get(url), key, start, now, url, instrument_type)
-
-
-def quarterly_cap(ticker: str, end: dt.date) -> dict[str, Any]:
-    """Read Yahoo's independently reported USD capitalization for an exact fiscal observation date."""
-    key = symbol(ticker)
-    series = "quarterlyMarketCap"
-    start = dt.datetime.combine(end - dt.timedelta(days=7), dt.time.min, dt.UTC)
-    stop = dt.datetime.combine(end + dt.timedelta(days=1), dt.time.min, dt.UTC)
-    query = urllib.parse.urlencode(
-        dict(symbol=key, type=series, period1=int(start.timestamp()), period2=int(stop.timestamp()))
-    )
-    url = f"{HOST}/ws/fundamentals-timeseries/v1/finance/timeseries/{urllib.parse.quote(key)}?{query}"
-    with suppress(MarketError, AttributeError, KeyError, ValueError, TypeError, OverflowError):
-        data = _get(url)["timeseries"]
-        matches = {
-            _positive(item["reportedValue"]["raw"])
-            for result in data["result"]
-            if result["meta"].get("symbol") == [key]
-            for item in result.get(series, [])
-            if item.get("currencyCode") == "USD" and item.get("asOfDate") == end.isoformat()
-        }
-        if not data.get("error") and len(matches) == 1:
-            return dict(
-                value=matches.pop(),
-                as_of_date=end.isoformat(),
-                source=url,
-                currency="USD",
-                fetched_at=dt.datetime.now(dt.UTC).isoformat(),
-                ticker=ticker,
-            )
-    return {}

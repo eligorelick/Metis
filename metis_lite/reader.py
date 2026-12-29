@@ -78,9 +78,9 @@ def _inputs(run: Path, company: Row) -> tuple[dict[str, Row], Row, list[Row]]:
 
 
 def _plan(company: Row, policy: Row, inventory: dict[str, Row], snapshot: Row, packets: list[Row]) -> list[Row]:
-    fingerprint = _digest(
-        [company, policy, reader_inventory.corpus_digest(inventory), _digest(snapshot), _digest(packets)]
-    )
+    texts = {"content", "cell_contexts"}  # the manifest metadata carries their digests
+    corpus = {sid: {key: src[key] for key in src.keys() - texts} for sid, src in inventory.items()}
+    fingerprint = _digest([company, policy, _digest(corpus), _digest(snapshot), _digest(packets)])
     return [
         {**q, "archive_sha256": fingerprint, "source_id": packet["source_id"]}
         for packet in packets for q in packet["requests"]
@@ -88,7 +88,7 @@ def _plan(company: Row, policy: Row, inventory: dict[str, Row], snapshot: Row, p
 
 
 def _load(run: Path, company: Row) -> tuple[Row, dict[str, Row], Row, list[Row]]:
-    policy = reader_provider.validate_policy(_read(run, POLICY))
+    policy = run_settings.validate_policy(_read(run, POLICY))
     inventory, snapshot, packets = _inputs(run, company)
     if _read(run, QUESTIONS) != _plan(company, policy, inventory, snapshot, packets):
         raise ValueError("The saved issuer, filing text, tagged facts, periods or reader policy changed.")
@@ -97,7 +97,7 @@ def _load(run: Path, company: Row) -> tuple[Row, dict[str, Row], Row, list[Row]]
 
 def prepare(run: Path, company: Row, _first: list[Row], cache: Path, policy: Row) -> None:
     """Freeze the selected filings and prompt inputs before starting either reader."""
-    policy = reader_provider.validate_policy(policy)
+    policy = run_settings.validate_policy(policy)
     policy_file = run / POLICY
     if policy_file.exists() and _read(run, POLICY) != policy:
         raise ValueError("The saved filing reader policy differs from the pinned report settings.")
@@ -136,7 +136,7 @@ def _record(
     value = float(result.value)
     metric: str = q["metric"]
     components = q.get("components")
-    basis = "gross profit less operating expenses" if operands and not components else _BASIS.get(metric, metric)
+    basis = _BASIS.get(metric, metric)
     if result.footing_start:
         basis = "reconciled balance sheet presentation of " + metric
     formula = result.reason if components else basis
@@ -155,13 +155,13 @@ def _record(
         p["role"]: {"provenance": p, "locators": [loc] if row["status"] == "located" else [], "answer": row}
         for row, p in answers
     }
-    for role in reader_provider.ROLES if operands else ():
+    for role in run_settings.ROLES if operands else ():
         evidence = [part["reader_evidence"][role] for part in operands]
         proofs[role] = dict(
             provenance=evidence[0]["provenance"], locators=[loc for e in evidence for loc in e["locators"]]
         )
-    first, second = (proofs[role]["provenance"]["model"] for role in reader_provider.ROLES)
-    located_by = [proofs[role]["provenance"]["model"] for role in reader_provider.ROLES if proofs[role]["locators"]]
+    first, second = (proofs[role]["provenance"]["model"] for role in run_settings.ROLES)
+    located_by = [proofs[role]["provenance"]["model"] for role in run_settings.ROLES if proofs[role]["locators"]]
     zero = result.footing_start
     if zero:
         loc["first_row_line"] = src["content"].splitlines().index(zero)
@@ -314,26 +314,6 @@ def _resolve_period_names(decisions: list[Row], claims: dict[str, Row]) -> None:
         row.update(status="withheld", reason=PERIOD_CONFLICT, amount=None, figure_ids=[])
 
 
-def _derive(decisions: list[Row], claims: dict[str, Row], inventory: dict[str, Row], requests: dict[str, Row]) -> None:
-    for decision in decisions:
-        if decision["metric"] != "operating_income" or decision["tagged_votes"]:
-            continue
-        if decision["reason"] != reader_acceptance.NO_VOTES or any(
-            row["status"] == "located" for row in decision["evidence"]
-        ):
-            continue
-        rid = decision["request_id"]
-        gross = claims.get(rid.replace("operating_income:", "gross_profit:", 1))
-        cost = claims.get(rid.replace("operating_income:", "operating_expenses:", 1))
-        if not gross or not cost or gross["source"] != cost["source"]:
-            continue
-        value = reader_acceptance.decimal(str(gross["number"])) - abs(reader_acceptance.decimal(str(cost["number"])))
-        result = Reading(value, passage=gross["passage"])
-        sid = gross["source"]
-        claim = claims[rid] = _record(requests[rid], sid, inventory[sid], result, [], operands=(gross, cost))
-        decision.update(status="accepted", reason=claim["definition"], amount=str(value), figure_ids=[claim["id"]])
-
-
 def _replay(run: Path, company: Row, *, generate: bool = False) -> tuple[list[Row], list[Row], dict[str, Row]]:
     policy, inventory, snapshot, packets = _load(run, company)
     saved = _read(run, DECISIONS) if (run / DECISIONS).exists() else None
@@ -350,7 +330,6 @@ def _replay(run: Path, company: Row, *, generate: bool = False) -> tuple[list[Ro
         decisions.extend(checked)
         claims.update(accepted)
     _resolve_period_names(decisions, claims)
-    _derive(decisions, claims, inventory, {q["id"]: q for p in packets for q in p["requests"]})
     receipt = {"attempted": bool(packets), "questions": decisions, "usage": usage}
     if saved is not None and receipt != saved:
         raise ValueError("The completed filing decisions differ from the sealed responses. Start a new report.")
@@ -372,33 +351,6 @@ def _sources(sources: SourceIndex, inventory: dict[str, Row], claims: list[Row],
     return ReaderSources({**sources, **records}, claims, decisions)
 
 
-_LEGACY_LIMIT_STOP = {
-    "fatal": "Claude reported an included usage limit.",
-    "provider_stop": True,
-    "subscription_stop": True,
-}
-
-
-def legacy_limit_stop(run: Path) -> bool:
-    """Return whether .reader-stop.json only records the earlier resumable included-limit stop."""
-    path = run / ".reader-stop.json"
-    return path.is_file() and run_settings.read(path) == _LEGACY_LIMIT_STOP
-
-
-def _error(run: Path, error: BaseException) -> ReaderOverlayError:
-    path = run / ".reader-stop.json"
-    if not path.exists() and not isinstance(error, (OSError, reader_provider.ResumableReaderError)):
-        failure = {
-            "fatal": str(error),
-            "provider_stop": isinstance(error, reader_provider.ReaderProviderError),
-            "subscription_stop": isinstance(error, reader_provider.SubscriptionStop),
-        }
-        run_settings.write(path, failure, immutable=True)
-        if not (run / DECISIONS).exists():
-            run_settings.write(run / DECISIONS, failure, immutable=True)
-    return ReaderOverlayError(f"Filing reader stopped. {error}")
-
-
 def read_inputs(run: Path, company: Row, _first: list[Row], sources: SourceIndex) -> tuple[list[Row], dict[str, Any]]:
     """Run the independent pair under the report lock and reopen exact archived answers on resume."""
     if not (run / QUESTIONS).is_file():
@@ -408,18 +360,22 @@ def read_inputs(run: Path, company: Row, _first: list[Row], sources: SourceIndex
         decisions, claims, inventory = _replay(run, company, generate=True)
         return claims, _sources(sources, inventory, claims, decisions)
     except (ValueError, RuntimeError, OSError, KeyError, TypeError) as error:
-        raise _error(run, error) from error
+        path = run / ".reader-stop.json"
+        if not path.exists() and not isinstance(error, (OSError, reader_provider.ResumableReaderError)):
+            failure = {
+                "fatal": str(error),
+                "provider_stop": isinstance(error, reader_provider.ReaderProviderError),
+                "subscription_stop": isinstance(error, reader_provider.SubscriptionStop),
+            }
+            run_settings.write(path, failure, immutable=True)
+            if not (run / DECISIONS).exists():
+                run_settings.write(run / DECISIONS, failure, immutable=True)
+        raise ReaderOverlayError(f"Filing reader stopped. {error}") from error
 
 
 def check_stop(run: Path, *, verify_existing: bool = False) -> None:
     """Stop on an earlier subscription failure or changed archived evidence."""
-    stop_path = run / ".reader-stop.json"
-    if legacy_limit_stop(run):
-        stop_path.unlink(missing_ok=True)
-        decisions = run / DECISIONS
-        if decisions.is_file() and run_settings.read(decisions) == _LEGACY_LIMIT_STOP:
-            decisions.unlink(missing_ok=True)
-    if stop_path.is_file():
+    if (run / ".reader-stop.json").is_file():
         raise ReaderOverlayError(f"The filing reader previously stopped. {_read(run, '.reader-stop.json')['fatal']}")
     if verify_existing and (run / QUESTIONS).is_file() and (run / DECISIONS).is_file():
         try:

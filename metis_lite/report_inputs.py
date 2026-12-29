@@ -13,7 +13,7 @@ from . import figures as filing_figures
 from . import market, scorecard, scorecard_inputs, treasury
 from .figures import Row
 from .reader_inventory import canonical
-from .scorecard_types import DisplayScorecard, MarketGrade, Scorecard, ScorecardView, UnboundMarketGrade
+from .scorecard_types import DisplayScorecard, MarketGrade, ScorecardView, UnboundMarketGrade
 from .source_records import EvidenceSource
 
 
@@ -23,21 +23,28 @@ def read(path: Path, default: Any = None) -> Any:
 
 
 def distinct_rivals(company: Row, candidates: Iterable[Row]) -> Iterator[Row]:
-    """Keep the first eligible peer per issuer, including when replaying older research."""
+    """One row per issuer without the subject company. A repeated issuer adds its naming claims to its first row."""
     listings = [company["ticker"], *(company.get("listed_tickers") or [])]
-    tickers = {ticker.upper().replace(".", "-") for ticker in listings}
-    issuers = {filing_figures.cik(company.get("cik"))}
-    names = {str(company.get("name", "")).casefold()}
+    seen: dict[tuple[str, str], Row] = {("ticker", ticker.upper().replace(".", "-")): {} for ticker in listings}
+    seen |= {("cik", filing_figures.cik(company.get("cik"))): {}, ("name", str(company.get("name", "")).casefold()): {}}
+    rows = []
     for peer in candidates:
-        ticker = peer["ticker"].upper().replace(".", "-")
         cik = filing_figures.cik((peer.get("report") or {}).get("cik"))
-        name = peer["name"].casefold()
-        if (ticker and ticker in tickers) or (cik in issuers if cik else name in names):
-            continue
-        tickers.add(ticker)
-        issuers.add(cik)
-        names.add(name)
-        yield peer
+        keys = [("ticker", peer["ticker"].upper().replace(".", "-")), ("cik", cik), ("name", peer["name"].casefold())]
+        same = next((seen[key] for key in (keys[:2] if cik else keys) if key[1] and key in seen), None)
+        if same is None:
+            rows.append({**peer, "named": [*peer["named"]]} if "named" in peer else peer)
+            seen |= dict.fromkeys(keys, rows[-1])
+        elif "named" in same:
+            same["named"] += peer["named"]
+    return iter(rows)
+
+
+def named_rivals(company: Row, rivals: Iterable[Row], kept: Iterable[Row]) -> Iterator[Row]:
+    """Rivals that a kept claim still names, each under the strongest basis that is left."""
+    ids = {row["id"] for row in kept}
+    left = ((r, [n for n in r.get("named", [r]) if n["claim"] in ids]) for r in rivals)  # older runs saved one claim
+    return distinct_rivals(company, ({**r, **names[0]} for r, names in left if names))
 
 
 cached_price = partial(market.scorecard_price, materialize=False)
@@ -61,10 +68,8 @@ class Inputs:
         from . import pipeline
 
         try:
-            hist = [
-                filing_figures.Calc(**{k: row[k] for k in ("id", "label", "value", "unit", "formula", "inputs")})
-                for row in self.calcs
-            ]
+            fields = ("id", "label", "value", "unit", "formula", "inputs")
+            hist = [filing_figures.Calc(**{k: row[k] for k in fields}) for row in self.calcs]
             calcs = [row.copy() for row in self.calcs]
             expected = pipeline.estimate(
                 self.run, self.company, self.figures.copy(), hist, calcs, self.sources, materialize=False
@@ -112,7 +117,12 @@ class Inputs:
             )  # fmt: skip
             business = {k: v for k, v in expected.items() if k not in ("market", "qualitative_history")}
             saved_business: Mapping[str, Any] = saved
-            market_rows = _matched_market_rows(saved, expected)
+            # A saved market grade that this run's evidence does not reproduce is not shown as one.
+            reason, rows = "Saved market evidence differs from this run.", saved["market"]
+            unbound = UnboundMarketGrade(status="unavailable", reason=reason, unbound=True)
+            market_rows: dict[str, MarketGrade | UnboundMarketGrade] = {
+                k: rows[k] if canonical(row) == canonical(rows[k]) else unbound for k, row in expected["market"].items()
+            }
             if any(canonical(saved_business.get(k)) != canonical(v) for k, v in business.items()):
                 return {
                     "status": "unbound",
@@ -123,11 +133,3 @@ class Inputs:
             return display
         except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError, StopIteration):
             return {"status": "unbound", "reason": "Saved scorecard could not be bound to this run's evidence."}
-
-
-def _matched_market_rows(saved: Scorecard, expected: Scorecard) -> dict[str, MarketGrade | UnboundMarketGrade]:
-    """Keep each saved market grade that this run's evidence reproduces; mark the others as unbound."""
-    reason = "Saved market evidence differs from this run."
-    unbound = UnboundMarketGrade(status="unavailable", reason=reason, unbound=True)
-    rows = saved["market"]
-    return {k: rows[k] if canonical(row) == canonical(rows[k]) else unbound for k, row in expected["market"].items()}

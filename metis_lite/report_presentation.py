@@ -27,10 +27,7 @@ from .valuation import CASE_NAMES
 
 SLOT_NAMES = _LABELS["slot_names"]
 FINANCIAL_LABELS = _LABELS["financial_labels"]
-BODY_NUMBER = re.compile(
-    r"(?<![\w.+-])(?P<dollar>-?\$)?(?P<number>-?\d(?:[\d,]*\d)?(?:\.\d+)?(?:e[+-]?\d+)?)"
-    r"(?P<unit>%| (?:USD(?:/shares?)?|shares)(?![\w/])|(?(dollar)(?![.,]?\d)|(?!)))",
-)
+BODY_NUMBER = re.compile(_LABELS["wording_patterns"]["body_number"])
 MONEY_RANGE = re.compile(r"\$([\d,.]+)(\s*(?:[-–—]|\bto\b)\s*)\$?([\d,.]+)\s*([mb])(?:illion)?\b", re.I)
 WITHHELD_MARK = '<span class="withheld-mark" aria-hidden="true"></span>'
 
@@ -118,10 +115,11 @@ def detail(ev: dict[str, Row], ref: str, title: str, text: str, inputs: list[str
 
 
 def _plain_reason(reasons: Sequence[str], *, grade: bool = True) -> str:
-    if failed := [r for r in reasons if re.match(r"(?:Bear|Base|Bull) case unavailable\.|No evidence supports ", r)]:
-        return " ".join(failed) + (" The grade is withheld." if grade else "")
-    if reasons and reasons[0].startswith(tuple(_LABELS["readable_reasons"])):
-        return reasons[0]
+    readable = (*_LABELS["readable_reasons"], *_LABELS["method_limits"].values())
+    stated = [r for r in reasons[:1] if r.startswith(readable)]
+    failed = [r for r in reasons if re.match(r"(?:Bear|Base|Bull) case unavailable\.|Métis could not establish ", r)]
+    if stated or failed:
+        return " ".join(stated + failed) + (" The grade is withheld." if grade and failed else "")
     groups: dict[str, list[str]] = {}
     for reason in reasons:
         # Match stable parts of saved reasons, including reasons from older reports.
@@ -167,7 +165,7 @@ def business_note(score: CalculatedScorecard) -> str:
     def why(part: Mapping[str, Any]) -> str:
         """The plain reason a factor or evidence area was not graded, lower-cased to follow a colon."""
         text = _plain_reason(part.get("unavailable") or [part["reason"]], grade=False).rstrip(".")
-        return text[:1].lower() + text[1:]
+        return text if text.startswith("Métis") else text[:1].lower() + text[1:]
 
     def said(within: str, reason: str, names: list[str]) -> str:
         """One plain sentence naming the parts left out for one reason."""
@@ -240,14 +238,17 @@ def filing(record: Mapping[str, Any], sources: dict[str, Row]) -> str:
 def finding(record: Row, sources: dict[str, Row], ev: dict[str, Row]) -> str:
     """Render a qualitative finding with its filing reference and excerpt."""
     inputs = record.get("inputs", [])
-    excerpt = detail(ev, "report:finding:" + record["fingerprint"], "Quoted passage", record["passage"], inputs)
+    key = record.get("fingerprint") or f"{record['id']}:{record['source']}"
+    excerpt = detail(ev, "report:finding:" + key, "Quoted passage", record["passage"], inputs)
     # The stance label already precedes the finding, so a leading "Adverse:" in its text is dropped.
     reason = re.sub(r"^(?:Adverse|Favorable|Mixed|Strength|Weakness)\s*:\s*", "", record["reason"])
     reason = esc(readable_text(reason[:1].upper() + reason[1:]))
     kind = "Calculated" if inputs else "AI judgment"
     page = sources.get(record.get("source", ""), {})
     where = link(record["url"], f"{page['host']}, published {record['filed']}") if page.get("kind") == "web" else ""
-    return f"<li>{label(kind)}{esc(record.get('stance', 'context').capitalize())} · {reason} ({where or filing(record, sources)} · {excerpt})</li>"
+    also = "".join(finding({**f, "stance": "also reported"}, sources, ev) for f in record.get("developments", []))
+    also = f"<ul>{also}</ul>" if also else ""
+    return f"<li>{label(kind)}{esc(record.get('stance', 'context').capitalize())} · {reason} ({where or filing(record, sources)} · {excerpt}){also}</li>"
 
 
 def items(values: list[str], heading: str = "") -> str:
@@ -305,17 +306,22 @@ def factor_block(factor: Factor, sources: dict[str, Row], ev: dict[str, Row]) ->
             reason = readable_text(reason) if slot["score"] is not None else _plain_reason([reason], grade=False)
             result.append(f"<p>{esc(reason)}</p>")
             reported = [{**f, "stance": _LABELS["reported_end"]} for f in slot.get("reported_ends", [])]
-            findings = _distinct([*slot["findings"], *slot["adverse"], *slot.get("checked_resolutions", []), *reported])
+            beside = [d["id"] for f in slot["adverse"] for d in f.get("developments", [])]  # shown under that finding
+            counted = [f for f in slot["findings"] if f["id"] not in beside]
+            results = {f["event"]: f["filed"] for f in slot["findings"]} if slot["id"] == "delivery" else {}
+            plans = [{**d, "stance": _LABELS["earlier_plan"]} for d in slot.get("dispositions", [])
+                     if not d["candidate"] and d["filed"] < results.get(d["event"], "")]  # fmt: skip
+            findings = _distinct([*plans, *counted, *slot["adverse"], *slot.get("checked_resolutions", []), *reported])
             if findings:
                 result.append("<ul>" + "".join(finding(f, sources, ev) for f in findings) + "</ul>")
             result.append(items(slot["inventory_gaps"], "Evidence problems"))
-            candidate_links = []
+            links = ""
             for candidate in slot.get("candidates", []):
                 if candidate["id"] in slot["unresolved_hits"] and candidate["sightings"]:
                     s = candidate["sightings"][0]
                     excerpt = detail(ev, "report:unresolved:" + candidate["id"], "Read passage", s["passage"], [])
-                    candidate_links.append(f"<li>{filing(s, sources)} · {excerpt}</li>")
-            if links := "".join(candidate_links):
+                    links += f"<li>{filing(s, sources)} · {excerpt}</li>"
+            if links:
                 result.append(f"<details><summary>Unresolved filing passages</summary><ul>{links}</ul></details>")
     else:
         for key, title in headings:
@@ -360,23 +366,19 @@ def explain(score: CalculatedScorecard, company: Row, sources: dict[str, Row], e
         for s in (s for s in f.get("slots", []) if s["score"] is not None and f["score"] is not None):
             findings.extend(s["adverse"] or [x for x in s["findings"] if x["stance"] in ("favorable", "mixed")])
     head = sorted(_distinct(findings), key=lambda f: f["stance"] != "adverse")[:2]
-    if measured:
+    if len({f["score"] for f in measured}) > 1:  # one factor, or a tie, has no strongest
         best, weakest = max(measured, key=lambda f: f["score"]), min(measured, key=lambda f: f["score"])
-        text = (
-            f"For {company_name(company)}, the strongest measured factor was {factor_name(cast(Factor, best)).lower()}."
-        )
+        strongest = factor_name(cast(Factor, best)).lower()
+        text = f"For {company_name(company)}, the strongest measured factor was {strongest}."
         text += f" {plain_measure(best)}." if observation(best) else ""
-        if best is not weakest:
-            text += f" {factor_name(cast(Factor, weakest))} was the weakest."
-            text += f" {plain_measure(weakest)}." if observation(weakest) else ""
+        text += f" {factor_name(cast(Factor, weakest))} was the weakest."
+        text += f" {plain_measure(weakest)}." if observation(weakest) else ""
         economic = f"<p>{esc(text)}</p>"
         listed = {f["reason"] for f in head}  # a finding listed below is not repeated as a note
         notes = ((v, f) for f, key in ((best, "positive"), (weakest, "negative")) for v in f[key] if v not in listed)
         if context := next(((v, "slots" in f) for v, f in notes if "points before weighting" not in v), None):
             economic += f"<p>{label('AI judgment') if context[1] else ''}{esc(readable_text(context[0]))}</p>"
     if head:
-        if any(f.get("checker") == "synthetic fixture" for f in head):
-            economic += "<p class='note'>Fixture report. Semantic verdicts were supplied by a test.</p>"
         economic += "<ul>" + "".join(finding(f, sources, ev) for f in head) + "</ul>"
     return economic
 
@@ -398,7 +400,7 @@ def scorecard_block(score: ScorecardView, company: Row, sources: dict[str, Row],
         f" · {graded_on([f for f in score['factors'] if 'slots' not in f], 'factors')}</p>"
     )
     if g["status"] == "withheld":
-        out.append("<p>At least four financial factors need verified figures to give a grade.</p>")
+        out.append("<p>At least four financial factors must be graded to give this grade.</p>")
     out.append("<div class='cards'>")
     out.extend(factor_block(f, sources, ev) for f in score["factors"])
     return "".join(out) + "</div>" + _market_grade_block(score["market"], ev) + "</section>"
@@ -444,7 +446,7 @@ def _market_grade_block(market: Mapping[str, MarketGrade | UnboundMarketGrade], 
                 quote = info["price"]
                 gap = 100 * (raw - 1)
                 spread = f"{amount(abs(gap), 'percent')} {'premium' if gap > 0 else 'discount'}" if gap else "at parity"
-                out.append(
+                grade = (
                     f"<p>Price versus base · {spread}.</p>{grade}<p>{esc(row['reason'])}</p>"
                     f"<p>Closing price {amount(quote['price'], 'usd_per_share')} on {esc(row['price_date'])} · "
                     f"{link(quote.get('source_url') or quote['source'], 'Price source')}</p>"
@@ -452,15 +454,13 @@ def _market_grade_block(market: Mapping[str, MarketGrade | UnboundMarketGrade], 
                 )
                 if info.get("bridge_comparability") == "Estimated":
                     timing = "before" if info["model_date"] < row["price_date"] else "after"
-                    out.append(
+                    grade += (
                         f"<p>The balance sheet is dated {esc(info['model_date'])}, "
                         f"{info['balance_to_close_days']} days {timing} the close on {esc(row['price_date'])}.</p>"
                     )
-            else:
-                out.append(grade)
+            out.append(grade)
             out.extend(f"<p>{esc(reason)}</p>" for reason in row["unavailable"])
-        out.append(_price_block(ev) if key == "technicals" else "")
-        out.append("</article>")
+        out.append((_price_block(ev) if key == "technicals" else "") + "</article>")
     return "".join(out) + "</div>"
 
 
@@ -472,7 +472,7 @@ def _price_block(ev: dict[str, Row]) -> str:
     rows = [analysis_row(k["label"], [cite([ref], esc(k["display"]), ev)])
             for ref, k in ev.items() if ref.startswith("calc:price_") and "to_earnings" not in ref]  # fmt: skip
     floor = 0.95 * min((v for _, v in history["points"]), default=0)
-    points = [(long_date(d)[:3], v - floor, rounded(v, 0)) for d, v in history["points"]]
+    points = [(long_date(d)[:3], v - floor, rounded(v, 0 if v >= 10 else 2)) for d, v in history["points"]]
     chart = _bars(points, "Month-end closes and latest available close, split-adjusted (US dollars)", line=True)
     notes = "".join(f"<p class='note'>{esc(reason)}</p>" for reason in history["omitted"])
     table = analyst_table(["Price history", "Value"], rows)
@@ -559,8 +559,7 @@ def _annual_forecast(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[s
 
 def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[str, Row], ev: dict[str, Row]) -> str:
     market, shares, bridge = (val.get(k) or {} for k in ("market_relative", "shares", "equity_bridge"))
-    heading = "<h3>Issuer trading multiples</h3>"
-    close_id = "calc:fiscal_close_price"
+    close_id, equity_id, enterprise_id = "calc:fiscal_close_price", "calc:issuer_equity", "calc:issuer_enterprise"
     rate = val.get("market_rate") or {}  # without a base case, only the capital record holds the model-date quote
     price = market.get("observation") or rate.get("quote") or {}
     close = price.get("price", 0)
@@ -574,10 +573,9 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
     shares_bound = (
         quote_bound
         and shares.get("value", 0) > 0
-        and (shares.get("period_end") == anchor or (val.get("scenarios") and val.get("share_basis") == filed_basis))
+        and (shares.get("period_end") == anchor or val.get("share_basis") == filed_basis)
     )
     equity = close * shares["value"] if shares_bound and share_ids and all(i in ev for i in share_ids) else None
-    equity_id, enterprise_id = "calc:issuer_equity", "calc:issuer_enterprise"
     if equity is not None:
         formula = f"Closing share price ({close!r}) × {share_caption(shares)} ({shares['value']!r})"
         calculated_cell(ev, equity_id, "Common equity market value", equity, currency, formula, [close_id, *share_ids])
@@ -609,30 +607,30 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
             calculated_cell(ev, "calc:issuer_book", "Common equity", book["value"], currency, book["formula"], book["inputs"])  # fmt: skip
     for key, title, top, top_id, bottom, measure, formula in ratios:
         is_yield = key == "fcf_yield"
-        numeric = ""
+        reason = ""
         bottom_id = ("calc:" if key in ("ev_ebitda", "fcf_yield", "pb") else "") + bottom.get("id", "")
         if not quote_bound:
-            result = "The discount rate could not be derived, so the dated close is not used." if comparable and rate.get("status") == "unavailable" else "A comparable dated closing price is unavailable."  # fmt: skip
+            reason = "The discount rate could not be derived, so the dated close is not used." if comparable and rate.get("status") == "unavailable" else "A comparable dated closing price is unavailable."  # fmt: skip
         elif top is None and equity is None:
-            result = "Dated common shares are unavailable."
+            reason = "Dated common shares are unavailable."
         elif top is None:
-            result = "The bridge could not be used for this dated market comparison."
+            reason = " ".join(bridge.get("problems") or [_LABELS["no_enterprise_value"]])
         elif not bottom or bottom_id not in ev:
-            result = f"{measure} is unavailable for the comparable fiscal year."
+            reason = f"{measure} is unavailable for the comparable fiscal year."
         elif not is_yield and bottom["value"] <= 0:
-            result = f"{measure} must be positive."
+            reason = f"{measure} must be positive."
         else:
-            numeric = " class='n'"
             value = 100 * bottom["value"] / top if is_yield else top / bottom["value"]
             unit = "percent" if is_yield else "multiple"
             result = calculated_cell(ev, "calc:issuer_" + key, title, value, unit, formula, [top_id, bottom_id])
             if key.startswith("ev_") or is_yield and shares.get("confidence") == "Estimated":
                 result += " estimated"
-        rows.append(f"<tr><th scope='row'>{title}</th><td{numeric}>{result}</td></tr>")
+        rows.append(analysis_row(title, [] if reason else [result], reason))
+    heading = "<h3>Issuer trading multiples</h3>"
     if quote_bound:
         filed_later = any((f.get("authority") or {}).get("filed", "") > price["date"] for f in (eps, revenue))
-        heading += f"<p>Closing price {amount(close, 'usd_per_share')} on {esc(price['date'])}. "
         later = "Retrospective comparison. The annual figures were filed after the price date. " if filed_later else ""
+        heading += f"<p>Closing price {amount(close, 'usd_per_share')} on {esc(price['date'])}. "
         heading += f"Financials for the fiscal year ended {esc(year)}. {later}</p>"
     return heading + analyst_table(["Measure", "Value or reason withheld"], rows)
 
@@ -648,7 +646,7 @@ def analyst_tables(val: Row, figures: list[Row], calcs: list[Row], ev: dict[str,
             annual.setdefault((f["metric"], f["period_end"]), f)
     by_id = {k["id"]: k for k in calcs if "calc:" + k["id"] in ev}
     forecast = _annual_forecast({**val, "currency": currency}, annual, by_id, ev, bound)
-    return forecast + _issuer_multiples(val, annual, by_id, ev)
+    return forecast + ("" if val.get("research_only") else _issuer_multiples(val, annual, by_id, ev))
 
 
 def case_block(val: Mapping[str, Any], ev: dict[str, Row], *, valuation_reasons: Sequence[str] = ()) -> str:
@@ -658,8 +656,7 @@ def case_block(val: Mapping[str, Any], ev: dict[str, Row], *, valuation_reasons:
     reason = val.get("research_only", "")
     reasons = [reason] if reason else [*val.get("case_problems", {}).values(), *val.get("problems", [])]
     reasons = reasons or ["No saved cases."]
-    title = "No valuation offered." if reason else "Valuation not available."
-    out = f"<p><strong>{title}</strong></p>"
+    out = f"<p><strong>{'No valuation offered.' if reason else 'Valuation not available.'}</strong></p>"
     if set(reasons).issubset(valuation_reasons):
         return out + '<p>See the <a href="#valuation-grade">valuation grade</a> for the reason.</p>'
     return out + _withheld({"unavailable": reasons}, ev, "report:scenarios", grade=False)
@@ -680,28 +677,32 @@ def _cash_flow_checks(val: ScenarioResult, case: str, ev: dict[str, Row]) -> str
         return ""
     enterprise, later, a = row["enterprise_value"], row["pv_terminal"], row["drivers"]
     text = ""
-    if enterprise > 0:
+    if later > enterprise > 0:
+        text = f"<p>{esc(_LABELS['all_value_later'])}</p>"
+    elif enterprise > 0:
         formula = f"100 × terminal PV ({later!r}) ÷ operating value ({row['pv_cash_flows']!r} + {later!r})"
         share = calculated_cell(ev, f"calc:terminal_share_{case}", "Terminal share of operating value",
                                 100 * (later / enterprise), "percent", formula, [ref])  # fmt: skip
         text = f"<p>Cash flows after the forecast account for {share} of operating value.</p>"
-    checks = []
+    checks: list[tuple[str, dict[str, float]]] = []
     if case == "lower" and a["revenue_growth"] == a["terminal_growth"] < 0:
-        checks.append(("stable", "terminal_growth", 0.0))
+        checks.append(("stable", {"terminal_growth": 0.0}))
     elif a["terminal_growth"] > 0:
         rate = competitive_capital(a["operating_margin"], a["tax_rate"], a["discount_rate"])
-        checks.append(("competitive", LONG_RUN, rate))
+        checks.append(("competitive", {LONG_RUN: rate}))
     if case == "base" and a["tax_rate"] < FEDERAL_TAX_RATE:  # past losses or credits hold a rate down only for a time
-        checks.append(("taxed", "tax_rate", FEDERAL_TAX_RATE))
-    for key, driver, rate in checks:
-        if math.isclose(rate, a[driver]):
+        fair = competitive_capital(a["operating_margin"], FEDERAL_TAX_RATE, a["discount_rate"])
+        checks.append(("taxed", {"tax_rate": FEDERAL_TAX_RATE, LONG_RUN: min(a[LONG_RUN], fair)}))
+    for key, changes in checks:
+        if all(math.isclose(rate, a[driver]) for driver, rate in changes.items()):
             continue
         try:
-            price = case_price(val, case, **{driver: rate})
+            price = case_price(val, case, **changes)
         except (ArithmeticError, ValueError):
             continue
         question = _LABELS["case_tests"][key].format(amount(abs(a["revenue_growth"]), "percent"))
-        formula = f"Reprice the {CASE_NAMES[case].lower()} case changing only {driver.replace('_', ' ')} to {rate!r}%."
+        changed = " and ".join(f"{driver.replace('_', ' ')} to {rate!r}%" for driver, rate in changes.items())
+        formula = f"Reprice the {CASE_NAMES[case].lower()} case changing only {changed}."
         value = calculated_cell(ev, f"calc:{key}_{case}", question, price, "usd_per_share", formula, [ref])
         text += f"<p>{question}, the value is {value} per share.</p>"
     return text
@@ -740,8 +741,7 @@ def _modeled_cases(val: ScenarioResult, ev: dict[str, Row]) -> str:
     base = base_case["per_share"] if (base_case := val["scenarios"].get("base")) else 0
     for case in SCENARIOS:
         out.append(f"<article class='card'><h3>{CASE_NAMES[case]}</h3>")
-        row = val["scenarios"].get(case)
-        if row is None:
+        if (row := val["scenarios"].get(case)) is None:
             out.append(f"<p>{esc(val.get('case_problems', {}).get(case, 'Case value unavailable.'))}</p></article>")
             continue
         out.append(
@@ -752,7 +752,11 @@ def _modeled_cases(val: ScenarioResult, ev: dict[str, Row]) -> str:
             diff = f" · {rounded(delta / base * 100, 1, signed=True, grouping=False)}%" if base > 0 else ""
             out.append(f"<p>{'+' if delta > 0 else ''}{amount(delta, 'usd_per_share')} vs. base{diff}</p>")
         if (signed := row.get("enterprise_value", 0.0) + bridge.get("value", 0.0)) < 0 and row["per_share"] == 0:
-            out.append(f"<p>Senior claims leave a {amount(-signed, 'USD')} shortfall. Common equity is $0.</p>")
+            counted = bridge.get("omitted", {}).get("cases", {}).get(case)
+            more = f" With the investments that it leaves out, it would be {amount(counted, 'usd_per_share')}." if counted else ""  # fmt: skip
+            out.append(
+                f"<p>Debt and other claims exceed the value of the business by {amount(-signed, 'USD')}, so the model value is $0.{more}</p>"
+            )
         out.append(_projected_sales(row["rows"]) + _cash_flow_checks(val, case, ev))
         if row["rows"] and "period_return_on_opening_equity" in (first := row["rows"][0]) and first["duration"] < 1:
             out.append(f"<p>Return on opening equity for the remainder of the year {amount(first['period_return_on_opening_equity'], 'percent')}. "
