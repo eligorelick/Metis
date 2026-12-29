@@ -24,6 +24,10 @@ MODELS = (SONNET, OPUS, "claude-haiku-5-5", FABLE)
 REPORT_MODELS = {"claude": MODELS, "codex": (codex_transport.ASTRA, codex_transport.SOL)}
 BILLING = {**provider_auth.BILLING, "codex": provider_auth.CHATGPT_BILLING}
 EFFORTS = ("low", "medium", "high")
+CHOICES = {  # the model and effort names each provider accepts
+    "claude": (r"claude-[a-z0-9]+(?:-[a-z0-9]+)*(?:\[1m\])?", "|".join(EFFORTS)),
+    "codex": (r"[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}", r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}"),
+}
 SNAPSHOT = "run_settings.json"
 SWITCHES = "run_settings_switches.json"  # model switches made after the report started, applied over the snapshot
 ACCOUNT_FILES = {"claude": ".report-account.json", "codex": ".report-codex-account.json"}
@@ -86,22 +90,11 @@ def validate_choice(role: str, choice: Any) -> dict[str, str]:
     """Validate a role's selection structurally, including offline snapshots."""
     if not isinstance(choice, dict):
         raise ValueError(f"Choose valid {role} settings.")
-    provider, model, effort = choice.get("provider", "claude"), choice.get("model"), choice.get("effort")
-    if (
-        provider == "codex"
-        and isinstance(model, str)
-        and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}", model)
-        and isinstance(effort, str)
-        and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", effort)
-    ):
-        return {"provider": "codex", "model": model, "effort": effort}
-    if (
-        provider == "claude"
-        and isinstance(model, str)
-        and re.fullmatch(r"claude-[a-z0-9]+(?:-[a-z0-9]+)*(?:\[1m\])?", model.strip())
-        and effort in EFFORTS
-    ):
-        return {"provider": "claude", "model": model.strip(), "effort": effort}
+    provider, model, effort = str(choice.get("provider", "claude")), choice.get("model"), choice.get("effort")
+    if provider in CHOICES and isinstance(model, str) and isinstance(effort, str):
+        model = model.strip() if provider == "claude" else model
+        if all(map(re.fullmatch, CHOICES[provider], (model, effort))):
+            return {"provider": provider, "model": model, "effort": effort}
     raise ValueError(f"Choose valid {role} settings.")
 
 
