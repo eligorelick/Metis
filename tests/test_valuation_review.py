@@ -247,7 +247,7 @@ def test_valuation_selects_a_complete_filed_balance_sheet(annual_lease, quarter_
     latest_cash["context"] = "[Finance lease upper bound 10 USD: filed carrying rows]"
     ends = [date(year, 12, 31) for year in range(2026, 2036)]
     result = scenario_model.build(scenario_model.model_basis(figs, COMPANY, ends, quarter), COMPANY, None)
-    assert result["valuation_date"] == result["measurement_date"] == result["discount_anchor"] == chosen
+    assert result["valuation_date"] == result["discount_anchor"] == chosen
     assert result["starting_state"]["end"] == result["shares"]["period_end"] == chosen
     assert result["shares"]["value"] == shares
     bridge = result["equity_bridge"]
@@ -419,7 +419,7 @@ def test_deficit_floors_cases_sensitivity_and_market_comparison():
     record = parameter(REINVESTMENT, (0.0,) * 3, "company", "The filed record", DATE, [])
     result = dict(
         assumptions={REINVESTMENT: record},
-        assumption_coverage={"fields": 0, "counts": {}, "universe": "test"},
+        assumption_coverage={"fields": 0, "counts": {}},
         problems=[],
         valuation_date=DATE,
         knowledge_cutoff=DATE,

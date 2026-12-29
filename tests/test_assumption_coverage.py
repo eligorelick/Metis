@@ -445,10 +445,7 @@ def test_growth_normalizes_52_and_53_weeks_but_keeps_filed_amounts():
     assert first["value"] == pytest.approx(100 * ((242_290 / 53) / (226_954 / 52) - 1))
     assert second["value"] == pytest.approx(100 * ((254_453 / 52) / (242_290 / 53) - 1))
     assert second["inputs"] == ["53", "52b"]
-    assert second["periods"] == [
-        {"start": "2022-08-29", "end": "2023-09-03", "days": 371},
-        {"start": "2023-09-04", "end": "2024-09-01", "days": 364},
-    ]
+    assert (second["start"], second["end"]) == ("2022-08-29", "2024-09-01")
     assert "per week" in second["formula"]
     assert [row["value"] for row in rows] == [226_954, 242_290, 254_453]
 

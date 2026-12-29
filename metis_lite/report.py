@@ -325,12 +325,7 @@ def market_block(val: Row, grade: Mapping[str, Any], ev: Row) -> str:
     quotes = []
     latest = grade["inputs"][0]["price"] if grade.get("inputs") else {}
     if scenario_model.comparable_model_quote(val, latest) and latest["date"] == grade.get("price_date"):
-        ref = presentation.valuation_close(latest, ev)
-        if (match := scenario_model.price_match(val, latest["price"], driver, low, high)[0]) is not None:
-            formula = f"Vary only {title.lower()} until the base value matches the close on {latest['date']}."
-            inputs = ["calc:value_per_share_base", ref]
-            presentation.calculated_cell(ev, "calc:grade_implied", title, match, "percent", formula, inputs)
-        quotes.append(("Valuation grade", latest, ref, "calc:grade_implied"))
+        quotes.append(("Valuation grade", latest, presentation.valuation_close(latest, ev), "calc:grade_implied"))
     anchor = val.get("market_relative", {}).get("observation", {})
     ref = "calc:fiscal_close_price"
     if ref in ev and scenario_model.comparable_model_quote(val, anchor) and latest.get("date") != anchor["date"]:
@@ -338,13 +333,17 @@ def market_block(val: Row, grade: Mapping[str, Any], ev: Row) -> str:
     rows = []
     for purpose, price, ref, solution in quotes:
         close = presentation.cite([ref], presentation.amount(price["price"], "usd_per_share"), ev)
-        if (value := ev.get(solution, {}).get("value")) is not None:
+        if (value := ev.get(solution, {}).get("value")) is None:
+            value, relation = scenario_model.price_match(val, price["price"], driver, low, high)
+            result = f"Price {relation} from {low:g}% to {high:g}%"
+            if value is not None:
+                formula = f"Vary only {title.lower()} until the base value matches the close on {price['date']}."
+                inputs = ["calc:value_per_share_base", ref]
+                presentation.calculated_cell(ev, solution, title, value, "percent", formula, inputs)
+        if value is not None:
             result = presentation.cite([solution], presentation.amount(value, "percent"), ev)
             if not bank and abs(value) > REVENUE_GROWTH_CAP:
                 result += f" (outside ±{REVENUE_GROWTH_CAP:g}%)"
-        else:
-            _, relation = scenario_model.price_match(val, price["price"], driver, low, high)
-            result = f"Price {relation} from {low:g}% to {high:g}%"
         rows.append(presentation.analysis_row(price["date"], [close, result], purpose))
     if not rows:
         return ""

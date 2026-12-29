@@ -547,7 +547,6 @@ def test_estimate_publishes_dated_cases_and_bound_driver_evidence(tmp_path: Path
     assert "market_relative" not in val
     assert val["valuation_date"] == "2026-12-31"
     assert val["report_date"] == val["knowledge_cutoff"] == "2027-03-01"
-    assert val["valuation_grade"] is None
     assert val["assumptions"]["revenue_growth"]["cases"]["base"]["source_type"] == "company"
     assert {spec["source_type"] for a in val["assumptions"].values() for spec in a["cases"].values()} == {"company"}
     assert val["assumption_coverage"]["fields"] == 3 * len(val["assumptions"])
@@ -584,7 +583,6 @@ def test_implied_driver_requires_equivalent_as_traded_usd_common_share() -> None
         return_on_equity=10.0, terminal_roe=10.0, cost_of_equity=10.0, long_term_growth=2.0, payout_rate=60.0
     )
     intrinsic = {
-        "measurement_date": "2026-12-31",
         "valuation_date": "2026-12-31",
         "report_date": "2027-03-01",
         "ticker": "EX",

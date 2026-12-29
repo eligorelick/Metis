@@ -14,15 +14,7 @@ from typing import Any, cast
 
 from . import captive_finance
 from . import scenario_drivers as drivers
-from .assumptions import (
-    DRIVERS,
-    LONG_RUN,
-    POLICY_VERSION,
-    REINVESTMENT,
-    SCENARIOS,
-    coverage,
-    parameter,
-)
+from .assumptions import DRIVERS, LONG_RUN, POLICY_VERSION, REINVESTMENT, SCENARIOS, coverage, parameter
 from .figures import Calc, Row, book_equity, fmt, rounded, trailing_parts
 from .financial_history import BRIDGE_BALANCES, dated_balance
 from .input_confidence import (
@@ -41,6 +33,7 @@ from .scorecard_inputs import finite_number
 from .valuation import CASE_NAMES, bank_rows, dcf_rows, fiscal_anchor, present_value, sensitivity, solve
 
 NOTES: dict[str, str] = REPORT_LABELS["m4_notes"]
+RATES = {True: ("cost_of_equity", "long_term_growth"), False: ("discount_rate", "terminal_growth")}  # by bank
 OUT_OF_ORDER = "At this company's record, faster growth lowers value, so the three cases do not form a range."
 
 
@@ -61,11 +54,10 @@ def _project(
 ) -> tuple[list[Row], float, float, float]:
     if bank:
         rows = bank_rows(start["value"], vals, fraction)
-        rates = vals["cost_of_equity"], vals["long_term_growth"]
     else:
         rows = dcf_rows(start["revenue"], start["margin"], vals, fraction, revenue_ytd=start.get("revenue_ytd"))
-        rates = vals["discount_rate"], vals["terminal_growth"]
-    explicit, terminal = present_value(rows, *rates, "residual_income" if bank else "fcff")
+    rate, growth = (vals[name] for name in RATES[bank])
+    explicit, terminal = present_value(rows, rate, growth, "residual_income" if bank else "fcff")
     common = explicit + terminal + (start["value"] if bank else bridge)
     if not math.isfinite(common):
         raise ValueError("The resulting common equity is outside the model's numeric limits.")
@@ -199,7 +191,7 @@ def model_basis(figs: list[Row], company: Row, ends: list[dt.date], reported_qua
         | {f["period_end"] for f in figs if f["period_type"] == "balance_sheet_date" and f["metric"] in balance_metrics}
     )
     result = ModelBasis(figs, dict(currency="USD", ticker=company["ticker"],
-                                  valuation_date=anchor, fiscal_anchor=fiscal, measurement_date=anchor,
+                                  valuation_date=anchor, fiscal_anchor=fiscal,
                                   discount_anchor=anchor, knowledge_cutoff=company.get("cutoff") or company["as_of"],
                                   problems=[]))  # fmt: skip
     if not anchor or not (shares := valuation_share_counts(figs, anchor, bank=bank, ticker=company["ticker"])):
@@ -320,12 +312,8 @@ def _run_case(model: OpeningModel, vals: dict[str, float]) -> ScenarioOutcome:
     outcome = ScenarioOutcome(pv_terminal=terminal, equity_value=common, per_share=common / shares["value"],
                               rows=rows, drivers=vals)  # fmt: skip
     if bank:
-        return {**outcome, "common_equity": start["value"], "pv_residual_income": explicit}
-    sales = rows[-2]["revenue"]
-    return {**outcome, "enterprise_value": explicit + terminal, "pv_cash_flows": explicit, "revenue_final": sales}
-
-
-RATES = {True: ("cost_of_equity", "long_term_growth"), False: ("discount_rate", "terminal_growth")}  # by bank
+        return {**outcome, "common_equity": start["value"]}
+    return {**outcome, "enterprise_value": explicit + terminal, "pv_cash_flows": explicit}
 
 
 def _publish_cases(
@@ -386,7 +374,6 @@ def _publish_cases(
         result["problems"].extend(problems)
         return
     result["range"] = {case: outcome["per_share"] for case, outcome in resolved.items()}
-    result["forecast_inputs"] = {k: start[k] for k in ("revenue", "margin", "value") if k in start}
     inputs = list(dict.fromkeys([*start["inputs"], *bridge["inputs"], *shares["inputs"],
                                  *(i for a in assumptions.values() for i in a["evidence"])]))  # fmt: skip
     numerator = ("opening common book + discounted residual income and perpetuity" if bank
@@ -425,19 +412,16 @@ def build(basis: ModelBasis, company: Row, rate: Row | None) -> ScenarioResult:
         header,
         schema_version=POLICY_VERSION,
         method="residual income on opening common equity" if bank else "discounted cash flow to the firm",
-        horizon="Ten fiscal forecast periods and a year-eleven perpetuity", report_date=company["as_of"],
+        report_date=company["as_of"],
         assumptions=assumptions,
         assumption_coverage=coverage(assumptions), history=observations, problems=[*header["problems"], *missing],
         scenarios={}, calcs=[], market_status="unavailable",
-        valuation_grade=None,
     ))  # fmt: skip
     model = basis.opening
     if model is None or result["problems"]:
         return result
     start, bridge = model.start, model.bridge
     result["starting_state"] = start
-    result["base_period"] = start["period"]
-    result["bridge_treatments"] = bridge["treatments"]
     if not bank:
         result["equity_bridge"] = bridge
     if bank and (last := observations.get("return_on_equity", [])[-1:]):  # a bank starts from its latest return
@@ -524,7 +508,7 @@ def price_match(val: Row, close: float, driver: str, low: float, high: float) ->
         if root is not None and not (roots and abs(root - roots[-1]) <= 1e-6):
             roots.append(root)
     if len(roots) == 1 and close > 0:
-        return roots[0], "matched by one value"
+        return roots[0], ""
     signs = {gap(point) > 0 for point in points if math.isfinite(gap(point))}
     if roots or len(signs) != 1:
         return None, "matched by no single value"

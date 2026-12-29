@@ -17,7 +17,7 @@ from .financial_factors import Facts, Unavailable
 from .financial_history import primary_revenue, revenue_pair
 from .input_confidence import CONFLICT, GROUPS, revenue_comparative
 from .reference_data import REPORT_LABELS
-from .scenario_records import DriverEvidence, DriverObservation, ObservationPeriod, ScenarioAssumption
+from .scenario_records import DriverEvidence, DriverObservation, ScenarioAssumption
 from .xbrl_facts import capital_direction
 
 History = dict[str, list[DriverObservation]]
@@ -124,10 +124,6 @@ def _annual_revenue_growth(earlier: Row, later: Row) -> DriverObservation | None
         return None
     observation = _observation(value, [earlier, later], formula, end)
     observation["amount"] = scale * (value_b - value_a)  # sales added over a year of normal length
-    observation["periods"] = [
-        ObservationPeriod(start=start_a, end=prior, days=days_a),
-        ObservationPeriod(start=start_b, end=end, days=days_b),
-    ]
     return observation
 
 

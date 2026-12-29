@@ -45,15 +45,6 @@ def parameter(
 
 
 def coverage(assumptions: dict[str, ScenarioAssumption]) -> AssumptionCoverage:
-    """Summarize the case-level provenance of the supplied assumptions by driver and source type."""
-    by_driver = {
-        name: {case: spec["source_type"] for case, spec in entry["cases"].items()}
-        for name, entry in assumptions.items()
-    }
-    counts = Counter(source for fields in by_driver.values() for source in fields.values())
-    return AssumptionCoverage(
-        universe="three case fields per versioned driver, including shared market rates",
-        fields=counts.total(),
-        counts=dict(counts),
-        by_driver=by_driver,
-    )
+    """Count the case values of the supplied assumptions by source type."""
+    counts = Counter(spec["source_type"] for entry in assumptions.values() for spec in entry["cases"].values())
+    return AssumptionCoverage(fields=counts.total(), counts=dict(counts))

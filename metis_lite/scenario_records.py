@@ -12,20 +12,11 @@ class DriverEvidence(TypedDict):
     end: str
 
 
-class ObservationPeriod(TypedDict):
-    """Fiscal interval and its length for checking comparable growth periods."""
-
-    start: str
-    end: str
-    days: int
-
-
 class DriverObservation(DriverEvidence):
     """A measured historical driver with its formula and eligible periods."""
 
     formula: str
     start: str
-    periods: NotRequired[list[ObservationPeriod]]
     rejection: NotRequired[str]
     amount: NotRequired[float]
     trailing: NotRequired[str]
@@ -57,12 +48,10 @@ class ScenarioAssumption(TypedDict):
 
 
 class AssumptionCoverage(TypedDict):
-    """Coverage counts by driver across the specified assumption universe."""
+    """Number of case values, in total and by source type."""
 
-    universe: str
     fields: int
     counts: dict[str, int]
-    by_driver: dict[str, dict[str, str]]
 
 
 class ScenarioOutcome(TypedDict):
@@ -74,10 +63,8 @@ class ScenarioOutcome(TypedDict):
     rows: list[dict[str, Any]]
     drivers: dict[str, float]
     common_equity: NotRequired[float]
-    pv_residual_income: NotRequired[float]
     enterprise_value: NotRequired[float]
     pv_cash_flows: NotRequired[float]
-    revenue_final: NotRequired[float]
     delta_from_base: NotRequired[float]
     driver_delta_from_base: NotRequired[dict[str, float]]
 
@@ -88,13 +75,11 @@ class ScenarioResult(TypedDict):
     schema_version: str
     method: str
     currency: str
-    horizon: str
     fiscal_anchor: str
     ticker: str
     report_date: str
     knowledge_cutoff: str
     valuation_date: str
-    measurement_date: str
     discount_anchor: str
     assumptions: dict[str, ScenarioAssumption]
     assumption_coverage: AssumptionCoverage
@@ -104,16 +89,12 @@ class ScenarioResult(TypedDict):
     scenarios: dict[str, ScenarioOutcome]
     calcs: list[dict[str, Any]]
     market_status: str
-    valuation_grade: None
     calendar_source: NotRequired[str]
     shares: NotRequired[dict[str, Any]]
     share_basis: NotRequired[str]
     starting_state: NotRequired[dict[str, Any]]
-    base_period: NotRequired[str]
     equity_bridge: NotRequired[dict[str, Any]]
-    bridge_treatments: NotRequired[dict[str, str]]
     range: NotRequired[dict[str, float]]
-    forecast_inputs: NotRequired[dict[str, Any]]
     sensitivity: NotRequired[dict[str, Any]]
     market_relative: NotRequired[dict[str, Any]]
     market_rate: NotRequired[dict[str, Any]]
