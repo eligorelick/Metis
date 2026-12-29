@@ -146,6 +146,7 @@ def test_checker_receives_proposed_scorecard_classification():
         "same-date",
         "unchecked",
         "unchecked-fact",
+        "refused-label",
         "changed-commitment",
         "unbound",
         "outside-range",
@@ -216,6 +217,8 @@ def test_checked_annual_capex_delivery_uses_the_same_filed_measure_and_period(va
         outcome["checker"] = "none"
     if variation == "unchecked-fact":
         outcome["text"] = "FY2025 warehouse openings were 28."
+    if variation == "refused-label":
+        outcome.update(question="", label_refused=True)
     if variation == "changed-commitment":
         commitment["text"] += " This was a change of plan."
     if variation == "unbound":
@@ -300,6 +303,49 @@ def test_structured_leadership_finding_requires_its_own_checker_verdict(tmp_path
     slot = qualitative(COMPANY, sources, checked, {}, {})["controls_audit"]
     assert slot["score"] == expected
     assert [f["id"] for f in slot["findings"]] == (["leadership.audit"] if expected is not None else [])
+
+
+@pytest.mark.parametrize(
+    ("answers", "kept"),
+    [
+        (["statement only"], True),
+        (["statement only", "unsupported"], False),
+        (["unsupported", "statement only"], False),
+        (["unclear", "statement only"], False),
+        (["supported", "statement only"], True),
+        (["statement only", "supported"], True),
+    ],
+)
+def test_a_true_statement_whose_label_is_refused_stays_as_research_without_a_grade(
+    tmp_path, monkeypatch, answers, kept
+):
+    """The checker could once only accept or refuse a fact and its label together."""
+    sid, quote = "sources/sec/annual_item-7.txt", "In a survey, 97% of members said that they plan to renew."
+    path = tmp_path / sid
+    path.parent.mkdir(parents=True)
+    path.write_text(quote, encoding="utf-8")
+    verify.write_json(tmp_path / "sources/sec_index.json", [source(sid, quote)])
+    finding = {"id": "f", "question": "scorecard.retention.favorable", "text": quote, "source": sid, "passage": quote,
+               "score_event": "renewal", "score_candidate": ""}  # fmt: skip
+    ordinary = {"id": "o", "question": "G06.13", "text": quote, "source": sid, "passage": quote}
+    verify.write_json(tmp_path / "agents/business.json", {"claims": [ordinary], "scorecard_findings": [finding]})
+
+    def stage(_run, _stage, name, **k):
+        """Give the same answers for every item, as the checker's own schema allows them."""
+        allowed = k["schema"]["properties"]["verdicts"]["items"]["properties"]["verdict"]["enum"]
+        assert set(answers) <= set(allowed)
+        rows = [dict(id=f"business.{i}", verdict=v, reason="r") for i in "fo" for v in answers]
+        return agents.RunResult(name, "m", True, 1.0, 0.1, output={"verdicts": rows}, tokens={"output_tokens": 5})
+
+    monkeypatch.setattr(agents, "run_stage", stage)
+    items = {i["id"]: i for i in verify.verify(tmp_path, "Fixture", scorecard_company=COMPANY)[0]}
+    assert items["business.o"]["status"] == "dropped"  # an ordinary claim has no label to refuse
+    fact = items["business.f"]
+    assert (fact["status"] == "kept") == kept
+    if kept:
+        assert not fact["question"] and not {"scorecard_verdict", "score_event", "score_candidate"} & set(fact)
+    slot = qualitative(COMPANY, {sid: source(sid, quote)}, list(items.values()), {}, {})["retention"]
+    assert slot["score"] is None and not slot["findings"]
 
 
 def test_scorecard_research_repairs_a_finding_quoted_from_another_issuers_filing(tmp_path, monkeypatch):
