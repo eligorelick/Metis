@@ -20,7 +20,7 @@ The report names the missing or uncertain input and explains why it could not us
 | --- | --- |
 | Borrowings could not be confirmed | The filing did not establish how much the company owed or show that it owed nothing. For example, the company may split a debt line across parties without reporting both parts or a confirmed total. This can also leave the cost of borrowing unconfirmed. |
 | A year of capital spending was missing | The report could not confirm how much the company spent on long-lived assets that year. It needs that figure to grade cash generation. |
-| Diluted share counts could not be compared | The reported share counts, including shares that could be issued, did not support a fair comparison over time. |
+| Diluted share counts could not be compared | The reported share counts, including shares that could be issued, did not support a fair comparison over time. Some companies tag them at the wrong scale, such as 716.4 shares for 716.4 million, and Métis does not correct the scale. |
 | Revenue did not come from one consistent line | Sales figures covered different parts of the business or used definitions that could not be matched. That can block growth and cash generation grades. |
 | Cash and liquid investments could not be confirmed | The report could not establish the cash and short-term investments available on the date it needed. |
 | Finance leases might already be counted in debt | The filing did not make clear whether debt already included these lease obligations. Counting them twice would overstate what the company owed. |

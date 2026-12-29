@@ -1810,6 +1810,33 @@ def test_new_date_cannot_resolve_a_contradiction_in_an_older_filing():
     assert input_confidence.standard_balance(ambiguous, "shares", YEARS[-1]) is None
 
 
+def test_a_share_count_filed_at_another_scale_than_the_covers_is_refused():
+    from metis_lite import input_confidence
+
+    def cover(day, value, accession):
+        return fig("common_shares_outstanding", day, value, stock=True, unit="shares", filed=day, accession=accession)
+
+    # McDonald's tags 716.4 million diluted shares as 716.4 shares, in every year of its annual report.
+    covers = [cover("2025-01-31", 714_461_139, "0001-25-001"), cover("2025-10-31", 712_154_350, "0001-25-002")]
+    diluted = [
+        fig("diluted_shares", day, n, unit="shares") for day, n in zip(YEARS[-3:], (732.3, 721.9, 716.4), strict=True)
+    ]
+    assessed = input_confidence.assess([*covers, *diluted], COMPANY)
+    assert [r.get("confidence_blocker") for r in assessed] == [None] * 2 + [input_confidence.SCALE_CONFLICT] * 3
+    # One cover filed in thousands does not price the company on a thousandth of its shares.
+    covers.append(cover("2026-01-31", 710_398.642, "0001-26-001"))
+    assessed = input_confidence.assess(covers, COMPANY)
+    assert [bool(r.get("confidence_blocker")) for r in assessed] == [False, False, True]
+    # A small class of shares is a real count, and so is a total stated in shares of that class.
+    small = cover("2026-01-31", 511_820, "0001-26-001")
+    small["authority"]["dimensions"] = {"us-gaap:StatementClassOfStockAxis": "us-gaap:CommonClassAMember"}
+    large = cover("2026-01-31", 1_408_035_161, "0001-26-001")
+    large["authority"]["dimensions"] = {"us-gaap:StatementClassOfStockAxis": "us-gaap:CommonClassBMember"}
+    total = fig("diluted_shares", YEARS[-1], 1_438_223, unit="shares")
+    assessed = input_confidence.assess([small, large, total], COMPANY)
+    assert not any(r.get("confidence_blocker") for r in assessed)
+
+
 def test_matching_structured_numerals_with_different_scales_require_printed_support():
     from metis_lite import input_confidence
 
@@ -2807,7 +2834,7 @@ def _filed_counts(opening, closing, scale, *others):
         row["authority"] |= {"scale": scale, "basis": "us-gaap:CommonStockSharesOutstanding"}
     averages = [
         fig("diluted_shares", day, value, unit="shares", basis="us-gaap:DilutedShares")
-        for day, value in zip(YEARS[1:], (100, 110, 121), strict=True)
+        for day, value in zip(YEARS[1:], (1e8, 1.1e8, 1.21e8), strict=True)
     ]
     for row in averages:
         row["id"], row["authority"]["form"] = "sec_data." + row["id"], "10-K"

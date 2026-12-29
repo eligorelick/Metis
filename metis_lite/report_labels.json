@@ -507,6 +507,10 @@
       "The filings do not show how lease payments fit into the reported debt on{}"
     ],
     [
+      "at different scales, such as units",
+      "The filings give a figure this grade needs in different units, such as single shares in one place and millions in another"
+    ],
+    [
       "conflicting .*borrowing components|borrowing and finance lease balances",
       "The debt figures in the filings cannot be used together on{}"
     ],

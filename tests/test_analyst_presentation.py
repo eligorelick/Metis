@@ -11,6 +11,7 @@ import pytest
 
 from metis_lite import report
 from metis_lite import report_presentation as view
+from metis_lite.input_confidence import SCALE_CONFLICT
 
 SAMPLES = json.loads(Path(__file__).with_name("fixtures").joinpath("analyst_presentation.json").read_bytes())
 
@@ -44,6 +45,7 @@ def test_prose_formats_both_ends_of_a_shared_currency_unit(text, expected):
             "The closing price could not be matched to the shares",
         ),
         ("Consolidated revenue is unavailable on one concept.", "Sales figures are missing or cover different parts"),
+        (f"Conflicting or unsupported diluted_shares for 2025-12-31: {SCALE_CONFLICT}", "in different units"),
     ],
 )
 def test_withheld_grades_explain_the_missing_evidence(reason, expected):
