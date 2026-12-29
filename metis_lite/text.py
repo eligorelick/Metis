@@ -117,12 +117,10 @@ class FilingDocument(HTMLParser):
             self.open_facts.append((len(self.parts), attributes))
         if self.physical_rows and tag == "a" and (href := attributes.get("href")):
             self.links.add(href)
-        if not self.physical_rows and tag == "tr":
+        if tag == ("table" if self.physical_rows else "tr"):
             self._finish_block()
-            self.tables.append(_Table())
-        elif self.physical_rows and tag == "table":
-            self._flush()
-            self.lines.append("[table]")
+            if self.physical_rows:
+                self.lines.append("[table]")
             self.tables.append(_Table())
         elif tag in CELL_TAGS and self.tables:
             if self.physical_rows:
