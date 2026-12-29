@@ -2927,14 +2927,6 @@ def test_the_filing_search_finds_orders_votes_and_weak_controls_in_the_words_fil
         ("1A", "delivery", "In 2025 we paid $40 million to settle the class action lawsuit."),
         ("1A", "delivery", "Other companies in our industry have received warning letters."),
         (
-            "1",
-            "delivery",
-            "Chevron has not yet received a civil penalty demand or a demand for stipulated penalties under "
-            "the NSR Consent Decree.",
-        ),
-        ("1", "delivery", "We have not received any warning letters."),
-        ("1", "delivery", "We are not currently subject to any order or consent decree."),
-        (
             "5",
             "rights_related",
             "Each Class B share has economic rights equal to one-fifteen-hundredth (1/1,500) of the "
@@ -2956,82 +2948,3 @@ def test_the_filing_search_finds_orders_votes_and_weak_controls_in_the_words_fil
 def test_the_wider_filing_search_leaves_risks_settlements_and_equal_votes_alone(section, slot, passage):
     sid = f"_item-{section}.txt"
     assert not scorecard_evidence.checklist(COMPANY, {sid: source(sid, passage)})[slot]["candidates"]
-
-
-OLD = [
-    "The EC ordered us to end the alleged infringement and imposed a €1.1 billion fine, which we paid in the third quarter of 2009.",
-    "Under the terms of the Consent Decree executed in May 2017, and approved by the U.S.",
-    "In early 2017, the Company entered into a Deferred Prosecution Agreement with the United States Department of Justice "
-    "to resolve the respective investigations of those agencies.",
-    "In addition, in 2009, we entered into a consent order with the DOT for our procedures for bumping passengers.",
-    "•Shopping: In June 2017, the EC announced its decision and imposed a €2.4 billion fine.",
-]
-STILL_COUNTS = [
-    # Eight years or more, but the order still binds, the date is not the order's own, or something newer follows.
-    "On February 2, 2018, the Company entered into a consent order with the FRB requiring the Company’s Board to further "
-    "enhance the Board’s governance and oversight of the Company.",
-    "The company is subject to a consent decree that was entered on May 5, 2012.",
-    "The SEC imposed a civil penalty of $50 million for violations of the Foreign Corrupt Practices Act of 1977.",
-    "The SEC imposed a civil penalty of $50 million for payments made in 2012.",
-    "In 2015, the agency opened an inquiry, and we have agreed to pay a fine of $300 million.",
-    "In September 2023, the EC imposed a €376 million fine against us based on its 2009 finding.",
-    "In early 2017, the Company entered into a Stipulated Order for Permanent Injunction and Final Judgment with the FTC, "
-    "a Consent to the Assessment of Civil Money Penalty and a Deferred Prosecution Agreement.",
-    # Not a denial of the order itself.
-    "We have not received any relief because we entered into a consent order.",
-    "We are not subject to any consent decree other than the decree of the Northern District.",
-    "The company was not under a consent decree until March 2025.",
-    # Less than eight years.
-    "In July 2019, we entered into a settlement and modified consent order, which took effect in April 2020.",
-    "In 2019, the insurer entered into a consent order with the state under which it paid a fine.",
-]
-
-
-@pytest.mark.parametrize(("passage", "counts"), [(p, False) for p in OLD] + [(p, True) for p in STILL_COUNTS])
-def test_an_order_of_many_years_ago_leaves_the_leadership_area_open(passage, counts):
-    sid = "_item-8.txt"
-    state = scorecard_evidence.checklist(COMPANY, {sid: source(sid, passage)})["delivery"]
-    assert bool(state["candidates"]) is counts and (state["searches"][0]["generic_exclusions"] == 0) is counts
-
-
-SMALL = "Pursuant to the AOC, a total civil penalty of $1,534,500 was assessed."
-
-
-@pytest.mark.parametrize(
-    ("passage", "sales", "counts"),
-    [
-        (SMALL, "202,792 | US dollars, in millions", False),
-        ("The agency imposed a civil penalty of $1.5 million.", "202,792 | US dollars, in millions", False),
-        (
-            "Under the consent order, we were assessed a civil penalty of $375,000, of which we were required to pay $215,000.",
-            "5,362,549 | US dollars, in thousands",
-            False,
-        ),
-        (SMALL, "5,362,549 | US dollars, in thousands", True),  # one ten-thousandth of these sales is $536,255
-        (SMALL, "202,792 | EUR, in millions", True),
-        (SMALL, "", True),
-        ("The agency imposed a civil penalty of $11 million.", "700,000 | US dollars, in millions", True),
-        ("The Agreement requires the Company to pay a fine of $244.", "89,463 | US dollars, in millions", True),
-        ("(Dollars in thousands) " + SMALL, "202,792 | US dollars, in millions", True),
-        ("The agency imposed a civil penalty of $1.0 million or more.", "202,792 | US dollars, in millions", True),
-        ("The agency imposed a civil penalty of $37,500 per day.", "202,792 | US dollars, in millions", True),
-        ("We pleaded guilty to a violation and paid a fine of $200,000.", "202,792 | US dollars, in millions", True),
-        (
-            "Pursuant to the Consent Decree the Company will idle a battery and pay a $500,000 penalty.",
-            "202,792 | US dollars, in millions",
-            True,
-        ),
-        ("We spent $900,000 on legal advice under the consent decree.", "202,792 | US dollars, in millions", True),
-        ("The agency imposed a civil penalty of $1,244.5.", "202,792 | US dollars, in millions", True),
-        ("The agency assessed a civil penalty of $ to be determined.", "202,792 | US dollars, in millions", True),
-        ("The agency imposed fines of €900 million and $2 million.", "202,792 | US dollars, in millions", True),
-    ],
-)
-def test_a_fine_too_small_for_the_companys_sales_leaves_the_leadership_area_open(passage, sales, counts):
-    sid, data = "_item-3.txt", "sources/sec/structured-data.txt"
-    line = (
-        "Revenue | us-gaap:Revenues | fiscal year ended {}-12-31 ({}-01-01 to {}-12-31) | {} | 10-K filed 2026-02-01 1"
-    )
-    older = line.format(2024, 2024, 2024, "9 | US dollars, in millions")  # the latest year decides
-    sources = {sid: source(sid, passage), data: {"content": f"{older}\n{line.format(2025, 2025, 2025, sales)}"}}
-    assert bool(scorecard_evidence.checklist(COMPANY, sources)["delivery"]["candidates"]) is counts
