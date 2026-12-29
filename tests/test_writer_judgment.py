@@ -3,6 +3,7 @@ import json
 import pytest
 
 from metis_lite import agents, report, run_settings, scorecard, writer
+from metis_lite.assumptions import parameter
 
 ISSUERS = [
     (
@@ -99,7 +100,7 @@ def test_draft_and_independent_review_receive_saved_judgment_evidence(tmp_path, 
     # Synthetic model assumptions exercise three distinct precomputed case bindings.
     cases = ("lower", "base", "upper")
     val = {
-        "assumptions": {driver: {"lower": 3, "base": 5, "upper": 8, "reason": "Synthetic model convention"}},
+        "assumptions": {driver: parameter(driver, (3, 5, 8), "company", "Synthetic rule", company["as_of"], [])},
         "scenarios": {
             case: {"per_share": per_share, "primary_driver": driver}
             for case, per_share in zip(cases, (40, 70, 100), strict=True)
@@ -115,7 +116,7 @@ def test_draft_and_independent_review_receive_saved_judgment_evidence(tmp_path, 
     }
     unsupported = {"text": "The synthetic policy review reduced cash flow.", "cites": ["risks.c1"]}
     sentences = [
-        {"text": f"The {case} scenario uses the synthetic convention for {metric}.", "cites": [f"scenario:{case}"]}
+        {"text": f"The {case} scenario uses the synthetic rule for {metric}.", "cites": [f"scenario:{case}"]}
         for case in cases
     ]
     link = {"text": driver_link, "cites": ["scenario:lower", f"assumption:{driver}", "business.c1"]}
@@ -167,7 +168,7 @@ def test_draft_and_independent_review_receive_saved_judgment_evidence(tmp_path, 
     assert writer.check_sentence({**own, "text": f"The lower scenario assumes {metric} of 3%."}, ev)
     shared = {"text": f"The {metric} assumption is 3.0%, 5.0% and 8.0%.", "cites": [f"assumption:{driver}"]}
     assert not writer.check_sentence(shared, ev)
-    assert "lower 3.0%, base 5.0%, upper 8.0%" in calls[0]
+    assert "(assumption worked out by code): lower 3.0%, base 5.0%, upper 8.0%. Method: Synthetic rule" in calls[0]
     assert writer.check_sentence({**own, "text": "The lower scenario is weaker than the upper scenario."}, ev) == ""
     assert writer.check_sentence({**own, "text": "The upper scenario is stronger than the lower scenario."}, ev)
     draft_clean, dropped = writer.check_report(draft, ev)

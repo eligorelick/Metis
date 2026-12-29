@@ -469,8 +469,6 @@ def estimate_market_rate(
     get_beta = market.model_beta if materialize else report_inputs.cached_beta
     get_yield = treasury.model_yield if materialize else report_inputs.cached_yield
     beta = get_beta(run_dir, company, date)
-    if "raw" in beta and beta.get("estimator_version") != market.BETA_VERSION:
-        beta = {"error": "The current estimator requires newly captured beta evidence in a new report directory."}
     rates = get_yield(run_dir, date) if not (price.get("error") or beta.get("error")) else {}
     bank = research.bank_method(company)
     return market_metrics.model_capital(figs, hist, basis.header, price, rates, beta, bank, bridge)

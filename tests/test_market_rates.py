@@ -66,8 +66,8 @@ def test_beta_requires_recent_returns_from_distinct_adjacent_weeks():
 
     end = dt.date(2025, 12, 26)
     observations = []
-    for i in range(52):
-        day = end - dt.timedelta(weeks=51 - i)
+    for i in range(104):
+        day = end - dt.timedelta(weeks=103 - i)
         market = (-1) ** i * 0.01
         observations.append(
             dict(
@@ -77,7 +77,10 @@ def test_beta_requires_recent_returns_from_distinct_adjacent_weeks():
                 benchmark_return=market,
             )
         )
-    beta = dict(raw=2, end=end.isoformat(), source="fixture", weeks=52, index="SPY", observations=observations)
+    beta = dict(raw=2, end=end.isoformat(), source="fixture", weeks=104, index="SPY", observations=observations)
+    beta.update(basis=pipeline.market.BETA_BASIS, adjustment_basis="2025-12-31T23:59:59-05:00", as_of="2026-02-27")
+    beta.update(dict.fromkeys(("fetched_at", "benchmark_fetched_at"), "2026-02-27T17:00:00-05:00"))
+    beta["end_available_at"] = "2025-12-26T16:00:00-05:00"
     assert _usable_beta(beta, "2025-12-31")
     assert not _usable_beta({**beta, "raw": 1}, "2025-12-31")
     assert not _usable_beta({**beta, "observations": observations[:-1]}, "2025-12-31")

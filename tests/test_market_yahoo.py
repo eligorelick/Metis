@@ -409,41 +409,18 @@ def test_versioned_beta_uses_one_chart_per_symbol_and_replays(tmp_path, monkeypa
     assert calls == ["COST", "SPY"]
 
 
-@pytest.mark.parametrize("final_error", [False, True])
-def test_legacy_beta_receipts_replay_without_refresh(tmp_path, monkeypatch, final_error):
-    from metis_lite.market_metrics import _usable_beta
-
-    day = dt.date(2023, 6, 9)
-    ends = [day - dt.timedelta(weeks=i) for i in reversed(range(52))]
-    observations = [
-        dict(
-            start_date=(end - dt.timedelta(weeks=1)).isoformat(),
-            date=end.isoformat(),
-            stock_return=2 * (-1) ** index / 100,
-            benchmark_return=(-1) ** index / 100,
-        )
-        for index, end in enumerate(ends)
-    ]
-    date = "2023-06-13"
+def test_a_beta_saved_by_an_older_estimator_is_refused_and_kept(tmp_path, monkeypatch):
+    identity = {k: COMPANY[k] for k in ("ticker", "cik", "as_of")}
+    date = VALUATION["valuation_date"]
     record = dict(
-        market_source="yahoo",
-        ticker="COST",
-        cik="909832",
-        model_date=date,
-        as_of=COMPANY["as_of"],
-        cutoff=COMPANY["as_of"],
+        identity, cik=str(COMPANY["cik"]), market_source="yahoo", model_date=date, cutoff=COMPANY["as_of"], raw=2
     )
-    if final_error:
-        record.update(error="Yahoo Finance SPY returns have no variation for a beta estimate.")
-    else:
-        record.update(raw=2, end=day.isoformat(), weeks=52, index="SPY", source="legacy", observations=observations)
     path = tmp_path / "yahoo-beta.json"
     path.write_text(json.dumps(record), encoding="utf-8")
     saved = path.read_bytes()
     monkeypatch.setattr(market_yahoo, "_open", lambda *args, **kwargs: pytest.fail("archived evidence refreshed"))
-    assert market.model_beta(tmp_path, COMPANY, date, cached_only=True) == record
-    assert "error" in market.model_beta(tmp_path, COMPANY, date)
-    assert _usable_beta(record, date) is not final_error
+    for cached_only in (True, False):
+        assert "older estimator" in market.model_beta(tmp_path, COMPANY, date, cached_only=cached_only)["error"]
     assert path.read_bytes() == saved
 
 

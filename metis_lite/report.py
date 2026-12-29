@@ -91,11 +91,9 @@ const E=JSON.parse(document.getElementById('ev').textContent);const P=document.g
 function esc(t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function item(id,seen){const e=E[id];if(!e||seen.has(id))return '';seen.add(id);
 const source=e.url?` · <a href="${esc(e.url)}" target="_blank" rel="noopener">open source</a>`:'';
-const sub=()=>e.inputs.map(i=>item(i,seen)).join('');if(e.t==='assumption'){const how=e.how==='derived'?
-['worked out by code','How it was worked out']:e.how==='convention'?['a stated convention','What it is']:
-['analyst judgment','Reason given by the valuation agent (judgment; only the claims below were checked)'];
-return `<div class="ev"><b>Assumption (${how[0]})</b>: ${esc(e.label)}, ${esc(e.values)}<br>${how[1]}: ${esc(e.reason)}`+
-(e.inputs.length?sub():e.how?'':'<br><span class="note">None of the claims this reason cites passed the checks.</span>')+'</div>'}if(e.t==='calc'){return `<div class="ev"><b>${e.inputs.length?'Calculated':'Market data'}</b>: `+
+const sub=()=>e.inputs.map(i=>item(i,seen)).join('');if(e.t==='assumption'){
+return `<div class="ev"><b>Assumption (worked out by code)</b>: ${esc(e.label)}, ${esc(e.values)}<br>`+
+`How it was worked out: ${esc(e.reason)}`+sub()+'</div>'}if(e.t==='calc'){return `<div class="ev"><b>${e.inputs.length?'Calculated':'Market data'}</b>: `+
 `${esc(e.label)} = <b>${esc(e.display)}</b>`+(e.exact?`<br>Exact value: ${esc(e.exact)}`:'')+
 `<br><span class="note">Formula: ${esc(e.formula)}</span>${source}`+sub()+'</div>'}
 if(e.t==='judgment')return `<div class="ev"><b>${esc(e.label)}</b><div class="detail">${esc(e.text)}</div>`+sub()+'</div>';
@@ -391,8 +389,7 @@ def _panel_evidence(kept: list[Row], sources: Row, c: Row, calcs: list[Row], val
         ev["calc:" + k["id"]] = {"t": "calc", "label": k["label"], "value": k["value"], "display": k["display"], "exact": f"{k['value']!r} {k['unit']}",
                                  "formula": k["formula"], "inputs": k["inputs"]}  # fmt: skip
     for name, a in (val.get("assumptions") or {}).items():
-        how = "derived" if a.get("derived") or a.get("cases") else "convention" if a.get("convention") else ""
-        ev["assumption:" + name] = {"t": "assumption", "label": name.replace("_", " "), "reason": a["reason"], "how": how,
+        ev["assumption:" + name] = {"t": "assumption", "label": name.replace("_", " "), "reason": a["reason"],
                                     "values": f"bear {a['lower']!r}%, base {a['base']!r}%, bull {a['upper']!r}%",
                                     "inputs": [e for e in a.get("evidence", []) if e in ev]}  # fmt: skip
     return ev

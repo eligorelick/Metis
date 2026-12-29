@@ -19,7 +19,7 @@ from .verify import write_json
 
 BETA_VERSION = 2
 SNAPSHOT_VERSION = 2  # Separate calendar-year returns from the 52-week high and low.
-BETA_COUNTS = {1: (45, 52), BETA_VERSION: (104, 260)}
+BETA_WEEKS = 104, 260  # the fewest and most weekly returns a beta may use
 BETA_WINDOW = dt.timedelta(weeks=262)
 BETA_BASIS = "split-only price returns (cash dividends excluded)"
 # A leap year, seven days of closing-date staleness and seven days of anniversary tolerance.
@@ -332,11 +332,8 @@ def _paired_returns(s: dict[str, float], i: dict[str, float]) -> list[tuple[str,
 def beta_window_slope(beta: Row, anchor: str) -> float | None:
     """Check the window and regress the paired weekly stock returns on the benchmark returns."""
     rows = beta.get("observations")
-    version = beta.get("estimator_version", 1)
-    if not isinstance(rows, list) or type(version) is not int or version not in BETA_COUNTS:
-        return None
-    minimum, maximum = BETA_COUNTS[version]
-    if len(rows) != beta.get("weeks") or not minimum <= len(rows) <= maximum:
+    minimum, maximum = BETA_WEEKS
+    if not isinstance(rows, list) or len(rows) != beta.get("weeks") or not minimum <= len(rows) <= maximum:
         return None
     try:
         model = _day(anchor)
@@ -344,19 +341,16 @@ def beta_window_slope(beta: Row, anchor: str) -> float | None:
         starts = [_day(row["start_date"]) for row in rows]
         stock = [row["stock_return"] for row in rows]
         benchmark = [row["benchmark_return"] for row in rows]
-        if version == BETA_VERSION:
-            basis = market_yahoo._instant(beta["adjustment_basis"])
-            available = market_yahoo._instant(beta["end_available_at"])
-            fetched = min(market_yahoo._instant(beta[k]) for k in ("fetched_at", "benchmark_fetched_at"))
-            limit = min(market_yahoo.cutoff(beta, now=fetched), market_yahoo.cutoff({"as_of": anchor}, now=fetched))
-            if (
-                beta["basis"] != BETA_BASIS
-                or starts[0] < model - BETA_WINDOW
-                or not available.astimezone(dt.UTC) <= basis.astimezone(dt.UTC) <= limit.astimezone(dt.UTC)
-                or dates[-1] != available.astimezone(market_yahoo.eastern()).date()
-            ):
-                return None
-        elif not 330 <= (dates[-1] - starts[0]).days <= 373:
+        basis = market_yahoo._instant(beta["adjustment_basis"])
+        available = market_yahoo._instant(beta["end_available_at"])
+        fetched = min(market_yahoo._instant(beta[k]) for k in ("fetched_at", "benchmark_fetched_at"))
+        limit = min(market_yahoo.cutoff(beta, now=fetched), market_yahoo.cutoff({"as_of": anchor}, now=fetched))
+        if (
+            beta["basis"] != BETA_BASIS
+            or starts[0] < model - BETA_WINDOW
+            or not available.astimezone(dt.UTC) <= basis.astimezone(dt.UTC) <= limit.astimezone(dt.UTC)
+            or dates[-1] != available.astimezone(market_yahoo.eastern()).date()
+        ):
             return None
     except (KeyError, TypeError, ValueError, market_yahoo.MarketError):
         return None
@@ -392,7 +386,7 @@ def model_beta(run_dir: Path, company: Row, model_date: str, *, cached_only: boo
             return {"error": VENUE_MISMATCH}
         if any(data.get(key) != value for key, value in identity.items()):
             return {"error": "The saved Yahoo Finance beta does not match the model date or issuer."}
-        if not cached_only and data.get("estimator_version") != BETA_VERSION:
+        if data.get("estimator_version") != BETA_VERSION:
             return {"error": "The saved beta uses an older estimator. Use a new report directory for a fresh run."}
         if cached_only or path.exists():
             return data
@@ -413,7 +407,7 @@ def model_beta(run_dir: Path, company: Row, model_date: str, *, cached_only: boo
             {day.isoformat(): chart.on_basis(price, cutoff) for day, price in chart.through(cutoff).items()}
             for chart in (stock, spy)
         ]
-        minimum, maximum = BETA_COUNTS[BETA_VERSION]
+        minimum, maximum = BETA_WEEKS
         pairs = _paired_returns(*series)[-maximum:]
         if not pairs:
             raise market_yahoo.MarketError(f"Yahoo Finance beta requires at least {minimum} paired weekly returns.")

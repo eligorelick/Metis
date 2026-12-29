@@ -283,21 +283,17 @@ def test_the_annual_table_identifies_an_annualized_bank_return_during_a_stub():
     assert "capital charge" in refs["forecast:residual_income:2025-12-31"]["formula"]
 
 
-def test_report_attributes_mechanical_drivers_to_the_code_and_preserves_legacy_provenance():
+def test_report_says_the_code_worked_out_the_assumptions():
     from metis_lite.assumptions import parameter
 
     val = model()
-    old = dict(lower=2, base=4, upper=5, reason="Historical estimate", evidence=[])
     val["assumptions"] = {
         "sales": parameter("sales", (2, 4, 5), "company", "Three comparable years", DISCOUNT_DATE, []),
         "rate": parameter("rate", (10, 10, 10), "market", "Dated rate", DISCOUNT_DATE, []),
-        "stated": dict(old, convention=True),
-        "estimated": old,
     }
     ev = report._panel_evidence([], {}, {}, [], val)
-    assert ev["assumption:sales"]["how"] == ev["assumption:rate"]["how"] == "derived"
-    assert ev["assumption:stated"]["how"] == "convention"
-    assert ev["assumption:estimated"]["how"] == ""
+    assert ev["assumption:sales"]["reason"] == "Three comparable years"
+    assert "Assumption (worked out by code)" in report.JS and "valuation agent" not in report.JS
 
 
 def test_the_historical_price_reuses_the_verified_solution(monkeypatch):

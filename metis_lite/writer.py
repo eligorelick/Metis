@@ -110,12 +110,11 @@ def judgment_context(
             continue
         parameters = {
             f"assumption:{name}": {
-                **_selected(assumption, "reason", "convention", "evidence_gap"),
-                **((assumption.get("cases") or {}).get(case) or {"inputs": assumption.get("evidence", [])}),
+                "reason": assumption["reason"],
+                **assumption["cases"][case],
                 "value": fmt(assumption[case], "percent"),
             }
             for name, assumption in (val.get("assumptions") or {}).items()
-            if case in assumption
         }
         effects = {
             name: f"{'adds' if effect > 0 else 'removes'} {fmt(abs(effect), 'usd_per_share')} per share"
@@ -149,10 +148,7 @@ def _evidence_text(cid: str, item: Row, sources: SourceIndex, *, checking: bool)
     if kind == "assumption":
         a = item["record"]
         values = ", ".join(f"{case} {value}" for case, value in item["shown"].items())
-        basis = "stated convention" if a.get("convention") else "analyst judgment"
-        return (
-            f"{cid} ({basis}): {values}. Rationale (judgment): {a.get('reason', '')}. Inputs: {a.get('evidence', [])}"
-        )
+        return f"{cid} (assumption worked out by code): {values}. Method: {a['reason']}. Inputs: {a['evidence']}"
     if kind == "calc":
         k = item["atom"]
         statement = f"{cid}: {typed_statement(item)}"
