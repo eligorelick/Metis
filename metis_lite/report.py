@@ -577,11 +577,10 @@ def _narrative(run: Row, sections: list[Row]) -> list[str]:
         )
 
     titles = dict(SECTIONS)
-    if not sections:
-        keys = ["competitors"] * (len(run.get("rival_table", [])) > 1) + ["financials", "outlook"]
-        sections = [{"key": key, "paragraphs": [], "tables": []} for key in keys]
-    for sec in sections:
+    written = {sec["key"]: sec for sec in sections}
+    for sec in (written.get(key, {"key": key, "paragraphs": [], "tables": []}) for key in titles):
         body.append(f"<h2 id='{sec['key']}'>{esc(titles[sec['key']])}</h2>")
+        start = len(body)
         judg = " class='judg'" if sec["key"] == "outlook" else ""
         headings = set()
         for p in (paragraph for paragraph in sec["paragraphs"] if paragraph["sentences"]):
@@ -611,6 +610,8 @@ def _narrative(run: Row, sections: list[Row]) -> list[str]:
                 f"<h3 class='mean'>What this means <span class='note'>(judgment)</span></h3>"
                 f"<p class='judg'>{prose(meaning)}</p>"
             )
+        if not any(body[start:]):
+            body.append(f"<p class='note'>{REPORT_LABELS['empty_section']}</p>")
     return body
 
 
@@ -653,6 +654,14 @@ def _report_limits(run: Row) -> list[str]:
         else:  # the cover of a Partial report points here, so a missing valuation range is listed too
             limits.append(f"Unavailable in this report: {esc(missing.removesuffix(' (the agent failed)'))}.")
     return limits
+
+
+def uncovered_parts(claims: list[Row], figures: list[Row], page: str) -> list[str]:
+    """The parts every report owes its reader for which this page cites no checked claim, filed figure or calculation."""
+    about = {row["id"]: f"{row.get('question', '')} {row.get('metric', '')}" for row in [*claims, *figures]}
+    shown = {ref for refs in re.findall(r'data-c="([^"]*)"', page) for ref in refs.split()}
+    subjects = "\n".join(about.get(ref, ref) for ref in shown)
+    return [part for part, sign in REPORT_LABELS["covered_by"].items() if not re.search(sign, subjects, re.I)]
 
 
 def fiscal_year_label(company: Row, sources: Row, figures: list[Row]) -> str:
@@ -746,6 +755,9 @@ def build(run: Row) -> str:
     lead = _assessment(run, ev)
     methodology = _grading_method(run["scorecard"], ev)
     sections, runs, limits = run["report"]["sections"], run["usage"], _report_limits(run)
+    narrative = "".join(_narrative(run, sections))
+    if gaps := uncovered_parts(kept, run["figures"], narrative):
+        limits.insert(0, REPORT_LABELS["uncovered"].format(parts=", ".join(gaps)))
     src_list = [f"<li>{esc(_source_title(src := sources.get(s, {}), s))}{presentation.link(src.get('url'), 'link', prefix=' · ')}</li>"
                 for s in sorted({x["source"] for x in kept})]  # fmt: skip
     name = company_name(c)
@@ -764,7 +776,7 @@ def build(run: Row) -> str:
 <p class="notice">{REPORT_LABELS["origin_notice"]["agents" if sections else "filings"]} Forecasts and the valuation range depend on assumptions.</p>
 {('<p class="note"><strong>Partial report.</strong> ' + esc(run.get("partial_reason", "")) + ' See <a href="#limits">Limits of this report</a>.</p>') if run.get("integrity") == "partial" else ""}
 <p class="note tapnote">Select a linked figure or sentence to see its sources and calculations. {REPORT_LABELS["tag_legend"]}</p>
-{"".join(_narrative(run, sections))}
+{narrative}
 <h2 id="model">Grades and valuation model</h2>{lead}
 <h2 id="limits">Limits of this report</h2><ul>{"".join(f"<li>{x}</li>" for x in limits)}</ul>
 {('<h2 id="errata">Errata</h2>' + presentation.items(run["errata"])) if run.get("errata") else ""}

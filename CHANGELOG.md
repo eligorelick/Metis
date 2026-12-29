@@ -26,6 +26,7 @@
 - Revenue growth and share dilution are graded for insurers, REITs and other companies on the research-only route. Margins, cash flow, leverage and the business grade stay withheld there.
 - A moat finding about one business of a company with several counts only when that business is at least a tenth of revenue or operating profit, a Métis scoring convention. A move under one percent in one quarter is not a finding. Lawsuits, verdicts, accidents and disasters no longer count as missed plans.
 - `python -m metis_lite switch-model RUN_DIR STAGE MODEL` moves the research, writing or checking stage of an unfinished report to another model of the same subscription, such as when one model reaches its usage limit. The switch is recorded with the report's settings. The filing reader's pair stays fixed, because its sealed answers are keyed to that pair.
+- Every report shows all of its sections. A section without checked text says so, and **Limits of this report** names each subject, such as debt or upcoming events, for which the report shows no checked fact.
 
 ### Fixes
 

@@ -174,3 +174,26 @@ def test_an_answer_that_failed_its_check_is_not_closed_as_not_applicable(tmp_pat
     lost = dict(claims=[dict(id="C1", question="G05.04")], unanswered=[said("G05.04", "not_applicable")])
     (tmp_path / "agents/financials.json").write_text(json.dumps(lost), encoding="utf-8")
     assert research.question_outcomes(tmp_path, None, kept)["G05.04"] == "failed"
+
+
+def test_a_report_names_each_part_for_which_it_shows_no_checked_fact(tmp_path):
+    finished_run(tmp_path)
+    page = pipeline.layout(tmp_path).read_text(encoding="utf-8")
+    limits = page.partition('<h2 id="limits">')[2].partition("</ul>")[0]
+    missing = re.search(r"No checked fact is shown about: ([^<]*)\.</li>", limits)[1]
+    assert "management and governance" in missing and "rivals" not in missing.split(", ")
+
+
+def test_a_part_is_covered_by_a_shown_claim_or_figure_and_not_by_one_left_out():
+    claims = [dict(id="risks.a", question="G09.03 (tariffs)"), dict(id="leadership.b", question="g06.01")]
+    figures = [dict(id="sec.x", question="figures", metric="operating_cash_flow")]
+    page = '<span data-c="risks.a">.</span><button data-c="sec.x calc:revenue_growth_2025-12-31">9%</button>'
+    missing = report.uncovered_parts(claims, figures, page)
+    assert not {"risks", "cash flow", "growth"} & set(missing)
+    assert {"management and governance", "rivals", "debt", "upcoming events"} <= set(missing)
+
+
+def test_a_section_without_checked_text_says_so():
+    run = dict(company=dict(ticker="T", sic=""), calcs=[], figures=[], claims=[])
+    page = "".join(report._narrative(run, [dict(key="risks", paragraphs=[], tables=[])]))
+    assert "id='leadership'" in page and page.count(report.REPORT_LABELS["empty_section"]) >= 2

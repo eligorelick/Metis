@@ -68,7 +68,7 @@ def test_repeated_paragraph_headings_show_once(head, text):
             "tables": [],
         }
     ]
-    html = "".join(report._narrative({"company": {}, "calcs": []}, sections))
+    html = "".join(report._narrative({"company": {}, "calcs": [], "figures": []}, sections))
     assert html.count(f">{head}</h3>") == 1
     assert text in html and "The next paragraph stays." in html
 

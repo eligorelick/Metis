@@ -337,6 +337,21 @@
     "cost_of_capital": "Weighted cost of capital"
   },
   "reported_end": "Reported ended, not yet confirmed in a company filing or by the regulator",
+  "empty_section": "No checked statement on this subject is available.",
+  "uncovered": "No checked fact is shown about: {parts}.",
+  "covered_by": {
+    "the business": "G01|segment",
+    "competitive position": "G07|G01\\.12|G08\\.0[89]|scorecard\\.(?:retention|pricing|cost)",
+    "rivals": "G08|sells:|strategy:|calc:rival_",
+    "management and governance": "G06|scorecard\\.(?:controls|rights|delivery)",
+    "growth": "calc:revenue_growth|G02\\.01|G05\\.05",
+    "profitability": "calc:(?:\\w+_margin|return_on)|operating_income|net_income|G02\\.02",
+    "cash flow": "cash_flow|G02\\.07",
+    "debt": "debt|borrowings|G03\\.08",
+    "use of capital": "capital_expenditures|share_repurchases|dividends|buybacks|G02\\.(?:08|12)|G04\\.02",
+    "risks": "G09",
+    "upcoming events": "G04\\.0[4678]|G05\\.04"
+  },
   "open_questions": {
     "rival_labels": {"sells:": "G08.03", "strategy:": "G08.04"},
     "count": "{open} of {total} research questions are unanswered: no claim about them passed its checks.",
