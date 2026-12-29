@@ -53,7 +53,7 @@ def rival_table(company: Row, rivals: list[Row], kept: list[Row], calcs: list[Ro
                "basis": {"text": r["basis"], "cites": [r["claim"]]},
                **{key: calc_cell(f"rival_{t}_{part}_{year}") for key, part in measures.items()},
                "pe": calc_cell(f"rival_{t}_price_to_earnings", "—"), "year": year}  # fmt: skip
-        told = {"whole group": r.get("group")}
+        told = {"whole group": r.get("group"), "bank rival": not bank and research.bank_method(r.get("report") or {})}
         said = [REPORT_LABELS["rival_notes"][sign] for sign, applies in told.items() if applies]
         row["revenue"]["notes"] = row["revenue"].get("notes", []) + said
         if row["revenue"]["cites"]:

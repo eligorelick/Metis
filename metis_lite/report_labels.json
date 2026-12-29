@@ -405,6 +405,7 @@
   "rival_notes": {
     "revenue as filed": "revenue is the filed total, because no net interest income is reported, so it does not compare directly with a bank",
     "53-week year": "one of the two years has an extra week, which makes it about two percent longer, and growth is not adjusted for that",
+    "bank rival": "a bank, whose revenue is mostly interest and fees, so it does not compare directly with sales, and banks report no operating income for a margin",
     "whole group": "the figures are for the whole company, and the name in brackets may be only a part of it"
   },
   "rival_left_out": {

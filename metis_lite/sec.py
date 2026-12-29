@@ -570,7 +570,7 @@ def find_rival(name: str, ticker: str, cache_dir: Path, log: Any = print, *, as_
         return {"name": name, "ticker": symbol, "report": None, "no_report": "filing"}
     report = {"ticker": symbol, "name": filer["name"] or symbol, "cik": cik, "filed": annual.filed, "period": annual.report_date,
               "accession": annual.accession, "form": annual.form, "primary": annual.primary,
-              "depositary": _depositary(annual.form, text)}  # fmt: skip
+              "sic": str(filer.get("sic", "")), "depositary": _depositary(annual.form, text)}  # fmt: skip
     shown = f"{display_name(filer['name'], text)} ({short})" if group else short
     return {"name": shown, "ticker": symbol, "report": report, "group": group}
 

@@ -411,6 +411,18 @@ def test_a_bank_table_marks_a_rival_whose_revenue_is_as_filed():
     assert row["revenue"]["text"] == "$100" and "Read with care" not in report.rival_block([table_row("Bank"), row])
 
 
+def test_a_bank_beside_a_company_that_is_no_bank_is_marked(choose):
+    """JPMorgan stood beside PayPal with $182.45 billion of revenue and a blank margin, without a word."""
+    rows = [("JPMorgan", "JPM", ELSEWHERE, "N1"), ("Coca-Cola", "KO", ELSEWHERE, "N2")]
+    calcs = [dict(id=f"rival_{t}_revenue_2025-12-31", label="revenue", display="$1") for t in ("JPM", "KO")]
+    kept = [{"id": "peers.N1"}, {"id": "peers.N2"}]
+    note = report.REPORT_LABELS["rival_notes"]["bank rival"]
+    table = publication.rival_table(SUBJECT, choose(rows, DIRECTORY), kept, calcs, [])
+    assert f"Read with care: JPMorgan (JPM): {note}. " in report.rival_block(table)
+    beside_a_bank = publication.rival_table({**SUBJECT, "sic": "6021"}, choose(rows, DIRECTORY), kept, calcs, [])
+    assert note not in report.rival_block(beside_a_bank)
+
+
 @pytest.mark.parametrize("interest", [False, True], ids=["card-network", "lender-without-fee-line"])
 def test_a_bank_reads_filed_revenue_only_from_a_rival_without_interest_income(tmp_path, monkeypatch, interest):
     accession = "0000000002-26-000001"
