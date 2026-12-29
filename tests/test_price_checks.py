@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import pytest
 
-from metis_lite import report, report_presentation, scenario_model, valuation
+from metis_lite import report, report_presentation, report_valuation, scenario_model, valuation
 from metis_lite.assumptions import LONG_RUN, REINVESTMENT
 
 DISCOUNT_DATE = "2025-09-30"
@@ -127,7 +127,7 @@ def test_price_comparison_uses_the_grade_close_and_dates_each_solution(bank):
     ev = evidence()
     key = "return_on_equity" if bank else "revenue_growth"
     ev["calc:implied_" + key] = val["calcs"][-1]
-    page = report.market_block(val, grade, ev)
+    page = report_valuation.market_block(val, grade, ev)
     assert DISCOUNT_DATE in page and CLOSE_DATE in page
     assert "Valuation grade" in page and "Model inputs" in page
     assert ("annualized" in page) != bank
@@ -147,7 +147,7 @@ def test_price_comparison_discloses_an_earlier_discount_anchor_on_unaligned_fina
     val["discount_anchor"] = "2024-12-31"
     grade["value"] = 1.4
     cover = report._cover_data({"status": "withheld", "market": {"valuation": grade}}, val)
-    for html in (cover, report.market_block(val, grade, evidence())):
+    for html in (cover, report_valuation.market_block(val, grade, evidence())):
         assert "2024-12-31" in html and DISCOUNT_DATE in html
         assert "discount" in html.lower()
 
@@ -311,13 +311,13 @@ def test_the_historical_price_reuses_the_verified_solution(monkeypatch):
         return real(model, price, *tested)
 
     monkeypatch.setattr(scenario_model, "price_match", check)
-    assert 'data-c="calc:implied_revenue_growth"' in report.market_block(val, grade, ev)
+    assert 'data-c="calc:implied_revenue_growth"' in report_valuation.market_block(val, grade, ev)
 
 
 def test_duplicate_close_is_shown_once_and_missing_history_does_not_block_the_grade_price():
     val, grade = comparison(latest_day=DISCOUNT_DATE)
     ev = evidence()
-    assert "Valuation grade" in report.market_block(val, grade, ev)
+    assert "Valuation grade" in report_valuation.market_block(val, grade, ev)
     assert "calc:grade_implied" in ev and "calc:model_implied" not in ev
 
 
@@ -329,7 +329,7 @@ def test_price_comparison_labels_extrapolation_and_does_not_invent_a_solution(gr
     val, grade = comparison()
     grade["inputs"][0]["price"]["price"] = scenario_model.case_price(val, "base", revenue_growth=growth)
     ev = evidence()
-    page = report.market_block(val, grade, ev)
+    page = report_valuation.market_block(val, grade, ev)
     assert expected in page
     assert ("outside" in page) == (expected == "outside")
     assert ("calc:grade_implied" in ev) == (growth <= 60)
@@ -353,7 +353,7 @@ def test_the_required_return_stands_beside_the_one_the_price_implies(bank, rate,
         price = scenario_model.case_price(val, "base", **{name: rate})
     grade["inputs"][0]["price"]["price"] = price
     ev = evidence()
-    page = report.market_block(val, grade, ev)
+    page = report_valuation.market_block(val, grade, ev)
     assert f"The model requires {required}.0%" in page and expected in page
     assert ("on the shares" in page) == bank and ("on the whole business" in page) != bank
     if 4 <= rate <= 50:
@@ -366,13 +366,13 @@ def test_the_required_return_stands_beside_the_one_the_price_implies(bank, rate,
 def test_unbound_or_withheld_data_never_yield_a_price_test():
     val, grade = comparison()
     ev = evidence()
-    assert report.market_block(dict(val, scenarios={}), grade, ev) == ""
-    assert report.market_block(val, dict(grade, status="unavailable"), ev) == ""
-    assert report.market_block(val, grade, {}) == ""
+    assert report_valuation.market_block(dict(val, scenarios={}), grade, ev) == ""
+    assert report_valuation.market_block(val, dict(grade, status="unavailable"), ev) == ""
+    assert report_valuation.market_block(val, grade, {}) == ""
     for field, bad in [("ticker", "WRONG"), ("currency", "EUR"), ("date", "2026-01-01"), ("share_basis", "other")]:
         invalid = deepcopy(grade)
         invalid["inputs"][0]["price"][field] = bad
-        assert "Valuation grade" not in report.market_block(val, invalid, ev)
+        assert "Valuation grade" not in report_valuation.market_block(val, invalid, ev)
         assert "calc:grade_implied" not in ev
 
 

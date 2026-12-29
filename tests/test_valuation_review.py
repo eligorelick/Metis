@@ -5,7 +5,15 @@ from datetime import date
 import pytest
 from test_calc import fig
 
-from metis_lite import market, report, report_presentation, scenario_model, scorecard, valuation, verify
+from metis_lite import (
+    market,
+    report_presentation,
+    report_valuation,
+    scenario_model,
+    scorecard,
+    valuation,
+    verify,
+)
 from metis_lite.assumptions import DRIVERS, LONG_RUN, REINVESTMENT, SCENARIOS, parameter
 
 DATE = "2024-12-29"
@@ -433,7 +441,7 @@ def test_deficit_floors_cases_sensitivity_and_market_comparison():
     scenario_model._publish_cases(result, model, {key: dict(case) for key in SCENARIOS})
     assert result["sensitivity"]["per_share"] == [[0.0] * 3] * 5
     assert "shortfall. Common equity is $0." in report_presentation.case_block(result, {})
-    assert "common equity a value of $0" in report.sensitivity_block(result)
+    assert "common equity a value of $0" in report_valuation.sensitivity_block(result)
     scenario_model.add_market_cross_checks(
         result,
         dict(
