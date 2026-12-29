@@ -88,6 +88,8 @@ Before this version was merged, Métis wrote four reports, one at a time, on the
 
 The reviewers did not check the share prices against a second source, the number of sources or the filings behind the rival tables.
 
+Ten more companies had been set aside before the work began. They were graded at the end from their filings and dated prices, without an AI model, so web research, moat and leadership were not tested: Regions Financial, Travelers, Equinix, SAP, Cleveland-Cliffs, Snap, Xerox, Express, T. Rowe Price and PACCAR. All ten finished. The figures behind each grade were compared with the companies' own filings. The check found four faults. SAP's capital spending was missed, a rise in Equinix's goodwill caused by exchange rates counted as purchases, Snap had no share count because it files one earnings per share for all its classes, and several reasons blamed a filing for a figure that Métis could not read. They were fixed with general rules and all ten were graded again. The share-class fix also gave Alphabet, Meta and Nike their first values.
+
 ## Verification runs (December 2, 2026)
 
 After the final round of fixes, Métis wrote fresh reports one at a time, and each was audited before the next began. Each report was read at phone width. An independent AI reviewer checked its figures against the saved filings and web pages and re-derived its valuation and grades.
