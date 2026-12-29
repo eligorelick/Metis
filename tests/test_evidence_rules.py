@@ -111,6 +111,8 @@ def test_a_price_or_model_date_after_the_cutoff_gets_no_valuation_letter(model_d
     }
     grade = scorecard._market_score(company, valuation, price, [], "general", {"filed"})["valuation"]
     assert grade["letter"] == letter
+    offer = scorecard._market_score(company, valuation, price, [], "general", {"filed"}, "A signed cash offer.")
+    assert (offer["valuation"]["letter"], offer["valuation"]["reason"]) == (None, "A signed cash offer.")
 
 
 @pytest.mark.parametrize("barred", [True, False], ids=["barred-site", "another-publisher"])

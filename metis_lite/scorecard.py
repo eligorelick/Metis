@@ -15,6 +15,7 @@ from typing import Any, cast
 from . import captive_finance, input_confidence, run_settings, scenario_model, scorecard_evidence, scorecard_inputs
 from .binding import authorities
 from .figures import Row, cik
+from .filed_events import notices
 from .financial_factors import (
     NOTES,
     Facts,
@@ -221,7 +222,7 @@ def _market_measures(price: Row) -> dict[str, MarketMeasure]:
 
 
 def _market_score(
-    company: Row, valuation: Row, price: Row, history: list[Row], route_name: str, fact_ids: set[str]
+    company: Row, valuation: Row, price: Row, history: list[Row], route_name: str, fact_ids: set[str], merger: str = ""
 ) -> dict[str, MarketGrade]:
     try:
         cutoff = report_day(company)
@@ -267,6 +268,8 @@ def _market_score(
     reasons: list[str] = []
     if route_name == "research_only" or valuation.get("research_only"):
         reasons = [valuation.get("research_only") or "Research-only valuation route."]
+    elif merger:
+        reasons = [merger]
     elif usable_base and middle <= 0 and (raised[1] <= 0 or other == "F"):
         reason = "The base-case common equity value is zero or less, which earns an F."
         card.update({"status": "graded", "letter": "F", "reason": reason, "negative": [reason], "unavailable": []})
@@ -328,6 +331,7 @@ def _financial_factor(
     label: str,
     knots: tuple[float, ...],
     weight: int,
+    withdrawn: str = "",
 ) -> FinancialFactor:
     bank = route_name == "bank"
     facts.used, facts.notes, facts.positives, facts.negatives, facts.alternate_label = {}, [], [], [], ""
@@ -336,6 +340,8 @@ def _financial_factor(
     refusal = ""
     anchors = PAYOUT_POINTS if bank and key == "capital_allocation" else POINTS
     try:
+        if withdrawn:
+            raise Unavailable(withdrawn)
         if route_name == "research_only" and key not in ROUTE_NEUTRAL:
             raise Unavailable("An applicable sector-specific financial rubric is unavailable.")
         if key == "capital_allocation" and str(facts.company.get("sic", "")) in EQUITY_FUNDED_SIC:
@@ -450,6 +456,7 @@ def build(
     )
     facts = Facts(company, assessed, fiscal_years or [], sources or {})
     facts.valuation = valuation or {}
+    events = notices(company, sources or {})
     route_name = route(company)
     bank = route_name == "bank"
     rubric = BANK if bank else GENERAL
@@ -459,7 +466,7 @@ def build(
         prior = {}
     qual = scorecard_evidence.qualitative(company, sources or {}, claims or [], prior, evidence_history)
     financial = [
-        _financial_factor(facts, calcs, features, route_name, key, label, knots, weight)
+        _financial_factor(facts, calcs, features, route_name, key, label, knots, weight, events.get("withdrawn", ""))
         for (key, (label, knots)), weight in zip(rubric.items(), FINANCIAL_WEIGHTS, strict=True)
     ]
     families = _qualitative_families(qual)
@@ -496,7 +503,7 @@ def build(
         fiscal_year_weeks=days // 7 if days in (364, 371) else None,
         business=business, qualitative_history=(evidence_history or {}).get("coverage", {}),
         fundamentals=_summary(financial, allowed=sufficient), factors=[*financial, *families],
-        market=_market_score(company, valuation or {}, price or {}, market_history or [], route_name, fact_ids),
+        market=_market_score(company, valuation or {}, price or {}, market_history or [], route_name, fact_ids, events.get("merger", "")),
         rubric={"bands": BANDS, **method, "reuse": method["reuse"].copy()},
     )  # fmt: skip
 

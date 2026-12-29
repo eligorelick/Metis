@@ -30,6 +30,7 @@
 ### Fixes
 
 - Debt and cash read every balance-sheet line that its caption or tag identifies, such as Beyond Meat's three borrowing lines, Delta's fuel card obligation and Boeing's short-term investments. A borrowing line that cannot be placed withholds the whole amount instead of leaving a partial one.
+- Withdrawn accounts (Form 8-K, Item 4.02) withhold the financial grades and the values, a bankruptcy (Item 1.03) withholds the values, and a signed cash purchase of the company withholds the valuation letter. The report gives the date and the reason.
 - Finance leases with their own balance-sheet lines are always deducted, and leases that a debt line names are not deducted again. Financing obligations count as borrowings. A company whose only mention of finance leases is a combined debt tag no longer gets a possible lease claim worth billions. Finance arms such as Harley-Davidson's, Ford's and GM's are recognized.
 - The test of whether stakes in other companies would change the valuation letter reads the balance-sheet line, or the notes when no line shows them, and states the amount as a minimum. It now covers Alphabet, Amazon and Nvidia.
 - Charts draw every bar after a year with a loss, and two dates in the same year get different labels.

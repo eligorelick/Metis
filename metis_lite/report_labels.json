@@ -226,6 +226,11 @@
     "agents": "It was researched and written by AI agents, and no person reviewed it. Statements can be wrong.",
     "filings": "This report contains filing figures and results calculated from them."
   },
+  "filed_events": {
+    "withdrawn": "On {date} the company reported that filed financial statements should no longer be relied on (Form 8-K, Item 4.02), and no saved report with new statements has replaced them.",
+    "bankruptcy": "On {date} the company reported a bankruptcy or receivership (Form 8-K, Item 1.03), and no later saved filing says that it has emerged. A forecast of the business does not show what shareholders would keep.",
+    "merger": "The company agreed to be bought for ${price} a share in cash (Form {form} filed {date}). The price now follows that offer, so a letter that compares it with the case values would mislead."
+  },
   "missing_spy_closes": "SPY closes on the same dates were not saved, so the market comparison is left out.",
   "no_model_rate": {
     "no_borrowing_cost": "A comparable recent interest expense and carrying borrowing balance are required to derive the cost of capital.",

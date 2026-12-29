@@ -294,7 +294,8 @@ def select_filings(filings: list[Filing], as_of: str = "") -> list[Filing]:
     chosen += [
         f
         for f in reversed(by_date)
-        if f.filed >= annual.filed and f.accession not in have and f.form in (*FORM_8K, *FORM_10Q, "10-K/A", "10-Q/A")
+        if f.accession not in have
+        and (f.filed >= annual.filed and f.form in (*FORM_8K, *FORM_10Q, "10-K/A", "10-Q/A") or "1.03" in f.items)
     ]
     return chosen
 

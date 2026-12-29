@@ -16,6 +16,7 @@ from . import (
     binding,
     captive_finance,
     contexts,
+    filed_events,
     filing_recovery,
     financial_history,
     forecast,
@@ -446,6 +447,8 @@ def estimate(
             record = estimate_market_rate(run_dir, company, eligible, hist, basis.header, price, materialize)
     if note := market.split_note(run_dir, basis.header, company):  # values per share would predate the split
         basis.header["problems"].append(note)
+    events = filed_events.notices(company, sources)
+    basis.header["problems"][:0] = [events[k] for k in ("withdrawn", "bankruptcy") if k in events]
     rate = record.get("rate") and {**record["rate"], "risk_free": record["treasury"]}  # sets long-run growth
     val: Row = dict(scenario_model.build(basis, company, rate))
     if auto:  # without market data there is no discount rate, so no case values to cross-check
