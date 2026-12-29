@@ -8,7 +8,7 @@ import json
 import os
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +19,7 @@ from .storage import write as write
 OPUS = "claude-opus-5-5"
 FABLE = "claude-fable-5-2"
 STAGES = ("research", "writing", "checking")
+ROLES = ("reader", "checker")  # of the filing reader
 SONNET = "claude-sonnet-5-5"
 MODELS = (SONNET, OPUS, "claude-haiku-5-5", FABLE)
 REPORT_MODELS = {"claude": MODELS, "codex": (codex_transport.ASTRA, codex_transport.SOL)}
@@ -37,7 +38,7 @@ FILING_MODELS = (OPUS, FABLE)  # the calibrated filing reader and its checker
 
 
 def _filing_pair(models: Iterable[str]) -> dict[str, Any]:
-    return {role: {"model": model, "effort": "low"} for role, model in zip(("reader", "checker"), models, strict=True)}
+    return {role: {"model": model, "effort": "low"} for role, model in zip(ROLES, models, strict=True)}
 
 
 def reader_default() -> dict[str, Any]:
@@ -102,10 +103,35 @@ def choices(settings: dict[str, Any]) -> list[dict[str, str]]:
     """Return every selected inference route, including both filing roles."""
     result = list(settings["report"].values())
     if policy := settings.get("filing_reader"):
-        from .reader_provider import role_provider
-
-        result.extend({**policy[role], "provider": role_provider(policy, role)} for role in ("reader", "checker"))
+        result.extend({**policy[role], "provider": role_provider(policy, role)} for role in ROLES)
     return result
+
+
+def role_provider(policy: Mapping[str, Any], role: str) -> str:
+    """Resolve each filing role while accepting legacy one-provider policies."""
+    provider: str = policy.get("checker_provider", policy["provider"]) if role == "checker" else policy["provider"]
+    if provider not in ("claude", "codex"):
+        raise ValueError("Choose a supported subscription for each filing role.")
+    return provider
+
+
+def validate_policy(policy: Any) -> dict[str, Any]:
+    """Validate independent, distinct filing models at low effort."""
+    if (
+        not isinstance(policy, dict)
+        or set(policy) - {"provider", "checker_provider", *ROLES}
+        or not {"provider", *ROLES} <= set(policy)
+    ):
+        raise ValueError("Choose providers and models for both filing roles.")
+    for role in ROLES:
+        provider = role_provider(policy, role)
+        choice = policy[role]
+        if not isinstance(choice, dict) or choice.keys() != {"model", "effort"} or choice["effort"] != "low":
+            raise ValueError("Filing roles require a model at low effort.")
+        validate_choice(role, {**choice, "provider": provider})
+    if policy["reader"]["model"] == policy["checker"]["model"]:
+        raise ValueError("Reader and checker require distinct models.")
+    return policy
 
 
 def snapshot(directory: Path, switches: list[Any] | None = None) -> dict[str, Any] | None:
@@ -137,8 +163,6 @@ def snapshot(directory: Path, switches: list[Any] | None = None) -> dict[str, An
         ):
             raise ValueError
         if "filing_reader" in data:
-            from .reader_provider import validate_policy
-
             validate_policy(data["filing_reader"])
         if "filing_reader_access" in data and (
             "filing_reader" not in data or data["filing_reader_access"] != reader_access(data["filing_reader"])
@@ -189,7 +213,7 @@ def switch_model(directory: Path, role: str, model: str, reason: str = "") -> di
     settings = snapshot(directory)
     if not settings:
         raise ValueError("This report hasn't started, so its settings can still be changed in Settings.")
-    if role in ("reader", "checker"):
+    if role in ROLES:
         raise ValueError("The filing reader's models are sealed into its saved answers. Resume after the limit resets.")
     if role not in STAGES:
         raise ValueError(f"This report has no {role} stage. Choose research, writing or checking.")
@@ -250,8 +274,6 @@ def _claude_reader_pair(report: dict[str, dict[str, str]]) -> dict[str, Any]:
 
 def initial(data: dict[str, Any], catalog: dict[str, list[str]] | None = None) -> dict[str, Any]:
     """Merge saved stage overrides and resolve the optional independent filing pair."""
-    from .reader_provider import validate_policy
-
     report = {**defaults(), **validate(data.get("report", {}), partial=True)}
     result: dict[str, Any] = {"report": report, "edgar_contact": contact(data), "market_source": market_source()}
     if reader_mode(data.get("filing_reader_mode", "automatic")) == "disabled":

@@ -88,7 +88,7 @@ def _plan(company: Row, policy: Row, inventory: dict[str, Row], snapshot: Row, p
 
 
 def _load(run: Path, company: Row) -> tuple[Row, dict[str, Row], Row, list[Row]]:
-    policy = reader_provider.validate_policy(_read(run, POLICY))
+    policy = run_settings.validate_policy(_read(run, POLICY))
     inventory, snapshot, packets = _inputs(run, company)
     if _read(run, QUESTIONS) != _plan(company, policy, inventory, snapshot, packets):
         raise ValueError("The saved issuer, filing text, tagged facts, periods or reader policy changed.")
@@ -97,7 +97,7 @@ def _load(run: Path, company: Row) -> tuple[Row, dict[str, Row], Row, list[Row]]
 
 def prepare(run: Path, company: Row, _first: list[Row], cache: Path, policy: Row) -> None:
     """Freeze the selected filings and prompt inputs before starting either reader."""
-    policy = reader_provider.validate_policy(policy)
+    policy = run_settings.validate_policy(policy)
     policy_file = run / POLICY
     if policy_file.exists() and _read(run, POLICY) != policy:
         raise ValueError("The saved filing reader policy differs from the pinned report settings.")
@@ -155,13 +155,13 @@ def _record(
         p["role"]: {"provenance": p, "locators": [loc] if row["status"] == "located" else [], "answer": row}
         for row, p in answers
     }
-    for role in reader_provider.ROLES if operands else ():
+    for role in run_settings.ROLES if operands else ():
         evidence = [part["reader_evidence"][role] for part in operands]
         proofs[role] = dict(
             provenance=evidence[0]["provenance"], locators=[loc for e in evidence for loc in e["locators"]]
         )
-    first, second = (proofs[role]["provenance"]["model"] for role in reader_provider.ROLES)
-    located_by = [proofs[role]["provenance"]["model"] for role in reader_provider.ROLES if proofs[role]["locators"]]
+    first, second = (proofs[role]["provenance"]["model"] for role in run_settings.ROLES)
+    located_by = [proofs[role]["provenance"]["model"] for role in run_settings.ROLES if proofs[role]["locators"]]
     zero = result.footing_start
     if zero:
         loc["first_row_line"] = src["content"].splitlines().index(zero)
