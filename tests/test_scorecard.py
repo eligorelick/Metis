@@ -1362,6 +1362,18 @@ def test_checked_spending_requires_the_same_components_in_every_period():
         assert bool(checked) == (len(observations) == 4)
 
 
+def test_one_filed_total_printed_in_two_tables_counts_once():
+    # Harley-Davidson prints its capital spending in the cash flow statement and again in a table by business.
+    tag = "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment"
+    rows = [fig("capital_expenditures", YEARS[-1], 207, basis=tag) for _ in range(2)]
+    for n, row in enumerate(rows):
+        row.update(id=f"sec_data.primary_{n}", context=f"Column c-5. Filing row: Capital expenditures, table {n}")
+        row["authority"]["column"] = "c-5"
+    assert [r["value"] for r in scorecard_inputs.with_spending_totals(rows)] == [207]
+    rows[1].update(value=20, number=20)
+    assert [r["value"] for r in scorecard_inputs.with_spending_totals(rows)] == [227]  # two lines of one statement
+
+
 def test_spending_never_combines_different_issuers_or_unsupported_alternatives():
     first = fig("capital_expenditures", YEARS[-1], 20, basis="us-gaap:PaymentsToAcquireProductiveAssets")
     second = fig("capital_expenditures", YEARS[-1], 10, basis="us-gaap:PaymentsToDevelopSoftware")

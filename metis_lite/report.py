@@ -13,7 +13,6 @@ from . import report_presentation as presentation
 from .agents import cost_label, total_cost
 from .figures import AGENT_METRICS, EXTRA_METRICS, METRICS, Row, common_shares, fmt, one_year_apart
 from .filing_types import filing_index
-from .financial_factors import BOUGHT_GROWTH
 from .market_metrics import price_gap
 from .reference_data import REPORT_LABELS, bank_method
 from .report_presentation import esc as esc
@@ -541,15 +540,16 @@ def _report_limits(run: Row) -> list[str]:
     limits.extend(run.get("open_questions", []))
     score = run.get("scorecard", {})
     letter = score.get("market", {}).get("valuation", {})
-    refusals = [r for f in score.get("factors", []) if f["id"] == "growth" for r in f.get("unavailable", [])]
     if run["valuation"].get("scenarios"):  # without values there is nothing to qualify
         hidden = letter.get("status") != "graded"  # the values are hidden with the letter
         reasons = letter.get("unavailable", []) if hidden else []
         limits.extend(map(esc, dict.fromkeys([*reasons, *run["valuation"].get("case_problems", {}).values()])))
         if not hidden and run["valuation"].get("method", "").startswith("discounted"):
             limits.append(REPORT_LABELS["range_record"])
-            if any(reason.startswith(BOUGHT_GROWTH) for reason in refusals):
+            if letter.get("bought_growth"):
                 limits.append(REPORT_LABELS["bought_growth"])
+            if run["valuation"].get("assumptions", {}).get("revenue_growth", {}).get("lower", 0) < 0:
+                limits.append(REPORT_LABELS["sold_businesses"])
     for missing in run.get("missing", []):
         if missing.startswith("a comparison table"):
             limits.append("A verified peer comparison is unavailable.")

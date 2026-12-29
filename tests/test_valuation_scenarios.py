@@ -234,9 +234,9 @@ def test_a_bank_pays_out_the_same_share_in_every_case_so_the_cases_run_from_bear
     [
         (False, 3, None),
         (False, 1, None),
-        (False, 0, "No evidence supports the operating margin, which needs a year of filed operating profit"),
+        (False, 0, "Métis could not establish the operating margin. It needs a year of filed operating profit"),
         (True, 2, None),
-        (True, 0, "No evidence supports the payout rate, which needs a year of filed common distributions"),
+        (True, 0, "Métis could not establish the payout rate. It needs a year of filed common distributions"),
     ],
 )
 def test_a_driver_without_evidence_leaves_the_valuation_unavailable(monkeypatch, bank, years, problem):
@@ -259,7 +259,7 @@ def test_a_driver_without_evidence_leaves_the_valuation_unavailable(monkeypatch,
     if years in (1, 2):
         driver = result["assumptions"][thin]
         assert driver["cases"]["base"]["source_type"] == "company"
-        assert f"latest {years} year{'s' if years > 1 else ''} (ended 2023-12-31" in driver["reason"]
+        assert f"latest {years} usable year{'s' if years > 1 else ''} (ended 2023-12-31" in driver["reason"]
         assert driver["base"] == pytest.approx(10.0 + (years - 1) / 2)
         assert (driver["lower"] == driver["upper"]) is (years == 1 or bank)  # a bank's payout is one rate
 
@@ -388,7 +388,7 @@ def test_the_trailing_year_replaces_the_fiscal_year_it_overlaps():
     assert [o["end"] for o in margins] == [*ends[:3], "2026-08-01"]  # the fiscal year ended 2026-01-31 is replaced
     margin = scenario_drivers.scenario_assumptions({"operating_margin": margins}, False, "2026-09-01", None)
     assert [margin["operating_margin"][case] for case in SCENARIOS] == pytest.approx([10.0, 11.0, 12.3])
-    assert ("latest 3 periods (ended 2024-02-03, 2025-02-01 and 2026-08-01 (trailing twelve months))"
+    assert ("latest 3 usable periods (ended 2024-02-03, 2025-02-01 and 2026-08-01 (trailing twelve months))"
             in margin["operating_margin"]["reason"])  # fmt: skip
     # Amazon: the twelve months ended 2026-09-30 share only three months with fiscal 2025, so they are the newest year.
     model.start.update(start="2025-11-01", end="2026-10-31")
@@ -441,7 +441,9 @@ def test_normal_estimate_selects_and_labels_numeric_assumptions_in_code(tmp_path
         {},
     )
     assert "revenue_growth" not in result["assumptions"] and not result["scenarios"]
-    assert any("No evidence supports the revenue growth, which needs two consecutive" in p for p in result["problems"])
+    assert any(
+        "Métis could not establish the revenue growth. It needs two consecutive" in p for p in result["problems"]
+    )
 
 
 def test_reviewed_general_fixture_and_year_eleven_capital() -> None:

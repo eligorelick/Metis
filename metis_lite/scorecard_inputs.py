@@ -79,7 +79,7 @@ def spending_groups(rows: list[Row]) -> list[list[Row]]:
         if tag == "PaymentsToAcquirePropertyAndEquipment":
             tag = "PaymentsToAcquirePropertyPlantAndEquipment"
         if primary and tag != "PaymentsToAcquireProductiveAssets":
-            tag = row["context"]
+            tag += f" {row['value']}"  # one filed fact can be printed in two tables
         tags.setdefault(tag, []).append(row)
     if total := tags.get("PaymentsToAcquireProductiveAssets"):
         if primary and any(abs(r["value"]) > abs(total[0]["value"]) for r in rows):

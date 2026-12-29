@@ -17,7 +17,6 @@ from .binding import authorities
 from .figures import Row, cik
 from .filed_events import notices
 from .financial_factors import (
-    BOUGHT_GROWTH,
     NOTES,
     Facts,
     Unavailable,
@@ -103,11 +102,15 @@ def _refuse_bought_growth(
     facts: Facts, value: float, knots: tuple[float, ...], findings: list[Row], bank: bool
 ) -> None:
     """Refuse a growth letter that depends on counting sales the company may have bought. An F cannot fall further."""
+    if value < 0:
+        facts.notes.append(NOTES["sold_businesses"])
     if (letter := _band(interpolate(value, knots))) == "F":
         return
     share, slower = growth_without_purchases(facts, value, findings, bank)
     purchases = NOTES["purchases"].format(share=share)
     if (low := _band(interpolate(slower, knots))) != letter:
+        _, later = growth_without_purchases(facts, value, findings, bank, forecast=True)
+        facts.bought_forecast = not bank and _band(interpolate(later, knots)) != letter
         raise Unavailable(purchases + " " + NOTES["purchases_refused"].format(low=low, letter=letter))
     if share:
         facts.notes.append(purchases + " " + NOTES["purchases_kept"])
@@ -249,6 +252,7 @@ def _market_score(
     comparable = scenario_model.comparable_model_quote(valuation, price) and _date(quote_date) <= cutoff
     market = _market_measures(price)
     card = market["valuation"]
+    card["bought_growth"] = bought_growth
     cases = {case: row.get("per_share") for case, row in valuation.get("scenarios", {}).items()}
     usable_base = (
         valuation.get("ticker") == ticker
@@ -480,7 +484,6 @@ def build(
         reason = f"Only {observed_fundamentals} of the {len(financial)} financial factors could be measured, and a business grade needs at least {required}."
     business = BusinessGrade(**aggregate, reason=reason)
     fact_ids = {r["id"] for r in facts.rows if not r.get("confidence_blocker")}
-    bought = not bank and any(r.startswith(BOUGHT_GROWTH) for r in financial[0]["unavailable"])  # growth comes first
     return Scorecard(
         schema_version=1, rubric_version=VERSION, status="calculated",
         cik=facts.cik, ticker=company.get("ticker"), as_of=company["as_of"], cutoff=company.get("cutoff") or company["as_of"],
@@ -489,7 +492,7 @@ def build(
         business=business, qualitative_history=(evidence_history or {}).get("coverage", {}),
         fundamentals=_summary(financial, allowed=sufficient), factors=[*financial, *families],
         market=_market_score(company, valuation or {}, price or {}, market_history or [], route_name, fact_ids,
-                             merger=events.get("merger", ""), bought_growth=bought),
+                             merger=events.get("merger", ""), bought_growth=facts.bought_forecast),
         rubric={"bands": BANDS, **method, "reuse": method["reuse"].copy()},
     )  # fmt: skip
 

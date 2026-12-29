@@ -76,10 +76,8 @@ def _annual_table(
     ending = f"ended {period_end:%B} {period_end.day}".lower()
     if not re.search(rf"\byears? {ending}\b", header):
         return []
-    years = []
-    for line in lines[:4]:
-        if years := meaning.annual_years([c for c in line if c and ending not in c.lower()]):
-            break
+    headings = ([c for c in line if c and ending not in c.lower()] for line in lines[:4])
+    years = next((row for row in headings if row and all(re.fullmatch(r"(?:19|20)\d\d", c) for c in row)), [])
     if not years or int(years[0]) != period_end.year:
         return []
     out = []

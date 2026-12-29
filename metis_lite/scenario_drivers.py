@@ -192,15 +192,19 @@ def _capital_change(flow: dict[str, list[Row]], start: str) -> tuple[float, list
     return -sum(map(_capital_effect, rows)), rows, formula
 
 
-def _new_capital(flow: dict[str, list[Row]], end: str, change: float | None = None) -> list[DriverObservation]:
+def _new_capital(
+    flow: dict[str, list[Row]], end: str, added: float | None, change: float | None = None
+) -> list[DriverObservation]:
     """Return a period's net new capital in dollars, which needs neither a profit nor a usable tax rate."""
     spending = _compatible(flow, "revenue", "capital_expenditures", "depreciation_amortization")[1:]
     filed, changes, formula = _capital_change(flow, period_start(spending[0])) if spending else (0.0, [], "")
     if not changes:
         return []
     # Capital released in one year is no recurring source of cash, so it counts as none.
-    added = filed if change is None else change
-    net = max(abs(spending[0]["value"]) - abs(spending[1]["value"]) + added, 0.0)
+    build = filed if change is None else change
+    if added and added > 0:  # added sales can't need more: the rest is another payment, such as a tax deposit
+        build = min(build, added)
+    net = max(abs(spending[0]["value"]) - abs(spending[1]["value"]) + build, 0.0)
     return [_observation(net, [*spending, *changes], f"cash capex - depreciation + {formula}, not below zero", end)]
 
 
@@ -219,12 +223,12 @@ def since_fiscal_year(parts: list[Row], figures: list[Row]) -> History:
         return {}
     # Working capital is seasonal, so these months take their share of the change over the whole trailing year.
     change = (changes[0][0] + changes[1][0] - changes[2][0]) * days[0] / 365
-    capital = _new_capital(flows[1], end, change)
     rate = 100 * (parts[1]["value"] / parts[2]["value"] - 1)
     growth = _observation(
         rate, parts[1:], "revenue divided by revenue of the same months a year earlier minus one", end
     )
     growth["amount"] = parts[1]["value"] - parts[2]["value"]
+    capital = _new_capital(flows[1], end, growth["amount"], change)
     for point in (growth, *capital):
         point["start"], point["trailing"] = parts[1]["period_start"], "year to date"
     return {"revenue_growth": [growth], "new_capital": capital} if capital else {}
@@ -273,14 +277,15 @@ def observations(figures: list[Row], anchor: str, bank: bool, company: Row | Non
                         parts.append(extra[1])
                         distributions += sign * abs(extra[1]["value"])
                         terms.append(term)
-                _add(out, end, "payout_rate", 100 * distributions / main["value"], parts,
-                     "(" + " ".join(terms) + ") / positive common earnings")  # fmt: skip
+                _add(out, end, "payout_rate", min(100 * distributions / main["value"], 100), parts,
+                     "(" + " ".join(terms) + ") / positive common earnings, counting at most all of them")  # fmt: skip
             continue
         if main["value"] > 0 and (parts := _compatible(flow, metric, "operating_income")):
             margin = 100 * parts[1]["value"] / main["value"]
             _add(out, end, "operating_margin", margin, parts, "operating profit / revenue")
         _tax_rates(flow, metric, end, out)
-        out.setdefault("new_capital", []).extend(_new_capital(flow, end))
+        added = next((o.get("amount") for o in out.get("revenue_growth", []) if o["end"] == end), None)
+        out.setdefault("new_capital", []).extend(_new_capital(flow, end, added))
     samples = {basis: [row for row in out.get(basis, []) if not rejection(basis, row)] for basis in TAX_BASES}
     # Cash taxes first when they cover the latest three years. Otherwise the basis with the most of those years, and on
     # a tie the filed effective rate, since one year's tax payments can fall in a different year from the profit they tax.
@@ -353,7 +358,7 @@ def _company_cases(name: str, obs: list[DriverObservation]) -> tuple[tuple[float
     worse = name == "tax_rate"  # a higher rate lowers the value, so the bear case takes the highest
     fiscal = [o for o in obs if not o.get("trailing")]
     period = "year" if len(fiscal) == len(obs) else "period"
-    span = f"{len(obs)} {period}{'s' if len(obs) > 1 else ''} (ended {_ended(obs)})"
+    span = f"{len(obs)} usable {period}{'s' if len(obs) > 1 else ''} (ended {_ended(obs)})"
     formula = (fiscal or obs)[-1]["formula"]
     rule = (f"The bear, base and bull cases take the {'highest' if worse else 'lowest'}, median and "
             f"{'lowest' if worse else 'highest'} of the latest {span} of {formula}")  # fmt: skip

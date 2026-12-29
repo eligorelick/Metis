@@ -117,7 +117,7 @@ def detail(ev: dict[str, Row], ref: str, title: str, text: str, inputs: list[str
 def _plain_reason(reasons: Sequence[str], *, grade: bool = True) -> str:
     readable = (*_LABELS["readable_reasons"], *_LABELS["method_limits"].values())
     stated = [r for r in reasons[:1] if r.startswith(readable)]
-    failed = [r for r in reasons if re.match(r"(?:Bear|Base|Bull) case unavailable\.|No evidence supports ", r)]
+    failed = [r for r in reasons if re.match(r"(?:Bear|Base|Bull) case unavailable\.|Métis could not establish ", r)]
     if stated or failed:
         return " ".join(stated + failed) + (" The grade is withheld." if grade and failed else "")
     groups: dict[str, list[str]] = {}

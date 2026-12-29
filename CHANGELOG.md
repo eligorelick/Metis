@@ -53,6 +53,13 @@
 - A company that moved to a new SEC number and has no annual report there yet, such as ExxonMobil, stops with that reason and the date.
 - The test of whether stakes in other companies would change the valuation letter reads the balance-sheet line, or the notes when no line shows them, and states the amount as a minimum. It now covers Alphabet, Amazon and Nvidia.
 - A checked passage is printed once under its factor. When the forecast years use more cash than they bring in, the report says that all of the value comes later instead of printing a share above 100%.
+- Capital spending printed in two tables of one filing is deducted once. Harley-Davidson's was deducted twice, which lowered its cash generation and business grades.
+- A one-time payment inside working capital, such as Coca-Cola's tax deposit, no longer counts as capital that sales growth needs. The increase counts up to the sales added in the same period.
+- A purchase in the first year compared no longer withholds the values, because the forecast uses no growth from that year. The amount paid for businesses follows the cash flow statement, and the report calls it a minimum.
+- When reported sales fell, the report says that losing the sales of a business the company sold counts as a decline.
+- A bank that paid out more than it earned keeps that year in its payout rate, held at 100%. Before, an older year took its place and the report called it one of the latest.
+- When an input for the values is missing, the report says that Métis could not establish it. It no longer says that no evidence supports it, because the filing can hold it in a form that code cannot read.
+- **Limits of this report** calls a question “not fully answered” instead of open, because another section can hold part of the answer.
 - Charts draw every bar after a year with a loss, and two dates in the same year get different labels.
 - A table no longer disappears because Métis rewrote an amount in another scale. A refused table heading or row label is named in the repair request instead of the cells under it. The “Next results release” row stays, with a dash when no date is supported.
 - Each rule that withholds a grade or value gives its own reason. When only the bear or bull case is missing, the report and the report list say so instead of calling the whole valuation unavailable.

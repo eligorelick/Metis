@@ -115,6 +115,7 @@ class MarketMeasure(TypedDict):
     formula: NotRequired[str]
     source_url: NotRequired[str | None]
     instrument: NotRequired[str | None]
+    bought_growth: NotRequired[bool]
 
 
 class MarketGrade(MarketMeasure):

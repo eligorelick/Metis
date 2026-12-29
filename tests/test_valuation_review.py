@@ -626,6 +626,9 @@ def test_bank_payout_accounts_for_net_common_buybacks(dividend_metric, basis):
         equity.extend([fig("total_equity", end, book, stock=True), fig("preferred_equity", end, 0, stock=True)])
     payout = scenario_drivers.observations([*equity, *flows], day, True)["payout_rate"][-1]
     assert payout["value"] == 60
+    generous = [{**f, "value": 150} if f["metric"] == "share_repurchases" else f for f in flows]
+    held = scenario_drivers.observations([*equity, *generous], day, True)["payout_rate"][-1]
+    assert held["value"] == 100 and "at most all of them" in held["formula"]  # kept, so an older year can't replace it
     assert set(payout["inputs"]) == {f["id"] for f in flows}
     drivers = dict(
         return_on_equity=10, terminal_roe=10, payout_rate=payout["value"], cost_of_equity=10, long_term_growth=2

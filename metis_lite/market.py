@@ -31,11 +31,6 @@ FILING_ONLY = "Market data is disabled for this filing-only report."
 LISTING_MICS: dict[str, str] = FILING_REFERENCE["listing_mics"]
 
 
-def release_disabled(run_dir: Path) -> bool:
-    """Return whether the run is pinned to the release validation policy."""
-    return (run_settings.snapshot(run_dir) or {}).get("validation_policy") == run_settings.VALIDATION_POLICY
-
-
 def automatic_source(run_dir: Path, company: Row) -> str | None:
     """Return Yahoo when the saved report enables market data."""
     settings = run_settings.snapshot(run_dir) or {}
@@ -267,7 +262,8 @@ def _yahoo_snapshot(company: Row, valuation: Row, peers: Mapping[str, str]) -> R
 def snapshot(run_dir: Path, company: Row, valuation: Row, *, materialize: bool = False) -> tuple[Row, list[Row]]:
     """Return the independently dated quote and price history; fetch missing inputs only when requested."""
     if not automatic_source(run_dir, company):
-        reason = RELEASE_DISABLED if release_disabled(run_dir) else FILING_ONLY
+        policy = (run_settings.snapshot(run_dir) or {}).get("validation_policy")
+        reason = RELEASE_DISABLED if policy == run_settings.VALIDATION_POLICY else FILING_ONLY
         return {"error": reason, "history_error": reason}, []
     path = run_dir / "market_snapshot.json"
     history_path = run_dir / "market_history.json"

@@ -240,7 +240,7 @@ def test_large_amounts_read_in_trillions() -> None:
 
 
 def test_withheld_reasons_keep_the_saved_cause_and_read_as_sentences() -> None:
-    missing = "No evidence supports the discount rate, which needs a dated Treasury yield."
+    missing = "Métis could not establish the discount rate. It needs a dated Treasury yield."
     assert (
         report_presentation._plain_reason([missing, "The Treasury feed is down."])
         == missing + " The grade is withheld."

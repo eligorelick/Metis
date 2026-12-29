@@ -16,11 +16,6 @@ EPS_TAGS = ("NetIncomeLoss", "WeightedAverageNumberOfSharesOutstandingBasic", "E
 _EPS_TAGS = {f"us-gaap:{tag}" for tag in EPS_TAGS}
 
 
-def annual_years(cells: list[str]) -> list[str]:
-    """Recognize an exact row of fiscal-year labels."""
-    return cells if all(re.fullmatch(r"(?:19|20)\d\d", cell) for cell in cells) else []
-
-
 def table_rows(root: ET.Element) -> Iterator[list[ET.Element]]:
     """Yield direct rows of each inline financial table, including explicit table bodies."""
     for table in root.iterfind(".//{*}table"):

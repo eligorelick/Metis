@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from test_price_checks import evidence, model
 
-from metis_lite import financial_factors, report, report_presentation, scenario_model, scorecard
+from metis_lite import report, report_presentation, scenario_model, scorecard
 
 
 def business(*scores):
@@ -67,12 +67,20 @@ def test_a_tax_rate_below_the_federal_rate_is_tested_at_the_federal_rate(tax, sh
 @pytest.mark.parametrize("bought", [True, False])
 @pytest.mark.parametrize("graded", [True, False])
 def test_a_forecast_of_bought_growth_says_so_beside_visible_values(bought, graded):
-    reason = financial_factors.BOUGHT_GROWTH if bought else "Revenue is unavailable."
     valuation = dict(schema_version="m5", scenarios={"base": {}}, method="discounted cash flow to the firm")
+    letter = dict(status="graded" if graded else "unavailable", bought_growth=bought)
     run = dict(company=dict(as_of="2026-12-02"), valuation=valuation,
-               scorecard=dict(status="calculated", factors=[dict(id="growth", unavailable=[reason])],
-                              market=dict(valuation=dict(status="graded" if graded else "unavailable"))))  # fmt: skip
+               scorecard=dict(status="calculated", factors=[], market=dict(valuation=letter)))  # fmt: skip
     assert any("acquired sales" in line for line in report._report_limits(run)) == (bought and graded)
+
+
+@pytest.mark.parametrize(("lowest", "graded"), [(-6.0, True), (-6.0, False), (2.0, True)])
+def test_a_forecast_of_falling_sales_says_that_sold_businesses_count(lowest, graded):
+    valuation = dict(schema_version="m5", scenarios={"base": {}}, method="discounted cash flow to the firm",
+                     assumptions=dict(revenue_growth=dict(lower=lowest)))  # fmt: skip
+    run = dict(company=dict(as_of="2026-12-02"), valuation=valuation,
+               scorecard=dict(status="calculated", factors=[], market=dict(valuation=dict(status="graded" if graded else "unavailable"))))  # fmt: skip
+    assert any("business it sold" in line for line in report._report_limits(run)) == (lowest < 0 and graded)
 
 
 @pytest.mark.parametrize(
@@ -90,8 +98,8 @@ def test_the_limits_give_the_measured_record_of_the_cases_beside_visible_values(
 @pytest.mark.parametrize("valuation", [{}, dict(schema_version="m4", scenarios={}, research_only="A utility.")])
 def test_a_report_without_values_does_not_warn_that_its_values_are_too_high(valuation):
     run = dict(company=dict(as_of="2026-12-02"), valuation=valuation,
-               scorecard=dict(status="calculated", factors=[dict(id="growth", unavailable=[financial_factors.BOUGHT_GROWTH])],
-                              market=dict(valuation=dict(status="unavailable", unavailable=["No values."]))))  # fmt: skip
+               scorecard=dict(status="calculated", factors=[], market=dict(valuation=dict(
+                   status="unavailable", unavailable=["No values."], bought_growth=True))))  # fmt: skip
     limits = report._report_limits(run)
     assert not any("acquired sales" in line for line in limits) and "No values." not in limits
     run["scorecard"]["market"]["valuation"] = {}  # an older scorecard without a valuation letter

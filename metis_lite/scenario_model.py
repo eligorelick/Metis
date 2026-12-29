@@ -405,7 +405,7 @@ def build(basis: ModelBasis, company: Row, rate: Row | None) -> ScenarioResult:
     observations = drivers.observations(basis.figures, header["valuation_date"], bank, company)
     observations = _with_trailing_year(observations, basis.opening, basis.figures)
     assumptions = drivers.scenario_assumptions(observations, bank, company["as_of"], rate)
-    missing = [f"No evidence supports the {name.replace('_', ' ')}, which needs {drivers.GAPS[name]}."
+    missing = [f"Métis could not establish the {name.replace('_', ' ')}. It needs {drivers.GAPS[name]}."
                for name in DRIVERS[bank] if name not in assumptions]  # fmt: skip
     result = cast(ScenarioResult, dict(
         header,

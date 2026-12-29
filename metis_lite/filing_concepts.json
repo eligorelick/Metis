@@ -253,8 +253,8 @@
       "Cash paid for businesses"
     ],
     "PaymentsToAcquireBusinessesGross": [
-      "acquisition_payments",
-      "Cash paid for businesses"
+      "acquisition_price",
+      "Price paid for businesses in a note"
     ],
     "PaymentsToAcquireBusinessesAndInterestInAffiliates": [
       "acquisition_payments",

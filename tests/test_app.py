@@ -313,7 +313,7 @@ def test_partial_reason_prioritizes_the_missing_rate_over_dependent_forecasts() 
         "No evidence supports the terminal growth, which needs a dated Treasury yield.",
     ]
     assert partial_reason(missing, {"problems": problems}) == (
-        "Valuation range unavailable. Missing evidence for discount rate."
+        "Valuation range unavailable. Métis could not establish the discount rate."
     )
 
 
@@ -366,7 +366,7 @@ def test_saved_report_states(tmp_path: Path, app: app_mod.App, browser: Any, sta
                     missing = "valuation range computed in three scenarios"
                     (d / "acceptance.json").write_text(json.dumps({missing: False}), encoding="utf8")
                     publication["missing_checks"] = [missing]
-                    problem = "No evidence supports the reinvestment per added sales, which needs a year of data."
+                    problem = "Métis could not establish the reinvestment per added sales. It needs a year of data."
                     (d / "valuation.json").write_text(json.dumps({"problems": [problem]}), encoding="utf8")
                 if state == "verified":
                     (d / "acceptance.json").write_text(json.dumps({"every section is present": True}), encoding="utf8")
@@ -376,7 +376,9 @@ def test_saved_report_states(tmp_path: Path, app: app_mod.App, browser: Any, sta
             entry = page.get_by_role("link", name=f"Example Widgets Corp, {label}")
             if state == "partial":
                 sync_api.expect(entry).to_contain_text("Valuation range unavailable.")
-                why = "Valuation range unavailable. Missing evidence for reinvestment per dollar of added sales."
+                why = (
+                    "Valuation range unavailable. Métis could not establish the reinvestment per dollar of added sales."
+                )
                 sync_api.expect(entry).to_have_accessible_description(why)
             entry.press("Enter")
             if state in ("tampered", "inconsistent"):

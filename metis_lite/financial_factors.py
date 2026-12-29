@@ -31,7 +31,6 @@ LIQUID = re.compile(SCORECARD_RUBRIC["cash_and_investments"], re.I)
 OTHERS_MONEY = re.compile(SCORECARD_RUBRIC["others_money"], re.I)
 NOTES: dict[str, str] = SCORECARD_RUBRIC["factor_notes"]
 ANNUAL_FORMS = {"10-K", "20-F", "40-F"}
-BOUGHT_GROWTH = NOTES["purchases"].partition("{")[0]  # opens the reason when growth may have been bought
 WRITTEN_AMOUNT = re.compile(r"\$\s*(\d[\d,]*(?:\.\d+)?)\s+(thousand|million|billion)\b", re.I)
 PAID_IN_SHARES = re.compile(r"\b(?:all-stock|exchange ratio|issu\w+ [^.;]{0,60}\b(?:shares|stock|units))\b", re.I)
 # What a sentence must say to speak for every deal of its year, and what shows that it speaks only for some.
@@ -81,6 +80,7 @@ class Facts:
         self.negatives: list[str] = []
         self.alternate_label = ""
         self.valuation: Row = {}
+        self.bought_forecast = False  # whether purchases may have added sales growth that the forecast uses
         self.other_method = ""  # why margins, cash flow and leverage cannot be graded for this type of company
         self.balance_estimated = False
         self.balance_range = (0.0, 0.0)
@@ -439,7 +439,8 @@ class Facts:
         """Return what each year's filings show was paid for businesses: cash and shares, or goodwill when larger."""
         paid, held = {}, None
         for end in ends:
-            price = self.largest("acquisition_payments", end) + self.largest("acquisition_shares", end)
+            line = "acquisition_payments" if self.consolidated("acquisition_payments", end) else "acquisition_price"
+            price = self.largest(line, end) + self.largest("acquisition_shares", end)
             goodwill = self.largest("goodwill", end, annual=False)
             rise = goodwill - held if goodwill and held is not None else 0
             paid[end], held = max(price, self.largest("goodwill_acquired", end), rise), goodwill
@@ -510,21 +511,27 @@ def _sales(f: Facts, end: str, bank: bool) -> float:
     return f.comparable_revenue([end])[0]["value"]
 
 
-def growth_without_purchases(f: Facts, growth: float, findings: list[Row], bank: bool) -> tuple[float, float]:
+def growth_without_purchases(
+    f: Facts, growth: float, findings: list[Row], bank: bool, *, forecast: bool = False
+) -> tuple[float, float]:
     """Return what was paid for businesses, in percent of revenue, and growth had each dollar bought one of revenue."""
     ends = f.annual[-4:]
     period = {id(row): f.sources[row["source"]].get("period", "") for row in findings}
     settled = {period[id(row)] for row in findings
                if scorecard_inputs.filing_form({"authority": row}, f.sources) in ANNUAL_FORMS and _every_deal_small(row["passage"])}  # fmt: skip
     deals = [row for row in findings if period[id(row)] not in settled]
-    paid = sum(amount for end, amount in f.purchases(ends).items() if end not in settled)
+    by_year = {end: amount for end, amount in f.purchases(ends).items() if end not in settled}
+    paid = sum(by_year.values())
     in_shares = any(PAID_IN_SHARES.search(row["passage"]) for row in deals)
-    if deals and (not paid or in_shares and not any(f.largest("acquisition_shares", end) for end in ends)):
+    unsized = not paid or in_shares and not any(f.largest("acquisition_shares", end) for end in ends)
+    if deals and (unsized or not any(f.largest("acquisition_payments", end) for end in ends)):
         prices = [max((float(n.replace(",", "")) * figures.SCALES[unit.lower() + "s"]
                        for n, unit in WRITTEN_AMOUNT.findall(row["passage"])), default=0) for row in deals]  # fmt: skip
-        if not all(prices):
+        if unsized and not all(prices):
             raise Unavailable(NOTES["unsized_purchase"])
-        paid = max(paid, sum(prices))
+        paid = max(paid, sum(prices) if unsized else max(prices))  # goodwill is only part of a price
+    elif forecast:  # it uses only growth after the first year compared, which that year's purchases do not touch
+        paid -= by_year.get(ends[0], 0)
     if not paid:
         return 0, growth
     share = _ratio(paid, _sales(f, ends[-1], bank))

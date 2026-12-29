@@ -339,11 +339,6 @@ def _result(parts: list[Row], end: str) -> BridgeTotal:
     )
 
 
-def _share_count(used: list[Row], end: str, classes: Iterable[str]) -> Row:
-    """Total a dated common share count, identified by its first part, with its sorted classes."""
-    return {**_result(used, end), "id": used[0]["id"], "period_type": "balance_sheet_date", "classes": sorted(classes)}
-
-
 def _reconcile(rows: dict[str, Row], total: str, first: str, second: str) -> list[Row]:
     parts = [rows[m] for m in (first, second) if m in rows]
     filed = rows.get(total)
@@ -572,7 +567,7 @@ def _class_shares(dated: list[Row], end: str, figs: list[Row]) -> Row | None:
         used = [{**row, "value": row["value"] * ratios[name]} for name, row in zip(sorted(ratios), used, strict=True)]
     if not used or sum(f["value"] for f in used) <= 0:
         return None
-    result = _share_count(used, end, classes)
+    result: Row = _result(used, end) | dict(id=used[0]["id"], period_type="balance_sheet_date", classes=sorted(classes))
     if len(classes) > 1:
         result["class_counts"] = {name: r["value"] for name, r in selected.items()}
     result["ids"] += list(dict.fromkeys(i for i in proof if i not in result["ids"]))

@@ -72,7 +72,7 @@ def test_effective_tax_proxy_rejects_a_conflicting_period():
     history = drivers.observations(figures, "2025-12-31", False)
     rate = drivers.scenario_assumptions(history, False, "2026-01-20", None)["tax_rate"]
     assert rate["cases"]["base"]["source_type"] == "company" and rate["base"] == 21  # the two clean years only
-    assert "latest 2 years (ended 2023-12-31 and 2024-12-31)" in rate["reason"]
+    assert "latest 2 usable years (ended 2023-12-31 and 2024-12-31)" in rate["reason"]
 
 
 CASH_FLOW = """CONSOLIDATED STATEMENTS OF CASH FLOWS

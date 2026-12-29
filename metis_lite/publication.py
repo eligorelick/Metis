@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from hashlib import sha256
 from pathlib import Path
 
@@ -96,9 +97,9 @@ def partial_reason(missing: object, valuation: Row | None = None) -> str:
             return " ".join(val.get("case_problems", {}).values()) or reason
         for driver in REPORT_LABELS["driver_requirements"]:
             name = driver.replace("_", " ")
-            if any(isinstance(p, str) and p.startswith(f"No evidence supports the {name},") for p in problems):
+            if any(isinstance(p, str) and re.match(rf"[^,.]* the {name}[,.]", p) for p in problems):
                 label = name.replace("per added sales", "per dollar of added sales")
-                return f"{reason} Missing evidence for {label}."
+                return f"{reason} Métis could not establish the {label}."
     return reason
 
 

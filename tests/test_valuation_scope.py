@@ -483,6 +483,17 @@ def test_new_capital_counts_every_growth_year_whatever_its_tax_or_profit():
     assert "ended 2023-12-31, 2024-12-31 and 2025-12-31" in capital["reason"]
 
 
+def test_working_capital_beyond_the_added_sales_is_not_capital_those_sales_need():
+    # Coca-Cola's 2024 working capital held a $6.0 billion tax deposit beside $1.3 billion of added sales. Here a year
+    # that adds 50 of sales puts 600 into working capital, of which 50 count: 20 a year net spending, 10 usual build.
+    flows = [filed_year(sales, 0) | dict(capital_expenditures=60) for sales in (1000, 1100, 1150, 1250)]
+    flows[2]["working_capital_investment"] = 600
+    years = [(f"{y}-01-01", f"{y}-12-31", row) for y, row in zip(range(2022, 2026), flows, strict=True)]
+    capital = drivers_from(years, "2025-12-31")["reinvestment_per_added_sales"]
+    assert capital["base"] == pytest.approx(100 * (30 + 70 + 30) / 250)
+    assert "no more than the sales added" in capital["reason"]
+
+
 def test_a_53_week_year_adds_sales_at_its_weekly_rate():
     # Sales of 100, 101 and 102 a week over 52, 53 and 52 weeks are filed as 5,200, 5,353 and 5,304. The last total is
     # smaller only because its year is a week shorter. Each year adds 1 a week, 52 over a normal year, on capital of 26.

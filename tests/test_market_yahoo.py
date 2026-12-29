@@ -338,7 +338,7 @@ def test_default_and_approved_release_use_yahoo(tmp_path, monkeypatch):
     assert run_settings.initial({"edgar_contact": "Fixture"})["market_source"] == "yahoo"
     directory = release_validation._pin(tmp_path, {"general": "COST", "bank": "JPM"}, "general", "Fixture")
     assert run_settings.snapshot(directory)["market_source"] == "yahoo"
-    assert market.release_disabled(directory)
+    assert run_settings.snapshot(directory)["validation_policy"] == run_settings.VALIDATION_POLICY
     assert market.automatic_source(directory, COMPANY) == "yahoo"
 
 

@@ -379,7 +379,7 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
     pipeline._write(gated / "writer.json", {"sections": []})
     assert pipeline.finish(gated, company, claims, [], print, None)
     gated_val = json.loads((gated / "valuation.json").read_bytes())
-    growth = "No evidence supports the revenue growth, which needs two consecutive years of comparable filed revenue."
+    growth = "Métis could not establish the revenue growth. It needs two consecutive years of comparable filed revenue."
     assert growth in gated_val["problems"] and not gated_val["scenarios"] and "range" not in gated_val
     assert pipeline.scorecard.load(gated)["market"]["valuation"]["status"] != "graded"
     page = pipeline.layout(gated).read_text(encoding="utf-8")

@@ -116,6 +116,27 @@ def test_only_a_plain_statement_on_every_deal_of_a_year_settles_what_the_numbers
         assert growth(large, passages=[passage], form="10-Q")["score"] is None
 
 
+def test_the_cash_flow_line_settles_a_year_before_a_note_that_repeats_the_price():
+    # Johnson & Johnson's 2023 note prints Abiomed's price again, and its cash flow statement shows none for that year.
+    bought = paid("acquisition_payments", YEARS[1], 4)
+    note = [paid("acquisition_price", year, 4) for year in (YEARS[1], YEARS[2])]
+    assert "4.0% of" in " ".join(growth(bought, paid("acquisition_payments", YEARS[2], 0), *note)["notes"])
+    assert growth(*note)["score"] is None  # without that line the note's two prices of 4 count
+
+
+def test_goodwill_alone_gives_way_to_a_larger_price_in_a_checked_passage():
+    goodwill, passage = paid("goodwill_acquired", LAST, 4), "In May 2025, we acquired Acme for $20.0 billion."
+    assert "at least 4.0% of" in " ".join(growth(goodwill, passages=["In May 2025, we acquired Acme."])["notes"])
+    assert growth(goodwill, passages=[passage])["score"] is None
+    twice = growth(goodwill, passages=[passage, passage + " Acme makes anvils."])
+    assert twice["reason"] == growth(goodwill, passages=[passage])["reason"]  # one deal told twice is one price
+
+
+@pytest.mark.parametrize(("sales", "told"), [((130, 120, 110, 100), True), ((100, 109, 118, 130), False)])
+def test_shrinking_sales_say_that_sold_businesses_count(sales, told):
+    assert any("sold" in note for note in growth(sales=sales)["notes"]) == told
+
+
 def test_a_banks_purchases_are_compared_with_its_whole_revenue():
     fees = fig("noninterest_income", LAST, 130e9)
     assert growth(fees, company=BANK)["score"] is not None
@@ -126,6 +147,7 @@ def test_a_banks_purchases_are_compared_with_its_whole_revenue():
 def test_the_filed_purchase_tags_are_read_from_the_structured_data():
     tags = {"PaymentsToAcquireBusinessesNetOfCashAcquired": "acquisition_payments",
             "StockIssuedDuringPeriodValueAcquisitions": "acquisition_shares",
+            "PaymentsToAcquireBusinessesGross": "acquisition_price",
             "GoodwillAcquiredDuringPeriod": "goodwill_acquired", "Goodwill": "goodwill",
             "ifrs-full:Goodwill": "goodwill"}  # fmt: skip
     for tag, metric in tags.items():
@@ -138,19 +160,20 @@ def test_the_report_gives_the_true_reason_and_warns_of_high_values_only_for_file
     card = {"business": {"status": "graded", "letter": "B", "reason": ""}, "factors": [factor]}
     said = report_presentation.business_note(card)
     assert "missing" not in said and "a rule withholds the growth grade" in said
-    run = {"company": {"as_of": "2026-12-02"}, "scorecard": {**card, "market": {"valuation": {"status": "graded"}}}}
+    letter = {"status": "graded", "bought_growth": bought}
+    run = {"company": {"as_of": "2026-12-02"}, "scorecard": {**card, "market": {"valuation": letter}}}
     run["valuation"] = {"schema_version": "m5", "scenarios": {"base": {}}, "method": "discounted cash flow to the firm"}
     assert (REPORT_LABELS["bought_growth"] in report._report_limits(run)) == bought
 
 
 @pytest.mark.parametrize(
-    ("percent", "company", "told"),
-    [(20, COMPANY, True), (2, COMPANY, False), (40, BANK, False)],
-    ids=["may-be-bought", "small", "bank-values-use-no-sales"],
+    ("percent", "year", "company", "told"),
+    [(20, LAST, COMPANY, True), (2, LAST, COMPANY, False), (40, LAST, BANK, False), (20, FIRST, COMPANY, False)],
+    ids=["may-be-bought", "small", "bank-values-use-no-sales", "before-the-growth-the-forecast-uses"],
 )
-def test_the_valuation_letter_is_told_when_the_growth_may_have_been_bought(monkeypatch, percent, company, told):
+def test_the_valuation_letter_is_told_when_the_growth_may_have_been_bought(monkeypatch, percent, year, company, told):
     seen = []
     monkeypatch.setattr(scorecard, "_market_score", lambda *a, bought_growth, **k: seen.append(bought_growth) or {})
     extra = [fig("noninterest_income", LAST, 130e9)] if company is BANK else []
-    growth(*extra, paid("acquisition_payments", LAST, percent), company=company)
+    growth(*extra, paid("acquisition_payments", year, percent), company=company)
     assert seen == [told]

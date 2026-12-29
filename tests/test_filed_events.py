@@ -136,6 +136,6 @@ def test_an_earlier_bankruptcy_notice_is_saved_with_the_current_filings():
 @pytest.mark.parametrize("event", ["withdrawn", "bankruptcy", "merger"])
 def test_the_grade_card_prints_the_event_and_not_a_stock_sentence(event):
     reason = REPORT_LABELS["filed_events"][event].format(date="2024-09-10", price="24.25", form="8-K")
-    missing = "No evidence supports the operating margin, which needs a year of filed operating profit."
+    missing = "Métis could not establish the operating margin. It needs a year of filed operating profit."
     assert _plain_reason([reason]) == reason
     assert _plain_reason([reason, missing]) == f"{reason} {missing} The grade is withheld."
