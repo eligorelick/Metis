@@ -246,7 +246,6 @@ def _market_score(
     measured = [historical_shares, *bridge.get("components", [])]
     confidence = input_confidence.weakest(r.get("confidence", "Estimated") for r in measured)
     comparable = scenario_model.comparable_model_quote(valuation, price) and _date(quote_date) <= cutoff
-    cap_check = input_confidence.capitalization_check(historical_shares, price) if comparable else "unavailable"
     market = _market_measures(price)
     card = market["valuation"]
     cases = {case: row.get("per_share") for case, row in valuation.get("scenarios", {}).items()}
@@ -265,9 +264,7 @@ def _market_score(
     raised = _case_range(omitted.get("cases", cases))
     letter, other = (("F" if values[1] <= 0 else price_position(price["price"], *values)) if comparable else ""
                      for values in ((bear, middle, bull), raised))  # fmt: skip
-    measured_base = (
-        usable_base and comparable and rate.get("status") == "derived" and rate_usable and cap_check != "fail"
-    )
+    measured_base = usable_base and comparable and rate.get("status") == "derived" and rate_usable
     reasons: list[str] = []
     if route_name == "research_only" or valuation.get("research_only"):
         reasons = [valuation.get("research_only") or "Research-only valuation route."]
@@ -286,7 +283,7 @@ def _market_score(
         stale_bridge = days > 120 or historical_shares.get("confidence") == "Estimated"
         inputs = dict(price=price, per_share=middle, bear=bear, bull=bull, model_date=anchor, raised=[*raised],
                       missing_cases=[case for case in ("lower", "upper") if cases.get(case) is None],
-                      figure_inputs=refs, capitalization_check=cap_check, balance_to_close_days=days,
+                      figure_inputs=refs, balance_to_close_days=days,
                       bridge_comparability="Estimated" if stale_bridge else "Standard",
                       measurement_confidence="Estimated" if valuation.get("estimates") else confidence)  # fmt: skip
         card.update({
@@ -298,8 +295,7 @@ def _market_score(
             "inputs": [inputs],
         })  # fmt: skip
     else:
-        capitalization = f"Filed shares times the {quote_date} close differ by more than 5% from the independently reported company market value for that session."
-        reasons = [capitalization, *problems] if cap_check == "fail" else list(problems)
+        reasons = list(problems)
         if rate.get("status") != "derived":
             reasons.append(rate.get("reason") or "The company-specific market discount rate is unavailable.")
         if price.get("error"):

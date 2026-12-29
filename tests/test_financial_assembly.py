@@ -203,44 +203,6 @@ def test_complete_disjoint_classes_and_filed_eps():
     assert input_confidence.standard_balance(input_confidence.assess([a, b], company), "shares", day) is None
 
 
-def test_common_company_cap_requires_independent_comparable_market_observation():
-    day = "2026-10-03"
-    price = dict(
-        ticker="S-A", date="2026-10-02", instrument="XNYS:S-A", currency="USD", price=10, security_type="common_share"
-    )
-    cap = dict(
-        ticker="S-A",
-        date=price["date"],
-        as_of_date=day,
-        instrument=price["instrument"],
-        currency="USD",
-        value=1250,
-        scope="company",
-        source="independent provider",
-    )
-
-    rows = [_class_row("A", 90), _class_row("B", 35)]
-    shares = figures.common_shares(rows + _filed_eps(*rows), day)
-    assert shares["class_counts"] == {"A": 90, "B": 35}
-    cap["as_of_date"] = price["date"]
-
-    def check(observation):
-        return input_confidence.capitalization_check(shares, {**price, "market_cap": observation})
-
-    assert check(cap) == "pass"
-    assert check({**cap, "value": 1200}) == "pass"
-    assert check({**cap, "value": 1100}) == "fail"
-    for bad in [
-        {},
-        {**cap, "as_of_date": "2026-09-30"},
-        {**cap, "scope": "symbol"},
-        {**cap, "currency": "CAD"},
-        {**cap, "instrument": "XNYS:S-B"},
-        {**cap, "derived": True},
-    ]:
-        assert check(bad) == "unavailable"
-
-
 def test_a_share_count_the_readers_confirmed_keeps_the_listing_on_its_filing_cover():
     # JPM, December 2026: once both readers confirmed a bank's share count, their row came first, had no listing, and
     # the price could no longer be matched to the shares, so the report lost its valuation.

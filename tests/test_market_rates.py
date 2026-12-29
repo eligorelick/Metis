@@ -8,30 +8,6 @@ from metis_lite.assumptions import DRIVERS, LONG_RUN, REINVESTMENT, parameter
 from metis_lite.scenario_records import DriverEvidence
 
 
-@pytest.mark.parametrize("problem", ["missing", "null", "conflict", "other-date", "other-symbol", "valid"])
-def test_independent_market_capitalization_requires_one_matching_observation(monkeypatch, problem):
-    from metis_lite import market_yahoo
-
-    point = dict(currencyCode="USD", asOfDate="2025-12-31", reportedValue={"raw": 123.0})
-    result = dict(meta={"symbol": ["TST"]}, quarterlyMarketCap=[point])
-    if problem == "null":
-        result["quarterlyMarketCap"] = [None]
-    elif problem == "missing":
-        result["meta"] = None
-    elif problem == "other-date":
-        point["asOfDate"] = "2025-12-30"
-    elif problem == "other-symbol":
-        result["meta"] = {"symbol": ["OTHER"]}
-    elif problem == "conflict":
-        result["quarterlyMarketCap"].append(dict(point, reportedValue={"raw": 124}))
-    monkeypatch.setattr(market_yahoo, "_get", lambda url: {"timeseries": {"result": [result]}})
-    cap = market_yahoo.quarterly_cap("TST", dt.date(2025, 12, 31))
-    if problem == "valid":
-        assert (cap["value"], cap["as_of_date"], cap["ticker"]) == (123.0, "2025-12-31", "TST")
-    else:
-        assert cap == {}
-
-
 def test_market_equity_identifies_a_diluted_average(monkeypatch):
     from metis_lite import market_metrics
 

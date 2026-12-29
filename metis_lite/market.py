@@ -221,7 +221,7 @@ def _yahoo_snapshot(company: Row, valuation: Row, peers: Mapping[str, str]) -> R
     result = dict(_identity(company), schema_version=SNAPSHOT_VERSION, model_date=anchor, history=[])
     try:
         limit = market_yahoo.cutoff(company)
-        instrument, common_listing, listing_source = _listing(company)
+        instrument, _, _ = _listing(company)
         first = limit.date() - dt.timedelta(days=TECHNICAL_HISTORY_DAYS)
         start = min(first, _day(anchor) - dt.timedelta(days=7)) if anchor else first
         chart = market_yahoo.chart(ticker, start)
@@ -261,11 +261,6 @@ def _yahoo_snapshot(company: Row, valuation: Row, peers: Mapping[str, str]) -> R
         except (market_yahoo.MarketError, ValueError, OverflowError) as exc:
             record = {"error": str(exc) or "Yahoo Finance returned an invalid close."}
         result.setdefault("comparisons", {})[key] = record
-
-    latest = _session_quote(result, company, valuation, limit)
-    if latest.get("price") and (cap := market_yahoo.quarterly_cap(ticker, _day(latest["date"]))):
-        scope = cap.get("scope") or ("company" if common_listing and len(shares.get("classes", [])) <= 1 else "symbol")
-        result["market_cap"] = {**cap, "date": cap["as_of_date"], "instrument": instrument, "scope": scope}
     return result
 
 
@@ -308,8 +303,6 @@ def snapshot(run_dir: Path, company: Row, valuation: Row, *, materialize: bool =
     price = _session_quote(captured, company, valuation, limit)
     if price.get("price"):
         price["model_quote"] = _session_quote(captured, company, valuation, limit, anchor or "")
-        if cap := captured.get("market_cap"):
-            price["market_cap"] = cap
     return price, history
 
 

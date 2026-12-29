@@ -28,7 +28,6 @@ def test_dated_grade_snapshot_preserves_independent_evidence(tmp_path: Path, mon
     ]
     bars.append((ANCHOR, 80, 65))
     monkeypatch.setattr(market_yahoo, "_open", lambda *a, **k: payload(sorted(bars), symbol=TICKER))
-    monkeypatch.setattr(market_yahoo, "quarterly_cap", lambda *_: None)
     fact = fig("revenue", ANCHOR, 100)
     valuation = {
         "ticker": TICKER,

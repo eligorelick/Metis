@@ -36,6 +36,7 @@
 - An unfinished report whose values or grades came from earlier rules is valued and graded again when it resumes, and keeps its research. A finished one keeps its published file.
 - The same operating margin earns the same profitability grade in every industry except general merchandise and food stores, and the report names the scale. Software, chip, machinery and car companies had scales of their own that similar companies under a neighboring industry code did not get.
 - Every report shows all of its sections. A section without checked text says so, and **Limits of this report** names each subject, such as debt or upcoming events, for which the report shows no checked fact.
+- Métis no longer asks Yahoo Finance for a company's total market value to compare with its own. Yahoo returned no such value for any company tried, so the comparison never ran.
 
 ### Fixes
 

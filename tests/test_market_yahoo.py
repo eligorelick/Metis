@@ -45,11 +45,6 @@ def payload(rows, *, symbol="COST", exchange="NMS", type_="EQUITY", splits=(), d
     return BytesIO(json.dumps({"chart": {"result": [result], "error": None}}).encode())
 
 
-@pytest.fixture(autouse=True)
-def no_independent_capitalization(monkeypatch):
-    monkeypatch.setattr(market_yahoo, "quarterly_cap", lambda *_: None)
-
-
 @pytest.mark.parametrize(
     "change",
     [

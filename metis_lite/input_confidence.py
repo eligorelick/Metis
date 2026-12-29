@@ -645,24 +645,6 @@ def _filed_share_counts(figures: list[Row], anchor: str, ticker: str = "") -> Ro
     return shares
 
 
-def capitalization_check(shares: Row, price: Row) -> str:
-    """Compare dated common shares and close with an independent whole-company capitalization."""
-    cap = price.get("market_cap")
-    if not isinstance(cap, dict) or not cap.get("source") or cap.get("derived") or cap.get("scope") != "company":
-        return "unavailable"
-    if (
-        not all(price.get(k) and price[k] == cap.get(k) for k in ("ticker", "currency", "instrument", "date"))
-        or cap.get("as_of_date", cap["date"]) != price["date"]
-        or cap.get("security_class", "common") != "common"
-        or price.get("security_type") != "common_share"
-    ):
-        return "unavailable"
-    count, close, amount = shares.get("value", 0), price.get("price", 0), cap.get("value", 0)
-    if not all(type(x) in (int, float) and math.isfinite(x) and x > 0 for x in (count, close, amount)):
-        return "unavailable"
-    return "fail" if abs(count * close - amount) > 0.05 * amount else "pass"
-
-
 def standard_balance(figures: list[Row], metric: str, anchor: str) -> Row | None:
     """Select the eligible filed balance at the requested date."""
     metrics = GROUPS.get(metric, {metric})
