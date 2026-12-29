@@ -633,7 +633,7 @@
     "revenue_growth": "two consecutive years of comparable filed revenue",
     "operating_margin": "a year of filed operating profit and revenue for the same period",
     "tax_rate": "a year of filed income tax, paid or expensed, on positive pretax income",
-    "reinvestment_per_added_sales": "a year of filed capital spending, depreciation and working-capital changes with positive after-tax operating profit, and comparable revenue growth for the same year",
+    "reinvestment_per_added_sales": "a year of filed capital spending, depreciation and working-capital changes, and comparable revenue growth for the same year",
     "discount_rate": "a dated Treasury yield, the share's beta and a comparable closing price",
     "cost_of_equity": "a dated Treasury yield, the share's beta and a comparable closing price",
     "terminal_growth": "a dated Treasury yield and the company's revenue growth",

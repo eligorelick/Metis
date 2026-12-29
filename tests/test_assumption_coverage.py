@@ -38,7 +38,7 @@ def test_filed_total_revenue_and_its_sales_component_do_not_conflict_in_model_in
     assert history["operating_margin"][0]["value"] == 20
     assert history["operating_margin"][0]["inputs"] == [total["id"], "operating_income-2025"]
     assert history["tax_rate"][0]["value"] == 20
-    assert history["reinvestment_rate"][0]["amount"] == 24
+    assert history["new_capital"][0]["value"] == 24
 
     rows.append(dict(total, id="sec_data.primary_conflicting_total", value=1100))
     assert drivers.at(rows, "revenue", end, "fiscal_year") is None
@@ -266,13 +266,13 @@ def _reinvestment(changes, components=3, *, derived=False):
              "components": components}
             for tag, value in changes.items()
         ]  # fmt: skip
-    return drivers.observations(figures, "2025-12-31", False).get("reinvestment_rate", [])
+    return drivers.observations(figures, "2025-12-31", False).get("new_capital", [])
 
 
 def test_reinvestment_counts_asset_increases_less_liability_increases():
     observed = _reinvestment(CHANGES)
     # Receivables fell 20 and payables rose 15, both releasing cash; inventories absorbed 30.
-    assert [row["value"] for row in observed] == [pytest.approx(100 * (80 - 50 - 20 + 30 - 15) / (200 * 0.8))] * 3
+    assert [row["value"] for row in observed] == [80 - 50 - 20 + 30 - 15] * 3
     assert "IncreaseDecreaseInInventories-2025" in observed[-1]["inputs"]
     assert "increases in operating assets less increases in operating liabilities" in observed[-1]["formula"]
     assert [row["value"] for row in _reinvestment(CHANGES, derived=True)] == [row["value"] for row in observed]
@@ -283,7 +283,6 @@ def test_a_year_of_net_capital_release_counts_as_no_reinvestment():
     observed = _reinvestment({**CHANGES, "IncreaseDecreaseInAccountsReceivable": -80e6})
     assert [row["value"] for row in observed] == [0.0] * 3
     assert "not below zero" in observed[-1]["formula"]
-    assert [row["amount"] for row in observed] == [0.0] * 3
 
 
 def test_valuation_opens_from_operating_income_worked_out_by_code():

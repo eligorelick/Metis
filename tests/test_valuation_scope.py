@@ -430,3 +430,41 @@ def test_a_single_count_at_the_close_is_not_called_missing():
         n for n in value([*rows, share_count("2025-12-31", 100)], "2026-03-31")["estimates"] if "Shares issued" in n
     ]
     assert "no two comparable share counts" in note and "or earlier" not in note
+
+
+def drivers_from(years, end):
+    """Forecast drivers from filed years, each a (start, end, metrics) triple, at a 9% rate and a 4.5% Treasury yield."""
+    rows = [
+        fig(metric, close, amount, start=start) for start, close, flows in years for metric, amount in flows.items()
+    ]
+    history = scenario_drivers.observations(scenario_drivers.eligible(rows, COMPANY), end, False, COMPANY)
+    rate = dict(name="discount_rate", base=9.0, derived=True, evidence=["calc:k"], reason="market",
+                risk_free=dict(rate=4.5, date=end))  # fmt: skip
+    return scenario_drivers.scenario_assumptions(history, False, "2026-12-02", rate)
+
+
+def filed_year(sales, capital, pretax=100, tax=21, profit=100):
+    """One year whose capital spending less depreciation, plus working capital, is the given net new capital."""
+    return dict(revenue=sales, operating_income=profit, pretax_income=pretax, income_tax_expense=tax,
+                capital_expenditures=capital + 30, depreciation_amortization=40, working_capital_investment=10)  # fmt: skip
+
+
+def test_new_capital_counts_every_growth_year_whatever_its_tax_or_profit():
+    # Sales grew 100 a year on new capital of 20, 50 and 80. One year made a loss and one paid half its profit in tax,
+    # and neither changes what was spent: 150 of capital for 300 of added sales is 50%.
+    flows = [filed_year(1000, 10), filed_year(1100, 20, pretax=-15, tax=2, profit=-5), filed_year(1200, 50, tax=50),
+             filed_year(1300, 80)]  # fmt: skip
+    years = [(f"{y}-01-01", f"{y}-12-31", row) for y, row in zip(range(2022, 2026), flows, strict=True)]
+    capital = drivers_from(years, "2025-12-31")["reinvestment_per_added_sales"]
+    assert [capital[case] for case in ("lower", "base", "upper")] == pytest.approx([50, 50, 50])
+    assert "ended 2023-12-31, 2024-12-31 and 2025-12-31" in capital["reason"]
+
+
+def test_a_53_week_year_adds_sales_at_its_weekly_rate():
+    # Sales of 100, 101 and 102 a week over 52, 53 and 52 weeks are filed as 5,200, 5,353 and 5,304. The last total is
+    # smaller only because its year is a week shorter. Each year adds 1 a week, 52 over a normal year, on capital of 26.
+    years = [("2022-08-29", "2023-08-27", filed_year(5200, 10)), ("2023-08-28", "2024-09-01", filed_year(5353, 26)),
+             ("2024-09-02", "2025-08-31", filed_year(5304, 26))]  # fmt: skip
+    capital = drivers_from(years, "2025-08-31")["reinvestment_per_added_sales"]
+    assert capital["base"] == pytest.approx(100 * (26 + 26) / (52 + 52))
+    assert "did not grow" not in capital["reason"]

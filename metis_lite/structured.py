@@ -204,6 +204,13 @@ def _changes(rows: _Block, cash: float, labels: list[tuple[str, int]] | None = N
     return []
 
 
+def _printed_direction(row: Row, blocks: list[_Block], cash: float) -> int:
+    """Read the cash effect of a company's own line from the sign its statement prints, or 0 when that is unclear."""
+    printed = [sign for sign in (1, -1)
+               if any(_changes(block, cash, [(row["cash_label"], round(sign * row["val"]))]) for block in blocks)]  # fmt: skip
+    return printed[0] if len(printed) == 1 else 0
+
+
 RESIDUAL_SHARE = 0.25  # an "Other" line larger than this share of the tagged changes is not a residual
 
 
@@ -223,9 +230,11 @@ def _operating_capital_rows(run_dir: Path, rows: _Rows, years: list[str]) -> lis
         group = rows.changes(metric, cash)
         if not group:
             continue
-        effects = [round(xbrl.capital_direction(f["tag"]) * f["val"]) for f in group]
-        labels = [(f["cash_label"], v) for f, v in zip(group, effects, strict=True) if f.get("cash_label")]
         blocks = statements.get(cash["accession"], [])
+        group = [{**f, "direction": _printed_direction(f, blocks, cash["val"]) if f["tag"] in rows.extensions
+                  else xbrl.capital_direction(f["tag"])} for f in group]  # fmt: skip
+        effects = [round(f["direction"] * f["val"]) for f in group]
+        labels = [(f["cash_label"], v) for f, v in zip(group, effects, strict=True) if f.get("cash_label")]
         if not any(sorted(effects) == _changes(block, cash["val"], labels) for block in blocks):
             other = rows.changes("operating_capital_residual", cash)
             if len(other) != 1 or other[0].get("cash_label", "other") not in {"other", "other, net"}:
@@ -364,7 +373,7 @@ def _filled_figure(
             inputs.append({"id": leaf["row_id"], "authority": leaf_authority})
     if inputs and len(inputs) == len(derivation_rows):
         it["derivation"] = {"formula": row["formula"], "inputs": [leaf["id"] for leaf in inputs], "figures": inputs}
-    optional = ("decimals", "share_classes", "common_listings", "consolidated_treasury", "components")
+    optional = ("decimals", "share_classes", "common_listings", "consolidated_treasury", "components", "direction")
     cast(Row, it).update({key: row[key] for key in optional if row.get(key)})
     what = METRICS[metric] + (f", worked out by code as {row['derived']} (the income statement prints no "
                               "operating income line)," if row.get("derived") else "")  # fmt: skip

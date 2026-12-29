@@ -255,11 +255,28 @@ def test_statement_changes_match_the_printed_effect_and_exclude_note_disclosures
     )
 
 
-@pytest.mark.parametrize("case", ["wrong-sign", "unknown", "note-only", "missing-tag"])
+def test_a_companys_own_line_takes_the_direction_its_statement_prints(tmp_path):
+    # Kroger's own prepaid tag files an increase of 166 that the statement prints as (166), a use of cash, while its
+    # own liability line of 20 is printed as 20, a source. Net capital used is 166 - 20 + 30 = 176.
+    changes = (
+        cash_cell("Prepaid and other current assets", "example:IncreaseDecreaseInPrepaidAssets", 166, outflow=True)
+        + cash_cell("Accrued incentives", "example:IncreaseDecreaseInAccruedIncentives", 20)
+        + cash_cell("Inventories", "IncreaseDecreaseInInventories", 30, outflow=True)
+    )
+    items, sources = cash_statement(tmp_path, "", changes=changes)
+    rows = [r for r in items if r["metric"] == "operating_capital_change"]
+    bound = binding.authorities(rows, sources, {"cik": 1, "as_of": "2026-03-01"})
+    assert len(bound) == 3
+    effects = [scenario_drivers._capital_effect({**r, "value": bound[r["id"]]["value"]}) for r in rows]
+    assert -sum(effects) == 176e6
+
+
+@pytest.mark.parametrize("case", ["standard-wrong-sign", "unknown", "note-only", "missing-tag"])
 def test_an_extension_cannot_fill_an_unverified_cash_flow_line(tmp_path, case):
     first = cash_cell("Receivables", "IncreaseDecreaseInAccountsReceivable", 749, outflow=True)
-    tag = "example:DisposalProceeds" if case == "unknown" else "example:IncreaseDecreaseInAdvances"
-    extra = cash_cell("Advances", tag, 268, outflow=case == "wrong-sign")
+    tags = {"unknown": "example:DisposalProceeds", "standard-wrong-sign": "IncreaseDecreaseInAccountsPayable"}
+    tag = tags.get(case, "example:IncreaseDecreaseInAdvances")
+    extra = cash_cell("Advances", tag, 268, outflow=case == "standard-wrong-sign")
     changes = first + ("<tr><td>Advances</td><td>268</td></tr>" if case in {"note-only", "missing-tag"} else extra)
     items, _ = cash_statement(tmp_path, "", changes=changes, notes=extra if case == "note-only" else "")
     assert not any(r["metric"] == "operating_capital_change" for r in items)

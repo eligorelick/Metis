@@ -56,7 +56,7 @@ FOREIGN_STATEMENTS = FOREIGN_ANNUALS | {"6-K"}
 
 
 def capital_direction(tag: str) -> int:
-    """Return the cash sign for a change. Issuer extensions require a matching signed statement row."""
+    """Return the cash sign for a change. A company's own tag takes its sign from the statement row instead."""
     return 1 if CHANGE_EXTENSION.fullmatch(tag) else OPERATING_CAPITAL_EFFECTS.get(tag.removeprefix("us-gaap:"), 0)
 
 

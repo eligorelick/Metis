@@ -110,15 +110,15 @@ def _annual_revenue_growth(earlier: Row, later: Row) -> DriverObservation | None
         return None
     days_a, days_b = scorecard_inputs.period_days(start_a, prior), scorecard_inputs.period_days(start_b, end)
     value_a, value_b = earlier["value"], later["value"]
-    formula = "fiscal-year revenue divided by preceding comparable fiscal-year revenue minus one"
+    formula, scale = "fiscal-year revenue divided by preceding comparable fiscal-year revenue minus one", 1
     if {days_a, days_b} == {364, 371}:
-        weeks_a, weeks_b = days_a // 7, days_b // 7
+        weeks_a, weeks_b, scale = days_a // 7, days_b // 7, 52
         value_a, value_b = value_a / weeks_a, value_b / weeks_b
         formula = f"revenue per week for {weeks_b} weeks divided by revenue per week for {weeks_a} weeks minus one"
     if not math.isfinite(value := 100 * (value_b / value_a - 1)):
         return None
     observation = _observation(value, [earlier, later], formula, end)
-    observation["amount"] = later["value"] - earlier["value"]
+    observation["amount"] = scale * (value_b - value_a)  # sales added over a year of normal length
     observation["periods"] = [
         ObservationPeriod(start=start_a, end=prior, days=days_a),
         ObservationPeriod(start=start_b, end=end, days=days_b),
@@ -147,8 +147,7 @@ def _compatible(flow: dict[str, list[Row]], *metrics: str) -> list[Row]:
 
 def _capital_effect(row: Row) -> float:
     """Return the cash effect of a filed operating-capital increase, or zero for a concept outside the catalog."""
-    tag = (row.get("authority") or {}).get("basis", "")
-    return capital_direction(tag) * row["value"]
+    return row.get("direction", capital_direction((row.get("authority") or {}).get("basis", ""))) * row["value"]
 
 
 def _operating_capital(flow: dict[str, list[Row]], start: str) -> list[Row]:
@@ -163,12 +162,8 @@ def _add(out: History, end: str, name: str, value: float, rows: list[Row], formu
         out.setdefault(name, []).append(_observation(value, rows, formula, end))
 
 
-def _tax_and_reinvestment(
-    flow: dict[str, list[Row]], metric: str, end: str, out: History, investment_by_tax: History
-) -> None:
-    direct_wc = "working_capital_investment" in flow
-    wc_terms = ("working_capital_investment",) if direct_wc else ()
-    invest_terms = ("operating_income", "capital_expenditures", "depreciation_amortization", *wc_terms)
+def _tax_rates(flow: dict[str, list[Row]], metric: str, end: str, out: History) -> None:
+    """Record a year's tax rate on each basis its filed figures support."""
     total = "statement_consolidated_pretax"
     scope = _compatible(flow, "pretax_income", "income_tax_expense", "consolidated_profit")
     continuing_only = bool(scope and not _agrees([scope[0]], scope[1:]))
@@ -177,31 +172,25 @@ def _tax_and_reinvestment(
         if basis != "accrual" and pretax != total and continuing_only:
             continue
         taxes = _compatible(flow, metric, tax_metric, pretax)
-        if not taxes or taxes[2]["value"] <= 0:
-            continue
-        rate = taxes[1]["value"] / taxes[2]["value"]
-        _add(out, end, basis, 100 * rate, taxes[1:], formula)
-        if rejection(basis, 100 * rate):
-            continue
-        investment = _compatible(flow, *invest_terms, tax_metric, pretax)
-        if not investment or investment[0]["value"] <= 0 or rate >= 1:
-            continue
-        ebit, capex, depreciation = [f["value"] for f in investment[:3]]
-        wc_rows = investment[3:-2] or _operating_capital(flow, period_start(investment[0]))
-        if not wc_rows:
-            continue
-        wc, wc_formula = wc_rows[0]["value"], "filed noncash operating capital investment"
-        if not direct_wc:  # An asset increase uses cash and a liability increase supplies it.
-            wc = -sum(map(_capital_effect, wc_rows))
-            wc_formula = "filed increases in operating assets less increases in operating liabilities"
-            investment = [*investment[:3], *wc_rows, *investment[3:]]
-        # Capital released in one year is no recurring source of cash, so it counts as none.
-        net, wc_formula = max(abs(capex) - abs(depreciation) + wc, 0.0), wc_formula + ", not below zero"
-        share = 100 * net / (ebit * (1 - rate))
-        text = f"(cash capex - depreciation + {wc_formula}) / NOPAT using {formula}"
-        observation = _observation(share, investment, text, end)
-        observation["amount"] = net
-        investment_by_tax.setdefault(basis, []).append(observation)
+        if taxes and taxes[2]["value"] > 0:
+            _add(out, end, basis, 100 * taxes[1]["value"] / taxes[2]["value"], taxes[1:], formula)
+
+
+def _new_capital(flow: dict[str, list[Row]], end: str, out: History) -> None:
+    """Record a year's net new capital in dollars, which needs neither a profit nor a usable tax rate."""
+    direct = "working_capital_investment" in flow
+    terms = ("working_capital_investment",) if direct else ()
+    spending = _compatible(flow, "revenue", "capital_expenditures", "depreciation_amortization", *terms)[1:]
+    if not spending or not (changes := spending[2:] or _operating_capital(flow, period_start(spending[0]))):
+        return
+    added, formula = changes[0]["value"], "filed noncash operating capital investment"
+    if not direct:  # An asset increase uses cash and a liability increase supplies it.
+        added = -sum(map(_capital_effect, changes))
+        formula = "filed increases in operating assets less increases in operating liabilities"
+    # Capital released in one year is no recurring source of cash, so it counts as none.
+    net = max(abs(spending[0]["value"]) - abs(spending[1]["value"]) + added, 0.0)
+    formula = f"cash capex - depreciation + {formula}, not below zero"
+    _add(out, end, "new_capital", net, [*spending[:2], *changes], formula)
 
 
 def observations(figures: list[Row], anchor: str, bank: bool, company: Row | None = None) -> History:
@@ -210,7 +199,6 @@ def observations(figures: list[Row], anchor: str, bank: bool, company: Row | Non
     years = scorecard_inputs.period_metrics(scorecard_inputs.with_spending_totals(figures))
     ends = sorted(end for end, year in years.items() if metric in year and end <= anchor)[-6:]
     out: History = {}
-    investment_by_tax: History = {}
 
     if not bank and company and company.get("cik") and ends:
         facts = Facts(company, [r for r in figures if r["period_end"] <= anchor], [], {})
@@ -254,7 +242,8 @@ def observations(figures: list[Row], anchor: str, bank: bool, company: Row | Non
         if main["value"] > 0 and (parts := _compatible(flow, metric, "operating_income")):
             margin = 100 * parts[1]["value"] / main["value"]
             _add(out, end, "operating_margin", margin, parts, "operating profit / revenue")
-        _tax_and_reinvestment(flow, metric, end, out, investment_by_tax)
+        _tax_rates(flow, metric, end, out)
+        _new_capital(flow, end, out)
     samples = {basis: [row for row in out.get(basis, []) if not rejection(basis, row["value"])] for basis in TAX_BASES}
     # Cash taxes first once three years support them. With fewer, the basis with the most years, and on a tie the
     # filed effective rate, since one year's tax payments can fall in a different year from the profit they tax.
@@ -262,7 +251,6 @@ def observations(figures: list[Row], anchor: str, bank: bool, company: Row | Non
     basis = full[0] if full else max(reversed(TAX_BASES), key=lambda name: len(samples[name]))
     if samples[basis]:
         out["tax_rate"] = samples[basis]
-        out["reinvestment_rate"] = investment_by_tax.get(basis, [])
     return out
 
 
@@ -386,7 +374,7 @@ def competitive_capital(margin: float, tax: float, rate: float) -> float:
 def _reinvestment(selected: dict[str, ScenarioAssumption], history: History, as_of: str) -> None:
     """Set the net new capital each added dollar of sales needs, from the latest years that show both."""
     growth = {o["end"]: o for o in history.get("revenue_growth", [])}
-    pairs = [(growth[o["end"]], o) for o in history.get("reinvestment_rate", []) if o["end"] in growth][-3:]
+    pairs = [(growth[o["end"]], o) for o in history.get("new_capital", []) if o["end"] in growth][-3:]
     if not pairs:
         return
     inputs = list(dict.fromkeys(i for pair in pairs for o in pair for i in o["inputs"]))
@@ -394,7 +382,7 @@ def _reinvestment(selected: dict[str, ScenarioAssumption], history: History, as_
     # added sales toward zero and inflate the ratio, and shrinking sales release no capital in the forecast.
     grew = [(sales, o) for sales, o in pairs if sales.get("amount", 0.0) > 0]
     added = sum(sales["amount"] for sales, _ in grew)
-    value = 100 * sum(o.get("amount", 0.0) for _, o in grew) / added if grew else None
+    value = 100 * sum(o["value"] for _, o in grew) / added if grew else None
     if value is not None:
         used = list(dict.fromkeys(i for pair in grew for o in pair for i in o["inputs"]))
         evidence = [DriverEvidence(inputs=used, value=value, end=grew[-1][1]["end"])]

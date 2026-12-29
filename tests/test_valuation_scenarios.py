@@ -151,7 +151,7 @@ def reinvestment_history(added, invested):
     ends = [f"{2023 + i}-12-31" for i in range(len(added))]
     return {
         "revenue_growth": [year(5.0, end, amount, "sales") for end, amount in zip(ends, added, strict=True)],
-        "reinvestment_rate": [year(20.0, end, amount, "capex") for end, amount in zip(ends, invested, strict=True)],
+        "new_capital": [year(amount, end, name="capex") for end, amount in zip(ends, invested, strict=True)],
         "operating_margin": [year(m, end) for m, end in zip((10.0, 12.0, 14.0), ends, strict=False)],
         "tax_rate": [year(20.0, end) for end in ends],
     }
@@ -196,7 +196,7 @@ def test_reinvestment_is_capital_per_added_sales_from_the_company_record(added, 
 
 def test_reinvestment_without_a_matched_year_is_not_available():
     history = reinvestment_history((1.0,), (0.5,))
-    history["reinvestment_rate"][0]["end"] = "2020-12-31"  # capital spending from a year with no growth record
+    history["new_capital"][0]["end"] = "2020-12-31"  # capital spending from a year with no growth record
     assumptions = scenario_drivers.scenario_assumptions(history, False, "2027-01-01", RATE)
     assert REINVESTMENT not in assumptions and LONG_RUN not in assumptions
 
@@ -255,7 +255,7 @@ def test_end_to_end_valuation_matches_a_hand_computed_forecast(monkeypatch):
         "revenue_growth": [year(g, end, added) for g, end, added in zip((6.0, 8.0, 10.0), ends, (60, 85, 115), strict=True)],
         "operating_margin": [year(m, end) for m, end in zip((10.0, 11.0, 12.0), ends, strict=True)],
         "tax_rate": [year(t, end) for t, end in zip((20.0, 21.0, 22.0), ends, strict=True)],
-        "reinvestment_rate": [year(50.0, end, capital) for end, capital in zip(ends, (30, 34, 46), strict=True)],
+        "new_capital": [year(capital, end) for end, capital in zip(ends, (30, 34, 46), strict=True)],
     }  # fmt: skip
     monkeypatch.setattr(scenario_model.drivers, "observations", lambda *args: history)
     periods, fraction = scenario_model.fiscal_periods(ends[-1], ends[-1], [])
@@ -304,7 +304,7 @@ def test_cases_out_of_bear_to_bull_order_leave_the_valuation_unavailable(monkeyp
         "revenue_growth": [year(g, end, added) for g, end, added in zip((3.0, 8.0, 15.0), ends, (30, 80, 162), strict=True)],
         "operating_margin": [year(m, end) for m, end in zip((9.0, 10.0, 11.0), ends, strict=True)],
         "tax_rate": [year(21.0, end) for end in ends],
-        "reinvestment_rate": [year(0.0, end, capital) for end, capital in zip(ends, (54, 144, 291.6), strict=True)],
+        "new_capital": [year(capital, end) for end, capital in zip(ends, (54, 144, 291.6), strict=True)],
     }  # fmt: skip
     monkeypatch.setattr(scenario_model.drivers, "observations", lambda *args: history)
     rate = dict(RATE, base=9.0, risk_free=dict(rate=4.5, date="2025-12-30"))
@@ -366,7 +366,7 @@ def test_thin_tax_evidence_prefers_the_basis_with_more_years_then_the_filed_effe
     assert [row["value"] for row in tax] == [12.0]  # one year each: the filed effective rate, not a 1% payment
 
 
-GROWTH_MARGIN_TAX_REINVESTMENT = ("revenue_growth", "operating_margin", "tax_rate", "reinvestment_rate")
+GROWTH_MARGIN_TAX_REINVESTMENT = ("revenue_growth", "operating_margin", "tax_rate", "new_capital")
 OTHER_DRIVERS = {"revenue_growth": 3.0, "operating_margin": 10.0, "tax_rate": 25.0, REINVESTMENT: 30.0, LONG_RUN: 30.0,
                  "discount_rate": 10.0, "terminal_growth": 2.0}  # fmt: skip
 
