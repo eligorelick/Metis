@@ -270,13 +270,6 @@ def reconciled_groups(rows: list[Row], key: Callable[[Row], str] = itemgetter("m
     return selected if len(selected) == len(groups) else None
 
 
-class DerivationInput(TypedDict):
-    """An identified filed fact used to derive a figure."""
-
-    id: str
-    authority: FigureAuthority
-
-
 class FiledFigure(TypedDict):
     """A kept evidence figure emitted by the structured and filed-table readers."""
 

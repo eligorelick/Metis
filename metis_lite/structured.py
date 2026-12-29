@@ -12,7 +12,7 @@ from typing import Any, cast
 
 from . import figures, storage
 from . import xbrl_facts as xbrl
-from .figures import METRICS, SCALES, DerivationInput, FiledFigure, Row
+from .figures import METRICS, SCALES, FiledFigure, Row
 from .filing_inputs import cache_path, dated_sources, include_filed_statements
 from .filing_types import FilingSource, row_authority
 from .reference_data import REPORT_LABELS, bank_method
@@ -354,7 +354,7 @@ def _filled_figure(
     worked_out = ("derivation_rows", "formula", "derived", "segment_components", "share_components")
     if authority and not any(row.get(key) for key in worked_out):
         it["authority"] = authority
-    inputs: list[DerivationInput] = []
+    inputs: list[Row] = []
     for leaf in derivation_rows:
         leaf_metric = next((m for m, tags in TAGS.items() if leaf["tag"] in tags), leaf["tag"])
         leaf_authority = row_authority(leaf, leaf_metric, source)
