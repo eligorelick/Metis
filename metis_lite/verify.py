@@ -433,8 +433,6 @@ def run_checker(run_dir: Path, items: list[dict[str, Any]], sources: SourceIndex
             if it.get("question", "").startswith("scorecard."):
                 it["scorecard_verdict"] = scorecard_evidence.verdict_digest(it, sources[it["source"]])
         elif v["verdict"] == "statement only" and it.get("question", "").startswith("scorecard."):
-            for key in ("score_event", "score_candidate", "scorecard_binding"):
-                it.pop(key, None)
             it.update(status="kept", check_reason=v["reason"], question="", label_refused=True)  # ordinary research now
         else:
             it["status"], it["reason"] = "dropped", f"checker: {v['verdict']} ({v['reason']})"

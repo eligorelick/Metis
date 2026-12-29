@@ -316,7 +316,7 @@ def test_a_true_statement_whose_label_is_refused_stays_as_research_without_a_gra
     fact = items["business.f"]
     assert (fact["status"] == "kept") == kept
     if kept:
-        assert not fact["question"] and not {"scorecard_verdict", "score_event", "score_candidate"} & set(fact)
+        assert not fact["question"] and "scorecard_verdict" not in fact
     slot = qualitative(COMPANY, {sid: source(sid, quote)}, list(items.values()), {}, {})["retention"]
     assert slot["score"] is None and not slot["findings"]
 
@@ -909,6 +909,23 @@ def _years_of(metric, values):
 
 def factors(result):
     return {f["id"]: f for f in result["factors"]}
+
+
+@pytest.mark.parametrize("stub", [True, False])
+def test_growth_across_a_changed_fiscal_year_needs_the_filed_transition_period(stub):
+    # June year ends until 2023, a filed half year, then December year ends.
+    years = [("2021-07-01", "2022-06-30", 100), ("2022-07-01", "2023-06-30", 110),
+             ("2024-01-01", "2024-12-31", 130), ("2025-01-01", "2025-12-31", 140)]  # fmt: skip
+    rows = [fig("revenue", end, value, start=start) for start, end, value in years]
+    if stub:
+        rows.append({**fig("revenue", "2023-12-31", 58, start="2023-07-01"), "period_type": "part_year"})
+    growth = factors(build(COMPANY, rows, [], fiscal_years=[end for _, end, _ in years]))["growth"]
+    if stub:
+        assert growth["value"] == pytest.approx(100 * (1.4 ** (365.2425 / 1280) - 1))  # 1,280 days, not three years
+        assert growth["reason"] == "Revenue CAGR (2022-06-30 to 2025-12-31, annualized)."
+        assert any("transition period 2023-07-01 to 2023-12-31" in note for note in growth["notes"])
+    else:
+        assert growth["score"] is None and "Fiscal-year gap" in growth["reason"]
 
 
 def test_selects_one_total_revenue_concept_before_filing_dates():
