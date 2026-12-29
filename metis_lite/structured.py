@@ -129,7 +129,7 @@ class _Rows:
         inline = "cash_flow" in cash
         keys = ("accession", "start", "unit") + (("cash_flow", "column") if inline else ())
         return [
-            r for r in self.all(metric, "fiscal_year", cash["end"])
+            r for r in self.all(metric, cash["kind"], cash["end"])
             if r["val"] and all(r.get(k) == cash.get(k) for k in keys)
             and (r.get("cash_label") and cash.get("column") if inline else r["tag"] not in self.extensions)
         ]  # fmt: skip
@@ -214,16 +214,16 @@ def _printed_direction(row: Row, blocks: list[_Block], cash: float) -> int:
 RESIDUAL_SHARE = 0.25  # an "Other" line larger than this share of the tagged changes is not a residual
 
 
-def _operating_capital_rows(run_dir: Path, rows: _Rows, years: list[str]) -> list[tuple[str, str, Row]]:
-    """Select a year's tagged operating-capital changes when they are every such line of its filed statement."""
+def _operating_capital_rows(run_dir: Path, rows: _Rows, periods: list[tuple[str, str]]) -> list[tuple[str, str, Row]]:
+    """Select a period's tagged operating-capital changes when they are every such line of its filed statement."""
     statements: dict[str, list[_Block]] = {}
     for source in _read_index(run_dir):
-        path = run_dir / source["id"]
-        if source.get("form") == "10-K" and source.get("accession") and not source.get("rival") and path.is_file():
-            statements.setdefault(source["accession"], []).extend(operating_capital_blocks(path.read_text("utf-8")))
+        path, accession = run_dir / source["id"], source.get("form") in ("10-K", "10-Q") and source.get("accession")
+        if accession and not source.get("rival") and path.is_file():
+            statements.setdefault(accession, []).extend(operating_capital_blocks(path.read_text("utf-8")))
     selected: list[tuple[str, str, Row]] = []
-    metric, kind = "operating_capital_change", "fiscal_year"
-    for end in years:
+    metric = "operating_capital_change"
+    for kind, end in periods:
         cash = rows.one(TAGS["operating_cash_flow"], kind, end)
         if not cash or cash["unit"] != "USD" or rows.all("working_capital_investment", kind, end):
             continue
@@ -498,7 +498,8 @@ def apply(run_dir: Path, items: list[Row], bank: bool, *, historical_balances: b
     revenue_comparatives = [] if bank else _revenue_comparatives(rows, years)
     ids = {it["id"] for it in items}
     filled = 0
-    working_capital = [] if bank else _operating_capital_rows(run_dir, rows, years)
+    cash_flows = [(kind, end) for metric, kind, end in wanted if metric == "operating_cash_flow"]
+    working_capital = [] if bank else _operating_capital_rows(run_dir, rows, cash_flows)
     comparatives = [
         (metric, kind, prior)
         for metric, kind, row in selected

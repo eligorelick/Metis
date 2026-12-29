@@ -28,7 +28,7 @@ class DriverObservation(DriverEvidence):
     periods: NotRequired[list[ObservationPeriod]]
     rejection: NotRequired[str]
     amount: NotRequired[float]
-    trailing: NotRequired[bool]
+    trailing: NotRequired[str]
 
 
 class CaseAssumption(TypedDict):

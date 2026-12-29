@@ -180,8 +180,8 @@ def test_reinvestment_is_capital_per_added_sales_from_the_company_record(added, 
     record, later = assumptions[REINVESTMENT], assumptions[LONG_RUN]
     if source == "company":
         grew = [f"{2023 + i}-12-31" for i, sales in enumerate(added) if sales > 0]
-        assert f"over the years in which sales grew, ended {scenario_drivers._listed(grew)}" in record["reason"]
-        assert ("sales did not grow in the year" in record["reason"]) is (len(grew) < len(added))
+        assert f"over the periods in which sales grew, ended {scenario_drivers._listed(grew)}" in record["reason"]
+        assert ("sales did not grow in the period" in record["reason"]) is (len(grew) < len(added))
     assert [record[case] for case in SCENARIOS] == pytest.approx(ten_years, abs=0.01)
     assert [later[case] for case in SCENARIOS] == pytest.approx(long_run, abs=0.01)
     assert record["cases"]["base"]["source_type"] == source
@@ -336,15 +336,15 @@ def test_the_trailing_year_replaces_the_fiscal_year_it_overlaps():
     model = opening_model([*ends, "2026-08-01"], margin=0.123).opening
     assert model is not None
     model.start["start"] = "2025-08-03"
-    margins = scenario_model._with_trailing_margin(history, model)["operating_margin"]
+    margins = scenario_model._with_trailing_year(history, model, [])["operating_margin"]
     assert [o["end"] for o in margins] == [*ends[:3], "2026-08-01"]  # the fiscal year ended 2026-01-31 is replaced
     margin = scenario_drivers.scenario_assumptions({"operating_margin": margins}, False, "2026-09-01", None)
     assert [margin["operating_margin"][case] for case in SCENARIOS] == pytest.approx([10.0, 11.0, 12.3])
-    assert ("latest 3 periods (the years ended 2024-02-03 and 2025-02-01 and the twelve months ended 2026-08-01)"
+    assert ("latest 3 periods (ended 2024-02-03, 2025-02-01 and 2026-08-01 (trailing twelve months))"
             in margin["operating_margin"]["reason"])  # fmt: skip
     # Amazon: the twelve months ended 2026-09-30 share only three months with fiscal 2025, so they are the newest year.
     model.start.update(start="2025-11-01", end="2026-10-31")
-    margins = scenario_model._with_trailing_margin(history, model)["operating_margin"]
+    margins = scenario_model._with_trailing_year(history, model, [])["operating_margin"]
     assert [o["end"] for o in margins] == [*ends, "2026-10-31"]
     margin = scenario_drivers.scenario_assumptions({"operating_margin": margins}, False, "2026-11-30", None)
     assert [margin["operating_margin"][case] for case in SCENARIOS] == pytest.approx([11.0, 12.0, 12.3])

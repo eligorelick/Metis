@@ -288,17 +288,20 @@ def _dated_opening(
     return OpeningModel(bank, periods, fraction, shares, start, bridge)
 
 
-def _with_trailing_margin(history: drivers.History, model: OpeningModel | None) -> drivers.History:
-    """Count the trailing year the forecast starts from: in place of a fiscal year that shares half or more of its
-    months, and as the newest year when most of it is new."""
+def _with_trailing_year(history: drivers.History, model: OpeningModel | None, figs: list[Row]) -> drivers.History:
+    """Count the trailing year the forecast starts from. Its margin takes the place of a fiscal year that shares half
+    or more of its months. Growth and new capital cover the months since the last fiscal year, which overlap none."""
     start = model.start if model else {}
     margins = history.get("operating_margin", [])
     if "margin" not in start or any(o["end"] >= start["end"] for o in margins):
         return history
     trailing = DriverObservation(value=100 * start["margin"], inputs=start["inputs"], end=start["end"],
-                                 start=start["start"], formula="operating profit / revenue", trailing=True)  # fmt: skip
+                                 start=start["start"], formula="operating profit / revenue",
+                                 trailing="trailing twelve months")  # fmt: skip
     shared = (dt.date.fromisoformat(start["start"]) + dt.timedelta(days=180)).isoformat()
-    return {**history, "operating_margin": [*(o for o in margins if o["end"] < shared), trailing]}
+    recent = drivers.since_fiscal_year(drivers.interim_sales(start, figs), figs)
+    newest = {name: [*history.get(name, []), *points] for name, points in recent.items()}
+    return {**history, **newest, "operating_margin": [*(o for o in margins if o["end"] < shared), trailing]}
 
 
 def _run_case(model: OpeningModel, vals: dict[str, float]) -> ScenarioOutcome:
@@ -402,7 +405,7 @@ def build(basis: ModelBasis, company: Row, rate: Row | None) -> ScenarioResult:
     bank = bank_method(company)
     header = basis.header
     observations = drivers.observations(basis.figures, header["valuation_date"], bank, company)
-    observations = _with_trailing_margin(observations, basis.opening)
+    observations = _with_trailing_year(observations, basis.opening, basis.figures)
     assumptions = drivers.scenario_assumptions(observations, bank, company["as_of"], rate)
     missing = [f"No evidence supports the {name.replace('_', ' ')}, which needs {drivers.GAPS[name]}."
                for name in DRIVERS[bank] if name not in assumptions]  # fmt: skip

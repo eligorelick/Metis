@@ -499,3 +499,47 @@ def test_the_tax_rate_comes_from_recent_years():
     # After three years of losses the last tax rate is too old to use, and the valuation says what is missing.
     lost = [dict(pretax_income=-50, income_tax_expense=1)] * 3
     assert "tax_rate" not in drivers_from(taxed_years(2021, {}, {}, *lost), "2025-12-31")
+
+
+def interim(year, close="09-30", **flows):
+    """Filed amounts from the fiscal opening to an interim close."""
+    return [fig(metric, f"{year}-{close}", amount, "year_to_date") for metric, amount in flows.items()]
+
+
+def test_growth_and_new_capital_both_count_the_months_since_the_fiscal_year():
+    # Sales of 1,010 against 925 grew 9.19% in nine months. Those months spent 90 against depreciation of 30, and working
+    # capital took 20 against 8 a year earlier and 0 in fiscal 2025: 12 over the trailing year, 12 x 273 / 365 = 8.98 of
+    # it in these months. Fiscal 2024 and 2025 spent 1% of sales, 11.7 and 12.6, to add 90 each. So the record is
+    # (11.7 + 12.6 + 60 + 8.98) / (90 + 90 + 85) = 35.2%.
+    now = interim(2026, capital_expenditures=90, depreciation_amortization=30, working_capital_investment=20)
+    before = interim(2025, working_capital_investment=8)
+    result = value(issuer(*now, *before))["assumptions"]
+    growth, capital = result["revenue_growth"], result["reinvestment_per_added_sales"]
+    assert [growth[case] for case in ("lower", "base", "upper")] == pytest.approx(
+        [100 * 90 / 1170, 100 / 12, 100 * 85 / 925]
+    )
+    assert capital["base"] == pytest.approx(100 * (11.7 + 12.6 + 60 + 12 * 273 / 365) / 265)
+    for reason in (growth["reason"], capital["reason"]):
+        assert "2024-12-31, 2025-12-31 and 2026-09-30 (year to date)" in reason
+    assert "fiscal-year revenue" in growth["reason"]
+
+
+@pytest.mark.parametrize("missing", ["capital_expenditures", "depreciation_amortization", "working_capital_investment"])
+def test_without_the_capital_of_the_newest_months_their_growth_is_left_out_too(missing):
+    flows = dict(capital_expenditures=90, depreciation_amortization=30, working_capital_investment=20)
+    now = interim(2026, **{metric: amount for metric, amount in flows.items() if metric != missing})
+    result = value(issuer(*now, *interim(2025, working_capital_investment=8)))["assumptions"]
+    assert result["revenue_growth"]["upper"] == pytest.approx(100 * 90 / 1080)
+    assert result["reinvestment_per_added_sales"]["base"] == pytest.approx(100 * (10.8 + 11.7 + 12.6) / (80 + 90 + 90))
+    assert "2026-09-30 (trailing twelve months)" in result["operating_margin"]["reason"]  # the margin needs no capital
+
+
+def test_one_quarter_is_too_short_to_measure_growth():
+    rows = issuer(interim=False)
+    for year, sales in ((2025, 300), (2026, 240)):
+        rows += interim(year, "03-31", revenue=sales, operating_income=sales * 0.15, capital_expenditures=20,
+                        depreciation_amortization=10, working_capital_investment=0)  # fmt: skip
+    rows += [*balance("2026-03-31", 240), fig("common_shares_outstanding", "2026-03-31", 100, "balance_sheet_date")]
+    rows = [r for r in rows if r["period_end"] != QUARTER]
+    growth = value(rows, "2026-03-31")["assumptions"]["revenue_growth"]
+    assert growth["lower"] > 0 and "year to date" not in growth["reason"]

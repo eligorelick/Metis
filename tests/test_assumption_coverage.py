@@ -126,7 +126,30 @@ def _cash_flow_run(tmp_path, changes, text=CASH_FLOW, **extra):
              accession=ACCESSION, filed="2026-02-01")
         for tag, val in facts.items()
     ]  # fmt: skip
-    return structured._operating_capital_rows(tmp_path, structured._Rows({"rows": rows}), ["2025-12-31"])
+    return structured._operating_capital_rows(
+        tmp_path, structured._Rows({"rows": rows}), [("fiscal_year", "2025-12-31")]
+    )
+
+
+def test_interim_working_capital_reconciles_to_the_quarterly_statement(tmp_path):
+    source = "sources/sec/10-Q_2025-10-30_part-i-item-1.txt"
+    (tmp_path / source).parent.mkdir(parents=True)
+    text = CASH_FLOW.replace("Year Ended\nDecember 31, 2025 | December 31, 2024 | December 31, 2023",
+                             "Nine Months Ended\nSeptember 30, 2025 | September 30, 2024 | September 30, 2023")  # fmt: skip
+    (tmp_path / source).write_text(text, encoding="utf-8")
+    index = [{"id": source, "form": "10-Q", "accession": ACCESSION}]
+    (tmp_path / "sources/sec_index.json").write_text(structured.json.dumps(index), encoding="utf-8")
+    rows = [
+        dict(tag=tag, kind="part_year", start="2025-01-01", end="2025-09-30", days=272, val=val, unit="USD",
+             accession=ACCESSION, filed="2025-10-30")
+        for tag, val in {"NetCashProvidedByUsedInOperatingActivities": 555e6, **CHANGES}.items()
+    ]  # fmt: skip
+    selected = structured._operating_capital_rows(
+        tmp_path, structured._Rows({"rows": rows}), [("year_to_date", "2025-09-30")]
+    )
+    assert [(kind, row["tag"], row["components"]) for _, kind, row in selected] == [
+        ("year_to_date", tag, 3) for tag in CHANGES
+    ]
 
 
 @pytest.mark.parametrize("case", ["spacers", "final-subtotal", "royalties", "fractional-millions"])

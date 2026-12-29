@@ -218,9 +218,9 @@
   },
   "capital_rules": {
     "rate_cap": "The ten-year Treasury yield of {0:g}% on {1}, the market's rate for a long-lived nominal investment, is the most a company can grow forever",
-    "measured": "Net new capital (capital spending less depreciation plus the increase in working capital) per dollar of added sales over the years in which sales grew, ended {0}{1}: the company's own record, used through year ten.",
+    "measured": "Net new capital (capital spending less depreciation plus the increase in working capital) per dollar of added sales over the periods in which sales grew, ended {0}{1}: the company's own record, used through year ten.",
     "continuing": "After year ten new capital earns no more than the cost of capital in the bear case, as if competition removed the company's advantage, while the base and bull cases keep the company's own record, but earn no less than the cost of capital.",
-    "no_growth": "Sales did not grow over the years ended {0}, so the company's own capital per added dollar of sales cannot be measured. New capital earns exactly the cost of capital: the case's after-tax margin divided by the discount rate."
+    "no_growth": "Sales did not grow over the periods ended {0}, so the company's own capital per added dollar of sales cannot be measured. New capital earns exactly the cost of capital: the case's after-tax margin divided by the discount rate."
   },
   "origin_notice": {
     "agents": "It was researched and written by AI agents, and no person reviewed it. Statements can be wrong.",
