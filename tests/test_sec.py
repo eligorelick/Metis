@@ -34,6 +34,16 @@ def test_no_annual_report_is_refused() -> None:
         select_filings([f("40-F", "2026-03-01")])
 
 
+def test_a_company_that_moved_to_a_new_sec_number_stops_with_that_reason() -> None:
+    # ExxonMobil Holdings Corp files under a new number since 2026-07-01 and has no annual report there yet.
+    moved, quarter, annual = f("8-K12B", "2026-07-01"), f("10-Q", "2026-08-03"), f("10-K", "2027-02-20")
+    with pytest.raises(RuntimeError, match="No supported annual report .* new SEC number on 2026-07-01"):
+        select_filings([quarter, moved])
+    assert select_filings([annual, quarter, moved])[0] == annual
+    with pytest.raises(RuntimeError, match=r"was found\.$"):
+        select_filings([quarter])
+
+
 def test_acquisition_keeps_current_annual_proxy_beside_a_newer_special_proxy() -> None:
     annual = f("10-K", "2026-10-07")
     prior = f("DEF 14A", "2025-12-04")
