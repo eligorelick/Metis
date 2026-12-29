@@ -47,7 +47,6 @@ class FinancialMeasure(WeightedScore):
     inputs: list[dict[str, Any]]
     evidence: list[dict[str, Any]]
     calculation_ids: list[str]
-    measurement: NotRequired[dict[str, Any]]
 
 
 class FinancialFactor(FinancialMeasure):

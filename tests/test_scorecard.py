@@ -965,13 +965,39 @@ def test_accepts_preexisting_filed_property_purchases(capex):
     assert factors(build(COMPANY, rows, []))["cash_generation"]["value"] == 10
 
 
-def test_profitability_uses_sector_margin_and_grades_an_operating_loss():
-    rows = [*_years_of("revenue", [100] * 3), *_years_of("operating_income", [-5] * 3)]
-    margin = factors(build(COMPANY, rows, []))["profitability"]
-    assert margin["value"] == -5 and margin["score"] == 0
-    assert margin["knots"] == [(-5, 0), (0, 25), (6.8, 50), (8.8, 75), (11.899999999999999, 100)]
-    general = factors(build({**COMPANY, "sic": ""}, rows, []))["profitability"]
-    assert general["score"] == 12.5
+def _margin_grade(sic, margin, **company):
+    rows = [fig(metric, day, value, filed="2026-01-20")
+            for day in YEARS[-3:] for metric, value in (("revenue", 100), ("operating_income", margin))]  # fmt: skip
+    return factors(build({**COMPANY, "sic": sic, **company}, rows, []))["profitability"]
+
+
+@pytest.mark.parametrize(
+    "neighbours",
+    [("7372", "7370", "7371", "7374"), ("3674", "3672", "3576"), ("3531", "3523", "3537"), ("3711", "3713", "3751")],
+)
+@pytest.mark.parametrize("margin", [2, 12, 30])
+def test_the_same_margin_earns_the_same_grade_under_neighbouring_industry_codes(neighbours, margin):
+    assert len({_margin_grade(sic, margin)["score"] for sic in (*neighbours, "")}) == 1
+
+
+def test_stores_that_resell_goods_share_one_named_margin_scale():
+    merchandise, food = (
+        [_margin_grade(sic, 4) for sic in codes] for codes in (("5311", "5331", "5399"), ("5400", "5411", "5412"))
+    )
+    assert [f["score"] for f in merchandise] == pytest.approx([25 + 25 * 4 / 6.8] * 3)
+    assert [f["score"] for f in food] == pytest.approx([50 + 25 * (4 - 2.29) / 2] * 3)
+    assert "general merchandise stores" in " ".join(merchandise[0]["notes"])
+    assert "food stores" in " ".join(food[0]["notes"]) and "2.29%" in " ".join(food[0]["notes"])
+    # The table is dated January 2026, so a report with an earlier cutoff uses the general scale and says so.
+    earlier = _margin_grade("5411", 4, as_of="2026-01-31")
+    assert earlier["score"] == 37.5 and "general scale" in " ".join(earlier["notes"])
+    assert "general scale" in " ".join(_margin_grade("3021", 4)["notes"])
+
+
+def test_an_operating_loss_is_graded():
+    loss = _margin_grade("5331", -5)
+    assert loss["value"] == -5 and loss["score"] == 0
+    assert _margin_grade("3021", -5)["score"] == 12.5
 
 
 def test_exposes_borrowing_and_capex_concepts_from_saved_facts():
@@ -1516,8 +1542,6 @@ def test_profitability_uses_only_matched_operating_income_and_revenue():
     rows = [*_years_of("operating_income", [20] * 3), *_years_of("revenue", [200] * 3)]
     profit = factors(build(COMPANY, rows, []))["profitability"]
     assert profit["value"] == 10
-    assert profit["measurement"]["method"] == "operating_margin"
-    assert profit["measurement"]["benchmark_field"] == "Pre-tax Unadjusted Operating Margin"
     assert len(profit["inputs"]) == 6
     assert profit == factors(build(COMPANY, [*rows, fig("long_term_debt", day, 30, stock=True)], []))["profitability"]
     conflict = fig("operating_income", day, 21, accession="different")
@@ -2107,7 +2131,7 @@ def test_synthetic_research_grades_reach_published_report(tmp_path, monkeypatch,
     assert pipeline.finish(tmp_path, company, items, [], print, None)
     card = scorecard.load(tmp_path)
     grades = factors(card)
-    assert grades["profitability"]["measurement"]["method"] == "operating_margin"
+    assert "general merchandise stores" in " ".join(grades["profitability"]["notes"])
     # One finding per moat area cannot decide it, so moat is left out of the business grade.
     assert grades["moat"]["score"] is None and grades["moat"]["reason"] == scorecard.FAMILY_TOO_FEW
     assert grades["leadership"]["grade"]["letter"] == {"complete": "A", "adverse": "B", "missing": "A"}[variant]

@@ -18,8 +18,8 @@ from .scorecard_inputs import finite_number as _number
 from .scorecard_inputs import iso_day as _date
 from .scorecard_inputs import perimeter as _perimeter
 
-# January 2026 NYU Stern US cohorts, unadjusted operating margin.
-SECTOR_NORMS: dict[str, Row] = SCORECARD_RUBRIC["operating_margin_cohorts"]
+# Stores resell goods at thin margins, so they get their own scale, by the first two digits of the industry code.
+STORE_MARGINS: dict[str, Row] = SCORECARD_RUBRIC["store_margin_scales"]
 NOTES: dict[str, str] = SCORECARD_RUBRIC["factor_notes"]
 ANNUAL_FORMS = {"10-K", "20-F", "40-F"}
 BOUGHT_GROWTH = NOTES["purchases"].partition("{")[0]  # opens the reason when growth may have been bought
@@ -497,7 +497,7 @@ def _every_deal_small(passage: str) -> bool:
                for sentence in SENTENCE_BOUNDARY.split(passage))  # fmt: skip
 
 
-def _operating_profitability(facts: Facts) -> tuple[float, str, tuple[float, ...], Row]:
+def _operating_profitability(facts: Facts) -> float:
     """Pool three fiscal years, so that one unusual year does not decide the letter."""
     ends = facts.dates(3)
     revenue = facts.comparable_revenue(ends)
@@ -509,21 +509,15 @@ def _operating_profitability(facts: Facts) -> tuple[float, str, tuple[float, ...
     value = _ratio(sum(r["value"] for r in operating), sum(r["value"] for r in revenue))
     last = _ratio(operating[-1]["value"], revenue[-1]["value"])
     facts.notes.append(NOTES["latest_margin"].format(end=ends[-1], margin=last))
-    years = f" (fiscal years ended {', '.join(ends)})"
-    details: Row = {"method": "reported_operating_margin", "period_end": ends[-1]}
-    cohort = SECTOR_NORMS.get(str(facts.company.get("sic", "")))
-    if not cohort or facts.company["as_of"][:10] < "2026-02-01":
-        return value, "Operating margin" + years, (-10, 0, 8, 18, 55), details
-    m = cohort["margin"]
-    details.update(
-        method="operating_margin",
-        sector=cohort["label"],
-        cohort_size=cohort["count"],
-        **SCORECARD_RUBRIC["operating_margin_benchmark"],
-        benchmark_percent=m,
-    )
-    anchors = (-max(5, m / 2), 0, m, m + max(2, m / 4), m + max(5, 0.75 * m))
-    return value, "Operating margin" + years, anchors, details
+    facts.alternate_label = f"Operating margin (fiscal years ended {', '.join(ends)})"
+    return value
+
+
+def margin_scale(facts: Facts, general: tuple[float, ...]) -> tuple[float, ...]:
+    """Return the scale for a store's margin or the general one, and name it. The store averages are of January 2026."""
+    store = STORE_MARGINS.get(str(facts.company.get("sic", ""))[:2]) if facts.company["as_of"] >= "2026-02-01" else None
+    facts.notes.append(NOTES["store_scale" if store else "general_scale"].format(**store or {}, start=general[2]))
+    return tuple(store["knots"]) if store else general
 
 
 def _measure(key: str, bank: bool, f: Facts, features: Row) -> tuple[float, float | None]:
@@ -536,6 +530,8 @@ def _measure(key: str, bank: bool, f: Facts, features: Row) -> tuple[float, floa
                 raise Unavailable("CAGR requires a positive, comparable series.")
             return _annual_change(income[0], income[-1], f.elapsed(ends)), cap
         return f.revenue_growth(), cap
+    if key == "profitability" and not bank:
+        return _operating_profitability(f), cap
     if key == "profitability":
         latest = f.dates(1)
         start, stop = f.dates(2)

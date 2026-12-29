@@ -22,8 +22,8 @@ from .financial_factors import (
     _date,
     _measure,
     _number,
-    _operating_profitability,
     growth_without_purchases,
+    margin_scale,
 )
 from .market import TECHNICAL_HISTORY_DAYS, accepted_snapshot, annual_window, report_day
 from .market_yahoo import MarketError
@@ -332,7 +332,6 @@ def _financial_factor(
     bank = route_name == "bank"
     facts.used, facts.notes, facts.positives, facts.negatives, facts.alternate_label = {}, [], [], [], ""
     score, value, cap = None, None, None
-    measurement: Row = {}
     refusal = ""
     anchors = PAYOUT_POINTS if bank and key == "capital_allocation" else POINTS
     try:
@@ -340,18 +339,17 @@ def _financial_factor(
             raise Unavailable("An applicable sector-specific financial rubric is unavailable.")
         if key == "capital_allocation" and str(facts.company.get("sic", "")) in EQUITY_FUNDED_SIC:
             raise Unavailable("This kind of company funds itself by issuing shares, so share growth isn't dilution.")
+        value, cap = _measure(key, bank, facts, features)
         if not bank and key == "profitability":
-            value, label, knots, measurement = _operating_profitability(facts)
-        else:
-            value, cap = _measure(key, bank, facts, features)
-            if facts.alternate_label:
-                label = facts.alternate_label
-            elif key in ("growth", "capital_allocation") and any(
-                note.startswith("Full-year observations exclude") for note in facts.notes
-            ):
-                first, *_, last = facts.dates(4)
-                label = label.replace("Three-year ", "").replace("three-year ", "")
-                label = f"{label[:1].upper() + label[1:]} ({first} to {last}, annualized)"
+            knots = margin_scale(facts, knots)
+        if facts.alternate_label:
+            label = facts.alternate_label
+        elif key in ("growth", "capital_allocation") and any(
+            note.startswith("Full-year observations exclude") for note in facts.notes
+        ):
+            first, *_, last = facts.dates(4)
+            label = label.replace("Three-year ", "").replace("three-year ", "")
+            label = f"{label[:1].upper() + label[1:]} ({first} to {last}, annualized)"
         if not _number(value):
             raise Unavailable("Arithmetic falls outside the supported range.")
         if not bank and key == "balance_sheet" and facts.balance_estimated and len({
@@ -397,8 +395,6 @@ def _financial_factor(
         positive=facts.positives, negative=facts.negatives, unavailable=[reason] if score is None else [],
         inputs=shown_inputs, evidence=evidence, calculation_ids=calculations,
     )  # fmt: skip
-    if measurement:
-        factor["measurement"] = measurement
     return FinancialFactor(
         **factor, grade=_summary([factor], allowed=route_name != "research_only" or key in ROUTE_NEUTRAL)
     )

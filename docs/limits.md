@@ -54,7 +54,7 @@ Deposit-taking banks use a method based on common book value and future earnings
 
 Growth, profitability, cash generation and the share count use full fiscal years. Results filed since the last annual report do not count in them, although the balance sheet grade and the valuation use the latest quarter. Profitability is the margin of three fiscal years together, so a recent change in the business shows slowly.
 
-The cash generation grade uses one scale across industries. The scorecard has no separate grade for return on the capital used to run the business.
+Outside general merchandise and food stores, profitability is graded on one scale. Other businesses with thin margins, such as distributors, drugstores and car makers, score low on it even when they are well run for their industry, and businesses that need little capital score high. The cash generation grade uses one scale across industries. The scorecard has no separate grade for return on the capital used to run the business.
 
 ## What the forecasts can miss
 
