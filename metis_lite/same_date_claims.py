@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import TypeVar
 
 from . import figures, filing_inputs, meaning, reader_inventory, scorecard_inputs, xbrl_facts
 from .figures import Row
@@ -623,88 +623,6 @@ def _statement_claims(
     return claims
 
 
-_GROSS_INTEREST = {"us-gaap:InterestExpense", "us-gaap:InterestExpenseNonoperating"}
-_INTEREST_COMPONENTS = {tuple(row) for row in FILING_CONCEPTS["interest_components"]}
-
-
-def _interest_from_net(filing: InlineFiling, facts: dict[meaning.FactKey, Any]) -> list[DatedFact]:
-    net_tag, income_tag = "us-gaap:InterestIncomeExpenseNonoperatingNet", "us-gaap:InvestmentIncomeInterest"
-    incomes = {
-        (f["period_start"], f["period_end"], f["column"]): (f["signed"], _text(node))
-        for node in filing.root.iter() if node.tag.endswith(("}p", "}div", "}tr", "p", "div", "tr"))
-        and re.match(r"Included in Interest .*?\bnet was interest income\b", _text(node), re.I)
-        for f in meaning.row_facts(node, facts) if f["definition"] == income_tag and not f["dimensions"]
-    }  # fmt: skip
-    return [
-        DatedFact(income - f["signed"], "InvestmentIncomeInterest less InterestIncomeExpenseNonoperatingNet",
-                  f["period_end"], f["column"], f"{note} / Net interest income: {f['signed']:g}", start=f["period_start"])
-        for f in facts.values() if f["definition"] == net_tag and not f["dimensions"]
-        and (pair := incomes.get((f["period_start"], f["period_end"], f["column"])))
-        and (income := pair[0]) > f["signed"] and (note := pair[1])
-    ]  # fmt: skip
-
-
-def _reported_interest(filing: InlineFiling, source: FilingSource, cik: int, currency: str) -> list[Row]:
-    """Use one consolidated expense or both operating and finance components from the same dated statement."""
-    facts = meaning.fact_index(f for f in filing.dated_facts(source["period"], currency) if f["period_start"])
-    gross: dict[tuple[str, str], list[DatedFact]] = defaultdict(list)
-    split = {}
-    for table in meaning.table_rows(filing.root):
-        names = {n.get("name") for row in table for n in row.iterfind(".//{*}nonFraction")}
-        income_statement = "us-gaap:IncomeTaxExpenseBenefit" in names and names & {
-            "us-gaap:NetIncomeLoss",
-            "us-gaap:ProfitLoss",
-        }
-        paired: dict[tuple[str, str], list[DatedFact]] = defaultdict(list)
-        for row in filter(len, table):
-            label = _text(row[0]).casefold()
-            for f in meaning.row_facts(row, facts):
-                name = f["definition"]
-                tag = name.split(":")[-1]
-                members = tuple(v.split(":")[-1] for v in f["dimensions"].values())
-                if label == "interest expense" and income_statement and name in _GROSS_INTEREST and not members:
-                    group = gross
-                elif (label, tag, *members) in _INTEREST_COMPONENTS:
-                    group = paired
-                else:
-                    continue
-                start, end = f["period_start"], f["period_end"]
-                group[start, end].append(
-                    DatedFact(abs(f["signed"]), tag, end, f["column"], _row_text(row), start=start)
-                )
-        split.update({p: parts for p, parts in paired.items() if len(parts) == len({f.tag for f in parts}) == 2})
-    candidates = {
-        period: claim
-        for period, parts in (split or gross).items()
-        if (split or len({f.value for f in parts}) == 1)
-        and (claim := _claim(parts if split else parts[:1], "statement_interest", source, cik, currency))
-    }
-    for fact in _interest_from_net(filing, facts):
-        if claim := _claim([fact], "statement_interest", source, cik, currency):
-            candidates.setdefault((fact.start, fact.date), claim)
-    return [
-        candidates[min(p for p in candidates if p[1] == end)] for end in dict.fromkeys(day for _, day in candidates)
-    ]
-
-
-def _consolidated_pretax(document: InlineFiling, source: FilingSource, cik: int, currency: str) -> Iterator[Row]:
-    tags = (
-        "us-gaap:ProfitLoss",
-        "us-gaap:IncomeTaxExpenseBenefitContinuingOperationsDiscontinuedOperationsExtraordinaryItems",
-    )
-    periods: dict[tuple[str, str], dict[str, dict[float, DatedFact]]] = defaultdict(lambda: defaultdict(dict))
-    for f in document.dated_facts(source["period"], currency):
-        start, end, tag = f["period_start"], f["period_end"], f["definition"]
-        if tag not in tags or f["dimensions"] or not 349 <= xbrl_facts.period_days(start, end) <= 379:
-            continue
-        citation = f["row_text"] or f["printed"]
-        periods[start, end][tag][f["signed"]] = DatedFact(f["signed"], tag, end, f["column"], citation, start=start)
-    for rows in periods.values():
-        parts = [next(iter(rows[tag].values())) for tag in tags if len(rows[tag]) == 1]
-        if len(parts) == len(tags) and (claim := _claim(parts, "statement_consolidated_pretax", source, cik, currency)):
-            yield claim
-
-
 def _saved_statements(
     run: Path, cache: Path, company: Row, cik: int
 ) -> Iterator[tuple[FilingSource, str | None, InlineFiling | None]]:
@@ -773,12 +691,12 @@ def apply_report(run: Path, cache: Path, company: Row, items: list[Row]) -> None
         last_funding = max((day for day in funded if day <= end), default="")
         claims = _statement_claims(document, excerpt, cik, currency, bank, saved, last_funding)
         if not bank:
-            from .filing_recovery import primary_observations, save_report_rows
+            from .filing_recovery import consolidated_pretax, primary_observations, reported_interest, save_report_rows
 
             observations = primary_observations(document, source, saved or "", currency, fiscal_ends=fiscal_ends)
             save_report_rows(observations, source, run, items, primary=True)
-            claims.extend(_reported_interest(document, excerpt, cik, currency))
-            claims.extend(_consolidated_pretax(document, excerpt, cik, currency))
+            claims.extend(reported_interest(document, excerpt, cik, currency))
+            claims.extend(consolidated_pretax(document, excerpt, cik, currency))
             if lease_zero:
                 zero = DatedFact(0, _LEASE_ZERO, end, "saved filings", "no finance lease facts in the saved filings")
                 if claim := _claim([zero], "finance_lease_total", excerpt, cik, currency):

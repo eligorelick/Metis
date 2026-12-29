@@ -7,10 +7,10 @@ from test_scorecard import COMPANY, factors, fig
 from metis_lite.binding import _bridge_amount
 from metis_lite.figures import Calc
 from metis_lite.filing_inputs import cache_path
+from metis_lite.filing_recovery import reported_interest
 from metis_lite.market_metrics import cost_of_capital
 from metis_lite.same_date_claims import (
     BASES,
-    _reported_interest,
     _saved_statements,
     _statement_claims,
     apply_report,
@@ -96,7 +96,7 @@ def test_gross_interest_from_part_of_net_interest_disclosure():
        contextRef="p" unitRef="u">50</nonFraction></td></tr></table><p>Included in Interest (income) expense, net was
        interest income related to the Company's investment portfolio of $<nonFraction name="us-gaap:InvestmentIncomeInterest"
        contextRef="p" unitRef="u">278</nonFraction> million.</p></html>"""
-    (claim,) = _reported_interest(InlineFiling(raw.encode(), 320187), source, 320187, "USD")
+    (claim,) = reported_interest(InlineFiling(raw.encode(), 320187), source, 320187, "USD")
     assert claim["number"] == 228
     assert "InvestmentIncomeInterest" in claim["context"]
 
