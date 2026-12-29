@@ -85,6 +85,37 @@ def test_a_report_without_values_does_not_warn_that_its_values_are_too_high(valu
     assert not any("acquired sales" in line for line in report._report_limits(run))
 
 
+def _message(node):
+    """The text of a constant or formatted message, with a sample date in place of each value."""
+    if isinstance(node, ast.JoinedStr):
+        return "".join(str(part.value) if isinstance(part, ast.Constant) else "2025-12-31" for part in node.values)
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
+
+
+def test_every_reason_the_code_gives_for_a_blank_grade_reaches_the_reader():
+    """A rule that withholds a grade must not be reported as missing information."""
+    generic = report_presentation._plain_reason(["No reader wording exists for this."], grade=False)
+    limits = report_presentation._LABELS["method_limits"].values()
+    reasons = [scenario_model.OUT_OF_ORDER, *limits]
+    for module in Path(scorecard.__file__).parent.glob("*.py"):
+        for node in ast.walk(ast.parse(module.read_text(encoding="utf-8"))):
+            named = isinstance(node, ast.Call) and getattr(node.func, "id", "") in ("Unavailable", "MarketError")
+            reasons += [text for text in map(_message, node.args[:1]) if text] if named else []
+    assert len(reasons) > 40
+    assert [r for r in reasons if report_presentation._plain_reason([r], grade=False) == generic] == []
+    for limit in limits:  # a method limit is shown as written, in the valuation and beside its grade
+        assert report_presentation._plain_reason([limit]) == limit
+
+
+def test_a_missing_outer_case_is_listed_beside_visible_values():
+    why = "Bear case unavailable. The operating margin leaves no positive terminal cash flow."
+    run = dict(company=dict(as_of="2026-12-02"), scorecard=dict(market=dict(valuation=dict(status="graded"))),
+               valuation=dict(schema_version="m4", scenarios={"base": {}}, case_problems=dict(lower=why)))  # fmt: skip
+    assert report._report_limits(run).count(why) == 1
+    run["scorecard"]["market"]["valuation"] = dict(status="unavailable", unavailable=["No rate.", why])
+    assert report._report_limits(run).count(why) == 1
+
+
 def test_every_saved_message_is_filled_with_the_names_it_uses():
     """The type checker sees a wrong name in an f-string, but not in a message kept in a data file."""
     checked = []

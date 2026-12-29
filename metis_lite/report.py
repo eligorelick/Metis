@@ -640,9 +640,13 @@ def _report_limits(run: Row) -> list[str]:
     letter = score.get("market", {}).get("valuation", {})
     bought = any(f["id"] == "growth" and BOUGHT_GROWTH in f.get("unavailable", []) for f in score.get("factors", []))
     if run["valuation"].get("scenarios"):  # without values there is nothing to qualify
-        if letter.get("status") != "graded":  # the values are hidden with it
-            limits.extend(esc(reason) for reason in letter.get("unavailable", []))
-        elif bought:
+        hidden = letter.get("status") != "graded"  # the values are hidden with the letter
+        reasons = [
+            *(letter.get("unavailable", []) if hidden else []),
+            *run["valuation"].get("case_problems", {}).values(),
+        ]
+        limits.extend(map(esc, dict.fromkeys(reasons)))
+        if bought and not hidden:
             limits.append(REPORT_LABELS["bought_growth"])
     for missing in run.get("missing", []):
         if missing.startswith("a comparison table"):
@@ -763,9 +767,7 @@ def build(run: Row) -> str:
 <div class="narrative">
 <p class="notice">{narrative_notice} Forecasts and the valuation range depend on assumptions.</p>
 {('<p class="note"><strong>Partial report.</strong> ' + esc(run.get("partial_reason", "")) + ' See <a href="#limits">Limits of this report</a>.</p>') if run.get("integrity") == "partial" else ""}
-<p class="note tapnote">Select a linked figure or sentence to see its sources and calculations. Tags: Verified, confirmed
-by a second independent reading; Calculated, worked out from filed figures; Estimated, rests on an approximation;
-Located by AI, found in the filing by an AI reader and checked. Untagged figures are as filed.</p>
+<p class="note tapnote">Select a linked figure or sentence to see its sources and calculations. {REPORT_LABELS["tag_legend"]}</p>
 {"".join(_narrative(run, sections))}
 <h2 id="model">Grades and valuation model</h2>{lead}
 <h2 id="limits">Limits of this report</h2><ul>{"".join(f"<li>{x}</li>" for x in limits)}</ul>

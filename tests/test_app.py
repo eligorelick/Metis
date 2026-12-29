@@ -316,6 +316,28 @@ def test_partial_reason_prioritizes_the_missing_rate_over_dependent_forecasts() 
     )
 
 
+def test_a_missing_outer_case_is_not_called_a_missing_valuation() -> None:
+    why = "Bear case unavailable. The operating margin leaves no positive terminal cash flow."
+    missing = ["valuation range computed in three scenarios"]
+    valuation = {"scenarios": {"base": {}, "upper": {}}, "case_problems": {"lower": why}, "problems": []}
+    assert partial_reason(missing, valuation) == why
+    assert partial_reason(missing, {**valuation, "scenarios": {}}) == "Valuation range unavailable."
+
+
+def test_the_report_list_gives_the_same_partial_reason_as_the_report(tmp_path: Path, app: app_mod.App) -> None:
+    why = "Bear case unavailable. The operating margin leaves no positive terminal cash flow."
+    saved = tmp_path / "EXM-2026-11-17"
+    shutil.copytree(app.runs_root / saved.name, saved)
+    files = {"valuation.json": {"scenarios": {"base": {}}, "case_problems": {"lower": why}, "problems": []},
+             "publication.json": {"state": "partial", "file": "EXM-report.html",
+                                  "missing_checks": ["valuation range computed in three scenarios"]}}  # fmt: skip
+    for name, value in files.items():
+        (saved / name).write_text(json.dumps(value), encoding="utf-8")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(app_mod.pipeline, "publication", lambda run: ("partial", saved / "EXM-report.html"))
+        assert app._state(saved)[0]["reason"] == why
+
+
 @pytest.mark.parametrize(
     ("state", "label"),
     [
@@ -353,7 +375,8 @@ def test_saved_report_states(tmp_path: Path, app: app_mod.App, browser: Any, sta
             entry = page.get_by_role("link", name=f"Example Widgets Corp, {label}")
             if state == "partial":
                 sync_api.expect(entry).to_contain_text("Valuation range unavailable.")
-                sync_api.expect(entry).to_have_accessible_description("Valuation range unavailable.")
+                why = "Valuation range unavailable. Missing evidence for reinvestment per dollar of added sales."
+                sync_api.expect(entry).to_have_accessible_description(why)
             entry.press("Enter")
             if state in ("tampered", "inconsistent"):
                 sync_api.expect(page.get_by_role("status").filter(has_text=label)).to_be_visible()

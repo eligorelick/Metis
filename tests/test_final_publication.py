@@ -4,6 +4,7 @@ from contextlib import closing
 import pytest
 
 from metis_lite import pipeline, report, scorecard, sec, writer
+from metis_lite.reference_data import REPORT_LABELS
 
 CHECK = "every written sentence was read by the checker against what it cites"
 
@@ -145,7 +146,7 @@ def test_final_uses_the_rendered_report(tmp_path, monkeypatch, case):
         "calcs": [],
         "figures": [],
         "sources": sources,
-        "valuation": {"research_only": "This issuer has no eligible valuation method."},
+        "valuation": {"research_only": REPORT_LABELS["method_limits"]["insurer"]},
         "scorecard": card,
         "review": review,
         "claims": [claim],
@@ -234,7 +235,7 @@ def test_final_uses_the_rendered_report(tmp_path, monkeypatch, case):
             assert "latest fiscal year ended 2026-01-31" in page
             assert "latest fiscal year ended 2026-08-30" not in page
         assert "Report integrity: Final." in page
-        assert "Grade withheld" in page and "This issuer has no eligible valuation method." in page
+        assert "Grade withheld" in page and REPORT_LABELS["method_limits"]["insurer"] in page
         appendix = page.split('<h2 id="appendix">', 1)[1]
         assert "research claims checked" in appendix and "agent runs took" in appendix
         assert "Private rejected draft" not in page

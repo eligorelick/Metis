@@ -19,13 +19,8 @@ from .source_records import SourceIndex
 from .text import numbers_in, passage_found
 
 SECTIONS: list[tuple[str, str]] = list(REPORT_LABELS["sections"].items())
-BANNED = re.compile(
-    r"\b(buy|sell|hold|outperform|underperform|overweight|underweight)\s+(rating|recommendation)\b|price target|"
-    r"\bundervalued\b|\bovervalued\b|\brecommend|\bshould\b|\binvestors (should|may want|could)\b|\bwe\b|\bour\b|"
-    r"\byou\b|\byour\b|\bupside\b|\bdownside\b|\bfair value (of|per) (the )?(stock|shares?)\b|\bintrinsic value\b|"
-    r"\bcheap\b|\bexpensive\b|\bover(?:sold|bought)\b|\bbreak ?outs?\b|\b(?:golden|death) cross|\b(?:support|resistance) (?:level|line|zone)",
-    re.I,
-)
+WORDING: dict[str, str] = REPORT_LABELS["wording_patterns"]
+BANNED = re.compile(WORDING["banned"], re.I)  # advice and dealing words
 
 
 VALUE_CALCS = ("calc:value_per_share_", "calc:implied_")
@@ -114,15 +109,10 @@ def _iso_day(value: Any) -> str:
         return ""
 
 
-SCALE_WORDS = {"thousand": 1e3, "thousands": 1e3, "million": 1e6, "millions": 1e6, "billion": 1e9,
-               "billions": 1e9, "trillion": 1e12, "trillions": 1e12}  # fmt: skip
+SCALES = {"thousand": 1e3, "million": 1e6, "billion": 1e9, "trillion": 1e12}
+SCALE_WORDS = {word + end: value for word, value in SCALES.items() for end in ("", "s")}
 MISSING = "not found in the sources"
-SPELLED_AMOUNT = re.compile(
-    r"\b(?:half|double[ds]?|triple[ds]?|twice|threefold|"
-    r"(?:a|one|two|three|four|five|six|seven|eight|nine|ten|zero|[a-z]+teen|[a-z]+ty)"
-    r"[- ]+(?:hundred|thousand|million|billion|trillion|percent|per cent|dollars|euros|shares))\b",
-    re.I,
-)
+SPELLED_AMOUNT = re.compile(WORDING["spelled_amount"], re.I)
 
 
 def _large_amounts(text: str) -> set[float]:
@@ -137,8 +127,7 @@ def quantitative(text: str) -> bool:
     return bool(numbers_in(text) or SPELLED_AMOUNT.search(text))
 
 
-LABEL_SKIP = {"a", "an", "and", "at", "by", "for", "from", "in", "of", "on", "or", "per", "the", "to", "vs", "with",
-              "total", "fy", "fiscal", "year", "years"}  # fmt: skip
+LABEL_SKIP = set(REPORT_LABELS["label_skip"].split())
 BLANK_CELL = re.compile(
     rf"({MISSING}|not (given|reported|disclosed|available|stated|applicable)|n\.?/?a\.?|none|[-\u2013\u2014]+)?", re.I
 )
@@ -195,19 +184,21 @@ def drop_repeats(sec: dict[str, Any], dropped: list[dict[str, str]]) -> None:
         para["sentences"] = [x for x in para["sentences"] if id(x) not in gone]
 
 
-def check_heading(text: str) -> str:
-    """Table titles and column headings: no advice wording and no numbers other than years and dates."""
+# "GLP-1", "5G", "Level 3" and "737 MAX" are names; "47%", "$812 million" and "340 stores" are not.
+NAMED = re.compile(WORDING["named"])
+
+
+def check_heading(text: str, known: str = "") -> str:
+    """Refuse advice wording, and any number other than a year, a date or a name found in ``known`` evidence."""
     if BANNED.search(text):
         return "banned wording in a table heading"
     rest = re.sub(r"\b(?:(?:10-K|10-Q|8-K)(?:/A)?|(?:Q[1-4] )?(?:19|20)\d\d)\b", "", DATE_TOKEN.sub("", text))
     rest = re.sub(rf"\b(?:{MONTH})\.? \d{{1,2}}\b", "", rest, flags=re.I)  # "fiscal years ended December 31"
+    rest = NAMED.sub(lambda m: "" if m[0].casefold() in known else m[0], rest)
     return "a number in a table heading" if re.search(r"\d", rest) else ""
 
 
-GRADE_WORDING = re.compile(
-    r"(?i:\b(?:grade[ds]?|score[ds]?|rating|rated|marks?)\s+(?:(?:of|at|is|was|as|an?)\s+)*)"
-    r"[A-F][+-]?(?=$|[.,;:)])|\b[A-F][+-]?\s+(?i:grade|rating|score)\b",
-)
+GRADE_WORDING = re.compile(WORDING["grade_wording"])
 CASE_WORDING = re.compile(r"\b(lower|base|upper|bear|bull) (?:-\s*)?(?:case|scenario)\b", re.I)
 CASE_ALIASES = {"bear": "lower", "bull": "upper"}
 
@@ -360,6 +351,10 @@ def _check_bound_numbers(remaining: str, evidence: list[dict[str, Any]]) -> str:
     filed = " ".join(i["quoted_passage"] + " " + i["text"] for i in evidence if i.get("quoted_passage")).lower()
     years.update(bare_year.findall(filed))
     rest = bare_year.sub(lambda m: " " if m[0] in years else m[0], rest)
+    # $4,500 million may be restated as $4.5 billion, with its sign. A figure shown to the writer is copied as shown.
+    typed = {_scaled(m)[1] for item in evidence for d in _displays(item) for m in AMOUNT_RE.finditer(d)}
+    printed = {a for m in AMOUNT_RE.finditer(filed) if 1e6 <= (a := _scaled(m)[:3])[1] not in typed}
+    rest = AMOUNT_RE.sub(lambda m: " " if _scaled(m)[:3] in printed else m[0], rest)
     left, spelled = numbers_in(rest), [m[0].lower() for m in SPELLED_AMOUNT.finditer(rest)]
     if not left and not spelled:
         return ""
@@ -379,6 +374,7 @@ def cell_where(table: dict[str, Any], row: dict[str, Any], i: int) -> str:
 
 
 HEADING = "paragraph heading"
+FIXED_ROWS: list[str] = REPORT_LABELS["fixed_rows"]  # labels the instructions dictate, which state no fact
 
 
 def _paragraphs(sec: dict[str, Any]) -> Iterator[tuple[list[Any], dict[str, Any]]]:
@@ -398,8 +394,17 @@ def _units(sec: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any], str]]:
     for table in sec.get("tables", []):
         for row in table["rows"]:
             for i, cell in enumerate(row["cells"]):
-                if cell["cites"] or cell["text"] != MISSING:
+                if (cell["cites"] or cell["text"] != MISSING) and (i or cell["text"] not in FIXED_ROWS):
                     yield "cell", cell, cell_where(table, row, i)
+
+
+def bad_headings(table: dict[str, Any], ev: dict[str, Any]) -> Iterator[tuple[list[Any], str, str]]:
+    """Yield the path, text and fault of each table title or column heading that cannot be printed."""
+    cited = {c for row in table["rows"] for cell in row["cells"] for c in cell["cites"] if c in ev}
+    known = " ".join(f"{ev[c]['text']} {ev[c].get('quoted_passage', '')}" for c in cited).casefold()
+    for i, text in enumerate([table["title"], *table["columns"]]):
+        if why := check_heading(text, known):
+            yield ["columns", i - 1] if i else ["title"], text, why
 
 
 def unit_key(x: dict[str, Any], where: str = "") -> str:
@@ -457,41 +462,44 @@ class _DraftCheck:
         refs = list(dict.fromkeys(c for cell in row["cells"] for c in cell["cites"] if c in self.ev))
         context = [*self.names, *(self.ev[c].get("label_text", self.ev[c]["text"]) for c in refs)]
         bound_row = any(map(self._bound_cell, row["cells"][1:]))
+        fixed = bool(row["cells"]) and row["cells"][0]["text"] in FIXED_ROWS
         for i, cell in enumerate(row["cells"]):
             if not cell["cites"] and i and BLANK_CELL.fullmatch(cell["text"].strip()):
                 cell = {"text": MISSING, "cites": []}
-            label_is_bound = i == 0 and bound_row and not cell["cites"] and not BANNED.search(cell["text"])
+            label_is_bound = i == 0 and (fixed or bound_row and not cell["cites"] and not BANNED.search(cell["text"]))
             why = "" if label_is_bound else check_sentence(cell, self.ev, True, context if i == 0 else None)
             if not why and i == 0 and not cell["cites"]:
                 cell = {**cell, "cites": refs}
-                why = "" if refs else "cites nothing"
-            why = why or _review_reason(self.verdicts, cell, cell_where(table, row, i))
+                why = "" if refs or fixed else "cites nothing"
+            if i or not fixed:
+                why = why or _review_reason(self.verdicts, cell, cell_where(table, row, i))
             if why:
                 self.dropped.append({"section": section, "text": cell["text"], "reason": "table cell " + why})
                 if i == 0:
                     reason = "table row removed: its label did not pass"
-                    self.dropped.append({"section": section, "text": cell["text"], "reason": reason})
+                    self.dropped.append({"section": section, "text": cell["text"], "reason": reason, "why": why})
                     return False
                 row["cells"][i] = {"text": MISSING, "cites": [], "failed": True}
             else:
                 row["cells"][i] = {**cell, "text": style_amounts(cell["text"])}
         cells = row["cells"]
-        return bool(cells) and (len(cells) == 1 or any(c["text"] != MISSING for c in cells[1:]))
+        return bool(cells) and (fixed or len(cells) == 1 or any(c["text"] != MISSING for c in cells[1:]))
 
     def _check_tables(self, sec: dict[str, Any]) -> None:
         for table in sec["tables"]:
             title = table["title"]
-            if bad := next(filter(None, map(check_heading, [title, *table["columns"]])), ""):
-                self.dropped.append({"section": sec["key"], "text": title, "reason": "table " + bad})
+            if bad := next(bad_headings(table, self.ev), None):
+                self.dropped.append({"section": sec["key"], "text": bad[1], "reason": "table " + bad[2]})
                 table["rows"] = []
                 continue
             retained = []
             bound_columns = set()
             for row in table["rows"]:
+                written = [cell["text"] for cell in row["cells"]]  # a restyled amount is no longer the filed text
                 if not self._check_row(table, row, sec["key"]):
                     continue
                 cells = row["cells"]
-                bound = {i for i, cell in enumerate(cells) if self._bound_cell(cell)}
+                bound = {i for i, cell in enumerate(cells) if self._bound_cell({**cell, "text": written[i]})}
                 if quantitative(cells[0]["text"]) and not bound - {0}:
                     continue
                 retained.append(row)
@@ -525,10 +533,17 @@ def check_report(draft: dict[str, Any], ev: dict[str, dict[str, Any]], names: tu
 
 
 AMOUNT_RE = re.compile(
-    r"([$\u20ac\u00a3]\s?)(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*(thousand|million|billion)s?\b"
+    r"([$\u20ac\u00a3]\s?)(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?:\s*(thousand|million|billion|trillion)s?)?\b"
     r"|(?<![\w.$,])(?P<count>\d{1,3}(?:,\d{3})+)\s*thousand\b",
     re.I,
 )
+
+
+def _scaled(m: re.Match[str]) -> tuple[str, Decimal, bool, str]:
+    """Read a printed amount as its currency, full value, whether a minus sign or bracket precedes it, and scale."""
+    currency, digits, scale = m.group(1, 2, 3) if m[1] else ("", m["count"], "thousand")
+    word, below = (scale or "").lower(), re.search(r"[-\u2212\u2013(]\s?$", m.string[: m.start()])
+    return currency.strip(), Decimal(digits.replace(",", "")) * Decimal(SCALE_WORDS.get(word, 1)), bool(below), word
 
 
 def style_amounts(text: str) -> str:
@@ -537,11 +552,10 @@ def style_amounts(text: str) -> str:
 
     def one(m: re.Match[str]) -> str:
         """Restate a single scaled amount in the largest scale it reaches."""
-        currency, digits, scale = m.group(1, 2, 3) if m[1] else ("", m["count"], "thousand")
-        value = Decimal(digits.replace(",", "")) * Decimal(SCALE_WORDS[scale.lower()])
+        currency, value, _, scale = _scaled(m)
         word = next((word for word in ("trillion", "billion", "million") if value >= Decimal(SCALE_WORDS[word])), "")
-        if not word or word == scale.lower().removesuffix("s"):
+        if not word or scale in ("", word):
             return m[0]
-        return f"{currency.strip()}{(value / Decimal(SCALE_WORDS[word])).normalize():,f} {word}"
+        return f"{currency}{(value / Decimal(SCALE_WORDS[word])).normalize():,f} {word}"
 
     return AMOUNT_RE.sub(one, text)

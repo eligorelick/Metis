@@ -100,9 +100,8 @@ def review(run_dir: Path, company: dict[str, Any], kept: list[dict[str, Any]], c
         """Fill missing verdicts for this draft and return whether all requested checks finished."""
         clean, _ = writer.check_report(candidate, ev, names)
         jobs = writer.bound_review_jobs(clean, ev, sources, f"{digest}:{tag}", rules)
-        # A repaired paragraph gives its heading other evidence, so that heading needs its own answer.
-        wanted = [j for j in jobs if proposed is None or j["unit"] in proposed
-                  or "\nParagraph heading: " in j["block"] and j["unit"] not in verdicts]  # fmt: skip
+        # A repair gives its paragraph's heading other evidence and its row's cells another label: judge those too.
+        wanted = [j for j in jobs if proposed is None or j["unit"] in proposed or j["unit"] not in verdicts]
         pending = [j for j in wanted if verdicts.get(j["unit"], {}).get("verdict") != "supported"]
         if missing := [j for j in pending if j["key"] not in cache]:
             verify.judge(run_dir / "check", missing, rules, header, cache, cache_file, log, record, tag=tag)
@@ -120,9 +119,9 @@ def review(run_dir: Path, company: dict[str, Any], kept: list[dict[str, Any]], c
             _write(out, {"draft_sha": digest, "version": REVIEW_VERSION, "complete": False})
         if not judge(draft, initial["verdicts"], "sentences"):
             return False
-    baseline, _ = writer.check_report(draft, ev, names, initial)
+    baseline, dropped = writer.check_report(draft, ev, names, initial)
     if not resuming_patch:
-        targets = writer.repair_targets(draft, baseline, ev, initial)
+        targets = writer.repair_targets(draft, baseline, ev, initial, dropped)
         repairs: dict[str, Any] | None = {}
         if targets:
             context = writer.task(company, kept, calcs, val, sources, rivals, judgments=judgments, bound=ev)

@@ -26,10 +26,7 @@ _T = TypeVar("_T")
 NONCURRENT_MARKETABLE_TAGS = {"AvailableForSaleSecuritiesDebtSecuritiesNoncurrent", "MarketableSecuritiesNoncurrent"}
 _INVESTMENT_TAGS = set(FILING_CONCEPTS["investment_tags"])
 _PREFERRED_TAGS = set(FILING_CONCEPTS["preferred_tags"])
-_PREFERRED_LINE = re.compile(
-    r"^(?:(?:non)?redeemable )?(?:series \w+ )?(?:convertible )?(?:preferred|preference) (?:stock|shares|equity)\b",
-    re.I,
-)
+_PREFERRED_LINE = re.compile(FILING_CONCEPTS["patterns"]["preferred_line"], re.I)
 
 
 FilingInput = bytes | InlineFiling
@@ -254,9 +251,7 @@ _ZERO_LINES = {
 }  # fmt: skip
 _CAPACITY = re.compile(r"Availab|Un(?:used|drawn|utilized|amortized)|Capacity|Commitment|Expir|Covenant|Maximum|Dividends|Waiver|TextBlock|Threshold|FairValue|Maturities|IssuanceCosts", re.I)  # fmt: skip
 _PARENT = {"StockholdersEquity", "EquityAttributableToOwnersOfParent"}
-_PARENT_COMPONENT = re.compile(
-    r"CommonStock|(?:Convertible)?PreferredStock|AdditionalPaidInCapital|RetainedEarnings|AccumulatedOtherComprehensive|TreasuryStock"
-)
+_PARENT_COMPONENT = re.compile(FILING_CONCEPTS["patterns"]["parent_component"])
 _EQUITY = {"Equity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"}
 _TEMPORARY = set(FILING_CONCEPTS["temporary_equity_tags"])
 _TOTAL = "LiabilitiesAndStockholdersEquity"
@@ -421,10 +416,7 @@ def _instrument_debt(filing: InlineFiling, facts: FactIndex, statement: Statemen
 
 
 _FUNDED = re.compile(r"(?:drawn|borrowed|owed)\s+\$\s*[1-9]|\$\s*[1-9][\d,.]*(?:\s+(?:million|billion))?\s+(?:(?:was|were)\s+)?(?:drawn|(?:in )?outstanding|owed|in borrowings)\b", re.I)  # fmt: skip
-_UNDRAWN = re.compile(
-    r"\bno (?:amounts outstanding|outstanding (?:debt|borrowings)|borrowings)\b|\bamounts outstanding under .{0,250}\bwere zero\b",
-    re.I,
-)
+_UNDRAWN = re.compile(FILING_CONCEPTS["patterns"]["undrawn"], re.I)
 
 
 def _presentation_claims(

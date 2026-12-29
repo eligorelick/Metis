@@ -1841,7 +1841,7 @@ def test_utility_method_boundary_preserves_other_scores(tmp_path, ticker, sic):
         return
     evidence = {}
     page = report_presentation.case_block(valuation, evidence)
-    assert "This type of company needs a different grading method." in page
+    assert report_presentation.esc(valuation["research_only"]) in page  # the limit itself, not a general sentence
     assert evidence["report:scenarios"]["text"] == valuation["research_only"]
     assert not valuation["scenarios"]
     result = build(company, rows, [], valuation=valuation, market_history=weekly_prices(company))

@@ -32,22 +32,10 @@ CASH_FLOW = {
 }  # fmt: skip
 COMPONENTS = FILING_CONCEPTS["components"]
 LABELS = {**figures.METRICS, **FILING_CONCEPTS["labels"]}
-_STATEMENT = re.compile(
-    r"^(?:(?:unaudited|condensed|consolidated|combined|interim|comparative|the)\s+)*"
-    r"(?:balance sheets?|statements? of (?:financial position|operations|income|earnings|cash flows?|"
-    r"equity|changes in equity|stockholders|shareholders|comprehensive))\b",
-    re.I,
-)
-_NOTE = re.compile(
-    r"^(?:notes to .*financial statements|note\s+\d{1,2}[a-z]?\b|\(?\d{1,2}[a-z]?\)?[.:-]?\s*[A-Z])", re.I
-)
-_DEBT = re.compile(
-    r"\b(?:debt|borrowings|financing arrangements|credit facilit(?:y|ies)|leases?|interest expense|segment information)\b",
-    re.I,
-)
-_BANK = re.compile(
-    r"\b(?:regulatory capital|capital adequacy|capital ratios?|credit quality|loans?|charge.offs)\b", re.I
-)
+_STATEMENT = re.compile(FILING_CONCEPTS["patterns"]["statement_heading"], re.I)
+_NOTE = re.compile(FILING_CONCEPTS["patterns"]["note_heading"], re.I)
+_DEBT = re.compile(FILING_CONCEPTS["patterns"]["debt_note"], re.I)
+_BANK = re.compile(FILING_CONCEPTS["patterns"]["bank_note"], re.I)
 _STOP = re.compile(r"^(?:part (?:ii|iii|iv)\b|item [27]\.? management|signatures)", re.I)
 _PERIOD_TAGS = set(FILING_CONCEPTS["reader_period_tags"])
 

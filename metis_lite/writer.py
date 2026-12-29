@@ -20,6 +20,7 @@ from .narrative_checks import (
     _paragraphs,
     _review_reason,
     _units,
+    bad_headings,
     cell_where,
     check_sentence,
     evidence,
@@ -197,7 +198,7 @@ def bound_review_jobs(report: Row, bound: Row, sources: SourceIndex, digest: str
     return list(jobs.values())
 
 
-def repair_targets(draft: Row, clean: Row, ev: Row, review: Row) -> list[Row]:
+def repair_targets(draft: Row, clean: Row, ev: Row, review: Row, dropped: list[dict[str, str]]) -> list[Row]:
     """Locate deficiencies in the original draft, using the checked report as the preservation baseline."""
     baseline = {s["key"]: s for s in clean["sections"]}
     original = {s["key"]: s for s in draft["sections"]}
@@ -227,14 +228,20 @@ def repair_targets(draft: Row, clean: Row, ev: Row, review: Row) -> list[Row]:
                 add("sentence", [*path, "sentences", i], sentences[i], reason, heading=para.get("heading", ""))
         if key == "competitors":
             continue
+        labels = {d["text"]: d["why"] for d in dropped if "why" in d and d["section"] == key}
         for t, table in enumerate(sec.get("tables", [])):
-            for r, row in enumerate(table["rows"]):
-                for i, cell in enumerate(row["cells"][1:], start=1):
+            faults = list(bad_headings(table, ev))  # the table goes with its heading, whatever its cells say
+            for path, text, reason in faults:
+                add("heading", ["tables", t, *path], text, reason, columns=table["columns"])
+            for r, row in enumerate([] if faults else table["rows"]):
+                for i, cell in enumerate(row["cells"]):
                     where = cell_where(table, row, i)
-                    if _display_key(cell, where) in rendered and not _review_reason(verdicts, cell, where):
+                    reason = check_sentence(cell, ev) or _review_reason(verdicts, cell, where)
+                    if i == 0:  # a sound cell is left alone when only its row's label failed
+                        reason = labels.get(cell["text"], "")
+                    if not reason:
                         continue
-                    reason = "The cell did not survive checking."
-                    if not cell["cites"] and BLANK_CELL.fullmatch(cell["text"].strip()):  # the writer abstained
+                    if i and not cell["cites"] and BLANK_CELL.fullmatch(cell["text"].strip()):  # the writer abstained
                         reason = "Fill only if verified evidence supplies this exact value."
                     add("cell", ["tables", t, "rows", r, "cells", i], cell, reason, where=where, row=row["cells"])
     return sorted(targets, key=lambda target: target["kind"] not in ("ending", "paragraph"))
@@ -251,6 +258,8 @@ def apply_repairs(draft: Row, baseline: Row, targets: list[Row], repairs: Row) -
     proposed: set[str] = set()
     for target in targets:
         fragment = repairs.get(target["id"])
+        if fragment and target["kind"] == "heading" and fragment["heading"]:  # the new wording may come in either field
+            fragment = {**fragment, "sentences": [{"text": fragment["heading"], "cites": []}]}
         if not fragment or not fragment["sentences"]:
             continue
         key = target["section"]
@@ -267,6 +276,8 @@ def apply_repairs(draft: Row, baseline: Row, targets: list[Row], repairs: Row) -
             continue
         else:
             value = fragment["sentences"][0]
+        if target["kind"] == "heading":
+            value = value["text"]
         if target["kind"] == "cell" and (not value["cites"] or BLANK_CELL.fullmatch(value["text"].strip())):
             continue
         proposed.update(_display_key(x, target.get("where", "")) for x in fragment["sentences"])

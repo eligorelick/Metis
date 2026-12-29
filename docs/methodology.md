@@ -6,7 +6,7 @@ Métis starts with company filings from the U.S. Securities and Exchange Commiss
 
 AI models write the report. A separate check compares written claims with their sources. The report links to the evidence so readers can check it themselves.
 
-The app labels a report **Completed** when all required checks pass and no required coverage is missing. A **Partial** report identifies a gap, such as an unsupported valuation or too few verified competitors. The count of claims kept measures how many research claims passed review. A high count cannot replace a missing financial input. The report explains any grades it withholds. The appendix counts draft sentences the app removed. A separate review can still find mistakes in a completed report. [Costco example](results.md#costco)
+The app labels a report **Completed** when all required checks pass and no required coverage is missing. A **Partial** report identifies a gap, such as an unsupported valuation or too few verified competitors. The count of claims kept measures how many research claims passed review. A high count cannot replace a missing financial input. The report explains any grades it withholds. A separate review can still find mistakes in a completed report. [Costco example](results.md#costco)
 
 ### Comparing filings
 

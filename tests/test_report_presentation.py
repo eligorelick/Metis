@@ -499,9 +499,7 @@ def test_a_negative_year_does_not_hide_the_bars_after_it(values: tuple[float, ..
         {"metric": "revenue", "period_type": "fiscal_year", "period_end": end, "value": 100.0 + i, "currency": "USD"}
         for i, end in enumerate(years)
     ]
-    calcs = [
-        {"id": f"free_cash_flow_{end}", "value": v, "unit": "usd"} for end, v in zip(years, values, strict=True)
-    ]
+    calcs = [{"id": f"free_cash_flow_{end}", "value": v, "unit": "usd"} for end, v in zip(years, values, strict=True)]
     for drawing in re.findall(r"<svg.*?</svg>", report.charts(figs, calcs)):
         # A browser drops everything after an attribute value that runs into the closing slash.
         ElementTree.fromstring(drawing)

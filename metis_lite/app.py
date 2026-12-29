@@ -331,7 +331,8 @@ class App:
         cancelled = state == "stopped" and str(status.get("error", "")).startswith("Cancelled.")
         labels = {"verified": "Completed", "partial": "Partial report", "failed": "Integrity failed"}
         label = "In progress" if alive else labels.get(integrity, "Cancelled" if cancelled else "Stopped")
-        reason = partial_reason(marker.get("missing_checks")) if integrity == "partial" and not alive else ""
+        partial = integrity == "partial" and not alive
+        reason = partial_reason(marker.get("missing_checks"), _json(d / "valuation.json")) if partial else ""
         updated = max(_modified(d / name) for name in ("", "app_run.json", "usage.json", "acceptance.json"))
         return {"id": d.name, "ticker": _label(company.get("ticker"), ticker), "name": company_name(company) or ticker,
                 "date": date, "state": state, "label": label, "reason": reason, "claims": len(claims), "kept": kept, "checked": checked,

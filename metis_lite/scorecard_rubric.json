@@ -1,4 +1,5 @@
 {
+  "hypothetical_pattern": "(?:\\b(?:if|whether) (?:we|the company|our auditor|a regulator) (?:were to|were unable to|would)|\\b(?:could|may|might|would) (?:be|have|identify|result in|constitute|lead to)|\\b(?:no|not)(?: identified)? (?:such |any |a )?(?:material weakness(?:es)?|disagreements?|related party transactions?)|\\b(?:do|does|did) not (?:depend|rely))",
   "method": {
     "business_basis": "Observed points over observed weight, given at least four financial factors.",
     "minimum_observed_fundamentals": 4,

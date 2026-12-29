@@ -75,8 +75,11 @@ def partial_reason(missing: object, valuation: Row | None = None) -> str:
     checks = missing if isinstance(missing, list) else []
     key = next((k for k in _REASONS if k in checks), "")
     reason = _REASONS.get(key, "Some required evidence is missing.")
-    problems = (valuation or {}).get("problems")
+    val = valuation or {}
+    problems = val.get("problems")
     if key == "valuation range computed in three scenarios" and isinstance(problems, list):
+        if "base" in val.get("scenarios", {}):  # the value is shown, and only an outer case is missing
+            return " ".join(val.get("case_problems", {}).values()) or reason
         for driver in REPORT_LABELS["driver_requirements"]:
             name = driver.replace("_", " ")
             if any(isinstance(p, str) and p.startswith(f"No evidence supports the {name},") for p in problems):
@@ -300,7 +303,7 @@ def acceptance(run: Row, items: list[Row], ev: Row, html: str) -> dict[str, bool
             {
                 "research-only valuation explains the limitation": bool(val["research_only"])
                 and not val.get("scenarios")
-                and report.esc(val["research_only"]) in html
+                and report.esc(val["research_only"]) in html.partition("<script")[0]
             }
             if val.get("research_only")
             else {"valuation range computed in three scenarios": len(val.get("scenarios", {})) == 3}

@@ -10,6 +10,7 @@ import pytest
 from test_pipeline import make_run
 
 from metis_lite import binding, pipeline, publication, verify, writer
+from metis_lite.reference_data import REPORT_LABELS
 
 
 @pytest.mark.parametrize("record", [None, [], {"id": "web", "url": 3}, {"url": "https://example.org"}])
@@ -311,13 +312,14 @@ def test_reports_progress_from_partial_to_verified(tmp_path: Path) -> None:
     from metis_lite import financial_history
 
     pipeline._write(run / "calcs.json", [asdict(k) for k in financial_history.rival_calcs(pipeline.own_figures(peers, rival=True))])  # fmt: skip
+    limitation = REPORT_LABELS["method_limits"]["utility"]
     company = {
         **pipeline._read(run / "company.json"),
-        "research_only": "Filed coverage only.",
+        "research_only": limitation,
         "market_source": "filing-only",
     }
     pipeline._write(run / "company.json", company)
-    valuation = {"research_only": "Filed coverage only.", "calcs": [], "assumptions": {}, "scenarios": {}}
+    valuation = {"research_only": limitation, "calcs": [], "assumptions": {}, "scenarios": {}}
     pipeline._write(run / "valuation.json", valuation)
     sentence = {"text": passage, "cites": [claim["id"]]}
     meaning = {"text": "These firms give customers alternatives.", "cites": [claim["id"]]}

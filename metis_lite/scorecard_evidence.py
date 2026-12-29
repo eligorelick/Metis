@@ -27,10 +27,7 @@ GUIDES = {key: row["evidence"] + SCORECARD_RUBRIC["finding_rules"][row["family"]
 # No broad one-word triggers (e.g. target, auditor, price, distribution, default).
 TRIGGERS: dict[str, dict[str, str]] = {key: row["triggers"] for key, row in _FACTORS.items()}
 # A localized hypothetical or negation prevents a general warning from becoming a filed adverse event.
-HYPOTHETICAL = re.compile(
-    r"(?:\b(?:if|whether) (?:we|the company|our auditor|a regulator) (?:were to|were unable to|would)|\b(?:could|may|might|would) (?:be|have|identify|result in|constitute|lead to)|\b(?:no|not)(?: identified)? (?:such |any |a )?(?:material weakness(?:es)?|disagreements?|related party transactions?)|\b(?:do|does|did) not (?:depend|rely))",
-    re.I,
-)
+HYPOTHETICAL = re.compile(SCORECARD_RUBRIC["hypothetical_pattern"], re.I)
 ANCHORS = {"adverse": 0, "mixed": 50, "favorable": 100}
 ACTIVE_ADVERSE = "A previously checked adverse finding remains active."
 WORST_ANCHOR = "Worst applicable anchor from the dated findings."

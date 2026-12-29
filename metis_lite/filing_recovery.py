@@ -24,10 +24,8 @@ REPORT_BASES: dict[str, str] = FILING_REFERENCE["report_bases"]
 
 SOURCE_FIELDS = ("url", "accession", "filed")
 LINEAGE_FIELDS = ("definition", "column", "signed", *SOURCE_FIELDS, "period_start", "period_end", "issuer", "unit", "row", "exponent")  # fmt: skip
-PRIMARY_FIELDS = (  # qualifiers carried from a primary statement cell onto its published figure
-    "scope", "share_classes", "common_listings", "eps_equivalent", "consolidated_treasury",
-    "gross_sales", "gross_sales_basis", "unreconciled_excise", "decimals",
-)  # fmt: skip
+# Qualifiers carried from a primary statement cell onto its published figure.
+PRIMARY_FIELDS: list[str] = FILING_CONCEPTS["primary_fields"]
 COMMON_INCOME = "us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic"
 COMMON_INCOME_LABEL = "net income available to common stockholders"
 TAGGED_INCOME = {
@@ -194,9 +192,7 @@ PRIMARY_TAGS = {
 }
 
 
-_EXCISE_TAG = re.compile(
-    r"^(?!.*(?:exclud|except|otherthan).*excise).*(?:excise.*(?:tax|dut)|(?:tax|dut).*excise)", re.I
-)
+_EXCISE_TAG = re.compile(FILING_CONCEPTS["patterns"]["excise_tag"], re.I)
 _EXCISE_ROW = re.compile(r"^(?:less[: ]+)?(?:sales and )?excise (?:tax\w*|dut\w*)\b", re.I)
 _AFTER_SALES = set(FILING_REFERENCE["tags_after_sales"])
 
@@ -251,11 +247,7 @@ def _net_sales(
     return found | unproven
 
 
-_EPS_CLASS = re.compile(
-    r"\b(?:per (equivalent )?class ([A-Z]) (?:common )?shares?|per share of class ([A-Z]) common stock)\b"
-    r"|^class ([A-Z])(?: common (?:stock|shares?))?$",
-    re.I,
-)
+_EPS_CLASS = re.compile(FILING_CONCEPTS["patterns"]["eps_class"], re.I)
 
 
 def _class_eps(

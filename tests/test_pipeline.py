@@ -668,7 +668,7 @@ def test_missing_endings_take_priority_and_explain_each_rejection() -> None:
         }
     }
     clean, _ = writer.check_report(draft, ev, review=review)
-    targets = writer.repair_targets(draft, clean, ev, review)
+    targets = writer.repair_targets(draft, clean, ev, review, [])
     ending = next(target for target in targets if target["kind"] == "ending" and target["section"] == "business")
     sentence = next(target for target in targets if target["kind"] == "sentence")
     assert targets.index(ending) < targets.index(sentence)
