@@ -60,6 +60,12 @@ def test_growth_keeps_its_letter_only_if_it_would_without_every_dollar_paid(file
         assert "would be C instead of B" in factor["reason"]
 
 
+def test_the_report_prints_a_checked_passage_once_under_its_factor():
+    factor = growth(paid("acquisition_payments", LAST, 1), passages=["In May 2025, we acquired Acme."])
+    page = report_presentation.factor_block(factor, {}, {})
+    assert page.count("An acquisition affects revenue comparability.") == 1
+
+
 def test_an_f_stays_and_a_fast_grower_stays_when_purchases_cannot_change_the_letter():
     large = paid("acquisition_payments", LAST, 30)
     assert growth(large, sales=(130, 100, 90, 80))["grade"]["letter"] == "F"
@@ -90,6 +96,11 @@ def test_a_deal_paid_in_shares_needs_their_filed_value_or_its_price():
         (EVERY_DEAL, True),
         ("None of our acquisitions in 2025 had a material effect on earnings, individually or in the aggregate.", True),
         ("The impact of the 2025 business combinations on revenue was immaterial.", True),
+        (
+            "Pro forma results have not been presented because the effects of the 2025 transactions, individually and in "
+            "the aggregate, were not material to our consolidated results of operations.",
+            True,
+        ),  # fmt: skip
         ("The acquisition of Acme was not material to our results of operations.", False),  # speaks for one deal
         ("The results of other acquisitions completed in 2025 were not material.", False),
         ("Excluding Acme, acquisitions did not have a material effect on our results.", False),

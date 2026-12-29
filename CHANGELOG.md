@@ -52,6 +52,7 @@
 - Finance leases with their own balance-sheet lines are always deducted, and leases that a debt line names are not deducted again. Financing obligations count as borrowings. A company whose only mention of finance leases is a combined debt tag no longer gets a possible lease claim worth billions. Finance arms such as Harley-Davidson's, Ford's and GM's are recognized.
 - A company that moved to a new SEC number and has no annual report there yet, such as ExxonMobil, stops with that reason and the date.
 - The test of whether stakes in other companies would change the valuation letter reads the balance-sheet line, or the notes when no line shows them, and states the amount as a minimum. It now covers Alphabet, Amazon and Nvidia.
+- A checked passage is printed once under its factor. When the forecast years use more cash than they bring in, the report says that all of the value comes later instead of printing a share above 100%.
 - Charts draw every bar after a year with a loss, and two dates in the same year get different labels.
 - A table no longer disappears because Métis rewrote an amount in another scale. A refused table heading or row label is named in the repair request instead of the cells under it. The “Next results release” row stays, with a dash when no date is supported.
 - Each rule that withholds a grade or value gives its own reason. When only the bear or bull case is missing, the report and the report list say so instead of calling the whole valuation unavailable.

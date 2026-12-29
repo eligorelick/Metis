@@ -669,7 +669,9 @@ def _cash_flow_checks(val: ScenarioResult, case: str, ev: dict[str, Row]) -> str
         return ""
     enterprise, later, a = row["enterprise_value"], row["pv_terminal"], row["drivers"]
     text = ""
-    if enterprise > 0:
+    if later > enterprise > 0:
+        text = f"<p>{esc(_LABELS['all_value_later'])}</p>"
+    elif enterprise > 0:
         formula = f"100 × terminal PV ({later!r}) ÷ operating value ({row['pv_cash_flows']!r} + {later!r})"
         share = calculated_cell(ev, f"calc:terminal_share_{case}", "Terminal share of operating value",
                                 100 * (later / enterprise), "percent", formula, [ref])  # fmt: skip

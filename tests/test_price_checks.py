@@ -397,6 +397,15 @@ def test_operating_cases_show_terminal_dependence_and_isolate_one_change_at_a_ti
     assert val == before
 
 
+def test_a_share_above_all_of_the_operating_value_is_said_in_words():
+    val, ev = model(bridge=-55), evidence()
+    row = val["scenarios"]["base"]
+    row.update(pv_terminal=2769.6, pv_cash_flows=-2669.6, enterprise_value=100.0)
+    page = report_presentation.case_block(val, ev)
+    assert "2769.6%" not in page and "calc:terminal_share_base" not in ev
+    assert "All of the operating value comes from cash flows after the forecast" in page
+
+
 @pytest.mark.parametrize(
     ("close", "expected"),
     [

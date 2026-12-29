@@ -36,7 +36,7 @@ WRITTEN_AMOUNT = re.compile(r"\$\s*(\d[\d,]*(?:\.\d+)?)\s+(thousand|million|bill
 PAID_IN_SHARES = re.compile(r"\b(?:all-stock|exchange ratio|issu\w+ [^.;]{0,60}\b(?:shares|stock|units))\b", re.I)
 # What a sentence must say to speak for every deal of its year, and what shows that it speaks only for some.
 EVERY_DEAL_SMALL = (
-    r"\b(?:acquisitions|business combinations|acquired businesses)\b",
+    r"\b(?:acquisitions|business combinations|acquired businesses|transactions)\b",
     r"\b(?:not|no|none|neither|nor)\b[^.;]{0,120}\b(?:material|significant)\b|\b(?:immaterial|insignificant)\b",
     r"\b(?:results|revenues?|sales|earnings|financial statements)\b",
 )

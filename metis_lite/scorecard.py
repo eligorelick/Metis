@@ -377,7 +377,6 @@ def _financial_factor(
         label = INDUSTRIAL_BALANCE
     reason = refusal or label + "."
     evidence = [f for kind in scorecard_evidence.FACTOR_FEATURES.get(key, ()) for f in features.get(kind, [])]
-    facts.notes.extend(f["reason"] for f in evidence)
     if score is not None and value is not None and score != 50:
         notes = facts.positives if score > 50 else facts.negatives
         notes.append(f"{label} measured {value:.4g}% and earned {score:.4g} points before weighting.")
