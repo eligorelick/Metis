@@ -2725,3 +2725,65 @@ def test_a_withheld_balance_sheet_names_every_missing_balance():
     rows = [fig("total_assets", YEARS[-1], 1000, stock=True)]
     reason = factors(build(COMPANY, rows, []))["balance_sheet"]["reason"]
     assert "cash and current liquid investments and carrying borrowings could not be established" in reason
+
+
+FINED = [
+    "In 2021 the regulator imposed a fine of €746 million and corresponding practice revisions.",
+    "In September 2025, the tribunal affirmed the decision but reduced the fine to €752 million.",
+    "The Commission imposed a €4.3 billion fine and directed the termination of the conduct at issue.",
+    "In March 2025, the subsidiary paid $59 million for an administrative fine assessed for delays.",
+    "The Agreement requires, among other things, the Company to pay a fine of $244 and to compensate families.",
+    "Pursuant to the order, a total civil penalty of $6,416,735 was assessed.",
+    "In May 2025 the Company and the Department entered into a non-prosecution agreement to resolve the matter.",
+    "The Company entered into a Deferred Prosecution Agreement with the Department of Justice.",
+    "Our subsidiary operates under a corporate integrity agreement with the Office of Inspector General.",
+    "The refinery is subject to a consent decree with the Environmental Protection Agency.",
+    "In June we received a warning letter from the FDA about our manufacturing site.",
+    "The plant was placed on an import alert in August.",
+]
+CONTROL = [
+    "Our Class B stock has 10 votes per share, and our Class A stock has one vote per share.",
+    "Each share of our Class B common stock is entitled to ten votes.",
+    "Class C capital stock has no voting rights, except as required by applicable law.",
+    "Each class A share capital amount of DKK 0.01 shall carry 10 votes.",
+    "The dual class structure of our common stock concentrates voting control with our founder.",
+    "We have a multi-class capital structure.",
+    "The Board of Directors is currently divided into three classes with staggered, three-year terms.",
+]
+WEAK = [
+    "We did not maintain effective controls over the revenue process.",
+    "We concluded that our disclosure controls and procedures were not effective as of October 25, 2026.",
+    "Internal control over financial reporting was not effective at year end.",
+]
+
+
+@pytest.mark.parametrize(
+    ("section", "slot", "rule", "passage"),
+    [("8", "delivery", "regulatory_order", p) for p in FINED]
+    + [("1A", "rights_related", "restricted_shareholder_rights", p) for p in CONTROL]
+    + [("8", "controls_audit", "material_weakness", p) for p in WEAK],
+)
+def test_the_filing_search_finds_orders_votes_and_weak_controls_in_the_words_filings_use(section, slot, rule, passage):
+    """Amazon's filed EU fine, and ten votes written as a word, were both missed by the first patterns."""
+    sid = f"_item-{section}.txt"
+    found = scorecard_evidence.checklist(COMPANY, {sid: source(sid, passage)})[slot]["candidates"]
+    assert [c["rule"] for c in found] == [rule]
+
+
+@pytest.mark.parametrize(
+    ("section", "slot", "passage"),
+    [
+        ("1A", "delivery", "These claims could require us to pay substantial damages, fines, or sanctions."),
+        ("1A", "delivery", "Violations may result in fines of up to 4% of worldwide revenue."),
+        ("1A", "delivery", "We may face oversight if we become subject to a corporate integrity agreement."),
+        ("1A", "delivery", "In 2025 we paid $40 million to settle the class action lawsuit."),
+        ("1A", "delivery", "Other companies in our industry have received warning letters."),
+        ("8", "rights_related", "Each stockholder is entitled to one vote per share (no dual class structure)."),
+        ("8", "rights_related", "Holders of Class A and Class B stock have one vote per share."),
+        ("8", "rights_related", "Our products are divided into three classes."),
+        ("8", "controls_audit", "The auditor concluded that internal control over financial reporting was effective."),
+    ],
+)
+def test_the_wider_filing_search_leaves_risks_settlements_and_equal_votes_alone(section, slot, passage):
+    sid = f"_item-{section}.txt"
+    assert not scorecard_evidence.checklist(COMPANY, {sid: source(sid, passage)})[slot]["candidates"]
