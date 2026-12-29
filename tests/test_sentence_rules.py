@@ -118,19 +118,6 @@ def test_a_supported_heading_stays_when_one_of_its_sentences_is_rejected():
     assert [s["text"] for s in section["paragraphs"][0]["sentences"]] == [TEXTS[0]]
 
 
-def test_a_saved_heading_stays_when_a_later_version_passes_a_sentence_the_review_never_saw(monkeypatch):
-    """Relaxing a code check must not cost a finished report the headings its review accepted."""
-    draft, ev = draft_with("Antitrust case pending", *TEXTS)
-    real = narrative_checks.check_sentence
-    with monkeypatch.context() as older:  # the version that made the review refused the second sentence
-        older.setattr(narrative_checks, "check_sentence",
-                      lambda x, *a, **k: "refused" if x["text"] == TEXTS[1] else real(x, *a, **k))  # fmt: skip
-        *_, verdicts = reviewed(draft, ev)
-    section = writer.check_report(draft, ev, review=dict(verdicts=verdicts))[0]["sections"][0]
-    assert [s["text"] for s in section["paragraphs"][0]["sentences"]] == [TEXTS[0]]
-    assert section["paragraphs"][0]["heading"] == "Antitrust case pending"
-
-
 def test_a_repeated_sentence_costs_neither_its_heading_nor_a_repair():
     """The checker never sees a repeat, so its missing verdict is no rejection."""
     longer = "Management expects demand for memory products to exceed industry supply through the decade."
@@ -177,22 +164,6 @@ def test_a_heading_is_judged_on_every_paragraph_it_covers():
     (job,) = [j for j in jobs if "Antitrust case and suppliers" in j["block"]]
     assert all(text in job["block"] for text in TEXTS)
     assert section["paragraphs"][0]["heading_cites"] == ["risks.c1", "risks.c2"]
-
-
-def test_a_saved_verdict_on_the_first_paragraph_keeps_the_heading():
-    draft, ev = draft_with("Antitrust case pending", *TEXTS)
-    first, second = draft["sections"][0]["paragraphs"][0]["sentences"]
-    draft["sections"][0]["paragraphs"] = [
-        dict(heading="Antitrust case pending", sentences=[first]), dict(heading="", sentences=[second])]  # fmt: skip
-    *_, verdicts = reviewed(draft, ev)
-    old = dict(text="Antitrust case pending", cites=["risks.c1"])
-    keys = [
-        narrative_checks.unit_key({**old, "cites": cites}, "paragraph heading")
-        for cites in (["risks.c1"], ["risks.c1", "risks.c2"])
-    ]
-    verdicts[keys[0]] = verdicts.pop(keys[1])
-    section = writer.check_report(draft, ev, review=dict(verdicts=verdicts))[0]["sections"][0]
-    assert section["paragraphs"][0]["heading"] == "Antitrust case pending"
 
 
 def test_a_heading_passes_to_the_next_paragraph_it_covers_when_its_own_is_removed():

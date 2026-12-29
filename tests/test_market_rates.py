@@ -314,14 +314,14 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
     )
 
     def quote_fixture(run, firm, val):
+        fetched = "2026-02-27T18:00:00-05:00"
+        read_at = dict(ticker=firm["ticker"], source_url="https://prices.example/chart", fetched_at=fetched)
         history = [
             dict(
-                ticker=firm["ticker"],
-                instrument="XNYS:" + firm["ticker"],
+                pipeline.market._session_fields(read_at, "XNYS:" + firm["ticker"], fetched),
                 date=day,
                 raw_close=close,
-                currency="USD",
-                source="Dated fixture exchange close",
+                price=close,
                 available_at=day + "T16:00:00-05:00",
             )
             for day, close in [("2025-12-30", 140.0), ("2026-02-27", 150.0)]
@@ -330,8 +330,9 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
         pipeline._write(
             run / "market_snapshot.json",
             dict(
-                schema_version=1,
-                ticker=firm["ticker"],
+                **read_at,
+                schema_version=pipeline.market.SNAPSHOT_VERSION,
+                splits=[],
                 cik=str(firm["cik"]),
                 as_of=firm["as_of"],
                 cutoff=firm["as_of"],

@@ -224,20 +224,6 @@ def test_a_fifty_two_week_high_excludes_an_older_anniversary_close():
     assert got["price_return"]["value"] == pytest.approx(100 * (PRICE["price"] / 800 - 1))
 
 
-def test_a_reviewed_annual_range_survives_only_when_it_also_proves_the_52_week_extreme():
-    old = snapshot(schema_version=1)
-    fresh = calcs(snapshot(schema_version=2))
-    replay = calcs(old)
-    for key in ("price_high", "price_low"):
-        assert replay[key]["value"] == fresh[key]["value"]
-        assert "from 2025-01-30" in replay[key]["formula"]
-        assert "from 2025-01-31" in fresh[key]["formula"]
-    earlier = next(r for r in old["history"] if r["date"] == "2025-01-30")
-    for key, outside in (("price_high", 800), ("price_low", 0.01)):
-        earlier["price"] = outside
-        assert calcs(old)[key] == fresh[key]
-
-
 def test_market_value_does_not_describe_diluted_period_average_as_shares_outstanding():
     val = {"shares": {**VAL["shares"], "diluted": True, "confidence": "Estimated"}}
     rows = market_metrics.price_calcs(snapshot(), PRICE, val, FIGS, COMPANY, [])

@@ -92,6 +92,7 @@ def finished_run(d: Path) -> None:
             {},
             verify.load_sources(d),
             [],
+            {},
         ),
     )
     review = {"complete": True, "version": writer_review.REVIEW_VERSION, "draft_sha": review_sha, "rewrites": {},
@@ -1250,19 +1251,13 @@ def test_detail_claims_steps_coverage_activity_and_permanent_stop(tmp_path: Path
     )
     detail = a.detail(d)
     assert (detail["claims"], detail["kept"], detail["found"]) == (2, 1, 2)
-    # Permanent reader stop hides Resume and refuses resuming; legacy limit stop stays resumable.
+    # Permanent reader stop hides Resume and refuses resuming.
     app_mod.run_settings.write(
         d / ".reader-stop.json", {"fatal": "Claude reported overage.", "provider_stop": True, "subscription_stop": True}
     )
     detail = a.detail(d)
     assert detail["permanent_stop"] is True and detail["action"] == ""
     assert "permanently" in a.resume(d)["error"]
-    app_mod.run_settings.write(
-        d / ".reader-stop.json",
-        {"fatal": "Claude reported an included usage limit.", "provider_stop": True, "subscription_stop": True},
-    )
-    detail = a.detail(d)
-    assert detail["permanent_stop"] is False and detail["action"] == "resume"
 
     # UI minutes() rounding and non-Fable automatic filing-reader preview.
     with serve(a) as base:

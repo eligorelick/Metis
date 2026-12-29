@@ -491,9 +491,6 @@ class _DraftCheck:
             head = para.get("heading", "").strip()
             under = takewhile(lambda j: not paragraphs[j].get("heading", "").strip(), range(i + 1, len(paragraphs)))
             unit = {"text": head, "cites": list(dict.fromkeys(c for j in (i, *under) for c in own[j]))}
-            older = {"text": head, "cites": list(dict.fromkeys(own[i]))}  # as reviews before this rule asked it
-            if self.verdicts and not _verdict(self.verdicts, unit, HEADING) and _verdict(self.verdicts, older, HEADING):
-                unit = older
             refused = _review_reason(self.verdicts, unit, HEADING)
             if len(head.split()) > 8 or check_heading(head) or numbers_in(head) or refused:
                 head = ""
@@ -510,10 +507,10 @@ class _DraftCheck:
             cites: list[str] = []  # fixed before the checker's rejections, so that a heading's verdict stays its own
             for s in para["sentences"]:
                 why, shown = check_sentence(s, self.ev), style_amounts(s["text"])
-                unseen = self.verdicts is not None and not _verdict(self.verdicts, s)  # by a review of an older version
-                if not why and unseen and sum(repeats(shown, text) for text in body) > 1:
-                    why, unseen = REPEAT, False  # no review is sent a repeat
-                cites += [] if unseen or why not in ("", REPEAT) else s["cites"]
+                cites += [] if why else s["cites"]
+                unread = self.verdicts is not None and not _verdict(self.verdicts, s)  # no review is sent a repeat
+                if not why and unread and sum(repeats(shown, text) for text in body) > 1:
+                    why = REPEAT
                 if why := why or _review_reason(self.verdicts, s):
                     self.dropped.append({"kind": "sentence", "section": sec["key"], "text": s["text"], "reason": why})
                 else:

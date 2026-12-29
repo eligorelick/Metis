@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import agents, brand, claude_transport, codex_auth, pipeline, reader, run_settings, runlock, runner, sec
+from . import agents, brand, claude_transport, codex_auth, pipeline, run_settings, runlock, runner, sec
 from .publication import partial_reason
 from .reference_data import REPORT_LABELS
 from .report import research_claims
@@ -51,10 +51,6 @@ for mark, text in {"<!-- brand lockup -->": brand.lockup_svg(), "/* shared palet
 
 AGENTS: list[tuple[str, str]] = list(REPORT_LABELS["research_agents"].items())
 STEPS = [(tuple(markers), text, short) for markers, text, short in REPORT_LABELS["progress_steps"]]
-
-
-def _permanent_reader_stop(d: Path) -> bool:
-    return (d / ".reader-stop.json").is_file() and not reader.legacy_limit_stop(d)
 
 
 def _step_done(d: Path, index: int) -> bool:
@@ -381,7 +377,7 @@ class App:
             else:
                 state_name = "failed" if attempts.get(name, {}).get("ok") is False else "waiting"
             research.append({"name": label, "state": state_name})
-        permanent_stop = not running and _permanent_reader_stop(d)
+        permanent_stop = not running and (d / ".reader-stop.json").is_file()
         if base["report"]:
             action = "open"
         elif (status.get("issuer_error") or permanent_stop) and not running:
@@ -410,7 +406,7 @@ class App:
         with self._start_lock:  # one start at a time: two clicks or two tabs never start two runs
             if problem := _issuer_error(d):
                 return {"error": problem}
-            if run_name is not None and _permanent_reader_stop(d):
+            if run_name is not None and (d / ".reader-stop.json").is_file():
                 return {"error": "The filing reader stopped permanently on this run. Start a new report instead."}
             running = self._running_pid(d, runner.read_status(d)) is not None
             if running or d.exists() and (run_name is None or pipeline.publication(d)[1]):

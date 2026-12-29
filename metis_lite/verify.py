@@ -19,7 +19,7 @@ from .output_schema import record as object_schema
 from .reference_data import FILING_REFERENCE
 from .source_records import EvidenceSource, SourceIndex
 from .text import normalize, passage_found, word_count
-from .web import headline_lines, published_date, sec_filing, sec_host, second_hand
+from .web import headline_lines, sec_filing, sec_host, second_hand
 
 WEB_WORD_CAP = 40  # words quoted in all from any one page that can be copyrighted
 OVER_LIMIT = f"over the {WEB_WORD_CAP}-word quotation limit"
@@ -159,9 +159,6 @@ def load_sources(run_dir: Path) -> dict[str, EvidenceSource]:
             cover = filing_cover((run_dir / m["id"]).read_text(encoding="utf-8")[:20_000])
             if cover:  # a fetched filing's own cover says whose it is; its HTML title is often a file code
                 m["title"] = f"{cover} (from the filing's cover page; file {m['title']})"
-        raw = meta.with_suffix(".raw")
-        if "published" not in m and raw.exists():  # pages saved before dates were recorded
-            m["published"] = published_date(raw.read_bytes().decode("utf-8", errors="replace"))
         out[m["id"]] = m
     for sid, src in out.items():
         path = run_dir / sid

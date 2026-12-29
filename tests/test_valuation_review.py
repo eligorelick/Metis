@@ -327,17 +327,16 @@ def test_later_filed_cover_count_checks_the_dated_denominator(tmp_path, ticker, 
     assert result["shares"]["value"] == cover
     assert result["shares"]["period_end"] == later
     val = dict(result, market_rate=dict(status="derived", confidence="Standard"))
+    fetched, read_at = "2026-11-25T18:00:00-05:00", {"source_url": "https://prices.example/chart"}
+    snap = dict(schema_version=market.SNAPSHOT_VERSION, ticker=ticker, cik="1", as_of=COMPANY["as_of"],
+                cutoff=COMPANY["as_of"], market_source="yahoo", model_date=annual, splits=[], fetched_at=fetched, **read_at)  # fmt: skip
     history = [
-        dict(ticker=ticker, date=day, raw_close=15, currency="USD", instrument=f"XNYS:{ticker}",
-             source="exchange", available_at=day + "T16:00:00-05:00")
+        dict(market._session_fields(snap, f"XNYS:{ticker}", fetched), date=day, raw_close=15, price=15,
+             available_at=day + "T16:00:00-05:00")
         for day in (annual, "2026-11-25")
     ]  # fmt: skip
     verify.write_json(tmp_path / "market_history.json", history)
-    verify.write_json(
-        tmp_path / "market_snapshot.json",
-        dict(schema_version=1, ticker=ticker, cik="1", as_of=COMPANY["as_of"], cutoff=COMPANY["as_of"],
-             market_source="yahoo", model_date=annual, history=history),
-    )  # fmt: skip
+    verify.write_json(tmp_path / "market_snapshot.json", dict(snap, history=history))
     quote, _ = market.snapshot(tmp_path, company, val)
     assert "error" not in quote
     assert quote["model_quote"]["date"] == annual

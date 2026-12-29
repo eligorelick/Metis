@@ -225,7 +225,8 @@ def write_review(run: Path, draft: dict, verdicts: dict) -> None:
         extras + val.get("calcs", []),
         val,
         verify.load_sources(run),
-        pipeline.named_to_writer(company, pipeline._read(run / "rivals.json", []), kept),
+        list(pipeline.report_inputs.named_rivals(company, pipeline._read(run / "rivals.json", []), kept)),
+        writer.judgment_context(run, company, val),
     )
     pipeline._write(run / "writer.json", draft)
     pipeline._write(
@@ -411,7 +412,6 @@ def test_a_saved_model_that_no_longer_matches_lays_out_as_partial(tmp_path, monk
     pipeline._write(run / "valuation.json", {"ticker": "EXM", "scenarios": {"base": {"per_share": 10.0}}})
     draft = {
         "input_sha": "same-input",
-        "judgment_version": writer.JUDGMENT_VERSION,
         "sections": [
             {
                 "key": "summary",
@@ -423,8 +423,8 @@ def test_a_saved_model_that_no_longer_matches_lays_out_as_partial(tmp_path, monk
     pipeline._write(run / "writer.json", draft)
     monkeypatch.setattr(writer.scorecard, "load", lambda run_dir: {})  # no saved grades in this fixture
     val = pipeline._read(run / "valuation.json")
-    inputs = pipeline.review_context(company, [], val.get("calcs", []), val, verify.load_sources(run), [])
-    inputs = pipeline._judgment_review_context(inputs, draft, writer.draft_judgments(draft, run, company, val))
+    judgments = writer.judgment_context(run, company, val)
+    inputs = pipeline.review_context(company, [], val.get("calcs", []), val, verify.load_sources(run), [], judgments)
     assert "scenario:base" in inputs[-2]
     rv = {
         "complete": True,

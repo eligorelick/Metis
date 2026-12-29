@@ -38,20 +38,11 @@ def review_matches(rv: Row, draft: Row, *context: Any) -> bool:
     )
 
 
-def review_context(company: Any, kept: Any, calcs: Any, val: Any, sources: Any, rivals: Any) -> tuple[Any, ...]:
-    """Return the evidence and format inputs used to identify a writer review."""
-    return company, kept, calcs, val, verify.fingerprint(sources), rivals
-
-
-def named_to_writer(company: Row, rivals: list[Row], kept: Any) -> list[Row]:
-    """Leave out a rival whose naming claim was refused. Older runs keep the list their finished review read."""
-    return list(named_rivals(company, rivals, kept)) if any("named" in r for r in rivals) else rivals
-
-
-def _judgment_review_context(inputs: tuple[Any, ...], draft: Row, judgments: Row) -> tuple[Any, ...]:
-    if draft.get("judgment_version") == writer.JUDGMENT_VERSION:
-        return (*inputs, judgments, writer.sentence_rules(judgments))
-    return inputs
+def review_context(
+    company: Row, kept: list[Row], calcs: list[Row], val: Row, sources: SourceIndex, rivals: list[Row], judgments: Row
+) -> tuple[Any, ...]:
+    """Return the evidence and rules that identify a writer review."""
+    return company, kept, calcs, val, verify.fingerprint(sources), rivals, judgments, writer.sentence_rules(judgments)
 
 
 def _resume_writer_review(ticker: str, run_dir: Path, log: Any, record: Any) -> bool | None:
@@ -71,7 +62,7 @@ def _resume_writer_review(ticker: str, run_dir: Path, log: Any, record: Any) -> 
         return None
     val = _read(run_dir / "valuation.json", {})
     calcs = _read(run_dir / "calcs.json", []) + val.get("calcs", [])
-    rivals = named_to_writer(company, _read(run_dir / "rivals.json", []), kept)
+    rivals = list(named_rivals(company, _read(run_dir / "rivals.json", []), kept))
     sources = reader.publication_sources(run_dir, company, items, verify.load_sources(run_dir))
     return review(run_dir, company, kept, calcs, val, sources, rivals, log, record, resume_digests=digests)
 
@@ -82,9 +73,8 @@ def review(run_dir: Path, company: Row, kept: list[Row], calcs: list[Row], val: 
     draft = _read(run_dir / "writer.json", {})
     out = run_dir / "writer_review.json"
     old = _read(out, {})
-    judgments = writer.draft_judgments(draft, run_dir, company, val)
-    inputs = _judgment_review_context(review_context(company, kept, calcs, val, sources, rivals), draft, judgments)
-    digest = review_digest(draft, *inputs)
+    judgments = writer.judgment_context(run_dir, company, val)
+    digest = review_digest(draft, *review_context(company, kept, calcs, val, sources, rivals, judgments))
     if resume_digests is not None:
         if digest not in resume_digests:
             return None

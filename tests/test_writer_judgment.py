@@ -151,12 +151,11 @@ def test_draft_and_independent_review_receive_saved_judgment_evidence(tmp_path, 
     assert writer.write(tmp_path, company, claims, [], val, sources) is None
     assert len(calls) == 1
     draft = json.loads((tmp_path / "writer.json").read_bytes())
-    contexts = writer.draft_judgments(draft, tmp_path, company, val)
-    assert not writer.draft_judgments({"sections": []}, tmp_path, company, val)
+    contexts = writer.judgment_context(tmp_path, company, val)
     assert contexts["grade:business"]["record"]["grade"] == derived["business"]
     display_score = scorecard.load(tmp_path)
     display_score["market"]["technicals"].update(source_url="https://synthetic.example", instrument=ticker)
-    assert writer.draft_judgments(draft, tmp_path, company, val, score=display_score) == contexts
+    assert writer.judgment_context(tmp_path, company, val, score=display_score) == contexts
     assert [
         contexts[f"scenario:{case}"]["record"]["assumptions"][f"assumption:{driver}"]["value"] for case in cases
     ] == ["3.0%", "5.0%", "8.0%"]

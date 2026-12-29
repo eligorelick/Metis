@@ -64,10 +64,8 @@ from .reference_data import FILING_REFERENCE, REPORT_LABELS, company_playbook
 from .report import shown_rivals
 from .report_inputs import read as _read
 from .writer_review import (
-    _judgment_review_context,
     _names,
     _resume_writer_review,
-    named_to_writer,
     review,
     review_context,
     review_matches,
@@ -559,7 +557,7 @@ def finish(
     scorecard.save(run_dir, company, figs, calcs, kept, sources, val, price, history_root=scorecard_history_root)
 
     log("Step 5: the writer")
-    calcs, rivals = calcs + val["calcs"], named_to_writer(company, rivals, kept)
+    calcs, rivals = calcs + val["calcs"], list(report_inputs.named_rivals(company, rivals, kept))
     res = writer.write(run_dir, company, kept, calcs, val, sources, log, rivals)
     if res:
         agents.require_meter(res, record)
@@ -607,10 +605,10 @@ def _layout_held(run_dir: Path) -> Path:
         reason = "The saved evidence differs from the reviewed evidence."
         _write(run_dir / PUBLICATION, {"state": "failed", "failed": [reason]})
         raise RuntimeError(reason + " Resume to check it again.")
-    draft = _read(run_dir / "writer.json", {})  # the review read the saved model and scorecard, before any check
-    named = named_to_writer(company, rivals, kept)
-    review_inputs = review_context(company, kept, calcs + val.get("calcs", []), val, sources, named)
-    review_inputs = _judgment_review_context(review_inputs, draft, writer.draft_judgments(draft, run_dir, company, val))
+    # The review read the saved model and scorecard, before any check.
+    named = list(report_inputs.named_rivals(company, rivals, kept))
+    judgments = writer.judgment_context(run_dir, company, val)
+    review_inputs = review_context(company, kept, calcs + val.get("calcs", []), val, sources, named, judgments)
     facts = binding.authorities(items, sources, company)
     rows = [f for f in own_figures(items) if f["id"] in facts and (f["id"] in kept_ids or f.get("confidence_blocker"))]
     annotated = _assess(run_dir, company, rows, sources)
@@ -635,7 +633,7 @@ def _layout_held(run_dir: Path) -> Path:
         _, existing = publication(run_dir)
         if existing and _read(run_dir / PUBLICATION)["version"] < PUBLICATION_VERSION:
             raise RuntimeError("Cannot reproduce the earlier valuation or grades. The published report is unchanged.")
-    judgments = writer.draft_judgments(draft, run_dir, company, val, score=dict(saved_score))
+    judgments = writer.judgment_context(run_dir, company, val, score=dict(saved_score))
     ev = writer.evidence(
         kept,
         calcs + val.get("calcs", []),

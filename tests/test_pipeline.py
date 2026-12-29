@@ -110,6 +110,7 @@ def test_layout_from_saved_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
             {},
             verify.load_sources(run),
             [],
+            {},
         ),
     )
     review = {"complete": True, "version": writer_review.REVIEW_VERSION, "draft_sha": review_sha, "rewrites": {},
@@ -613,6 +614,7 @@ def test_report_limits_state_how_figures_were_derived(tmp_path: Path) -> None:
             {},
             verify.load_sources(run),
             [],
+            {},
         ),
     )
     review = {"complete": True, "version": writer_review.REVIEW_VERSION, "draft_sha": review_sha, "rewrites": {},
@@ -741,7 +743,7 @@ def test_targeted_writer_repair_resumes_at_checker(tmp_path, monkeypatch) -> Non
         tmp_path,
         company,
         writer.evidence([claim], []),
-        pipeline.review_context(company, [claim], [], {}, {}, []),
+        pipeline.review_context(company, [claim], [], {}, {}, [], {}),
     )
     section = clean["sections"][0]
     assert section["paragraphs"][0]["sentences"] == [supported, fixed]

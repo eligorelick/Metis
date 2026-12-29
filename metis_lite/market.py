@@ -139,20 +139,15 @@ def _verified_history(path: Path, captured: Row, company: Row, limit: dt.datetim
         if not history:
             return bool(captured.get("history_error"))
         instrument, _, _ = _listing(company)
-        adjusted = history[-1].get("adjustment_available_at")
-        legacy = captured["schema_version"] == 1
-        if not legacy and (not adjusted or not isinstance(captured.get("splits"), list)):
-            return False
+        adjusted = history[-1]["adjustment_available_at"]
         splits = [
             (market_yahoo._instant(s["effective_at"]), market_yahoo._positive(s["new_shares_per_old_share"]))
-            for s in captured.get("splits", [])
+            for s in captured["splits"]
         ]
-        expected = dict(ticker=company["ticker"], currency="USD", instrument=instrument)
-        if adjusted:
-            expected = _session_fields(captured, instrument, adjusted)
-            if (basis := market_yahoo._instant(adjusted)) > min(limit, market_yahoo._instant(captured["fetched_at"])):
-                return False
-            limit = basis
+        expected = _session_fields(captured, instrument, adjusted)
+        if (basis := market_yahoo._instant(adjusted)) > min(limit, market_yahoo._instant(captured["fetched_at"])):
+            return False
+        limit = basis
         prior = dt.date.min
         for row in history:
             day = _day(row["date"])
@@ -161,10 +156,8 @@ def _verified_history(path: Path, captured: Row, company: Row, limit: dt.datetim
             if not prior < day == close.date() or close > limit or not expected.items() <= row.items():
                 return False
             prior = day
-            if not adjusted and "price" not in row and "basis" not in row:  # Older snapshots stored only raw closes.
-                continue
             factor = math.prod(ratio for stamp, ratio in splits if stamp > close)
-            if not adjusted or not math.isclose(market_yahoo._positive(row["price"]) * factor, raw):
+            if not math.isclose(market_yahoo._positive(row["price"]) * factor, raw):
                 return False
         return all(stamp <= limit for stamp, _ in splits)
     except (market_yahoo.MarketError, AttributeError, KeyError, OSError, TypeError, ValueError, OverflowError):
@@ -218,8 +211,7 @@ def _identity(company: Row) -> Row:
 
 
 def _matches(captured: Row, company: Row) -> bool:
-    version = captured.get("schema_version")
-    return type(version) is int and version in (1, SNAPSHOT_VERSION) and _identity(company).items() <= captured.items()
+    return captured.get("schema_version") == SNAPSHOT_VERSION and _identity(company).items() <= captured.items()
 
 
 def _yahoo_snapshot(company: Row, valuation: Row, peers: Mapping[str, str]) -> Row:

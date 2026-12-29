@@ -43,7 +43,6 @@ REPAIR_RULES = RULES + stage_instructions("writer-repair")
 SENTENCE_RULES = stage_instructions("check-sentences")
 JUDGMENT_CHECK_RULES = stage_instructions("checking-judgments")
 JUDGMENT_RULES = stage_instructions("writing-judgments")
-JUDGMENT_VERSION = 1
 SENTENCE = object_schema(text=STRING, cites=array(STRING))
 PARAGRAPH = object_schema(heading=STRING, sentences=array(SENTENCE))
 
@@ -90,7 +89,9 @@ def judgment_context(
 ) -> dict[str, Row]:
     """Project the saved, issuer-specific code results into stable writer evidence IDs."""
     result: dict[str, Row] = {}
-    saved: Mapping[str, Any] = scorecard.load(run_dir) if score is None else score
+    saved: Mapping[str, Any] = score or {}
+    if score is None and (run_dir / scorecard.FILENAME).is_file():
+        saved = scorecard.load(run_dir)
     ticker, as_of, cutoff = company.get("ticker"), company.get("as_of"), company.get("cutoff") or company.get("as_of")
     if (
         saved.get("status") == "calculated"
@@ -125,15 +126,6 @@ def judgment_context(
         label = f"{case.title()} scenario"
         result[f"scenario:{case}"] = {"kind": "scenario", "case": case, "label": label, "record": record}
     return result
-
-
-def draft_judgments(
-    draft: Row, run_dir: Path, company: Row, val: Row, *, score: Mapping[str, Any] | None = None
-) -> dict[str, Row]:
-    """Legacy and code-only drafts do not require writer judgment evidence."""
-    if draft.get("judgment_version") != JUDGMENT_VERSION:
-        return {}
-    return judgment_context(run_dir, company, val, score=score)
 
 
 def sentence_rules(judgments: dict[str, Row] | None = None) -> str:
@@ -391,6 +383,5 @@ def write(run_dir: Path, company: Row, claims: list[Row], calcs: list[Row],
     )
     log("  " + res.line())
     if res.ok:
-        marker = {"judgment_version": JUDGMENT_VERSION} if judgments else {}
-        verify.write_json(out, {"input_sha": key, **res.output, **marker})
+        verify.write_json(out, {"input_sha": key, **res.output})
     return res

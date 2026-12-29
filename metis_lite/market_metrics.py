@@ -131,11 +131,8 @@ def _year_measures(
     weeks = [r for r in year if r["date"] >= boundary]
     out = []
     high, low = (select(weeks, key=itemgetter("price")) for select in (max, min))
-    for kind, point, select in (("high", high, max), ("low", low, min)):
-        # Retain an older, longer proof only if the exact session is still the 52-week extreme.
-        prior = snap.get("schema_version") == 1 and select(year, key=itemgetter("price")) == point
-        first = start if prior else weeks[0]["date"]
-        out.append(_measure(kind, point["price"], date=long_date(point["date"]), start=first, end=end))
+    for kind, point in (("high", high), ("low", low)):
+        out.append(_measure(kind, point["price"], date=long_date(point["date"]), start=weeks[0]["date"], end=end))
     out.append(_measure("below_high", 100 * (1 - close / high["price"]), end=end, peak=high["date"]))
     opening, date = long_date(start), long_date(end)
     for n in (50, 200):

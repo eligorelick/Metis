@@ -33,6 +33,7 @@
 - The checker sees the name of the segment a table row belongs to, and the years and units of a quote that spans a heading and its row. Units stated once for all notes, as Kroger does, are recognised. A quotation is no longer lost when a second one from the same page is refused.
 - A paragraph heading is judged on every paragraph under it, and one repaired sentence no longer costs a section its other repairs.
 - True statements are no longer refused for naming a credit rating with its agency and debt, a month whose day the source prints, or two figures of one foreign company.
+- A report that version 0.3.0 or earlier stopped at a usage limit can't be resumed. Start a new one.
 - **Limits of this report** counts the web pages that the research could not open and names the official sites among them.
 - Reports on drug makers now research what happened to sales after earlier products lost protection. That question was never given to an agent.
 - Charts draw every bar after a year with a loss, and two dates in the same year get different labels.

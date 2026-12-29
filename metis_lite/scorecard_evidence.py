@@ -319,13 +319,12 @@ def bind_claims(items: list[Row], company: Row, sources: Row, history: Row) -> N
             claim["scorecard_binding"] = {"target": ordered[0]} | ({"also": ordered[1:]} if ordered[1:] else {})
 
 
-def verdict_digest(claim: Row, source: Mapping[str, Any], *, legacy_sec: bool = False) -> str:
+def verdict_digest(claim: Row, source: Mapping[str, Any]) -> str:
     """Hash the claim and source material that a qualitative verdict covers."""
     fields = ("id", "question", "source", "passage", "text", "score_event", "score_candidate", "scorecard_binding")
-    dates = ("url", "accession", "filed") + (() if legacy_sec else ("published",))
     evidence = {
         "claim": {key: claim.get(key) for key in fields},
-        "filing": {key: source.get(key) for key in dates},
+        "filing": {key: source.get(key) for key in ("url", "accession", "filed", "published")},
         "source_sha256": _hash(source["content"]),
     }
     return _hash(json.dumps(evidence, sort_keys=True))
@@ -337,11 +336,8 @@ def _checked_source(claim: Row, filed: Row) -> Row | None:
         return None
     if not claim.get("check_reason") or claim.get("checker") in (None, "", "none"):
         return None
-    verdict = claim.get("scorecard_verdict")
-    # Older SEC verdicts bound the filing date before web research added a publication date.
-    legacy = source.get("kind") == "sec" and "published" not in source
-    if (claim.get("question", "").startswith("scorecard.") and verdict != verdict_digest(claim, source)
-            and not (legacy and verdict == verdict_digest(claim, source, legacy_sec=True))):  # fmt: skip
+    bound = claim.get("scorecard_verdict") == verdict_digest(claim, source)
+    if claim.get("question", "").startswith("scorecard.") and not bound:
         return None
     return source if passage_found(claim.get("passage") or "", source["content"]) else None
 

@@ -17,7 +17,6 @@ from metis_lite import (
     sec,
     structured,
     writer,
-    writer_review,
 )
 
 ANNUAL, ELSEWHERE, PAY = (
@@ -121,9 +120,6 @@ def test_saved_runs_with_one_claim_per_rival_still_read(tmp_path):
     assert [r["ticker"] for r in pipeline.pick_rivals(tmp_path, SUBJECT, tmp_path, print)] == ["ONE", "TWO"]
     table = publication.rival_table(SUBJECT, old, [{"id": "peers.ONEB"}], [], [])
     assert [r["name"] for r in table[1:]] == ["One B (ONEB)"]
-    assert (
-        writer_review.named_to_writer(SUBJECT, old, [{"id": "peers.TWO"}]) == old
-    )  # its finished review still matches
 
 
 DIRECTORY = [
@@ -568,7 +564,7 @@ def test_the_writer_and_reviewer_see_only_rivals_whose_naming_claim_was_kept(cho
     ]
     chosen = choose(rows, listed(2))
     kept = [{"id": "peers.P1", "type": "claim", "text": "x", "passage": "x", "source": "s"}]
-    seen = writer_review.named_to_writer(SUBJECT, chosen, kept)
+    seen = list(report_inputs.named_rivals(SUBJECT, chosen, kept))
     assert [(r["ticker"], r["basis"], r["claim"]) for r in seen] == [("MKA", PAY, "peers.P1")]
     prompt = writer.task(SUBJECT, kept, [], {}, {}, seen)
     assert f"- MKA | Maker A Inc | {PAY} | peers.P1" in prompt and "MKB" not in prompt
