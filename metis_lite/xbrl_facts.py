@@ -322,14 +322,15 @@ def statement_unit(metric: str, currency: str) -> str:
 @cache
 def statement_concepts() -> dict[str, tuple[str, str]]:
     """Tag to revision metric and printed label, in the order of the filed statement."""
-    from .scorecard_inputs import BORROWING_TAGS, CAPEX_TAGS, CAPITAL_TAGS, CREDIT_TAGS, DECLARED_DIVIDEND_TAGS
+    from . import scorecard_inputs as inputs
 
     concepts: dict[str, tuple[str, str]] = {}
     for metric, tags in TAGS.items():
         for tag in tags:
             concepts.setdefault(tag, (metric, METRICS[metric]))
-    scorecard = {**CAPITAL_TAGS, **CREDIT_TAGS, **DECLARED_DIVIDEND_TAGS, **BORROWING_TAGS, **CAPEX_TAGS}
-    for tag, (metric, label) in scorecard.items():
+    groups = (inputs.CAPITAL_TAGS, inputs.CREDIT_TAGS, inputs.DECLARED_DIVIDEND_TAGS, inputs.BORROWING_TAGS,
+              inputs.CAPEX_TAGS, inputs.ACQUISITION_TAGS)  # fmt: skip
+    for tag, (metric, label) in itertools.chain.from_iterable(group.items() for group in groups):
         concepts[tag] = metric, concepts.get(tag, ("", label))[1]
     for tag, label in HELPERS.items():
         concepts[tag] = concepts.get(tag, ("", ""))[0], label

@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+import re
 from contextlib import suppress
 from itertools import pairwise
 from math import prod
 
-from . import acquired_sales, captive_finance, figures, input_confidence, scorecard_inputs
+from . import captive_finance, figures, input_confidence, scorecard_inputs
 from .figures import Row, cik
 from .financial_history import BRIDGE_BALANCES, dated_balance, primary_revenue, revenue_pair
 from .reference_data import SCORECARD_RUBRIC
-from .scorecard_evidence import own_sources
+from .scorecard_evidence import SENTENCE_BOUNDARY
 from .scorecard_inputs import FULL_FISCAL_YEAR_DAYS, period_days
 from .scorecard_inputs import finite_number as _number
 from .scorecard_inputs import iso_day as _date
@@ -20,9 +21,16 @@ from .scorecard_inputs import perimeter as _perimeter
 SECTOR_NORMS: dict[str, Row] = SCORECARD_RUBRIC["operating_margin_cohorts"]
 NOTES: dict[str, str] = SCORECARD_RUBRIC["factor_notes"]
 ANNUAL_FORMS = {"10-K", "20-F", "40-F"}
-BOUGHT_GROWTH = "Acquired sales came to "  # opens the reason when an operating company's growth was largely bought
-ACQUISITION_MATERIALITY = 5.0  # Percent of the latest fiscal year's revenue, as for valuation inputs.
-SMALL_PRICE = 1.0  # Percent of the same revenue: it buys 5% of sales only at under 0.2 times sales.
+BOUGHT_GROWTH = NOTES["purchases"].partition("{")[0]  # opens the reason when growth may have been bought
+WRITTEN_AMOUNT = re.compile(r"\$\s*(\d[\d,]*(?:\.\d+)?)\s+(thousand|million|billion)\b", re.I)
+PAID_IN_SHARES = re.compile(r"\b(?:all-stock|exchange ratio|issu\w+ [^.;]{0,60}\b(?:shares|stock|units))\b", re.I)
+# What a sentence must say to speak for every deal of its year, and what shows that it speaks only for some.
+EVERY_DEAL_SMALL = (
+    r"\b(?:acquisitions|business combinations|acquired businesses)\b",
+    r"\b(?:not|no|none|neither|nor)\b[^.;]{0,120}\b(?:material|significant)\b|\b(?:immaterial|insignificant)\b",
+    r"\b(?:results|revenues?|sales|earnings|financial statements)\b",
+)
+SOME_DEALS = re.compile(r"\b(?:other|certain|some|several|remaining|additional|except\w*|excluding|aside)\b", re.I)
 
 
 class Unavailable(ValueError):
@@ -363,12 +371,30 @@ class Facts:
                 raise Unavailable("The filed split multiplier is invalid.")
             self.notes.append(f"Restated {opening:g} opening shares by {event['value']:g} for the filed {day} split.")
             opening *= event["value"]
-        elif split_days or not all(acquired_sales.split_done_by(split["passage"], first) for split in splits):
+        elif split_days or not all(_split_before(first, split["passage"]) for split in splits):
             return self.diluted_change()
         if not 0.75 <= closing / opening <= 1.5:
             return self.diluted_change()
         self.use(chosen)
         return _annual_change(opening, closing, self.elapsed(ends))
+
+    def largest(self, metric: str, end: str, annual: bool = True) -> float:
+        """Return the largest amount filed for a purchase measure, or zero, and record its row."""
+        best = max(self.consolidated(metric, end, annual), key=lambda r: r["value"], default=None)
+        if not best or best["value"] <= 0:
+            return 0
+        self.used[best["id"]] = best
+        return best["value"]
+
+    def purchases(self, ends: list[str]) -> dict[str, float]:
+        """Return what each year's filings show was paid for businesses: cash and shares, or goodwill when larger."""
+        paid, held = {}, None
+        for end in ends:
+            price = self.largest("acquisition_payments", end) + self.largest("acquisition_shares", end)
+            goodwill = self.largest("goodwill", end, annual=False)
+            rise = goodwill - held if goodwill and held is not None else 0
+            paid[end], held = max(price, self.largest("goodwill_acquired", end), rise), goodwill
+        return paid
 
     def diluted_change(self) -> float:
         """Use the oldest and newest full-year diluted counts in the latest annual report."""
@@ -393,6 +419,12 @@ class Facts:
         self.alternate_label = f"Annualized diluted weighted-average share change ({span} annual intervals)"
         self.notes.append(f"Uses EPS share counts from {ends[0]} to {ends[-1]} in one annual report.")
         return _annual_change(opening, closing, span)
+
+
+def _split_before(day: str, passage: str) -> bool:
+    """Say whether a passage tells of a completed split, and every year it names had ended by a day."""
+    years = re.findall(r"\b20\d\d\b", passage) if re.search(r"\b(?:effected|completed|effective)\b", passage) else []
+    return bool(years) and f"{max(years)}-12-31" <= day
 
 
 def _filed(row: Row) -> str:
@@ -424,63 +456,33 @@ def _sales(f: Facts, end: str, bank: bool) -> float:
     return f.comparable_revenue([end])[0]["value"]
 
 
-def _unspoken(ends: list[str], spoken: list[tuple[str, set[str]]]) -> list[str]:
-    """List the fiscal years for which no filing made after their end speaks for every acquisition."""
-    return [day for day in ends
-            if not acquired_sales.filed_years(day) <= set().union(*(years for filed, years in spoken if filed > day))]  # fmt: skip
+def growth_without_purchases(f: Facts, growth: float, findings: list[Row], bank: bool) -> tuple[float, float]:
+    """Return what was paid for businesses, in percent of revenue, and growth had each dollar bought one of revenue."""
+    ends = f.annual[-4:]
+    period = {id(row): f.sources[row["source"]].get("period", "") for row in findings}
+    settled = {period[id(row)] for row in findings
+               if scorecard_inputs.filing_form({"authority": row}, f.sources) in ANNUAL_FORMS and _every_deal_small(row["passage"])}  # fmt: skip
+    deals = [row for row in findings if period[id(row)] not in settled]
+    paid = sum(amount for end, amount in f.purchases(ends).items() if end not in settled)
+    in_shares = any(PAID_IN_SHARES.search(row["passage"]) for row in deals)
+    if deals and (not paid or in_shares and not any(f.largest("acquisition_shares", end) for end in ends)):
+        prices = [max((float(n.replace(",", "")) * figures.SCALES[unit.lower() + "s"]
+                       for n, unit in WRITTEN_AMOUNT.findall(row["passage"])), default=0) for row in deals]  # fmt: skip
+        if not all(prices):
+            raise Unavailable(NOTES["unsized_purchase"])
+        paid = max(paid, sum(prices))
+    if not paid:
+        return 0, growth
+    share = _ratio(paid, _sales(f, ends[-1], bank))
+    years = f.elapsed(ends)
+    kept = (1 + growth / 100) ** years * max(0, 1 - share / 100)
+    return share, 100 * (kept ** (1 / years) - 1)
 
 
-def _refuse_bought_growth(f: Facts, findings: list[Row], bank: bool) -> None:
-    """Refuse a growth grade when acquisitions supplied much of the sales or the filings do not show that they did not."""
-    end, first = f.dates(1)[0], f.annual[-4:][0]
-    before = f"{int(first[:4]) - 1}{first[4:]}"  # the first year compared opens as the year before it closes
-    shares: dict[str, float] = {}
-    prices: dict[str, float] = {}
-    base, unsized, small, sized = "revenue", [], [], set[str]()
-    spoken: list[tuple[str, set[str]]] = []  # when a filing was made, and the years whose every deal it calls small
-    for row in findings:
-        annual = f.sources[row["source"]].get("form", "").removesuffix("/A") in ANNUAL_FORMS
-        reading = acquired_sales.read(row["passage"], before, end, row["filed"], annual)
-        deal, added = row.get("event") or row["passage"], reading.added
-        spoken.append((row["filed"], reading.covers))
-        if reading.state == "small":
-            small.append((deal, reading.years))
-        elif reading.state == "unknown" or reading.partial or (added.keys() == {"loans"} and not bank):
-            unsized.append((deal, reading.years))
-            prices[deal] = max(reading.price, prices.get(deal, 0))
-        if added and (bank or added.keys() != {"loans"}):
-            base = "loans" if added.keys() == {"loans"} else "revenue"
-            total = f.series("gross_loans", [end], False)[0] if base == "loans" else _sales(f, end, bank)
-            share = added.get("percent", 0) + _ratio(added.get(base, 0), total)
-            shares[deal] = max(share, shares.get(deal, 0))  # a deal quoted twice counts once
-            sized |= set() if reading.partial else {deal}
-    if (share := sum(shares.values())) >= ACQUISITION_MATERIALITY:
-        raise Unavailable(f"Acquired {base if bank else 'sales'} came to {share:.1f}% of the latest fiscal year's total, "
-                          f"and a rule withholds the growth grade at {ACQUISITION_MATERIALITY:g}% or more.")  # fmt: skip
-    prices = {deal: price for deal, price in prices.items() if price and deal not in sized}
-    if prices and (cost := _ratio(sum(prices.values()), _sales(f, end, bank))) > SMALL_PRICE:
-        prices = {}
-    stated = {deal for deal, _ in small + unsized} - sized - prices.keys()
-    if stated:  # these rest on what the filings say of every acquisition in each year of growth
-        gaps = _unspoken(f.annual[-3:], spoken)
-        for source in own_sources(f.company, f.sources, annual=True).values() if gaps else ():
-            years = acquired_sales.years_spoken_for(source["content"], before, end, source["filed"])
-            spoken.append((source["filed"], years & set().union(*map(acquired_sales.filed_years, gaps))))
-        gaps = _unspoken(f.annual[-3:], spoken)
-        covered = set().union(*(acquired_sales.filed_years(day) for day in f.annual[-3:] if day not in gaps))
-        for deal, years in unsized:
-            own = [said for name, said in small if name == deal]
-            if deal in stated and not (years and years <= covered) and not any(years <= s or not s for s in own):
-                raise Unavailable(NOTES["unsized_purchase"])
-        if gaps:
-            raise Unavailable(NOTES["uncovered_years"].format(years=" or ".join(gaps)))
-    said = dict.fromkeys((filed, " and ".join(sorted(years))) for filed, years in spoken if years)
-    f.notes.extend(NOTES["small_acquisitions"].format(filed=filed, years=years) for filed, years in said)
-    if prices:
-        f.notes.append(NOTES["small_prices"].format(share=cost, end=end))
-    if shares:
-        f.notes.append(f"Growth uses reported revenue. The filed acquisition amounts are {share:.1f}% of {base} for "
-                       f"the fiscal year ended {end}, below the {ACQUISITION_MATERIALITY:g}% materiality threshold.")  # fmt: skip
+def _every_deal_small(passage: str) -> bool:
+    """Say whether one sentence says plainly that all of a year's acquisitions had no material effect on results."""
+    return any(all(re.search(words, sentence, re.I) for words in EVERY_DEAL_SMALL) and not SOME_DEALS.search(sentence)
+               for sentence in SENTENCE_BOUNDARY.split(passage))  # fmt: skip
 
 
 def _operating_profitability(facts: Facts) -> tuple[float, str, tuple[float, ...], Row]:
@@ -508,8 +510,6 @@ def _operating_profitability(facts: Facts) -> tuple[float, str, tuple[float, ...
 def _measure(key: str, bank: bool, f: Facts, features: Row) -> tuple[float, float | None]:
     cap = None
     if key == "growth":
-        if features.get("acquisition"):
-            _refuse_bought_growth(f, features["acquisition"], bank)
         if bank:
             ends = f.dates(4)
             income = f.series("net_interest_income", ends)

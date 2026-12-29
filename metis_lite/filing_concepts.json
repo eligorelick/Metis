@@ -295,6 +295,52 @@
     "interest_expense": "Gross interest expense on borrowings before interest income. Use the gross note row if net on the face.",
     "asset_disposal_proceeds": "Proceeds from disposals of productive assets"
   },
+  "acquisition_tags": {
+    "PaymentsToAcquireBusinessesNetOfCashAcquired": [
+      "acquisition_payments",
+      "Cash paid for businesses"
+    ],
+    "PaymentsToAcquireBusinessesGross": [
+      "acquisition_payments",
+      "Cash paid for businesses"
+    ],
+    "PaymentsToAcquireBusinessesAndInterestInAffiliates": [
+      "acquisition_payments",
+      "Cash paid for businesses"
+    ],
+    "PaymentsForProceedsFromBusinessesAndInterestInAffiliates": [
+      "acquisition_payments",
+      "Cash paid for businesses"
+    ],
+    "OtherPaymentsToAcquireBusinesses": [
+      "acquisition_payments",
+      "Cash paid for businesses"
+    ],
+    "ifrs-full:CashFlowsUsedInObtainingControlOfSubsidiariesOrOtherBusinessesClassifiedAsInvestingActivities": [
+      "acquisition_payments",
+      "Cash paid for businesses"
+    ],
+    "StockIssuedDuringPeriodValueAcquisitions": [
+      "acquisition_shares",
+      "Shares issued for businesses"
+    ],
+    "GoodwillAcquiredDuringPeriod": [
+      "goodwill_acquired",
+      "Goodwill acquired during the year"
+    ],
+    "ifrs-full:AdditionalRecognitionGoodwill": [
+      "goodwill_acquired",
+      "Goodwill acquired during the year"
+    ],
+    "Goodwill": [
+      "goodwill",
+      "Goodwill"
+    ],
+    "ifrs-full:Goodwill": [
+      "goodwill",
+      "Goodwill"
+    ]
+  },
   "additional_tags": {
     "CommonStockSharesOutstanding": [
       "common_shares_outstanding",

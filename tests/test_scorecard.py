@@ -2354,41 +2354,6 @@ def test_filed_factor_modifier_requires_an_exact_second_issuer_passage(ticker, f
     assert not scorecard_evidence.checked_features(company, {sid: filing}, [{**claim, "passage": "Different wording."}])
 
 
-@pytest.mark.parametrize(
-    ("passage", "share", "reason"),
-    [
-        ("The acquired plants contributed $3.0 million of Revenue during fiscal 2025.", 2.3, None),
-        ("Revenue rose $1.5 million from one acquisition and $2,500 thousand from another.", 3.1, None),
-        ("The acquired plants contributed $30 million of Revenue during fiscal 2025.", 23.1, "Acquired sales came to 23.1%"),
-        ("The acquired plants contributed $6.5 million of Revenue during fiscal 2025.", 5.0, "Acquired sales came to 5.0%"),
-        ("Our acquisition of the plants increased Revenue during fiscal 2025.", None, "The filing passages cited do not say"),
-    ],
-    ids=["immaterial", "summed", "material", "at-threshold", "unquantified"],
-)  # fmt: skip
-def test_an_acquisition_withholds_growth_only_when_its_filed_revenue_is_material(passage, share, reason):
-    sid = "_item-7.txt"
-    claim = {
-        "id": "acquisition",
-        "source": sid,
-        "status": "kept",
-        "passage": passage,
-        "text": "An acquisition affects fiscal 2025 revenue comparability.",
-        "question": "scorecard.feature.acquisition",
-    }
-    rows = [fig("revenue", y, v * 1e6) for y, v in zip(YEARS, (100, 109, 118, 130), strict=True)]
-    sources = {sid: source(sid, passage)}
-    check_findings(sources, [claim])
-    growth = factors(build(COMPANY, rows, [], sources=sources, claims=[claim]))["growth"]
-    assert [record["passage"] for record in growth["evidence"]] == [passage]
-    if reason:
-        assert growth["score"] is None
-        assert len(growth["unavailable"]) == 1 and growth["unavailable"][0].startswith(reason)
-    else:
-        assert growth["value"] == pytest.approx(100 * (1.3 ** (1 / 3) - 1))
-        assert growth["grade"]["status"] == "graded"
-        assert f"{share}% of revenue" in " ".join(growth["notes"])
-
-
 def test_rights_findings_count_from_own_proxies_filed_by_the_cutoff():
     company = {**COMPANY, "as_of": "2026-12-06", "cutoff": "2026-11-27T23:59:59+00:00"}
     passage = "Each share of common stock has one vote."

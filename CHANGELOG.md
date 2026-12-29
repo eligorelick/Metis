@@ -43,8 +43,7 @@
 - A repair request gives the true reason a context line was refused, and the log counts refused lines.
 - A company whose fiscal year ends near February 29, such as Rite Aid, no longer stops the report with a date error.
 - On Windows, two reports that download filings at the same moment no longer stop with a permission error.
-- The growth grade no longer depends on which acquisition sentence is quoted. It needs the sales the acquired businesses added, a price too low to matter, or filed statements that every acquisition in each year of growth was small. Code looks for a missing statement in the annual reports saved with the report. Banks get the same check.
-- When an acquisition keeps the growth grade blank, the report says whether acquired sales reached 5%, a deal’s size is not given, or which years no filing covers.
+- The growth grade is checked against what the filings show the company paid for other businesses, not against the wording of one sentence. It is withheld only when leaving that amount out of sales would lower the letter, and the report then gives both letters. Shrinking companies keep their F. Banks get the same check.
 - Share counts, equity and revenue that agree in value are no longer refused because their internal names differ. More companies have dilution measured on year-end share counts over three years.
 - Updating Métis while it is open no longer empties the model lists in Settings. The running app keeps the page it started with, and opening Métis again replaces it with the new version. Open pages then reload, and a report in progress keeps running. An app that was updated but not opened again asks for that before it starts a report.
 - A version from before this change can't be replaced this way, so the new one opens at the next address, such as `http://127.0.0.1:8643/`. Settings at the old address says so.

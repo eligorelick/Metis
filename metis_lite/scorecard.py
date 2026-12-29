@@ -15,7 +15,16 @@ from typing import Any, cast
 from . import captive_finance, input_confidence, run_settings, scenario_model, scorecard_evidence, scorecard_inputs
 from .binding import authorities
 from .figures import Row, cik
-from .financial_factors import Facts, Unavailable, _date, _measure, _number, _operating_profitability
+from .financial_factors import (
+    NOTES,
+    Facts,
+    Unavailable,
+    _date,
+    _measure,
+    _number,
+    _operating_profitability,
+    growth_without_purchases,
+)
 from .market import TECHNICAL_HISTORY_DAYS, accepted_snapshot, annual_window, report_day
 from .market_yahoo import MarketError
 from .reader import primary_rows
@@ -84,6 +93,20 @@ def route(company: Row) -> str:
 
 def _band(score: float) -> str:
     return next(letter for minimum, letter in BANDS if score >= minimum)
+
+
+def _refuse_bought_growth(
+    facts: Facts, value: float, knots: tuple[float, ...], findings: list[Row], bank: bool
+) -> None:
+    """Refuse a growth letter that depends on counting sales the company may have bought. An F cannot fall further."""
+    if (letter := _band(interpolate(value, knots))) == "F":
+        return
+    share, slower = growth_without_purchases(facts, value, findings, bank)
+    purchases = NOTES["purchases"].format(share=share)
+    if (low := _band(interpolate(slower, knots))) != letter:
+        raise Unavailable(purchases + " " + NOTES["purchases_refused"].format(low=low, letter=letter))
+    if share:
+        facts.notes.append(purchases + " " + NOTES["purchases_kept"])
 
 
 VALUATION_RULE: str = SCORECARD_RUBRIC["valuation_rule"]
@@ -335,6 +358,8 @@ def _financial_factor(
             _band(interpolate(x, knots, anchors)) for x in facts.balance_range
         }) > 1:  # fmt: skip
             raise Unavailable("The filed balance-sheet uncertainty crosses a factor letter boundary.")
+        if key == "growth":
+            _refuse_bought_growth(facts, value, knots, features.get("acquisition", []), bank)
         score = interpolate(value, knots, anchors)
         if not bank and key == "capital_allocation" and 0 < value <= FLAT_SHARE_CHANGE and score < 50:
             score = 50.0  # a buyback keeps its credit; only a tiny increase is lifted to flat

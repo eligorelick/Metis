@@ -16,9 +16,9 @@ from .scorecard_evidence import _checked_source, own_sources
 from .xbrl_facts import fact_scope
 
 # Scope-specific concepts. Generic provisions and gross charge-offs are different measures.
-CREDIT_TAGS, DECLARED_DIVIDEND_TAGS, REVENUE_TAGS, BORROWING_TAGS, CAPITAL_TAGS, ADDITIONAL_TAGS = (
+CREDIT_TAGS, DECLARED_DIVIDEND_TAGS, REVENUE_TAGS, BORROWING_TAGS, CAPITAL_TAGS, ADDITIONAL_TAGS, ACQUISITION_TAGS = (
     {key: (metric, label) for key, (metric, label) in FILING_CONCEPTS[group + "_tags"].items()}
-    for group in ("credit", "declared_dividend", "revenue", "borrowing", "capital", "additional")
+    for group in ("credit", "declared_dividend", "revenue", "borrowing", "capital", "additional", "acquisition")
 )
 REVENUE_TOTALS = ("Revenues", "RegulatedAndUnregulatedOperatingRevenue", "Revenue", "SalesRevenueNet")
 CAPEX_COMPONENTS = tuple(tuple(group) for group in FILING_CONCEPTS["capex_components"])
@@ -27,7 +27,7 @@ CAPEX_TAGS = {
     for tag in ("PaymentsToAcquireProductiveAssets", *(tag for group in CAPEX_COMPONENTS for tag in group))
 }
 EXTRA_TAGS = REVENUE_TAGS | CREDIT_TAGS | DECLARED_DIVIDEND_TAGS | CAPITAL_TAGS | ADDITIONAL_TAGS
-SCORECARD_TAGS = EXTRA_TAGS | BORROWING_TAGS | CAPEX_TAGS
+SCORECARD_TAGS = EXTRA_TAGS | BORROWING_TAGS | CAPEX_TAGS | ACQUISITION_TAGS
 SCORECARD_TAGS.update(dict.fromkeys(REVENUE_TOTALS, ("revenue", "Reported revenue")))
 SCORECARD_TAGS["WeightedAverageNumberOfDilutedSharesOutstanding"] = ("diluted_shares", "Diluted shares")
 
