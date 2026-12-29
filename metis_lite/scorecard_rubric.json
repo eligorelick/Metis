@@ -245,6 +245,14 @@
     "bought": [
       "(?:completed|closed|consummated|purchased|acquired(?! (?:business|compan|operation|brand|store|entit|asset|plant|product|customer)))\\b"
     ],
+    "not_closing": [
+      "\\bas if\\b|\\b(?:if|assum(?:e[sd]?|ing))\\b[^.;]*\\bhad\\b",
+      "\\bhad (?:the|our|this|these|such|each)\\b[^.;]*\\b(?:occurred|taken place|closed|completed|consummated)\\b",
+      "\\b(?:beginning in|(?:occurring|completed|closed|made) (?:after|since))\\b|\\b20\\d\\d ?& ?20\\d\\d\\b",
+      "\\b(?:enjoin|block|challeng|unwind)\\w*\\b[^.;]*\\b(?:acquisition|merger)\\b",
+      "\\bamorti[sz]\\w+|\\bacquired (?:intangible|technology|in-process)",
+      "\\b(?:acquisition|integration|merger|transaction)(?:[ -]related)?(?: and integration| accounting)? (?:costs?|expenses?|charges?)\\b"
+    ],
     "closed": [
       "@on@@dates@(?:,? (?!impact|effect|(?-i:may)|will|of|to|from|for|compared)[\\w&'’.-]+){0,6}?,? @bought@",
       "\\b(?:@bought@|acquisitions? )(?:(?!contribut|generat|revenue|sales|results|includ|increas|effect|impact)[^.;%]){0,140}?@on@@dates@",

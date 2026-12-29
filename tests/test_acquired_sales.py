@@ -399,6 +399,29 @@ def test_only_deals_closed_within_the_years_compared_affect_growth(passage, grad
     assert (growth(passage)["score"] is not None) == graded
 
 
+@pytest.mark.parametrize(
+    "passage",
+    [
+        "Results are presented as if the acquisition of Acme had occurred on January 1, 2021.",
+        "These are not the results that would have occurred had the acquisition of Acme been completed on January 1, 2021.",
+        "Pro forma sales assume that the Acme acquisition had closed on January 1, 2021.",
+        "The FTC sought to enjoin our proposed acquisition of Acme.",
+        "Two states sued to block the proposed merger with Acme.",
+        "Amortization covers intangible assets acquired in business combinations executed beginning in fiscal 2019.",
+        "Growth includes business acquisitions occurring after fiscal 2025 and the acquisition of Acme.",
+        "Lower integration costs in 2026 related to the acquisition of Acme.",
+        "Acquired in-process research and development was $30 million in the fourth quarter of 2021.",
+        "Stores acquired during 2026 & 2025 had sales of $9.0 billion.",
+    ],
+)
+def test_a_date_that_is_not_a_closing_does_not_put_a_deal_outside_the_years_compared(passage):
+    assert growth(passage)["reason"].startswith(UNSIZED)
+    later = "On March 2, 2026, we completed the acquisition of Acme for $10.0 billion."
+    assert growth(
+        f"{later} The pro forma results of Acme are presented as if it had been acquired on January 1, 2025."
+    )["score"]
+
+
 def test_a_quarterly_filing_does_not_size_a_years_acquired_sales():
     passage = "The Acme acquisition contributed $1.0 billion of net sales."
     assert growth((passage, "", {"form": "10-K/A"}))["score"] is not None

@@ -118,9 +118,10 @@ def read(passage: str, start: str, end: str, filed: str, annual: bool) -> Readin
         return Reading()
     for sentence in (part for whole in SENTENCE_BOUNDARY.split(text) for part in whole.split("; ")):
         here = {name for name in names if name in sentence}
-        closed = [day for m in _matches("closed", sentence, names) for day in _dates(m[0])]
+        unclear = _matches("not_closing", sentence)  # its dates, or the word "proposed", do not place the deal in time
+        closed = [day for m in _matches("closed", sentence, names) for day in _dates(m[0]) if not unclear]
         if (min(closed)[0] > end or max(last for _, last in closed) <= start) if closed else (
-                filed > end and _matches("pending", sentence)):  # fmt: skip
+                filed > end and not unclear and _matches("pending", sentence)):  # fmt: skip
             outside, ignored = outside | here, True
             continue
         inside |= bool(closed)
