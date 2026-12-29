@@ -7,7 +7,6 @@ import datetime as dt
 import math
 import re
 from collections.abc import Mapping, Sequence
-from contextlib import suppress
 from dataclasses import asdict, dataclass
 from functools import cache
 from itertools import pairwise
@@ -20,7 +19,6 @@ from .assumptions import (
     LONG_RUN,
     POLICY_VERSION,
     REINVESTMENT,
-    REVENUE_GROWTH_CAP,
     SCENARIOS,
     coverage,
     parameter,
@@ -327,11 +325,14 @@ def _run_case(model: OpeningModel, vals: dict[str, float]) -> ScenarioOutcome:
     return {**outcome, "enterprise_value": explicit + terminal, "pv_cash_flows": explicit, "revenue_final": sales}
 
 
+RATES = {True: ("cost_of_equity", "long_term_growth"), False: ("discount_rate", "terminal_growth")}  # by bank
+
+
 def _publish_cases(
     result: ScenarioResult, model: OpeningModel, resolved: dict[str, ScenarioOutcome], rate: Row | None = None
 ) -> None:
     bank, start, bridge, shares = model.bank, model.start, model.bridge, model.shares
-    rate_name, growth_name = ("cost_of_equity", "long_term_growth") if bank else ("discount_rate", "terminal_growth")
+    rate_name, growth_name = RATES[bank]
     assumptions = result["assumptions"]
     base = resolved["base"]
     base_drivers = base["drivers"]
@@ -408,7 +409,6 @@ def _publish_cases(
     result["scenarios"] = resolved
 
     result["sensitivity"] = sensitivity(value, base_drivers, rate_name, growth_name, shares["value"])
-    result["implied_note"] = "Price-implied drivers require a dated comparable closing quote."
     result["calcs"] = calcs
 
 
@@ -506,56 +506,48 @@ def price_driver(base: Row) -> tuple[str, float, float]:
     return ("return_on_equity", -20.0, 40.0) if "common_equity" in base else ("revenue_growth", -30.0, 60.0)
 
 
-def implied_driver(val: Row, close: float) -> float | None:
-    """Find a single price-matching initial growth rate or target return on common equity within the search grid."""
-    if not finite_number(close) or close <= 0:
-        return None
-    target, low, high = price_driver(val["scenarios"]["base"])
+def price_match(val: Row, close: float, driver: str, low: float, high: float) -> tuple[float | None, str]:
+    """Find the one input between two bounds that reprices the base case to the close, or say where the close lies."""
 
     @cache
-    def gap(driver: float) -> float:
-        """Reprice the base case with just the tested driver changed."""
-        return case_price(val, "base", **{target: driver}) - close
+    def gap(point: float) -> float:
+        """Reprice the base case with just the tested driver changed. An invalid case has no price."""
+        try:
+            return case_price(val, "base", **{driver: point}) - close
+        except (ValueError, ArithmeticError):
+            return math.nan
 
-    points = (low + (high - low) * step / 180 for step in range(181))
-    match = None
+    points = [low + (high - low) * step / 180 for step in range(181)]
+    roots: list[float] = []
     for left, right in pairwise(points):
-        if (root := solve(gap, left, right, tolerance=close * 1e-9)) is not None:
-            if match is not None and abs(root - match) > 1e-6:
-                return None
-            match = root
-    return match
+        root = solve(gap, left, right, tolerance=close * 1e-9)
+        if root is not None and not (roots and abs(root - roots[-1]) <= 1e-6):
+            roots.append(root)
+    if len(roots) == 1 and close > 0:
+        return roots[0], "matched by one value"
+    signs = {gap(point) > 0 for point in points if math.isfinite(gap(point))}
+    if roots or len(signs) != 1:
+        return None, "matched by no single value"
+    return None, f"{'below' if signs == {True} else 'above'} every value"
 
 
-def add_market_cross_checks(val: Row, price: Row, capital: list[Row] | None = None) -> None:
+def add_market_cross_checks(val: Row, price: Row, capital: list[Row]) -> None:
     """Add price comparisons and implied drivers to a valuation using a compatible quote."""
     price = price.get("model_quote", price)
     if not comparable_model_quote(val, price):
         return
     quote = price_calc(price)
-    if capital:
-        quote.inputs = ["market:model_quote"]
-        val["calcs"][:0] = [asdict(quote), *capital]
+    quote.inputs = ["market:model_quote"]
+    val["calcs"][:0] = [asdict(quote), *capital]
     if not (base := val.get("scenarios", {}).get("base")):
         return
     val["market_status"] = "dated close available"
     val["market_relative"] = dict(close=quote.value, date=price["date"], valuation_date=val["valuation_date"],
                                   base_to_price=base["per_share"] / quote.value - 1, observation=price)  # fmt: skip
-    if not capital:
-        val["calcs"].append(asdict(quote))
-    # Keep m4 metadata reproducible. The report explains both closes separately, using the numeric inputs.
     target, low, high = price_driver(base)
-    if (root := implied_driver(val, quote.value)) is not None:
+    root, _ = price_match(val, quote.value, target, low, high)
+    if root is not None:
         implied = Calc("implied_" + target, f"Price-implied {target.replace('_', ' ')} (judgment)", root, "percent",
                        "Reprice the base cash flows until common value per share equals the dated close",
                        ["calc:value_per_share_base", "calc:fiscal_close_price"])  # fmt: skip
         val["calcs"].append(asdict(implied))
-        cap = NOTES["above_cap"].format(REVENUE_GROWTH_CAP) if root > REVENUE_GROWTH_CAP else ""
-        val["implied_note"] = NOTES[target].format(rounded(root, 1), cap, rounded(base["drivers"][target], 1))
-    else:
-        val["implied_note"] = NOTES["unmatched"].format(
-            "year-one sales growth" if target == "revenue_growth" else "return on equity", low, high
-        )
-        with suppress(ValueError, ArithmeticError):
-            if target == "revenue_growth" and case_price(val, "base", revenue_growth=high) < quote.value:
-                val["implied_note"] += NOTES["too_high"]

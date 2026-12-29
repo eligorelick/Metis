@@ -115,6 +115,5 @@ class ScenarioResult(TypedDict):
     range: NotRequired[dict[str, float]]
     forecast_inputs: NotRequired[dict[str, Any]]
     sensitivity: NotRequired[dict[str, Any]]
-    implied_note: NotRequired[str]
     market_relative: NotRequired[dict[str, Any]]
     market_rate: NotRequired[dict[str, Any]]

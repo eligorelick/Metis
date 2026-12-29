@@ -202,7 +202,7 @@
     "history": "For historical rows, revenue comes from filings. Operating margin and free cash flow to the firm are calculated. Historical cash flow to the firm adds after-tax interest to operating cash flow less capital spending. Operating cash flow can add back noncash stock-based pay. The forecast treats that pay as an operating cost."
   },
   "case_tests": {
-    "stable": "If the initial {0} annualized sales decline eases to zero by the tenth period",
+    "stable": "If the initial {0} annualized sales decline eases to zero by the tenth year",
     "competitive": "If new investment after the forecast earns exactly the cost of capital",
     "taxed": "If profit were taxed at the U.S. federal rate of 21% throughout",
     "note": "The cases carry no assigned probabilities. These sensitivity checks leave the grades unchanged.",
@@ -244,11 +244,6 @@
   "m4_notes": {
     "unmeasured": "has an effect on the base value per share that cannot be measured",
     "carrying_basis": "Cash and securities outside operations add to enterprise value. Borrowings and senior equity claims reduce it. Operating leases remain in operating profit.",
-    "return_on_equity": "The bank model solves for near-term common ROE with payout and terminal assumptions held fixed. Earnings and book growth follow from ROE and retention, so the share price alone cannot identify a standalone growth rate.",
-    "revenue_growth": "The closing price assumes year-one sales growth of {0}%{1}, against {2}% in the base case, with every other base assumption unchanged.",
-    "above_cap": ", beyond the {0:g}% the forecast allows",
-    "unmatched": "No single {0} from {1:g}% to {2:g}% gives the closing price.",
-    "too_high": " The price assumes wider margins than the company has recorded, returns above the cost of capital beyond year ten, or a lower cost of capital.",
     "date_gap": "The forecast starts with the full fiscal year after {opened}, with net cash of that date, because comparable interim sales and operating profit were unavailable. The time from then to {measured}",
     "calendar": "Projected fiscal year ends use the month and day of the last filed fiscal close, {close}.",
     "unaligned": "Aligned operating profit and sales are unavailable for the fiscal year ended {end}.",
@@ -655,13 +650,22 @@
     "valuation": "The grade compares the {price[date]} close of ${price[price]} with the unrounded case values on {model_date}. The price divided by the base value is ${price[price]} ÷ ${per_share}. The price came from {price[source]}.",
     "technicals": "The calculation uses {observations} split-adjusted closes from {source}. The calendar anniversary is {anniversary}. The return uses the close of {opening} on {start} and {closing} on {end}, in {currency}. Divide the ending price by the opening price, subtract one and multiply by 100. Dividends are excluded."
   },
+  "return_test": {
+    "title": "Yearly return the close gives if the base case comes true",
+    "how": "Vary only the discount rate until the base cash flows are worth the close.",
+    "on": ["on the whole business", "on the shares"],
+    "found": "At the {0} close, the yearly return {1}, if the base case came true, is {2}.",
+    "none": "The {0} close is {1} the base case gives at a yearly return {2} from {3} to {4}.",
+    "required": "The model requires {0}.",
+    "more": " The price assumes more than the base case."
+  },
   "price_test": {
-    "revenue_growth": "The model compounds the annual rate over the first forecast period. Growth then moves to the base long-run rate by period ten. Rates beyond the forecast cap are shown only for comparison.",
+    "revenue_growth": "The model compounds the annual rate over the first forecast period. Growth then moves with time to the base long-run rate, which applies from the tenth year. Rates beyond the forecast cap are shown only for comparison.",
     "return_on_equity": "The model varies the target around year five, then moves returns to the cost of equity by period ten. The share price alone cannot identify a standalone growth rate."
   },
   "driver_uses": {
     "accrual": "Cash taxes do not give a usable rate for each of the latest three years, so the filed tax expense is used",
-    "revenue_growth": "Growth beyond 20% either way is held at 20%, because such rates rarely last. Year-one growth then moves in equal steps to the long-run growth rate by year ten",
+    "revenue_growth": "Growth beyond 20% either way is held at 20%, because such rates rarely last. Growth then moves evenly with time to the long-run rate, which applies from the tenth year",
     "operating_margin": "The margin starts at the latest twelve months' and moves in equal steps to the case margin by year five, so a single unusual year neither sets the base case nor is ignored",
     "return_on_equity": "Return on equity starts at the latest year's and moves to the case value by year five, then to the cost of equity by year ten, as competition erodes returns above it",
     "payout_rate": "Payout is a policy rather than a result, so the cases differ by return on equity instead"

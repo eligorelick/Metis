@@ -94,6 +94,20 @@ def test_growth_cases_take_the_latest_three_years_and_fade_to_the_treasury_yield
         assert [row["growth"] for row in rows] == pytest.approx(expected)
 
 
+@pytest.mark.parametrize("growth", [20.0, 12.0, 5.0, -8.0])
+def test_the_value_does_not_depend_on_how_far_the_fiscal_year_has_run(growth):
+    # Two companies with the same trailing sales and the same prospects are worth the same today, whether the next
+    # fiscal year end is a year or a quarter away. At 20% growth a fade by row number took 9% off the second one.
+    inputs = {**OTHER_DRIVERS, "revenue_growth": growth, "terminal_growth": min(4.0, growth)}
+
+    def value(fraction):
+        rows = dcf_rows(1000, 0.10, inputs, fraction)
+        return sum(present_value(rows, inputs["discount_rate"], inputs["terminal_growth"], "fcff"))
+
+    for fraction in (0.75, 0.5, 0.25):
+        assert value(fraction) == pytest.approx(value(1), rel=0.003 if growth < 0 else 0.001)
+
+
 def test_ntct_out_of_range_cash_years_do_not_establish_a_tax_basis():
     # holdout-run-d43dfdf/NTCT/report/valuation.json, history.cash_paid and history.accrual.
     saved = (
@@ -604,11 +618,11 @@ def test_implied_driver_requires_equivalent_as_traded_usd_common_share() -> None
         {**price, "date": "2027-03-01"},
     ):
         record = deepcopy(intrinsic)
-        add_market_cross_checks(record, invalid)
+        add_market_cross_checks(record, invalid, [])
         assert record["scenarios"] == intrinsic["scenarios"]
         assert "market_relative" not in record
         assert not record["calcs"]
-    add_market_cross_checks(intrinsic, price)
+    add_market_cross_checks(intrinsic, price, [])
     assert intrinsic["market_relative"]["base_to_price"] == 0
     assert intrinsic["calcs"][1]["id"] == "implied_return_on_equity"
     assert intrinsic["calcs"][1]["value"] == pytest.approx(10)

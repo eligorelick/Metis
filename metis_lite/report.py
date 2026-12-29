@@ -294,6 +294,26 @@ def _model_dates(val: Row) -> str:
     return esc(model)
 
 
+def _return_line(val: Row, price: Row, ref: str, ev: Row) -> str:
+    """Set the yearly return the model requires beside the one the close gives if the base case comes true."""
+    base = val["scenarios"]["base"]
+    bank, words = "common_equity" in base, REPORT_LABELS["return_test"]
+    rate, growth = scenario_model.RATES[bank]
+    low, high = base["drivers"][growth] + 1.1, 50.0  # just above the smallest gap between the two that has a value
+    found, relation = scenario_model.price_match(val, price["price"], rate, low, high)
+    if found is None:
+        text = words["none"].format(price["date"], relation, words["on"][bank], *(f"{v:.1f}%" for v in (low, high)))
+    else:
+        inputs = ["calc:value_per_share_base", ref]
+        cell = presentation.calculated_cell(
+            ev, "calc:grade_return", words["title"], found, "percent", words["how"], inputs
+        )
+        text = words["found"].format(price["date"], words["on"][bank], cell)
+    required = presentation.cite([f"assumption:{rate}"], presentation.amount(base["drivers"][rate], "percent"), ev)
+    more = relation.startswith("above") or (found is not None and found < val["market_rate"]["treasury"]["rate"])
+    return f"<p>{text} {words['required'].format(required)}{words['more'] if more else ''}</p>"
+
+
 def market_block(val: Row, grade: Mapping[str, Any], ev: Row) -> str:
     """Compare dated closes at the same base assumptions, reusing the verified model-date solution."""
     base = val.get("scenarios", {}).get("base")
@@ -306,7 +326,7 @@ def market_block(val: Row, grade: Mapping[str, Any], ev: Row) -> str:
     latest = grade["inputs"][0]["price"] if grade.get("inputs") else {}
     if scenario_model.comparable_model_quote(val, latest) and latest["date"] == grade.get("price_date"):
         ref = presentation.valuation_close(latest, ev)
-        if (match := scenario_model.implied_driver(val, latest["price"])) is not None:
+        if (match := scenario_model.price_match(val, latest["price"], driver, low, high)[0]) is not None:
             formula = f"Vary only {title.lower()} until the base value matches the close on {latest['date']}."
             inputs = ["calc:value_per_share_base", ref]
             presentation.calculated_cell(ev, "calc:grade_implied", title, match, "percent", formula, inputs)
@@ -318,11 +338,13 @@ def market_block(val: Row, grade: Mapping[str, Any], ev: Row) -> str:
     rows = []
     for purpose, price, ref, solution in quotes:
         close = presentation.cite([ref], presentation.amount(price["price"], "usd_per_share"), ev)
-        result = f"No single match from {low:g}% to {high:g}%"
         if (value := ev.get(solution, {}).get("value")) is not None:
             result = presentation.cite([solution], presentation.amount(value, "percent"), ev)
             if not bank and abs(value) > REVENUE_GROWTH_CAP:
                 result += f" (outside ±{REVENUE_GROWTH_CAP:g}%)"
+        else:
+            _, relation = scenario_model.price_match(val, price["price"], driver, low, high)
+            result = f"Price {relation} from {low:g}% to {high:g}%"
         rows.append(presentation.analysis_row(price["date"], [close, result], purpose))
     if not rows:
         return ""
@@ -330,7 +352,7 @@ def market_block(val: Row, grade: Mapping[str, Any], ev: Row) -> str:
     rate = presentation.amount(base["drivers"][driver], "percent")
     path = REPORT_LABELS["price_test"][driver]
     return (f"<div class='price-test'><h3 id='price-check'>What would match the share price?</h3><p>{title} is {rate} in the base case. "
-            f"{path}</p>{table}<p class='note'>Only this input changes. The model uses "
+            f"{path}</p>{table}{_return_line(val, quotes[0][1], quotes[0][2], ev)}<p class='note'>Only this input changes. The model uses "
             f"the same financial inputs ({_model_dates(val)}). The model cannot establish a consensus forecast.</p></div>")  # fmt: skip
 
 

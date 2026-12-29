@@ -101,7 +101,8 @@ def dcf_rows(
     _check(fraction, {"opening_revenue": revenue, "opening_operating_margin": margin, **a}, bounds)
     rows = []
     for year, duration, t, early, _ in _timeline(fraction):
-        year_growth = growth + (g - growth) * min(year / 9, 1.0)  # long-run growth from year ten
+        # Long-run growth from the tenth year. By elapsed time, so a short first period uses up only its own share.
+        year_growth = growth + (g - growth) * (1.0 if year > 9 else max(t - 1, 0.0) / 9)
         year_margin = margin + (target - margin) * early
         old_revenue = revenue
         revenue *= (1 + year_growth) ** duration

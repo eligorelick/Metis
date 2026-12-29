@@ -274,7 +274,7 @@ def test_valuation_selects_a_complete_filed_balance_sheet(annual_lease, quarter_
         security_type="common_share",
         share_basis=result["share_basis"],
     )
-    scenario_model.add_market_cross_checks(result, quote)
+    scenario_model.add_market_cross_checks(result, quote, [])
     assert result["market_relative"]["date"] == chosen
 
 
@@ -449,6 +449,7 @@ def test_deficit_floors_cases_sensitivity_and_market_comparison():
             security_type="common_share",
             share_basis=result["share_basis"],
         ),
+        [],
     )
     assert result["market_relative"]["base_to_price"] == -1
     assert result["calcs"][-1]["id"] == "implied_revenue_growth"
