@@ -311,6 +311,12 @@ def test_growth_across_a_53_week_year_is_marked_for_a_rival_and_the_company():
     assert report.REPORT_LABELS["rival_notes"]["53-week year"] not in report.rival_block(table)
 
 
+def test_the_53_week_note_is_true_at_any_growth_rate():
+    """At 3% growth the extra week moves growth by about 2 points, at Micron's 256% by about 7."""
+    note = report.REPORT_LABELS["rival_notes"]["53-week year"]
+    assert "point" not in note and "one of the two years has an extra week" in note
+
+
 COVER = "Securities registered or to be registered pursuant to Section 12(b) of the Act:\n{}\nSecurities registered or to be " \
         "registered pursuant to Section 12(g) of the Act: None\nItem 12.D American Depositary Shares"  # fmt: skip
 

@@ -404,7 +404,7 @@
   "peer_comparison": "Pay peers are named in the proxy statement for pay comparison. P/E is the last close by the cutoff divided by the latest fiscal year's diluted earnings per share. A dash means the measure was unavailable. P/E requires a comparable closing price, positive US dollar earnings per share and no subsequent split, and there is none where the quoted share is a depositary share.",
   "rival_notes": {
     "revenue as filed": "revenue is the filed total, because no net interest income is reported, so it does not compare directly with a bank",
-    "53-week year": "one of the two years has an extra week, which moves growth by about two percentage points"
+    "53-week year": "one of the two years has an extra week, which makes it about two percent longer, and growth is not adjusted for that"
   },
   "rival_left_out": {
     "claim": "the claim naming this rival did not pass the checks",

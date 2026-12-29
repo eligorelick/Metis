@@ -16,7 +16,7 @@ A report compares the company with up to eight named rivals. Competitors named i
 
 The SEC industry code determines whether to use the bank method. A saved sector label can supply that classification when the code is absent. An excluded filing stays out of the analysis whether its SEC accession number includes hyphens or only digits.
 
-For a trailing flow, Métis adds the current fiscal year to date to the last full year and subtracts the corresponding prior interim amount. It requires a single comparable prior period and checks the company, currency and fiscal boundaries. A trailing margin or free cash flow needs matching periods for both inputs. Peer growth also requires comparable currency and dates. A note under the rival table names each company whose growth compares a 53-week year with a 52-week year.
+For a trailing flow, Métis adds the current fiscal year to date to the last full year and subtracts the corresponding prior interim amount. It requires a single comparable prior period and checks the company, currency and fiscal boundaries. A trailing margin or free cash flow needs matching periods for both inputs. Peer growth also requires comparable currency and dates. A note under the rival table names each company whose growth compares a 53-week year with a 52-week year. The longer year has about two percent more days, and the growth shown is not adjusted for them.
 
 Beside a bank, a rival's revenue is net interest income plus noninterest income. A rival that reports no net interest income, such as a card network, shows its filed revenue instead, and the note says so. The margin is net income divided by that revenue.
 
