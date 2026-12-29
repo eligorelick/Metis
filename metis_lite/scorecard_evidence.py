@@ -394,14 +394,9 @@ def fingerprint_feature(record: dict[str, Any]) -> dict[str, Any]:
 DELIVERY_MEASURES = {label: key for key, title in METRICS.items() for label in (title.lower(), key.replace("_", " "))}
 DELIVERY_MEASURES["capex"] = "capital_expenditures"
 MEASURE = "(?P<metric>" + "|".join(map(re.escape, sorted(DELIVERY_MEASURES, key=len, reverse=True))) + ")"
-PLAN = re.compile(
-    rf"\b{MEASURE}(?:,? and it is our (?:current intention|plan) to spend| (?:is|are) expected to be) "
-    r"\$(?P<low>[\d,.]+)(?: to \$(?P<high>[\d,.]+))? (?:in|during) fiscal (?P<year>20\d{2})",
-    re.I,
-)
-OUTCOME = re.compile(rf"\bin (?:fiscal )?(?P<year>20\d{{2}}),? we spent \$(?P<low>[\d,.]+) on {MEASURE}\b", re.I)
-ANNUAL_AMOUNT = re.compile(
-    rf"\b{MEASURE} (?:was|were) \$(?P<low>[\d,.]+) (?:in|during) fiscal (?P<year>20\d{{2}})", re.I
+PLAN, OUTCOME, ANNUAL_AMOUNT = (
+    re.compile(SCORECARD_RUBRIC["delivery_patterns"][name].replace("{measure}", MEASURE), re.I)
+    for name in ("plan", "outcome", "annual_amount")
 )
 FILED_SCALE = re.compile(r"\(amounts in (thousands|millions|billions)\b", re.I)
 

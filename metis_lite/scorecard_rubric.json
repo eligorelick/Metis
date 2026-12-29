@@ -197,5 +197,10 @@
       "count": 309,
       "margin": 32.98
     }
+  },
+  "delivery_patterns": {
+    "plan": "\\b{measure}(?:,? and it is our (?:current intention|plan) to spend| (?:is|are) expected to be) \\$(?P<low>[\\d,.]+)(?: to \\$(?P<high>[\\d,.]+))? (?:in|during) fiscal (?P<year>20\\d{2})",
+    "outcome": "\\bin (?:fiscal )?(?P<year>20\\d{2}),? we spent \\$(?P<low>[\\d,.]+) on {measure}\\b",
+    "annual_amount": "\\b{measure} (?:was|were) \\$(?P<low>[\\d,.]+) (?:in|during) fiscal (?P<year>20\\d{2})"
   }
 }
