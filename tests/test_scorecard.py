@@ -2868,6 +2868,12 @@ def test_the_filing_search_finds_orders_votes_and_weak_controls_in_the_words_fil
         ("1A", "delivery", "In 2025 we paid $40 million to settle the class action lawsuit."),
         ("1A", "delivery", "Other companies in our industry have received warning letters."),
         ("8", "rights_related", "Each stockholder is entitled to one vote per share (no dual class structure)."),
+        (
+            "cover",
+            "rights_related",
+            "The aggregate market value of the voting and non-voting common stock of the registrant "
+            "held by non-affiliates was $83 million.",
+        ),
         ("8", "rights_related", "Holders of Class A and Class B stock have one vote per share."),
         ("8", "rights_related", "Our products are divided into three classes."),
         ("8", "controls_audit", "The auditor concluded that internal control over financial reporting was effective."),
