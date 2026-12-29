@@ -25,6 +25,7 @@ from metis_lite import (
 from metis_lite.figures import filed_authority
 from metis_lite.scorecard import BANK, GENERAL, PAYOUT_POINTS, POINTS, build, interpolate
 from metis_lite.scorecard_evidence import assess, qualitative
+from tools import check_score_dispersion
 from tools.check_score_dispersion import ceiling_ok
 
 COMPANY = {"ticker": "TEST", "cik": 1, "as_of": "2026-02-20", "playbook": None, "sic": "5331"}
@@ -1631,6 +1632,17 @@ def test_dispersion_check_requires_enough_observations_and_strict_ceiling_limit(
     assert ceiling_ok([50] * 9 + [100])
     assert not ceiling_ok([50] * 8 + [100] * 2)
     assert ceiling_ok([50] * 11 + [100] * 2)
+
+
+def test_dispersion_tool_replays_operating_companies(tmp_path, monkeypatch, capsys):
+    rows = [fig("revenue", YEARS[-1], 100), fig("operating_income", YEARS[-1], 12)]
+    monkeypatch.setattr(check_score_dispersion, "replay_inputs", lambda *_: (COMPANY, rows, [], {}))
+    monkeypatch.setattr(
+        "sys.argv", ["tool", str(tmp_path), "--additional-runs", str(tmp_path), "--sec-cache", str(tmp_path)]
+    )
+    with pytest.raises(SystemExit, match="at least four distinct scores"):  # one made-up company, eight times
+        check_score_dispersion.main()
+    assert "12.000% (" in capsys.readouterr().out
 
 
 def test_fixed_weights_and_consecutive_years():

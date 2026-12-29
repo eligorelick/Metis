@@ -52,7 +52,7 @@ def main() -> None:
         card = scorecard.build(company, rows, calcs, sources=sources)
         cards[ticker] = card
         entry = next(factor for factor in card["factors"] if factor["id"] == "profitability")
-        previous = old_margin(scorecard.Facts(company, rows, [])) if card["route"] == "general" else "—"
+        previous = old_margin(scorecard.Facts(company, rows, [], sources)) if card["route"] == "general" else "—"
         grade = label(entry["grade"])
         if entry["score"] is None:
             signal = entry["reason"]
