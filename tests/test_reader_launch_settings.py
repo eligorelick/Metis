@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from metis_lite import app, cli, pipeline, reader_provider, run_settings, runner, verify
+from metis_lite import app, cli, pipeline, publication, reader_provider, run_settings, runner, verify
 from tools import release_validation
 
 
@@ -25,7 +25,7 @@ def test_settings_and_cli_pin_reader_for_new_runs(tmp_path, monkeypatch):
     modes = {"claude": "claude-subscription"}
     monkeypatch.setattr(run_settings, "sign_in", lambda _: "Signed in")
     monkeypatch.setattr(run_settings, "readiness", lambda *_: ([], {"claude": "fixture-account"}))
-    monkeypatch.setattr(pipeline, "print_acceptance", lambda _: 0)
+    monkeypatch.setattr(publication, "print_acceptance", lambda _: 0)
     monkeypatch.setattr(pipeline, "publication", lambda _: ("partial", None))
     snapshots = []
 

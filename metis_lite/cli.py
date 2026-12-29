@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import pipeline, run_settings, runlock
+from . import pipeline, publication, run_settings, runlock
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -42,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.command == "layout":
         try:
             print(pipeline.layout(Path(a.run_dir)))
-            return pipeline.print_acceptance(Path(a.run_dir))
+            return publication.print_acceptance(Path(a.run_dir))
         except (OSError, RuntimeError, ValueError) as error:
             print(error, file=sys.stderr)
             return 1
@@ -53,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
             "you can finish on another one now: python -m metis_lite switch-model RUN_DIR ROLE MODEL."
         )
         return 1
-    return pipeline.print_acceptance(run_dir)
+    return publication.print_acceptance(run_dir)
 
 
 if __name__ == "__main__":

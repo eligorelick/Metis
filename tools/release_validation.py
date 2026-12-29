@@ -12,7 +12,7 @@ from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from metis_lite import agents, market_yahoo, pipeline, provider_auth, run_settings, runlock, treasury
+from metis_lite import agents, market_yahoo, pipeline, provider_auth, publication, run_settings, runlock, treasury
 
 ROOT = Path(__file__).resolve().parent.parent
 SLOTS = ("general", "bank", "sample")
@@ -255,12 +255,12 @@ def _execute(
             raise RuntimeError("This validation report is already in use.")
         try:
             if pipeline.publication(directory)[0] in ("verified", "partial"):
-                return pipeline.print_acceptance(directory)
+                return publication.print_acceptance(directory)
             with agents.release_session(directory, account=account):
                 pipeline.run_held(tickers[slot], directory)
             if pipeline.publication(directory)[0] not in ("verified", "partial", "failed"):
                 return 1
-            return pipeline.print_acceptance(directory)
+            return publication.print_acceptance(directory)
         finally:
             lock.release()
     finally:

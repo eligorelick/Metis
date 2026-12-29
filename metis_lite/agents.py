@@ -15,8 +15,6 @@ from pathlib import Path
 from typing import Any, TypeGuard
 
 from . import claude_transport, codex_auth, codex_transport, provider_auth, run_settings, web
-from .run_settings import FABLE as FABLE
-from .run_settings import OPUS as OPUS
 
 
 @dataclass

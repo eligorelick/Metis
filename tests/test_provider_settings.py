@@ -115,9 +115,9 @@ def test_claude_only_actual_research_writer_and_checker(fake_clis, tmp_path, mon
     monkeypatch.setenv("OPENAI_IDENTITY_TOKEN_FILE", "synthetic-path")
     monkeypatch.setenv("FMP_API_KEY", "synthetic-fmp")
     report = run_settings.defaults()
-    report["research"].update(model=agents.OPUS, effort="medium")
-    report["writing"].update(model=agents.FABLE, effort="low")
-    report["checking"].update(provider="claude", model=agents.OPUS, effort="high")
+    report["research"].update(model=run_settings.OPUS, effort="medium")
+    report["writing"].update(model=run_settings.FABLE, effort="low")
+    report["checking"].update(provider="claude", model=run_settings.OPUS, effort="high")
     run = tmp_path / "report"
     snapshot(run, report, {"claude": "claude-subscription"})
     (run / "sources").mkdir()
@@ -141,9 +141,9 @@ def test_claude_only_actual_research_writer_and_checker(fake_clis, tmp_path, mon
     launches = [row["args"] for row in rows if "--print" in row["args"]]
     assert len([row for row in rows if row["args"][:2] == ["auth", "status"]]) == 2 * len(launches)
     assert [(args[args.index("--model") + 1], args[args.index("--effort") + 1]) for args in launches] == [
-        (agents.OPUS, "medium"),
-        (agents.FABLE, "low"),
-        (agents.OPUS, "high"),
+        (run_settings.OPUS, "medium"),
+        (run_settings.FABLE, "low"),
+        (run_settings.OPUS, "high"),
     ]
     assert "--mcp-config" in launches[0]
     for log in run.rglob("*.err"):
@@ -190,7 +190,7 @@ def test_app_resume_pins_settings_and_billing(fake_clis, tmp_path, monkeypatch):
 
     a = app.App(tmp_path, tmp_path / "settings.json")
     plan = run_settings.defaults()
-    plan["checking"].update(provider="claude", model=agents.OPUS, effort="low")
+    plan["checking"].update(provider="claude", model=run_settings.OPUS, effort="low")
     assert not a.save_settings({"report": plan, "name": "Original", "email": "original@example.com"})
     real_popen = app.subprocess.Popen
     contacts = []
@@ -236,7 +236,7 @@ def test_research_pipeline_keeps_exact_citations(fake_clis, tmp_path, monkeypatc
 
     run = tmp_path / "report"
     plan = run_settings.defaults()
-    plan["checking"].update(provider="claude", model=agents.FABLE)
+    plan["checking"].update(provider="claude", model=run_settings.FABLE)
     billing = {"claude": "claude-subscription"}
     snapshot(run, plan, billing)
     source = "sources/sec/10-K_item-1.txt"

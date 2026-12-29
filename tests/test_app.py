@@ -21,7 +21,7 @@ import pytest
 from playwright import sync_api
 
 from metis_lite import app as app_mod
-from metis_lite import pipeline, report, runlock, runner, verify, writer
+from metis_lite import pipeline, report, runlock, runner, verify, writer, writer_review
 from metis_lite.publication import partial_reason
 from metis_lite.text import display_name
 
@@ -83,7 +83,7 @@ def finished_run(d: Path) -> None:
     first = {"text": "The company sells widgets to retailers.", "cites": ["business.c1"]}
     draft = {"sections": [{"key": "business", "tables": [], "paragraphs": [{"sentences": [first]}]}]}
     (d / "writer.json").write_text(json.dumps(draft), encoding="utf-8")
-    review_sha = pipeline.review_digest(
+    review_sha = writer_review.review_digest(
         draft,
         *pipeline.review_context(
             pipeline._read(d / "company.json"),
@@ -94,7 +94,7 @@ def finished_run(d: Path) -> None:
             [],
         ),
     )
-    review = {"complete": True, "version": pipeline.REVIEW_VERSION, "draft_sha": review_sha, "rewrites": {},
+    review = {"complete": True, "version": writer_review.REVIEW_VERSION, "draft_sha": review_sha, "rewrites": {},
               "verdicts": {writer.unit_key(first): {"verdict": "supported", "reason": "ok"}}}  # fmt: skip
     (d / "writer_review.json").write_text(json.dumps(review), encoding="utf-8")
     pipeline.layout(d)

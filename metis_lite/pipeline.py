@@ -48,16 +48,14 @@ from . import figures as filing_figures
 from . import valuation as valuations
 from .agents import RunResult
 from .figures import Calc, Row
-from .publication import (  # noqa: F401 - public compatibility imports
+from .publication import (
     LEFT_OUT,
     PUBLICATION,
     _bind_layout_evidence,
     _layout_coverage,
     _publish_report,
-    acceptance,
     invalidate_publication,
     left_out,
-    print_acceptance,
     publication,
     rival_table,
 )
@@ -65,7 +63,6 @@ from .publication import VERSION as PUBLICATION_VERSION
 from .reference_data import FILING_REFERENCE, REPORT_LABELS, company_playbook
 from .report import shown_rivals
 from .report_inputs import read as _read
-from .writer_review import REVIEW_VERSION as REVIEW_VERSION
 from .writer_review import (
     _judgment_review_context,
     _names,
@@ -75,7 +72,6 @@ from .writer_review import (
     review_context,
     review_matches,
 )
-from .writer_review import review_digest as review_digest
 
 ROOT = Path(__file__).resolve().parent.parent
 

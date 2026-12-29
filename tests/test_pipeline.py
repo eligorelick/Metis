@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from metis_lite import narrative_checks, pipeline, publication, verify, writer
+from metis_lite import narrative_checks, pipeline, publication, verify, writer, writer_review
 
 FILING = (
     "Item 8. Financial Statements\n(In millions, except per share data) | 2025 | 2024\n"
@@ -101,7 +101,7 @@ def test_layout_from_saved_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     with pytest.raises(RuntimeError, match="has not read"):  # no sentence review yet: nothing is published
         pipeline.layout(run)
     first = draft["sections"][0]["paragraphs"][0]["sentences"][0]
-    review_sha = pipeline.review_digest(
+    review_sha = writer_review.review_digest(
         draft,
         *pipeline.review_context(
             pipeline._read(run / "company.json"),
@@ -112,7 +112,7 @@ def test_layout_from_saved_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
             [],
         ),
     )
-    review = {"complete": True, "version": pipeline.REVIEW_VERSION, "draft_sha": review_sha, "rewrites": {},
+    review = {"complete": True, "version": writer_review.REVIEW_VERSION, "draft_sha": review_sha, "rewrites": {},
               "verdicts": {writer.unit_key(first): {"verdict": "supported", "reason": "ok"}}}  # fmt: skip
     (run / "writer_review.json").write_text(json.dumps(review), encoding="utf-8")
     out = pipeline.layout(run)
@@ -602,7 +602,7 @@ def test_report_limits_state_how_figures_were_derived(tmp_path: Path) -> None:
     first = {"text": "The company sells widgets to retailers.", "cites": ["business.c1"]}
     draft = {"sections": [{"key": "business", "tables": [], "paragraphs": [{"sentences": [first]}]}]}
     (run / "writer.json").write_text(json.dumps(draft), encoding="utf-8")
-    review_sha = pipeline.review_digest(
+    review_sha = writer_review.review_digest(
         draft,
         *pipeline.review_context(
             pipeline._read(run / "company.json"),
@@ -613,7 +613,7 @@ def test_report_limits_state_how_figures_were_derived(tmp_path: Path) -> None:
             [],
         ),
     )
-    review = {"complete": True, "version": pipeline.REVIEW_VERSION, "draft_sha": review_sha, "rewrites": {},
+    review = {"complete": True, "version": writer_review.REVIEW_VERSION, "draft_sha": review_sha, "rewrites": {},
               "verdicts": {writer.unit_key(first): {"verdict": "supported", "reason": "ok"}}}  # fmt: skip
     (run / "writer_review.json").write_text(json.dumps(review), encoding="utf-8")
     checks = {"checked": 5, "confirmed": 3, "exact": 3, "filled": 12, "differs": ["Net income for the period to 2025-12-31: x."],
@@ -643,7 +643,7 @@ def test_required_section_endings_cannot_pass_with_sections_missing(missing: str
             "calcs": [],
             "rival_table": [],
         }
-        return pipeline.acceptance(run, [], {}, html)
+        return publication.acceptance(run, [], {}, html)
 
     assert acceptance(sections)["every section ends with a What this means paragraph"]
     assert acceptance(sections)["every section is present"]
@@ -764,7 +764,7 @@ def test_unfinished_writer_draft_prints_a_valid_report_command(tmp_path, monkeyp
     resumed = []
     monkeypatch.setattr(pipeline, "run", lambda ticker, path, log: resumed.append((ticker, path)) or path)
     monkeypatch.setattr(pipeline, "publication", lambda path: ("done", ""))
-    monkeypatch.setattr(pipeline, "print_acceptance", lambda path: 0)
+    monkeypatch.setattr(publication, "print_acceptance", lambda path: 0)
     assert cli.main([command, "EXM", str(tmp_path)]) == 0
     assert resumed == [("EXM", tmp_path)]
 
