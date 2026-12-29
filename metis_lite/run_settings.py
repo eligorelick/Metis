@@ -94,7 +94,8 @@ def validate_choice(role: str, choice: Any) -> dict[str, str]:
     provider, model, effort = str(choice.get("provider", "claude")), choice.get("model"), choice.get("effort")
     if provider in CHOICES and isinstance(model, str) and isinstance(effort, str):
         model = model.strip() if provider == "claude" else model
-        if all(map(re.fullmatch, CHOICES[provider], (model, effort))):
+        model_pattern, effort_pattern = CHOICES[provider]
+        if re.fullmatch(model_pattern, model) and re.fullmatch(effort_pattern, effort):
             return {"provider": provider, "model": model, "effort": effort}
     raise ValueError(f"Choose valid {role} settings.")
 
