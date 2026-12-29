@@ -552,7 +552,7 @@ def test_normal_finish_binds_distinct_company_rates(tmp_path, monkeypatch):
     assert "No comparable interest expense was filed" in fallback["market_rate"]["rate"]["estimate"]
 
 
-def test_debt_cost_uses_interest_period_borrowings_and_rejects_stale_expense():
+def test_debt_cost_uses_average_borrowings_and_never_falls_below_the_treasury_yield():
     from test_calc import fig
 
     from metis_lite import market_metrics
@@ -566,21 +566,39 @@ def test_debt_cost_uses_interest_period_borrowings_and_rejects_stale_expense():
     beta = {"raw": 1, "weeks": 52, "end": model}
     stale = fig("interest_expense", "2019-12-31", 5)
     result = market_metrics.cost_of_capital(debt + [stale], None, 1000, rates, beta, False)
-    # Stale interest never sets a measured rate; the unfiled-interest range applies instead.
+    # Stale interest never sets a measured rate, so the cost of equity stands in and lower rates are tested.
     assert next(c for c in result if c.id == "cost_of_debt").formula.startswith("the cost of equity")
     recent = {**fig("interest_expense", model, 6), "period_start": "2025-01-01"}
     result = market_metrics.cost_of_capital(debt + [stale, recent], None, 1000, rates, beta, False)
     kd = next(c for c in result if c.id == "cost_of_debt")
-    assert kd.value == 6 and kd.inputs == [recent["id"], debt[0]["id"]]
+    # Borrowings rose from 20 to 100 in the year, 60 on average, so interest of 6 is 10% of what was owed, not 6%.
+    assert kd.value == 10 and kd.inputs == [recent["id"], debt[1]["id"], debt[0]["id"]]
     assert not kd.estimate and kd.uncertainty == 0
-    # Interest of 2 on closing borrowings of 100 is below the 4% Treasury yield: borrowings likely rose during the
-    # year, so the rate is an estimate and the range up to the risk-free rate goes to the materiality test.
+    # Interest of 2 on 60 is 3.33%, less than the 4% the Treasury pays, so new debt costs more than the record shows.
+    # The rate is set at 4% and tested one point higher, or up to the 9% cost of equity when profit covers interest
+    # fewer than three times or its cover is unknown.
     low = {**recent, "value": 2}
-    result = market_metrics.cost_of_capital(debt + [low], None, 1000, rates, beta, False)
-    kd = next(c for c in result if c.id == "cost_of_debt")
-    assert kd.value == 2 and kd.uncertainty == 2 and "below the risk-free rate of 4.00%" in kd.estimate
-    wacc = next(c for c in result if c.id == "cost_of_capital")
-    assert wacc.estimate == kd.estimate and wacc.uncertainty == pytest.approx(100 / 1100 * 0.79 * 2)
+    for profit, tested in ((6, 1), (5.9, 5), (None, 5)):
+        income = [] if profit is None else [{**fig("operating_income", model, profit), "period_start": "2025-01-01"}]
+        result = market_metrics.cost_of_capital([*debt, low, *income], None, 1000, rates, beta, False)
+        kd = next(c for c in result if c.id == "cost_of_debt")
+        assert kd.value == 4 and kd.uncertainty == pytest.approx(tested)
+        assert "3.33%" in kd.estimate and f"tested up to {4 + tested:.2f}%" in kd.estimate
+        wacc = next(c for c in result if c.id == "cost_of_capital")
+        assert wacc.estimate == kd.estimate and wacc.uncertainty == pytest.approx(100 / 1100 * 0.79 * tested)
+
+
+def test_a_discount_rate_below_the_treasury_yield_is_refused():
+    from metis_lite.figures import Calc
+    from metis_lite.market_metrics import derived_rate
+
+    calcs = [
+        Calc(name, name, value, "percent", "x", [])
+        for name, value in (("risk_free_rate", 5.3), ("cost_of_capital", 5.2))
+    ]
+    assert derived_rate(calcs, False) is None  # no company is a safer borrower than the Treasury
+    calcs[1].value = 5.3
+    assert (derived_rate(calcs, False) or {})["base"] == 5.3
 
 
 def test_a_year_end_near_february_29_has_a_date_in_every_year(tmp_path):

@@ -227,13 +227,21 @@
     "filings": "This report contains filing figures and results calculated from them."
   },
   "missing_spy_closes": "SPY closes on the same dates were not saved, so the market comparison is left out.",
+  "borrowing_cost": {
+    "floor": "the ten-year Treasury yield, because {0} gives only {1:.2f}%",
+    "covered": "Interest over average filed borrowings gives {0:.2f}%, below the ten-year Treasury yield of {1:.2f}%. New debt costs more than older fixed coupons, so the cost of debt is set at that yield and tested up to {2:.2f}%, one point higher.",
+    "thin": "Interest over average filed borrowings gives {0:.2f}%, below the ten-year Treasury yield of {1:.2f}%. New debt costs more than older fixed coupons, so the cost of debt is set at that yield and tested up to {2:.2f}%, the cost of equity, because filed operating profit does not show interest covered {3} times.",
+    "unfiled": "the cost of equity, the top of the plausible range, because no comparable interest was filed",
+    "unfiled_note": "No comparable interest expense was filed for {0}, so the cost of debt is set at the cost of equity and tested down to the ten-year Treasury yield."
+  },
   "no_model_rate": {
-    "no_borrowing_cost": "A comparable recent interest expense and carrying borrowing balance are required to derive the cost of capital.",
+    "no_borrowing_cost": "A filed borrowing balance at the model date is required to derive the cost of capital.",
     "out_of_range": "The derived discount rate falls outside the valuation model's supported range."
   },
   "primary_figure_source": "Primary-issuer figures require a filed observation or verified filing-reader answer.",
   "closed_program": "The program was closed while this report was being made. Press Resume to carry on.",
   "m4_notes": {
+    "unmeasured": "has an effect on the base value per share that cannot be measured",
     "carrying_basis": "Cash and securities outside operations add to enterprise value. Borrowings and senior equity claims reduce it. Operating leases remain in operating profit.",
     "return_on_equity": "The bank model solves for near-term common ROE with payout and terminal assumptions held fixed. Earnings and book growth follow from ROE and retention, so the share price alone cannot identify a standalone growth rate.",
     "revenue_growth": "The closing price assumes year-one sales growth of {0}%{1}, against {2}% in the base case, with every other base assumption unchanged.",

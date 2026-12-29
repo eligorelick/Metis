@@ -15,7 +15,16 @@ from typing import Any, cast
 
 from . import captive_finance
 from . import scenario_drivers as drivers
-from .assumptions import DRIVERS, POLICY_VERSION, REVENUE_GROWTH_CAP, SCENARIOS, coverage, parameter
+from .assumptions import (
+    DRIVERS,
+    LONG_RUN,
+    POLICY_VERSION,
+    REINVESTMENT,
+    REVENUE_GROWTH_CAP,
+    SCENARIOS,
+    coverage,
+    parameter,
+)
 from .figures import Calc, Row, book_equity, fmt, rounded, trailing_parts
 from .financial_history import BRIDGE_BALANCES, dated_balance
 from .input_confidence import (
@@ -256,7 +265,8 @@ def _materiality(
     for name, effect in effects:
         messages = problems if effect > 0.05 and not math.isclose(effect, 0.05) else estimates
         magnitude = "less than 0.1%" if 0 < effect < 0.001 else f"up to {rounded(effect * 100, 1)}%"
-        messages.append(f"{name} could move the base value per share by {magnitude}.")
+        moved = f"could move the base value per share by {magnitude}" if math.isfinite(effect) else NOTES["unmeasured"]
+        messages.append(f"{name} {moved}.")
     if opened := shares.get("unchecked"):
         estimates.append(NOTES["unchecked_shares"].format(opened=opened))
     day = shares["period_end"]
@@ -327,7 +337,12 @@ def _publish_cases(
     base_drivers = base["drivers"]
 
     def value(vals: dict[str, float]) -> float:
-        """Reprice the base cash flows at the supplied sensitivity assumptions."""
+        """Reprice the base cash flows, with new capital still held to what earns the supplied rate."""
+        if not bank:
+            fair = drivers.competitive_capital(vals["operating_margin"], vals["tax_rate"], vals["discount_rate"])
+            measured = assumptions[REINVESTMENT]["cases"]["base"]["source_type"] == "company"
+            record = vals[REINVESTMENT] if measured else fair
+            vals = {**vals, REINVESTMENT: record, LONG_RUN: min(record, fair)}
         return _project(start, vals, model.fraction, bank, bridge["value"])[3]
 
     equity = base["equity_value"]
@@ -340,13 +355,10 @@ def _publish_cases(
         later = max(equity * growth, base.get("enterprise_value", 0) * growth + bridge["value"])
         effect = later / equity - 1 if equity else math.inf if later else 0
         effects.append((NOTES["date_gap"].format(opened=opened, measured=measured), effect))
-    if rate and rate.get("estimate"):
-        shift = rate["uncertainty"]
-        # Reprice with the sensitivity table's cash flows across the plausible borrowing-cost range.
+    if rate and rate.get("uncertainty"):
         try:
-            moves = [abs(value({**base_drivers, rate_name: base_drivers[rate_name] + d}) - equity)
-                     for d in (-shift, shift)]  # fmt: skip
-            effect = max(moves) / equity if equity else (math.inf if any(moves) else 0)
+            moved = abs(value({**base_drivers, rate_name: base_drivers[rate_name] + rate["uncertainty"]}) - equity)
+            effect = moved / equity if equity else math.inf if moved else 0
         except (ValueError, ArithmeticError):
             effect = math.inf
         effects.append((f"Uncertainty in borrowing cost at {measured}", effect))

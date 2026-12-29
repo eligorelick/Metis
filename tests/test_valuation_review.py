@@ -416,8 +416,9 @@ def test_deficit_floors_cases_sensitivity_and_market_comparison():
     assert case["enterprise_value"] + model.bridge["value"] == pytest.approx(455.396e6 * 1.1**0.5 - 763.8e6)
     assert case["equity_value"] == 0
     assert case["per_share"] == 0
+    record = parameter(REINVESTMENT, (0.0,) * 3, "company", "The filed record", DATE, [])
     result = dict(
-        assumptions={},
+        assumptions={REINVESTMENT: record},
         assumption_coverage={"fields": 0, "counts": {}, "universe": "test"},
         problems=[],
         valuation_date=DATE,
@@ -494,10 +495,10 @@ def test_infeasible_terminal_margin_keeps_other_cases_only_beside_a_base_case(mo
         ("2026-05-31", "2026-08-31", 0.095, False),  # NKE 2026-08-31, low debt weight.
         ("2026-08-30", "2026-11-22", 0.01, False),  # COST FY2026 10-K, high equity weight.
         ("2025-12-31", "2026-09-30", 0.79, True),  # CAT 2026-09-30 10-Q, debt-heavy stress.
-        # No comparable interest expense: the whole range from a 4.2% risk-free rate to a 10.3% cost of equity
-        # is carried, weighted by the debt share of capital and (1 - 21% tax).
-        ("2025-12-30", "2026-09-29", 0.0527 / 11.05 * 0.79 * 6.1, False),  # TXRH: $52.7M borrowings, ~$11B equity.
-        ("2025-12-31", "2026-09-30", 30.3 / 192.0 * 0.79 * 6.1, True),  # UNP: $30.3B borrowings, $161.7B equity.
+        # No filed interest: the range from a 10.3% cost of equity down to a 4.2% risk-free rate is carried,
+        # weighted by the debt share of capital and (1 - 21% tax).
+        ("2025-12-30", "2026-09-29", -0.0527 / 11.05 * 0.79 * 6.1, False),  # TXRH: $52.7M borrowings, ~$11B equity.
+        ("2025-12-31", "2026-09-30", -30.3 / 192.0 * 0.79 * 6.1, True),  # UNP: $30.3B borrowings, $161.7B equity.
     ],
 )
 def test_quarterly_borrowing_cost_estimate_uses_base_case_materiality(annual, quarter, uncertainty, withheld):

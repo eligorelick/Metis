@@ -22,6 +22,8 @@ from .treasury import MAX_AGE as YIELD_MAX_AGE
 EQUITY_RISK_PREMIUM = 5.0  # percent: a stated convention, inside the 4% to 6% range in common use
 BETA_WEIGHT = 0.67  # the measured beta is moved a third of the way to 1, the usual adjustment
 BETA_BOUNDS = (0.4, 2.0)
+INTEREST_COVER = 3  # a stated convention: below this many times, operating profit covers interest only thinly
+BORROWING = REPORT_LABELS["borrowing_cost"]
 STATUTORY_TAX = 21.0  # percent: the US federal rate, used when no effective tax rate can be worked out
 
 
@@ -216,29 +218,45 @@ def _price_to_earnings(issuer: Row, rows: list[Row], snap: Row, figs: list[Row],
     return result
 
 
-def _borrowing_rate(figs: list[Row], anchor: str, floor: float) -> _EstimatedCapitalCost | None:
-    observations: list[Row] = []
-    for metric in ("interest_expense", "statement_interest"):
+def _filed_interest(figs: list[Row], anchor: str) -> list[Row]:
+    """List the filed interest of recent periods, newest first, with cash paid after every filed expense."""
+    paid: list[Row] = []
+    for metric in ("interest_expense", "statement_interest", "statement_cash_interest"):
         if (ttm := trailing(figs, metric)) and ttm["period_end"] == anchor:
-            observations.append({**ttm, "window": "trailing twelve months"})
+            paid.append({**ttm, "metric": metric, "window": "trailing twelve months"})
         annuals = _series(figs, metric, "fiscal_year")
         end = max((day for day in annuals if day <= anchor), default="")
-        if end and (dt.date.fromisoformat(anchor) - dt.date.fromisoformat(end)).days < 350:
-            annual = annuals[end]
-            observations.append({**annual, "window": "fiscal year", "ids": [annual["id"]]})
-    for paid in sorted(observations, key=lambda row: row["period_end"], reverse=True):
-        end = paid["period_end"]
-        closing = standard_balance(figs, "debt", end)
-        if closing and closing["value"] > 0 and (rate := paid["value"] / closing["value"] * 100) > 0:
-            notes = [f"The cost of capital for {anchor} uses interest expense for the {paid['window']} ended {end} "
-                     f"and closing borrowings at {end}."] if end != anchor or paid["window"] != "fiscal year" else []  # fmt: skip
-            if rate < floor:  # Older fixed coupons, or borrowings that rose in the year, sit below what new debt costs.
-                notes.append(f"Interest over closing borrowings gives {rate:.2f}%, below the risk-free rate of "
-                             f"{floor:.2f}%, so every cost of debt from it to the risk-free rate was tested.")  # fmt: skip
-            return _EstimatedCapitalCost("cost_of_debt", "Cost of debt before tax", rate, "percent",
-                f"interest expense for the {paid['window']} to {end} / closing borrowings at {end}",
-                [*paid["ids"], *closing["ids"]], estimate=" ".join(notes), uncertainty=max(floor - rate, 1.0) if notes else 0.0)  # fmt: skip
-    return None
+        if end and (iso_day(anchor) - iso_day(end)).days < 350:
+            paid.append({**annuals[end], "window": "fiscal year", "ids": [annuals[end]["id"]]})
+    return sorted(paid, key=lambda row: (row["metric"] != "statement_cash_interest", row["period_end"]), reverse=True)
+
+
+def _borrowing_rate(figs: list[Row], anchor: str, floor: float, ceiling: float) -> _EstimatedCapitalCost:
+    """Price debt at filed interest over the average filed borrowings, and never below the Treasury yield."""
+    name = "cost_of_debt", "Cost of debt before tax"
+    for paid in _filed_interest(figs, anchor):
+        end, window = paid["period_end"], paid["window"]
+        dates = {f["period_end"] for f in figs if 0 <= (iso_day(end) - iso_day(f["period_end"])).days <= 380}
+        owed = [balance for day in sorted(dates) if (balance := standard_balance(figs, "debt", day))]
+        average = sum(balance["value"] for balance in owed) / max(len(owed), 1)
+        if average <= 0 or (rate := paid["value"] / average * 100) <= 0:
+            continue
+        ids = [*paid["ids"], *(i for balance in owed for i in balance["inputs"])]
+        kind = "cash interest paid" if paid["metric"] == "statement_cash_interest" else "interest expense"
+        formula = (f"{kind} for the {window} to {end} / average filed borrowings at "
+                   f"{', '.join(balance['period_end'] for balance in owed)}")  # fmt: skip
+        if rate >= floor:
+            return _EstimatedCapitalCost(*name, rate, "percent", formula, ids)
+        # Older fixed coupons sit below what new debt costs, and thin cover makes new debt dearer still.
+        annual = _series(figs, "operating_income", "fiscal_year").get(end)
+        profit = annual if window == "fiscal year" else trailing(figs, "operating_income")
+        covered = profit and profit["period_end"] == end and profit["value"] >= INTEREST_COVER * paid["value"]
+        top = floor + 1 if covered else ceiling
+        return _EstimatedCapitalCost(*name, floor, "percent", BORROWING["floor"].format(formula, rate),
+            ["calc:risk_free_rate", *ids], uncertainty=top - floor,
+            estimate=BORROWING["covered" if covered else "thin"].format(rate, floor, top, INTEREST_COVER))  # fmt: skip
+    return _EstimatedCapitalCost(*name, ceiling, "percent", BORROWING["unfiled"], ["calc:cost_of_equity"],
+        estimate=BORROWING["unfiled_note"].format(anchor), uncertainty=floor - ceiling)  # fmt: skip
 
 
 def cost_of_capital(figs: list[Row], tax: Calc | None, equity: float, rates: Row,
@@ -282,18 +300,7 @@ def cost_of_capital(figs: list[Row], tax: Calc | None, equity: float, rates: Row
     if debt["value"] == 0:
         return [*out, Calc("cost_of_capital", "Cost of capital", ke.value, "percent",
                            f"the cost of equity because borrowings at {anchor} are zero and require no interest expense", ["calc:cost_of_equity", *debt["ids"]])]  # fmt: skip
-    # Without comparable interest expense, test every cost of debt from the risk-free rate to the cost of equity.
-    kd = _borrowing_rate(figs, anchor, rf.value) or _EstimatedCapitalCost(
-        "cost_of_debt",
-        "Cost of debt before tax",
-        ke.value,
-        "percent",
-        "the cost of equity, the top of the plausible range, because no comparable interest expense was filed",
-        ["calc:cost_of_equity"],
-        estimate=f"No comparable interest expense was filed for {anchor}, so the cost of debt is set at the cost of "
-        "equity, and every cost of debt from the risk-free rate to the cost of equity was tested.",
-        uncertainty=ke.value - rf.value,
-    )
+    kd = _borrowing_rate(figs, anchor, rf.value, ke.value)
     weight = equity / (equity + debt["value"])
     wacc = weight * ke.value + (1 - weight) * kd.value * (1 - tax_rate / 100)
     # Both weights at one precision, enough to show the smaller one, so that they add to 100%.
@@ -304,15 +311,16 @@ def cost_of_capital(figs: list[Row], tax: Calc | None, equity: float, rates: Row
                      f"weighted by market common equity and carrying borrowings (a market-debt proxy) at {debt['period_end']}, "
                      f"with {tax_note}",
                      ["calc:cost_of_equity", "calc:cost_of_debt", "calc:model_market_equity", *debt["ids"], *tax_ids],
-                     estimate=kd.estimate, uncertainty=(1 - weight) * (1 - tax_rate / 100) * (kd.uncertainty or 1))]  # fmt: skip
+                     estimate=kd.estimate, uncertainty=(1 - weight) * (1 - tax_rate / 100) * kd.uncertainty)]  # fmt: skip
 
 
 def derived_rate(calcs: list[Calc], bank: bool) -> Row | None:
     """Return a bounded three-case rate assumption from financing costs, or None if unavailable."""
-    name, cid, low = ("cost_of_equity", "cost_of_equity", 5) if bank else ("discount_rate", "cost_of_capital", 4)
-    k = next((c for c in calcs if c.id == cid), None)
-    if k is None or not low <= (value := round(k.value, 1)) <= 20:
+    name, cid = ("cost_of_equity", "cost_of_equity") if bank else ("discount_rate", "cost_of_capital")
+    low, k = (next((c for c in calcs if c.id == wanted), None) for wanted in ("risk_free_rate", cid))
+    if low is None or k is None or not low.value <= k.value <= 20:
         return None
+    value = round(k.value, 1)
     ids = ["calc:" + c.id for c in calcs]
     result = {"name": name, "lower": value, "base": value, "upper": value, "evidence": ids, "derived": True,
             "reason": "Worked out by code from market data, not chosen: " + k.formula + ". The same rate is used in "

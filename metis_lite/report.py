@@ -284,7 +284,7 @@ def sensitivity_block(val: Row) -> str:
         rows.append(presentation.analysis_row(title, cells))
     floor = REPORT_LABELS["case_tests"]["floor"] if any(0 in row for row in grid["per_share"]) else ""
     return (f"<h3>Model value per share at other rates (base scenario, Estimated)</h3>{presentation.analyst_table(header, rows)}"
-            f"<p class='note'>Every other base assumption is unchanged. A dash marks an invalid combination.{floor}</p>")  # fmt: skip
+            f"<p class='note'>Only these two rates change, and with them any limit on new capital that follows from the discount rate. A dash marks an invalid combination.{floor}</p>")  # fmt: skip
 
 
 def _model_dates(val: Row) -> str:

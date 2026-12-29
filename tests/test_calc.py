@@ -324,19 +324,19 @@ def test_cost_of_capital_from_market_data() -> None:
     beta = 0.67 * 1.5 + 0.33
     assert found["equity_beta"].value == pytest.approx(beta)
     assert found["cost_of_equity"].value == pytest.approx(4 + beta * 5)
-    assert found["cost_of_debt"].value == pytest.approx(5.0)  # interest of 1 on debt of 20
+    assert found["cost_of_debt"].value == pytest.approx(1 / 17.5 * 100)  # interest of 1 on debt of 15, then 20
     weight = 260 / 280  # market value of the shares over that plus the debt
-    assert found["cost_of_capital"].value == pytest.approx(weight * (4 + beta * 5) + (1 - weight) * 5 * 0.75)
+    assert found["cost_of_capital"].value == pytest.approx(weight * (4 + beta * 5) + (1 - weight) * 1 / 17.5 * 75)
     assert "cost of equity x 92.9% + cost of debt x (1 - tax rate) x 7.1%" in found["cost_of_capital"].formula  # 100%
     rate = market_metrics.derived_rate(list(found.values()), bank=False)
     assert rate and rate["name"] == "discount_rate" and rate["lower"] == rate["base"] == rate["upper"] == 10.2
     assert rate["derived"] and "calc:cost_of_capital" in rate["evidence"] and "calc:equity_beta" in rate["evidence"]
     no_interest = cost([f for f in figs if f["metric"] != "interest_expense"])
-    # Without comparable interest expense, the cost of debt sits at the top of its plausible range and the
-    # whole range from the risk-free rate to the cost of equity is carried to the materiality test.
+    # Without filed interest, the cost of debt sits at the cost of equity, the top of its plausible range, and the
+    # materiality test goes down from there to the risk-free rate.
     unfiled = no_interest["cost_of_debt"]
     assert unfiled.value == no_interest["cost_of_equity"].value and unfiled.estimate
-    assert unfiled.uncertainty == pytest.approx(no_interest["cost_of_equity"].value - 4)
+    assert unfiled.uncertainty == pytest.approx(4 - no_interest["cost_of_equity"].value)
     assert no_interest["cost_of_capital"].uncertainty == pytest.approx((1 - weight) * 0.75 * unfiled.uncertainty)
     missing = market_metrics.model_capital([], [], {"valuation_date": "2025-12-31"}, {}, {}, {}, bank=False)
     assert missing["status"] == "unavailable" and "Treasury" in missing["reason"]

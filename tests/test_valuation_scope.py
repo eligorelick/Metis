@@ -543,3 +543,32 @@ def test_one_quarter_is_too_short_to_measure_growth():
     rows = [r for r in rows if r["period_end"] != QUARTER]
     growth = value(rows, "2026-03-31")["assumptions"]["revenue_growth"]
     assert growth["lower"] > 0 and "year to date" not in growth["reason"]
+
+
+def value_at(rate, **extra):
+    """The issuer's valuation at another discount rate, with the 4.5% Treasury yield unchanged."""
+    capital = dict(capital_expenditures=90, depreciation_amortization=30, working_capital_investment=20)
+    rows = input_confidence.assess(
+        issuer(*interim(2026, **capital), *interim(2025, working_capital_investment=8)), COMPANY
+    )
+    usable = scenario_drivers.eligible(rows, COMPANY, None, comparatives=True)
+    rate = dict(name="discount_rate", base=rate, derived=True, evidence=["calc:k"], reason="market",
+                risk_free=dict(rate=4.5, date=QUARTER), **extra)  # fmt: skip
+    return scenario_model.build(scenario_model.model_basis(usable, COMPANY, [], QUARTER, None), COMPANY, rate)
+
+
+def test_a_doubtful_borrowing_cost_is_tested_one_way_with_the_capital_it_implies():
+    # The base record of new capital is held to what earns the cost of capital, so another rate moves that limit too.
+    # The model's own value at the tested rate is the answer to compare with.
+    middle, higher = base(value_at(9.0)), base(value_at(9.2))
+    result = value_at(9.0, estimate="Doubtful.", uncertainty=0.2)
+    (note,) = [n for n in result["estimates"] if "borrowing cost" in n]
+    assert f"up to {100 * (1 - higher / middle):.1f}%" in note
+    rates = dict(zip(result["sensitivity"]["rates"], result["sensitivity"]["per_share"], strict=True))
+    assert rates[10.0][1] == pytest.approx(base(value_at(10.0)))
+
+
+def test_a_test_without_a_value_is_reported_in_words():
+    # At 5.2% the rate is within one point of the 4.5% long-run growth, so no stable value exists to compare with.
+    (problem,) = value_at(9.0, estimate="Doubtful.", uncertainty=-3.8)["problems"]
+    assert "cannot be measured" in problem and "inf" not in problem
