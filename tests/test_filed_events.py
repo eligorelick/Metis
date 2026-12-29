@@ -69,8 +69,29 @@ def test_an_amended_quarterly_report_replaces_a_withdrawn_quarter():
 )
 def test_a_bankruptcy_lasts_until_a_filing_says_the_company_emerged(text, expected):
     petition = filed("2025-11-18", "8-K", "Item 1.03 Voluntary petition", "1.01,1.03,2.04")
-    reasons = notices(COMPANY, saved(petition, ANNUAL, filed("2026-06-02", "8-K", text, "8.01")))
+    annual = filed("2026-02-20", "10-K", "We filed voluntary petitions under Chapter 11.")
+    reasons = notices(COMPANY, saved(petition, annual, filed("2026-06-02", "8-K", text, "8.01")))
     assert ("bankruptcy" in reasons) is expected
+
+
+def test_a_bankruptcy_that_the_newest_report_no_longer_mentions_has_ended():
+    """Amplify Energy's petition of 2016 says nothing about its values of 2026."""
+    petition = filed("2016-01-17", "8-K", "Item 1.03 Voluntary petition", "1.03")
+    current = filed("2026-05-08", "10-Q", BALANCE)
+    assert not notices(COMPANY, saved(petition, ANNUAL))
+    old = filed("2026-02-20", "10-K", "The Bankruptcy Court confirmed the plan of reorganization.")
+    assert "bankruptcy" in notices(COMPANY, saved(petition, old))
+    assert not notices(COMPANY, saved(petition, old, current))
+    assert "bankruptcy" in notices(COMPANY, saved(petition, filed("2026-05-08", "10-Q")))  # nothing was read
+
+
+def test_leaving_an_earlier_bankruptcy_does_not_end_a_second_one():
+    """Spirit Airlines left its first bankruptcy in March 2025 and filed again in August."""
+    first = filed("2025-05-08", "10-Q", "On March 12, 2025 we emerged from Chapter 11.")
+    petition = filed("2025-08-29", "8-K", "Item 1.03 Voluntary petition", "1.03")
+    after = filed("2025-11-10", "10-Q", "We emerged from the 2024 Bankruptcy. The Bankruptcy Court approved our loan.")
+    assert "2025-08-29" in notices(COMPANY, saved(first, petition, after))["bankruptcy"]
+    assert not notices(COMPANY, saved(petition, after))  # with one petition, the same words describe its end
 
 
 @pytest.mark.parametrize(
@@ -87,6 +108,14 @@ def test_a_bankruptcy_lasts_until_a_filing_says_the_company_emerged(text, expect
         ),
         ("Apellis common stock", "$41.00 per share in cash", False),  # the company is the buyer
         ("our common stock", "0.8 shares of Parent common stock", False),
+        (
+            "our common stock",
+            "(i) $2.13 in cash, without interest and (ii) 1.9126 shares of Parent common stock",
+            False,
+        ),
+        ("our common stock", "$197.00 in cash and 0.3450 of a share of Parent common stock", False),
+        ("our common stock", "one share of Parent common stock and $28.22 in cash", False),
+        ("our common stock", "$30.00 in cash and a number of validly issued shares of Parent stock", False),
     ],
 )
 def test_only_a_cash_merger_for_this_company_fixes_the_price(shares, paid, expected):

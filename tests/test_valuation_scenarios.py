@@ -350,6 +350,11 @@ def test_each_case_states_what_every_changed_input_alone_does_to_the_base_value(
     alone = scenario_model.case_price(val, "base", revenue_growth=lower["drivers"]["revenue_growth"])
     assert lower["value_effects"]["revenue_growth"] == pytest.approx(alone - base["per_share"])
     assert lower["value_effects"]["revenue_growth"] < 0 and lower["value_effects"]["operating_margin"] < 0
+    for name in (scenario_model.REINVESTMENT, scenario_model.LONG_RUN):  # often the largest part of the bear case
+        if lower["drivers"][name] != base["drivers"][name]:
+            alone = scenario_model.case_price(val, "base", **{name: lower["drivers"][name]})
+            assert lower["value_effects"][name] == pytest.approx(alone - base["per_share"])
+    assert lower["value_effects"][scenario_model.LONG_RUN] < 0
 
     score = {"status": "calculated", "factors": [], "business": {}, "fundamentals": {}, "market": {}}
     shown = {**score, "market": {"valuation": {"status": "graded"}}}

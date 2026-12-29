@@ -596,6 +596,7 @@ def check_report(draft: Row, ev: dict[str, Row], names: tuple[str, ...] = (),
     return {"sections": sections}, checker.dropped
 
 
+_SAME_CURRENCY = {"US$": "$", "USD": "$", "EUR": "€", "GBP": "£", "CNY": "RMB"}  # "C$" and "HK$" are not "$"
 AMOUNT_RE = re.compile(WORDING["amount"], re.I)
 OTHER_DOLLAR = re.compile(WORDING["other_dollar"], re.I)  # "CAD $5", "$5 (Canadian dollars)"; \0 stands for the amount
 
@@ -605,7 +606,7 @@ def _scaled(m: re.Match[str]) -> tuple[str, Decimal, bool, str]:
     currency, digits, scale = m.group(1, 2, 3) if m[1] else ("", m["count"], "thousand")
     word, before = (scale or "").lower(), m.string[max(0, m.start() - 20) : m.start()]
     below = re.search(r"(?:[-\u2212\u2013(]|\bminus|\bnegative)\s?$", before, re.I)
-    currency = currency.strip().upper().removeprefix("US")  # "C$" and "HK$" are not "$", but "US$" is
+    currency = _SAME_CURRENCY.get(currency.strip().upper(), currency.strip().upper())
     if other := OTHER_DOLLAR.search(f"{before}\0{m.string[m.end() : m.end() + 30]}"):
         currency = f"{other[0].casefold().strip(' (')}{currency}"
     return currency, Decimal(digits.replace(",", "")) * Decimal(SCALE_WORDS.get(word, 1)), bool(below), word
@@ -621,6 +622,7 @@ def style_amounts(text: str) -> str:
         word = next((word for word in ("trillion", "billion", "million") if value >= Decimal(SCALE_WORDS[word])), "")
         if not word or scale in ("", word):
             return m[0]
-        return f"{(m[1] or '').strip()}{(value / Decimal(SCALE_WORDS[word])).normalize():,f} {word}"
+        currency = re.sub(r"(?<=[$€£])\s", "", m[1] or "")
+        return f"{currency}{(value / Decimal(SCALE_WORDS[word])).normalize():,f} {word}"
 
     return AMOUNT_RE.sub(one, text)

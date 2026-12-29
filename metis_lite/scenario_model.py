@@ -319,9 +319,9 @@ def _publish_cases(
     base = resolved["base"]
     base_drivers = base["drivers"]
 
-    def value(vals: dict[str, float]) -> float:
-        """Reprice the base cash flows, with new capital still held to what earns the supplied rate."""
-        if not bank:
+    def value(vals: dict[str, float], *, alone: str = "") -> float:
+        """Reprice the base cash flows, with new capital held to what earns the supplied rate unless it is the change."""
+        if not bank and alone not in (REINVESTMENT, LONG_RUN):
             fair = drivers.competitive_capital(vals["operating_margin"], vals["tax_rate"], vals["discount_rate"])
             measured = assumptions[REINVESTMENT]["cases"]["base"]["source_type"] == "company"
             record = vals[REINVESTMENT] if measured else fair
@@ -385,8 +385,8 @@ def _publish_cases(
         outcome["value_effects"] = {}
         for name in (k for k, delta in outcome["driver_delta_from_base"].items() if delta):
             with suppress(ValueError, ArithmeticError):  # one change alone can have no value
-                alone = value({**base_drivers, name: outcome["drivers"][name]}) / shares["value"]
-                outcome["value_effects"][name] = alone - base["per_share"]
+                changed = value({**base_drivers, name: outcome["drivers"][name]}, alone=name) / shares["value"]
+                outcome["value_effects"][name] = changed - base["per_share"]
         calc = Calc(f"value_per_share_{case}", f"Model value per share, {case} scenario (judgment)",
                     outcome["per_share"], "usd_per_share", formula, inputs)  # fmt: skip
         parameters = {n: a["cases"][case] for n, a in assumptions.items()}

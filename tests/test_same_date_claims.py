@@ -18,7 +18,6 @@ from metis_lite.same_date_claims import (
     classify,
     debt_parts,
     finance_lease_scope,
-    preferred_fact,
 )
 from metis_lite.scenario_model import _bridge
 from metis_lite.scorecard import build
@@ -473,13 +472,6 @@ def test_debt_parts_require_a_current_side_and_never_add_short_to_current_total(
     assert debt_parts({"noncurrent": [30], "short": [3]}) == []
 
 
-def test_preferred_fact_uses_carrying_value_and_rejects_rounded_redemption_amount():
-    assert preferred_fact("Preferred stock, $0.01 par value", "PreferredStockRedeemableAndNonRedeemableValue")
-    assert preferred_fact("Preferred stock, Series A", "PreferredStockValue")
-    assert not preferred_fact("Redeemable preferred stock", "TemporaryEquityCarryingAmount")
-    assert not preferred_fact("Noncontrolling interest", "PreferredStockValue")
-
-
 def unclassified_statement(debt, *, total=150, extra=(), lease_total=24, finance=9, other_note=(), other_cell=""):
     def table(rows):
         return (
@@ -526,6 +518,21 @@ def unclassified_statement(debt, *, total=150, extra=(), lease_total=24, finance
         xml = xml.replace("<nonFraction ", '<nonFraction decimals="0" ')
     source = dict(id="sources/sec/balance.txt", period=end, filed="2025-11-01", accession="0001-25-001")
     return {r["metric"]: r for r in _statement_claims(xml.encode(), source, 1, "USD", False, "")}
+
+
+@pytest.mark.parametrize(
+    ("label", "tag", "preferred"),
+    [
+        ("Preferred stock, $0.01 par value", "us-gaap:PreferredStockRedeemableAndNonRedeemableValue", True),
+        ("Preferred stock, Series A", "us-gaap:PreferredStockValue", True),
+        ("Redeemable preferred stock", "us-gaap:TemporaryEquityCarryingAmountAttributableToParent", True),
+        ("Noncontrolling interest", "us-gaap:PreferredStockValue", False),
+        ("Preferred stock", "abc:Other", False),
+    ],
+)
+def test_preferred_stock_needs_both_its_caption_and_its_tag(label, tag, preferred):
+    rows = unclassified_statement([], extra=[(label, tag, 7)])
+    assert ("statement_preferred" in rows) is preferred
 
 
 @pytest.mark.parametrize(

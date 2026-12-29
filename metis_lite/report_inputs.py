@@ -117,7 +117,12 @@ class Inputs:
             )  # fmt: skip
             business = {k: v for k, v in expected.items() if k not in ("market", "qualitative_history")}
             saved_business: Mapping[str, Any] = saved
-            market_rows = _matched_market_rows(saved, expected)
+            # A saved market grade that this run's evidence does not reproduce is not shown as one.
+            reason, rows = "Saved market evidence differs from this run.", saved["market"]
+            unbound = UnboundMarketGrade(status="unavailable", reason=reason, unbound=True)
+            market_rows: dict[str, MarketGrade | UnboundMarketGrade] = {
+                k: rows[k] if canonical(row) == canonical(rows[k]) else unbound for k, row in expected["market"].items()
+            }
             if any(canonical(saved_business.get(k)) != canonical(v) for k, v in business.items()):
                 return {
                     "status": "unbound",
@@ -128,11 +133,3 @@ class Inputs:
             return display
         except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError, StopIteration):
             return {"status": "unbound", "reason": "Saved scorecard could not be bound to this run's evidence."}
-
-
-def _matched_market_rows(saved: Scorecard, expected: Scorecard) -> dict[str, MarketGrade | UnboundMarketGrade]:
-    """Keep each saved market grade that this run's evidence reproduces; mark the others as unbound."""
-    reason = "Saved market evidence differs from this run."
-    unbound = UnboundMarketGrade(status="unavailable", reason=reason, unbound=True)
-    rows = saved["market"]
-    return {k: rows[k] if canonical(row) == canonical(rows[k]) else unbound for k, row in expected["market"].items()}

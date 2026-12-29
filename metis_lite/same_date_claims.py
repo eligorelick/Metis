@@ -69,11 +69,6 @@ def classify(label: str, tag: str, side: str = "") -> str | None:
     )
 
 
-def preferred_fact(label: str, tag: str) -> bool:
-    """Recognize a parent preferred stock carrying row by label and filing tag."""
-    return bool(_PREFERRED_LINE.match(label)) and tag in _PREFERRED_TAGS
-
-
 def debt_parts(groups: dict[str, list[_T]]) -> list[_T]:
     """Return disjoint carrying lines, or an empty list when coverage is incomplete."""
     noncurrent, maturity = groups.get("noncurrent", []), groups.get("maturity", [])
@@ -224,7 +219,7 @@ def _groups(statement: Statement) -> dict[str, Components]:
             role = classify(label, f.tag, side)
             if side in _OWED and not role and re.search(r"\b(?:finance|capital) leases?\b", label):
                 role = f"lease_{side}" if "LiabilitiesCurrent" in printed else "lease_total"
-            if preferred_fact(label, f.tag) or (_PREFERRED_LINE.match(label) and f.tag in _TEMPORARY):
+            if _PREFERRED_LINE.match(label) and f.tag in _PREFERRED_TAGS | _TEMPORARY:
                 role = "preferred"
             if side not in _ASSET_SIDES.get(role or "", side):
                 continue

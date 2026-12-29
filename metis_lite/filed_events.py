@@ -7,7 +7,7 @@ import re
 from .figures import Row
 from .reference_data import REPORT_LABELS
 from .scorecard_evidence import own_sources
-from .sec import FORM_10K
+from .sec import FORM_10K, FORM_10Q
 
 _REASONS: dict[str, str] = REPORT_LABELS["filed_events"]
 _OWN = r"(?:our|(?:the )?company(?:['’]s)?|{name}(?:['’]s)?)"
@@ -15,6 +15,7 @@ _STOCK = r"(?:class \w )?(?:common|ordinary) (?:stock|shares)"
 _CASH_MERGER = (
     rf"\beach (?:[\w-]+ ){{{{0,6}}}}shares? of (?:{_OWN} {_STOCK}|{_STOCK}[^;]{{{{0,80}}}}? of (?:the company|{{name}}))\b"
     r"(?:(?!\beach\b).)*\b(?:will|shall)\b[^;]{{0,120}}converted into the right to receive "
+    r"(?![^;]{{0,200}}(?:(?<![$\d.,])\d[\d.]* (?:of an? )?|\b(?:one|number of) )(?:[\w-]+ ){{0,5}}shares?\b)"  # paid in both
     r"(?=[^;]{{0,160}}\bcash\b)[^;$]{{0,140}}\$(\d[\d,]*\.?\d*)"
 )
 _EMERGED = (
@@ -32,7 +33,7 @@ def notices(company: Row, sources: Row) -> dict[str, str]:
     if (notice := _latest(filings, "4.02")) and not _replaced(notice, filings):
         found["withdrawn"] = _REASONS["withdrawn"].format(date=notice["filed"])
     petition = _latest(filings, "1.03")
-    if petition and not any(s["filed"] >= petition["filed"] and emerged.search(s["content"]) for s in filings):
+    if petition and not _ended(petition, filings, emerged):
         found["bankruptcy"] = _REASONS["bankruptcy"].format(date=petition["filed"])
     annual = max((s["filed"] for s in filings if s["form"] in FORM_10K), default="")
     for source in (s for s in filings if s["filed"] >= annual and s["form"] in (*FORM_10K, "10-Q", "8-K")):
@@ -44,6 +45,14 @@ def notices(company: Row, sources: Row) -> dict[str, str]:
             if offer := merger.search(wording):
                 found["merger"] = _REASONS["merger"].format(price=offer[1], form=source["form"], date=source["filed"])
     return found
+
+
+def _ended(petition: Row, filings: list[Row], emerged: re.Pattern[str]) -> bool:
+    """Tell whether the newest report no longer mentions the bankruptcy, or the company's first exit came after it."""
+    reports = [s for s in filings if s["filed"] > petition["filed"] and s["form"] in (*FORM_10K, *FORM_10Q)]
+    if reports and (text := reports[-1]["content"]) and not re.search(r"chapter\s+11|bankruptcy\s+court", text, re.I):
+        return True
+    return petition["filed"] <= next((s["filed"] for s in filings if emerged.search(s["content"])), "")
 
 
 def _latest(filings: list[Row], item: str) -> Row | None:

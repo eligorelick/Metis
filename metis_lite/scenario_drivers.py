@@ -151,13 +151,6 @@ def _capital_effect(row: Row) -> float:
     return row.get("direction", capital_direction((row.get("authority") or {}).get("basis", ""))) * row["value"]
 
 
-def _operating_capital(flow: dict[str, list[Row]], start: str) -> list[Row]:
-    """Return a year's statement-checked operating-capital changes only when the whole set is usable."""
-    rows = flow.get("operating_capital_change", [])
-    usable = [r for r in rows if _compatible({"": [r]}, "") and period_start(r) == start and _capital_effect(r)]
-    return usable if rows and len(usable) == len(rows) == rows[0].get("components") else []
-
-
 def _add(out: History, end: str, name: str, value: float, rows: list[Row], formula: str) -> None:
     if math.isfinite(value):
         out.setdefault(name, []).append(_observation(value, rows, formula, end))
@@ -187,7 +180,10 @@ def _capital_change(flow: dict[str, list[Row]], start: str) -> tuple[float, list
     if "working_capital_investment" in flow:
         rows = [row for row in _compatible(flow, "working_capital_investment") if period_start(row) == start]
         return sum(row["value"] for row in rows), rows, "filed noncash operating capital investment"
-    rows = _operating_capital(flow, start)  # an asset increase uses cash and a liability increase supplies it
+    filed = flow.get("operating_capital_change", [])  # an asset increase uses cash, a liability increase supplies it
+    rows = [r for r in filed if _compatible({"": [r]}, "") and period_start(r) == start and _capital_effect(r)]
+    if filed and not len(rows) == len(filed) == filed[0].get("components"):  # one unusable line voids the set
+        rows = []
     formula = "filed increases in operating assets less increases in operating liabilities"
     return -sum(map(_capital_effect, rows)), rows, formula
 

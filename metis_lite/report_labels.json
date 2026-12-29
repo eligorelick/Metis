@@ -424,7 +424,7 @@
     "blank_cell": "({missing}|not (given|reported|disclosed|available|stated|applicable)|n\\.?/?a\\.?|none|[-\\u2013\\u2014]+)?",
     "date": "(?<![\\w$./-])(?:(?P<iso>(?:19|20)\\d{2}-\\d{2}-\\d{2})|(?:(?P<lead>\\d{1,2})\\s+)?(?P<month>{month})\\.?\\s+(?:(?P<day>\\d{1,2}),?\\s+)?(?P<year>(?:19|20)\\d{2})|(?:(?P<quarter>Q[1-4])\\s+)?(?:FY\\s*|fiscal\\s+(?:year\\s+)?)(?P<fiscal>(?:19|20)\\d{2}))(?![\\w/-])",
     "other_dollar": "\\b(?:aud?|cad?|hkd?|nzd?|sgd?|twd|ntd?|mxn|clp|cop|ars|brl|c|(?:australi|canadi|mexic)an|hong kong|new zealand|singapore|taiwan)(?: dollars?)? ?\\0|\\0 ?\\(?(?:(?:(?:australi|canadi|mexic)an|hong kong|new zealand|singapore|taiwan) (?:dollar|peso)s?|aud|cad|hkd|nzd|sgd|twd|mxn)\\b",
-    "amount": "((?:\\b[A-Z]{1,3}(?=\\$))?[$\\u20ac\\u00a3]\\s?)(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?:\\s*(thousand|million|billion|trillion)s?)?\\b|(?<![\\w.$,])(?P<count>\\d{1,3}(?:,\\d{3})+)\\s*thousand\\b",
+    "amount": "((?:\\b[A-Z]{1,3}(?=\\$))?[$\\u20ac\\u00a3]\\s?|\\b(?:USD|EUR|GBP|CHF|CNY|RMB|JPY|INR|KRW|DKK|SEK|NOK)\\s?(?=\\d))(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?:\\s*(thousand|million|billion|trillion)s?)?\\b|(?<![\\w.$,])(?P<count>\\d{1,3}(?:,\\d{3})+)\\s*thousand\\b",
     "body_number": "(?<![\\w.+-])(?P<dollar>-?\\$)?(?P<number>-?\\d(?:[\\d,]*\\d)?(?:\\.\\d+)?(?:e[+-]?\\d+)?)(?P<unit>%| (?:USD(?:/shares?)?|shares)(?![\\w/])|(?(dollar)(?![.,]?\\d)|(?!)))",
     "quantity": "\\(?[+−-]?(?:[A-Z]{3} )?[$€£¥]?\\d[\\d,.]*(?: ?[%x×kKmMbBtT]| (?:thousand|million|billion|trillion|bps|percentage points|shares))?\\)?"
   },

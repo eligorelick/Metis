@@ -58,6 +58,7 @@
 - A purchase in the first year compared no longer withholds the values, because the forecast uses no growth from that year. The amount paid for businesses follows the cash flow statement, and the report calls it a minimum.
 - When reported sales fell, the report says that losing the sales of a business the company sold counts as a decline.
 - A bank that paid out more than it earned keeps that year in its payout rate, held at 100%. Before, an older year took its place and the report called it one of the latest.
+- An amount written with a currency code, such as “EUR 36.8 billion”, can no longer be restated in dollars. Before, the currency check read only symbols such as € and C$.
 - When an input for the values is missing, the report says that Métis could not establish it. It no longer says that no evidence supports it, because the filing can hold it in a form that code cannot read.
 - **Limits of this report** calls a question “not fully answered” instead of open, because another section can hold part of the answer.
 - Charts draw every bar after a year with a loss, and two dates in the same year get different labels.
