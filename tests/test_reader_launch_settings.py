@@ -57,7 +57,7 @@ def test_approved_release_only_pins_fresh_jpm(tmp_path, monkeypatch):
     bank = pin(tmp_path, approved, "bank", "Fixture")
     saved = run_settings.snapshot(bank)
     assert saved["market_source"] == "yahoo"
-    assert saved["filing_reader"] == run_settings.reader_default("claude")
+    assert saved["filing_reader"] == run_settings.reader_default()
     assert pin(tmp_path, approved, "general", "Other") == general
     assert (general / run_settings.SNAPSHOT).read_bytes() == old
     assert "filing_reader" not in run_settings.snapshot(general)
@@ -108,7 +108,9 @@ def test_launchers_reach_real_overlay_with_mocked_transport(tmp_path, monkeypatc
     if launcher == "cli":
         report["research"] = report["checking"]
     settings = app.App(tmp_path, tmp_path / "settings.json")
-    policy = run_settings.reader_default("claude" if launcher == "release" else "both")
+    policy = run_settings.reader_default()
+    if launcher != "release":
+        policy.update(checker_provider="codex", checker={"model": "gpt-6.2-astra", "effort": "low"})
     monkeypatch.setattr(app.codex_auth, "status", lambda: {"state": "connected", "models": {"gpt-6.2-astra": ["low"]}})
     assert settings.save_settings({"report": report, "filing_reader": policy}) == ""
     modes = {"claude": "claude-subscription"}

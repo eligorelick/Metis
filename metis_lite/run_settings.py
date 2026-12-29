@@ -29,24 +29,16 @@ SWITCHES = "run_settings_switches.json"  # model switches made after the report 
 ACCOUNT_FILES = {"claude": ".report-account.json", "codex": ".report-codex-account.json"}
 VALIDATION_POLICY = "claude-max"
 READER_MODES = ("automatic", "disabled")
-FILING_MODELS = {"both": (OPUS, codex_transport.ASTRA), "claude": (OPUS, FABLE)}
-
-
-def _provider(model: str) -> str:
-    return "claude" if model in REPORT_MODELS["claude"] else "codex"
+FILING_MODELS = (OPUS, FABLE)  # the calibrated filing reader and its checker
 
 
 def _filing_pair(models: Iterable[str]) -> dict[str, Any]:
     return {role: {"model": model, "effort": "low"} for role, model in zip(("reader", "checker"), models, strict=True)}
 
 
-def reader_default(case: str = "claude") -> dict[str, Any] | None:
-    """Return the calibrated independent pair for the current sign-ins."""
-    if models := FILING_MODELS.get(case):
-        first, second = map(_provider, models)
-        checker = {"checker_provider": second} if first != second else {}
-        return {"provider": first, **checker, **_filing_pair(models)}
-    return None
+def reader_default() -> dict[str, Any]:
+    """Return the calibrated independent pair."""
+    return {"provider": "claude", **_filing_pair(FILING_MODELS)}
 
 
 def reader_access(policy: dict[str, Any]) -> dict[str, str]:
@@ -67,12 +59,11 @@ def reader_mode(value: Any) -> str:
     return value
 
 
-def defaults(case: str = "claude") -> dict[str, dict[str, str]]:
-    """Return a fresh report plan with the default provider, model and effort per stage."""
-    research, writing = (codex_transport.ASTRA, codex_transport.SOL) if case == "codex" else (OPUS, FABLE)
-    pair = FILING_MODELS.get(case)
-    return {stage: {"provider": _provider(model), "model": model, "effort": effort} for stage, model, effort in
-            zip(STAGES, (research, writing, pair[1] if pair and pair[1] != FABLE else research), ("high", "medium", "high"), strict=True)}  # fmt: skip  # Fable never checks sentences at volume
+def defaults() -> dict[str, dict[str, str]]:
+    """Return a fresh report plan with the default model and effort per stage."""
+    # Fable never checks sentences at volume.
+    plan = zip(STAGES, (OPUS, FABLE, OPUS), ("high", "medium", "high"), strict=True)
+    return {stage: {"provider": "claude", "model": model, "effort": effort} for stage, model, effort in plan}
 
 
 def sign_in(cwd: Path) -> str:
@@ -255,36 +246,32 @@ def contact(data: dict[str, Any]) -> str:
     return ""
 
 
-def _claude_reader_pair(report: dict[str, dict[str, str]]) -> dict[str, Any] | None:
+def _claude_reader_pair(report: dict[str, dict[str, str]]) -> dict[str, Any]:
     """Pair two distinct non-Fable report models unless Fable is chosen, which keeps the calibrated pair."""
-    default = reader_default("claude")
     chosen = [row["model"] for row in report.values() if row["provider"] == "claude"]
-    if default is None or not chosen or FABLE in chosen:
-        return default
+    if FABLE in chosen:
+        return reader_default()
     pair = [model for model in dict.fromkeys((*chosen, OPUS, SONNET)) if model in MODELS and model != FABLE][:2]
     return {"provider": "claude", **_filing_pair(pair)}
 
 
-def initial(data: dict[str, Any], catalog: dict[str, list[str]] | str | None = None) -> dict[str, Any]:
+def initial(data: dict[str, Any], catalog: dict[str, list[str]] | None = None) -> dict[str, Any]:
     """Merge saved stage overrides and resolve the optional independent filing pair."""
     from .reader_provider import validate_policy
 
-    case = catalog if isinstance(catalog, str) else "claude"
-    report = {**defaults(case), **validate(data.get("report", {}), partial=True)}
+    report = {**defaults(), **validate(data.get("report", {}), partial=True)}
     result: dict[str, Any] = {"report": report, "edgar_contact": contact(data), "market_source": market_source()}
     if reader_mode(data.get("filing_reader_mode", "automatic")) == "disabled":
         return result
     policy = data.get("filing_reader")
-    if policy is None and all(row["provider"] == "codex" for row in report.values()) and not isinstance(catalog, str):
+    if policy is None and all(row["provider"] == "codex" for row in report.values()):
         eligible = [model for model, efforts in (catalog or {}).items() if "low" in efforts]
         if len(eligible) < 2:
             raise ValueError("Automatic Codex filing checks need two models supporting low effort.")
         policy = {"provider": "codex", **_filing_pair(eligible[:2])}
-    if policy is None:
-        policy = _claude_reader_pair(report) if case == "claude" else reader_default(case)
-    if policy is not None:
-        result.update(filing_reader=validate_policy(policy), filing_reader_access=reader_access(policy))
-    return result
+    elif policy is None:
+        policy = _claude_reader_pair(report)
+    return {**result, "filing_reader": validate_policy(policy), "filing_reader_access": reader_access(policy)}
 
 
 def market_source() -> str:

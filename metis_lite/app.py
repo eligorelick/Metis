@@ -199,7 +199,7 @@ class App:
                 "contact_configured": bool(settings["edgar_contact"]), "market_source": settings["market_source"], "warning": " ".join(warnings),
                 "filing_reader": {"mode": data.get("filing_reader_mode", "automatic"),
                                   "custom": data.get("filing_reader"), "policy": settings.get("filing_reader"),
-                                  "default": run_settings.reader_default("claude")}}  # fmt: skip
+                                  "default": run_settings.reader_default()}}  # fmt: skip
 
     def setup(self) -> list[dict[str, str]]:
         """Return the missing prerequisites for the currently selected report defaults."""
