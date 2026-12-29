@@ -48,11 +48,14 @@ def rival_table(company: Row, rivals: list[Row], kept: list[Row], calcs: list[Ro
     for r in named_rivals(company, rivals, kept):
         t, year = r["ticker"], (r.get("report") or {}).get("period", "")
         measures = {"revenue": "revenue", "growth": "revenue_growth", "margin": margin}
-        label = f" (SEC CIK {t[3:]})" if t.startswith("CIK") else f" ({t})" if t else ""
+        label = f" (SEC CIK {t[3:]})" if t.startswith("CIK") else f" ({t})" if t and t != r["name"] else ""
         row = {"name": r["name"] + label,
                "basis": {"text": r["basis"], "cites": [r["claim"]]},
                **{key: calc_cell(f"rival_{t}_{part}_{year}") for key, part in measures.items()},
                "pe": calc_cell(f"rival_{t}_price_to_earnings", "—"), "year": year}  # fmt: skip
+        told = {"whole group": r.get("group")}
+        said = [REPORT_LABELS["rival_notes"][sign] for sign, applies in told.items() if applies]
+        row["revenue"]["notes"] = row["revenue"].get("notes", []) + said
         if row["revenue"]["cites"]:
             unit = by_calc[f"rival_{t}_revenue_{year}"].get("unit", "usd")
             own_unit = company.get("reporting_currency") or (own_rev or {}).get("currency")
@@ -66,8 +69,11 @@ def left_out(run_dir: Path, company: Row, rivals: list[Row], table: list[Row]) -
     """The named rivals the table does not show, each with the key of its reason in the report labels."""
     kept, shown = ({c for r in rows[1:] for c in r["basis"]["cites"]} for rows in (table, report.shown_rivals(table)))
     named = [*named_rivals(company, rivals, [{"id": c} for c in kept]), *rivals]  # a kept claim speaks for its company
-    out = [(r["name"], "claim" if r["claim"] not in kept else r.get("no_report", "figures"))
-           for r in distinct_rivals(company, named) if r["claim"] not in shown]  # fmt: skip
+    out = []
+    for r in distinct_rivals(company, named):
+        if r["claim"] not in shown:
+            why = "claim" if r["claim"] not in kept else r.get("no_report", "figures")
+            out.append((f"{r['name']} ({r['owner']})" if why == "ticker" else r["name"], why))
     return out + [(name, "limit") for name in _read(run_dir / LEFT_OUT, [])]
 
 
