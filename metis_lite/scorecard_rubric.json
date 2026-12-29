@@ -167,7 +167,7 @@
     "industrial_debt": "Uses external industrial debt and industrial cash and liquid investments. Assets equal consolidated assets less gross captive-finance assets. All net consolidation adjustments are assigned to industrial assets.",
     "bank_payout": "Consult the separate binding CET1 requirement and buffer before interpreting payout capacity.",
     "latest_margin": "The operating margin of the year ended {end} alone was {margin:.1f}%.",
-    "others_money": "The balance sheet shows more than 5% of total assets as money held for or owed to others. The largest such line is “{label}”, {amount}. The general grades do not fit such a company, because that money can pass for its own cash flow.",
+    "others_money": "The balance sheet shows more than 5% of total assets as money held for or owed to others. The largest such line is “{label}”, {amount}. The general grades for profit, cash and debt do not fit such a company: that money enters its assets, debts and cash flow, and its revenue can include fees that it passes on.",
     "section_unread": "The lines behind the filed {name} could not be read.",
     "others_money_unknown": " So it is not known whether this company holds other people's money.",
     "no_buyback_credit": "Buybacks earn no extra credit, so this grade cannot be above a C. {reason}",

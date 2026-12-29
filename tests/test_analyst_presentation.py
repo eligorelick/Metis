@@ -124,6 +124,27 @@ def test_empty_figure_cell_only_describes_what_the_table_shows(metric):
     assert "<td class='n note'>—</td>" in report.figures_table(figs, [])
 
 
+def test_all_debt_due_within_a_year_is_shown_when_the_filing_gives_only_that_total():
+    # Cboe, December 2026: $304.7 million due in 2023 was saved and used, and the table printed a dash.
+    row = dict(
+        id="r", metric="current_borrowings", period_type="balance_sheet_date", period_end="2025-12-31", unit="USD"
+    )
+    sales = dict(id="s", metric="revenue", period_type="fiscal_year", period_end="2025-12-31", unit="USD", value=9e9)
+    table = report.figures_table([sales, {**row, "value": 304.7e6}], [])
+    assert "Total current borrowings" in table and "$304.7 million" in table
+
+
+@pytest.mark.parametrize("sic, noted", [("6200", True), ("6211", True), ("3711", False), ("6021", False)])
+def test_a_fee_business_says_what_its_cash_flow_and_margins_can_include(sic, noted):
+    # Cboe, December 2026: $2.27 billion of cash from operations held $1.42 billion of customers' deposits.
+    figure = dict(id="s", metric="revenue", period_type="fiscal_year", period_end="2025-12-31", unit="USD", value=9e9)
+    cell = {"text": "$9 billion", "cites": ["s"]}
+    rivals = [{"name": name, "year": "", "revenue": cell, "basis": {"text": "named"}} for name in ("Company", "Rival")]
+    run = {"company": {"sic": sic}, "calcs": [], "figures": [figure], "rival_table": rivals}
+    page = "".join(report._narrative(run, []))
+    assert page.count(report.esc(report.REPORT_LABELS["fee_business"])) == (2 if noted else 0)
+
+
 def test_key_figures_cover_five_years_and_the_latest_interim_periods():
     def fig(fid, kind, end, metric="revenue", value=10e9, start=""):
         return {"id": fid, "period_type": kind, "period_end": end, "period_start": start, "metric": metric,
@@ -422,6 +443,11 @@ def test_issuer_multiples_leave_out_enterprise_value_when_the_bridge_has_no_valu
     ev: dict = {"calc:fiscal_close_price": {}, "shares": {}, "cash": {}}
     assert "Issuer trading multiples" in view._issuer_multiples(val, {}, {}, ev)
     assert "calc:issuer_equity" in ev and "calc:issuer_enterprise" not in ev
+
+
+def test_a_company_without_a_valuation_model_gets_no_table_of_missing_multiples():
+    html = view.analyst_tables({"research_only": "No model covers this company."}, [], [], {})
+    assert "multiples" not in html and "closing price is unavailable" not in html
 
 
 def test_limits_list_a_missing_valuation_range_because_a_partial_cover_points_there():

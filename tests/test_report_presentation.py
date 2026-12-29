@@ -153,14 +153,14 @@ def test_business_note_says_in_plain_sentences_what_could_not_be_graded() -> Non
         "so a rule withholds the growth grade. Leadership and governance was not graded: the research found too little checked "
         "evidence for this grade. Within moat, customer retention and switching costs was not graded: the research "
         "found too little checked evidence for this grade. Within moat, pricing durability was not graded: a filing "
-        "passage that may show a weakness has not been reviewed."
+        "passage that may show a weakness was not settled by a checked finding."
     )
     full = [_factor(f["id"], "graded", f.get("slots"), score=60.0, label=f["label"]) for f in factors]
     full[-1]["slots"] = [_slot(slot, 100, "") for slot in ("controls_audit", "rights_related", "delivery")]
     assert report_presentation.business_note({**card, "factors": full}) == (  # type: ignore[arg-type]
         "Graded on all 7 factors. Within moat, customer retention and switching costs was not graded: the research "
         "found too little checked evidence for this grade. Within moat, pricing durability was not graded: a filing "
-        "passage that may show a weakness has not been reviewed."
+        "passage that may show a weakness was not settled by a checked finding."
     )
     withheld = {"status": "withheld", "letter": None, "reason": "Only 3 of the 5 financial factors could be measured."}
     assert report_presentation.business_note({**card, "business": withheld}) == withheld["reason"]  # type: ignore[arg-type]
@@ -176,6 +176,8 @@ def test_summary_names_a_qualitative_factor_once_and_labels_its_finding() -> Non
         in html
     )
     assert f'<span class="origin">AI judgment</span>{finding}' in html
+    for factors in ([margin], [margin, {**leadership, "score": 20.0}]):  # one factor or a tie has no strongest
+        assert "strongest" not in report_presentation.explain({"factors": factors}, {"name": "Costco"}, {}, {})  # type: ignore[typeddict-item]
 
 
 def test_grade_box_prints_each_finding_once_without_a_repeated_stance_or_calculated_tag() -> None:
@@ -220,7 +222,7 @@ def test_rival_table_leaves_out_dash_only_rows_and_says_once_how_rivals_were_nam
     bank = report.rival_block([{**row("JPM", revenue="$182.45 billion"), "margin_kind": "Net margin"}, row("Citi")])
     assert "For a bank, revenue is net interest income" in bank
     css = report.CSS
-    assert "td.n,.analyst tbody th{white-space:nowrap}" in css and ".narrative td.n" not in css
+    assert "td.n{white-space:nowrap}" in css and ".narrative td.n" not in css and ".analyst tbody th{" not in css
 
 
 def test_cover_labels_the_three_model_values_and_puts_the_close_on_its_own_row() -> None:

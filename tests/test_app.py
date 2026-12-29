@@ -972,7 +972,7 @@ def test_black_workspace_layout(app, browser, width, direction):
             page.get_by_text("Research coverage", exact=False).first.click()
             assert page.locator("#research-coverage").get_attribute("open") is not None
             page.goto(base + "/#/report/EXM-2026-11-17")
-            body = page.frame_locator("#frame").locator("body")
+            body = page.frame_locator("#frame").locator("body:has(h1)")
             body.wait_for()
             assert body.evaluate("(node) => getComputedStyle(node).backgroundColor") == "rgb(0, 0, 0)"
             page.emulate_media(media="print")
@@ -1004,7 +1004,7 @@ def test_theme_selection_applies_to_workspace_and_reader(app, browser, width):
             expect(body).to_have_css("background-color", white)
             page.goto(base + "/#/report/EXM-2026-11-17")
             report = page.frame_locator("#frame").locator("main")
-            reader = page.frame_locator("#frame").locator("body")
+            reader = page.frame_locator("#frame").locator("body:has(h1)")
             expect(report).to_be_visible()
             expect(reader).to_have_css("background-color", white)
             theme.select_option("auto")

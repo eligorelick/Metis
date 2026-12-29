@@ -501,12 +501,6 @@ def _ratio(numerator: float, denominator: float) -> float:
     return 100 * numerator / denominator
 
 
-def _sales(f: Facts, end: str, bank: bool) -> float:
-    if bank:
-        return f.series("net_interest_income", [end])[0] + f.series("noninterest_income", [end])[0]
-    return f.comparable_revenue([end])[0]["value"]
-
-
 def growth_without_purchases(
     f: Facts, growth: float, findings: list[Row], bank: bool, *, forecast: bool = False
 ) -> tuple[float, float]:
@@ -530,7 +524,8 @@ def growth_without_purchases(
         paid -= by_year.get(ends[0], 0)
     if not paid:
         return 0, growth
-    share = _ratio(paid, _sales(f, ends[-1], bank))
+    income = [f.series(name, ends[-1:])[0] for name in ("net_interest_income", "noninterest_income")] if bank else []
+    share = _ratio(paid, sum(income) if bank else f.comparable_revenue(ends[-1:])[0]["value"])
     years = f.elapsed(ends)
     kept = (1 + growth / 100) ** years * max(0, 1 - share / 100)
     return share, 100 * (kept ** (1 / years) - 1)

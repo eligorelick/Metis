@@ -74,7 +74,7 @@ def test_runs_saved_before_agents_listed_open_questions_still_count(tmp_path):
     for path in (tmp_path / "agents").glob("*.json"):
         path.write_text('{"claims": [], "notes": ""}', encoding="utf-8")
     lines = research.open_questions(tmp_path, None, kept)
-    assert lines[0].startswith("1 of ") and "guidance" in lines[1] and "no answer was given" in lines[1]
+    assert ": 1 of " in lines[0] and "guidance" in lines[1] and "no answer was given" in lines[1]
 
 
 def test_an_answer_that_failed_its_check_is_not_called_a_missing_answer(tmp_path):
@@ -121,7 +121,7 @@ def test_open_questions_appear_under_the_limits_of_the_report(tmp_path):
     finished_run(tmp_path)
     page = pipeline.layout(tmp_path).read_text(encoding="utf-8")
     limits = page.partition('<h2 id="limits">')[2].partition("</ul>")[0]
-    assert "research questions are unanswered" in limits
+    assert "Research questions left unanswered" in limits
 
 
 @pytest.mark.parametrize("figures", [4, 3], ids=["four-visible-rivals", "one-rival-without-figures"])

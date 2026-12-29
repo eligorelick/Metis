@@ -227,8 +227,10 @@ def test_a_grade_of_the_report_is_never_a_credit_rating():
         ("The plant opened in fiscal 2026.", "The plant opened on May 20, 2026.", False),
         ("Sales grew in December 2025.", "Sales grew in the year ended December 31, 2025.", False),
         ("Sales grew in September 2026.", "Sales grew in the thirteen weeks ended September 27, 2026.", False),
+        ("The stake is dated March 31, 2026.", "Common Stock 03/31/2026 Vanguard 7836754 7.48 IA", True),
+        ("The stake is dated March 4, 2026.", "Common Stock 03/04/2026 Vanguard 7836754 7.48 IA", False),
     ],
-    ids=["event", "another-month", "finer-than-cited", "fiscal", "year-end", "period-end"],
+    ids=["event", "another-month", "finer-than-cited", "fiscal", "year-end", "period-end", "form-date", "two-readings"],
 )
 def test_a_month_passes_when_the_evidence_prints_a_day_in_it(text, passage, passes):
     assert (judged(text, passage) == "") is passes

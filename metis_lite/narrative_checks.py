@@ -258,6 +258,8 @@ def _without_bound_dates(text: str, cited: list[Row]) -> str:
     months = {day[:7] for day, _ in dates} if re.search(r"\b(?:filed|published)\b", text) else set[str]()
     for item in cited:
         quote = f"{item.get('text', '')} {typed_statement(item)} {item.get('quoted_passage', '')}"
+        # A filed form prints 03/31/2026. A date such as 03/04/2026 has two readings and supports neither.
+        quote = re.sub(r"\b(0[1-9]|1[0-2])/(1[3-9]|2\d|3[01])/((?:19|20)\d\d)\b", r"\3-\1-\2", quote)
         if item["kind"] == "assumption":  # the fiscal years an assumption was measured from
             rows = [row for row in item["record"].get("observations", []) if not row.get("trailing")]
             quote += "".join(f" fiscal year ended {row['end']}" for row in rows)

@@ -363,14 +363,13 @@ def explain(score: CalculatedScorecard, company: Row, sources: dict[str, Row], e
         for s in (s for s in f.get("slots", []) if s["score"] is not None and f["score"] is not None):
             findings.extend(s["adverse"] or [x for x in s["findings"] if x["stance"] in ("favorable", "mixed")])
     head = sorted(_distinct(findings), key=lambda f: f["stance"] != "adverse")[:2]
-    if measured:
+    if len({f["score"] for f in measured}) > 1:  # one factor, or a tie, has no strongest
         best, weakest = max(measured, key=lambda f: f["score"]), min(measured, key=lambda f: f["score"])
         strongest = factor_name(cast(Factor, best)).lower()
         text = f"For {company_name(company)}, the strongest measured factor was {strongest}."
         text += f" {plain_measure(best)}." if observation(best) else ""
-        if best is not weakest:
-            text += f" {factor_name(cast(Factor, weakest))} was the weakest."
-            text += f" {plain_measure(weakest)}." if observation(weakest) else ""
+        text += f" {factor_name(cast(Factor, weakest))} was the weakest."
+        text += f" {plain_measure(weakest)}." if observation(weakest) else ""
         economic = f"<p>{esc(text)}</p>"
         listed = {f["reason"] for f in head}  # a finding listed below is not repeated as a note
         notes = ((v, f) for f, key in ((best, "positive"), (weakest, "negative")) for v in f[key] if v not in listed)
@@ -398,7 +397,7 @@ def scorecard_block(score: ScorecardView, company: Row, sources: dict[str, Row],
         f" · {graded_on([f for f in score['factors'] if 'slots' not in f], 'factors')}</p>"
     )
     if g["status"] == "withheld":
-        out.append("<p>At least four financial factors need verified figures to give a grade.</p>")
+        out.append("<p>At least four financial factors must be graded to give this grade.</p>")
     out.append("<div class='cards'>")
     out.extend(factor_block(f, sources, ev) for f in score["factors"])
     return "".join(out) + "</div>" + _market_grade_block(score["market"], ev) + "</section>"
@@ -644,7 +643,7 @@ def analyst_tables(val: Row, figures: list[Row], calcs: list[Row], ev: dict[str,
             annual.setdefault((f["metric"], f["period_end"]), f)
     by_id = {k["id"]: k for k in calcs if "calc:" + k["id"] in ev}
     forecast = _annual_forecast({**val, "currency": currency}, annual, by_id, ev, bound)
-    return forecast + _issuer_multiples(val, annual, by_id, ev)
+    return forecast + ("" if val.get("research_only") else _issuer_multiples(val, annual, by_id, ev))
 
 
 def case_block(val: Mapping[str, Any], ev: dict[str, Row], *, valuation_reasons: Sequence[str] = ()) -> str:

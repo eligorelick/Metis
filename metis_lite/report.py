@@ -14,7 +14,7 @@ from .agents import cost_label, total_cost
 from .figures import AGENT_METRICS, EXTRA_METRICS, METRICS, Row, common_shares, fmt, one_year_apart
 from .filing_types import filing_index
 from .market_metrics import price_gap
-from .reference_data import REPORT_LABELS, bank_method
+from .reference_data import REPORT_LABELS, SCORECARD_RUBRIC, bank_method
 from .report_presentation import esc as esc
 from .report_valuation import market_block, model_dates, model_rate_block, sensitivity_block
 from .scorecard_types import ScorecardView
@@ -53,7 +53,7 @@ main a:is(:hover,:focus),.panel a:is(:hover,:focus){color:var(--accent);text-dec
 .n,.chart,.case-value{font-variant-numeric:tabular-nums lining-nums}
 th,td{border-bottom:1px solid var(--line);padding:.5em .65em;text-align:left;vertical-align:top}
 th{font-weight:600}thead th{color:var(--muted);font-size:.9em;border-bottom-color:var(--rule)}
-.n,.analyst thead th:nth-child(n+3),.analyst:has(tbody th+td.n) thead th:nth-child(2){text-align:right}td.n,.analyst tbody th{white-space:nowrap}.n .origin,.n small{white-space:normal}
+.n,.analyst thead th:nth-child(n+3),.analyst:has(tbody th+td.n) thead th:nth-child(2){text-align:right}td.n{white-space:nowrap}.n .origin{display:block}.n .origin,.n small{white-space:normal}
 .panel{position:fixed;inset:auto 0 0;width:auto;max-width:none;max-height:62vh;margin:0;overflow:auto;background:var(--bg);color:var(--ink);
 border:0;border-top:1px solid var(--rule);padding:16px 20px;font-size:.9rem;overflow-wrap:anywhere}
 .panel::backdrop{background:transparent}.panel .x{float:right;border:1px solid var(--muted);background:var(--bg);color:inherit;
@@ -71,7 +71,7 @@ details{margin:.7em 0}summary{cursor:pointer;font-weight:600;font-size:.95em}
 .case-value{display:block;text-align:right;font-size:1.15em;font-weight:600}
 @media(min-width:900px){.panel{left:auto;right:20px;bottom:20px;width:460px;border:1px solid var(--rule)}}
 @media screen and (max-width:680px), print and (max-width:760px){.cover-data{grid-template-columns:1fr}.cards,.cases{grid-template-columns:1fr}}
-@media screen and (max-width:480px){table{font-size:.8rem}th,td{padding:.45em .3em}.assumption .origin{display:block}.analyst tbody th,.analyst td.n{white-space:normal}}
+@media screen and (max-width:480px){table{font-size:.8rem}th,td{padding:.45em .3em}.assumption .origin{display:block}.analyst td.n{white-space:normal}}
 @page{size:auto;margin:18mm 16mm;font:9pt 'Schibsted Grotesk',system-ui,sans-serif;color:#575a5e;
 @bottom-right{content:'Page ' counter(page) ' of ' counter(pages)}}
 @media print{
@@ -81,7 +81,7 @@ details{margin:.7em 0}summary{cursor:pointer;font-weight:600;font-size:.95em}
 h2,h3,h4,summary,figcaption,thead{break-after:avoid}tr,figure,blockquote,.cover-data,.assumption{break-inside:avoid}
 .cards,.cases{display:block}.wrap{overflow:visible}.analyst,.price-test,.cases .card{break-inside:avoid}
 table{table-layout:fixed;font-size:8pt}thead{display:table-header-group}
-th,td,td.n,.analyst tbody th{white-space:normal;overflow-wrap:anywhere;padding:4px}
+th,td,td.n{white-space:normal;overflow-wrap:anywhere;padding:4px}
 details::details-content{content-visibility:visible}
 }
 """
@@ -115,7 +115,7 @@ s.tabIndex=0;s.setAttribute('role','button');s.onkeydown=ev=>{if(ev.key==='Enter
 
 
 # The reader sees each concept once under its ordinary name; the model's statement-level lines stay in the panel.
-TABLE_METRICS = [*AGENT_METRICS, *EXTRA_METRICS, "finance_lease_total", "operating_lease_total", "common_shares_outstanding",
+TABLE_METRICS = [*AGENT_METRICS, *EXTRA_METRICS, "current_borrowings", "finance_lease_total", "operating_lease_total", "common_shares_outstanding",
                  "managed_net_interest_income", "ffo", "normalized_ffo"]  # fmt: skip
 FALLBACK = {"cash_taxes": "cash_taxes_paid", "interest_expense": "statement_interest"}
 HISTORICAL_CALCS = REPORT_LABELS["historical_calcs"]
@@ -463,6 +463,8 @@ def _narrative(run: Row, sections: list[Row]) -> list[str]:
     body: list[str] = []
     numbers = count(1)
     quantity = re.compile(REPORT_LABELS["wording_patterns"]["quantity"])
+    fees = str(c.get("sic")) in SCORECARD_RUBRIC["fee_businesses"]
+    caution = f"<p class='note'>{esc(REPORT_LABELS['fee_business'])}</p>" if fees else ""
 
     def prose(rows: list[Row]) -> str:
         """Render checked sentences in their display order with consecutive citations."""
@@ -497,10 +499,11 @@ def _narrative(run: Row, sections: list[Row]) -> list[str]:
                 f"<h3>{esc(t['title'])}</h3><div class='wrap'><table class='narrative-data'><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>"
             )
         if sec["key"] == "competitors":
-            body.append(rival_block(run.get("rival_table", []), run.get("left_out", [])))
+            rivals = rival_block(run.get("rival_table", []), run.get("left_out", []))
+            body.append(rivals and rivals + caution)
         if sec["key"] == "financials":
             table = figures_table(run["figures"], calcs, ticker=c.get("ticker", ""))
-            body.append("<h3>Key figures</h3>" + charts(run["figures"], calcs, bank_method(c)) + table)
+            body.append("<h3>Key figures</h3>" + caution + charts(run["figures"], calcs, bank_method(c)) + table)
         if meaning := sec.get("meaning", {}).get("sentences"):
             body.append(
                 f"<h3 class='mean'>What this means <span class='note'>(judgment)</span></h3>"

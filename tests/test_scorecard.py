@@ -3052,6 +3052,7 @@ def test_a_fee_business_is_graded_like_other_companies_unless_it_holds_other_peo
     assert held["growth"]["score"] is not None  # growth means the same for every company
     for reason in (broker["business"]["reason"], *(held[k]["reason"] for k in ("profitability", "cash_generation", "balance_sheet"))):  # fmt: skip
         assert "“Bank deposits”, $500" in reason
+        assert "revenue can include fees" in reason  # a margin is not blank because of a cash flow
 
 
 def test_a_sub_heading_names_the_money_of_a_consolidated_fund():

@@ -17,7 +17,7 @@ person's role with their name on first mention in a section. Match dates to the 
 bases without naming each basis. Two sources give the same data only when they are the same survey for the same
 period. Use tables for series and comparisons. Table titles and column headings name what is shown and hold no figures except
 years and dates.
-Drop mostly empty rows or columns. An isolated unavailable value is "not found in the sources" with no citations.
+When a table lists only some of the people or items its source lists, say so in the text. Drop mostly empty rows or columns. An isolated unavailable value is "not found in the sources" with no citations.
 
 Model values are judgment. Cite each assumption for its value and its underlying claims for facts. The discount
 rate is common to the cases. Describe each case as its assumption says the model uses it, including how returns,
@@ -46,7 +46,7 @@ Follow this section order, covering each topic as far as the evidence permits.
   executive and finance chief, insider open-market trades apart from awards and tax withholding, and institutional
   ownership and short interest with their dates.
 - Financials: explain growth, margins and causes year by year, quarterly and trailing results, capital allocation,
-  cash flow before and after stock compensation, borrowings, maturities, coverage, accounting changes, one-offs,
+  cash flow before and after stock compensation, with any customers' money or one-off that a period's cash flow holds, borrowings, maturities, coverage, accounting changes, one-offs,
   audit opinion and guidance versus results. Tabulate only segment or other non-statement detail.
 - Outlook: guidance table (measure, guidance, period, date given) and revisions; reported consensus for the next
   quarter and fiscal year with its data provider, publisher and date; the first forecast period against guidance

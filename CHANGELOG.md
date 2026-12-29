@@ -107,6 +107,15 @@
 - When a web page and the company's own filings give the same large amount, the writer and the checker see what the filings say about it.
 - A web page is judged by the address it ends on after a redirect. An undated page saved more than a day after the report's date no longer supports the text.
 - A report needs four named rivals with at least one verified figure each to be Final. Rivals without figures no longer count.
+- Companies listed on Cboe's own exchange get a closing price, price trend and P/E. The SEC and filing covers name that exchange in ways Métis did not know.
+- When the market value is missing, the report says that no filed share count could be matched to the close. Before, it said that the price could not be verified, even beside a verified price.
+- On a computer screen, the price, key figures and quarterly tables no longer hide their last columns.
+- A date printed as 03/31/2026, as in ownership filings, supports the same date in words. A date with two readings, such as 03/04/2026, still supports neither.
+- Exchanges, brokers, asset managers and similar companies get a note under their key figures and rival table: cash flow can include customers' money, and revenue and margins can include fees passed on to others. Research agents are asked for such money in the latest year to date too.
+- The key figures show total current borrowings when a filing gives them, not only the current part of long-term debt.
+- An old order or fine counts against leadership only when the passage shows its year or that it is still open.
+- A report without a valuation no longer prints a table of missing multiples, and it names a strongest and a weakest factor only when their scores differ.
+- **Limits of this report** says that part of an answer is missing, and its topics name analysts' estimates and refinancing, which it had left out.
 - A table cell that failed its check says so instead of looking like missing data, and a cell for which nothing was found says “Not found”.
 - Beside an adverse finding, the report shows what else was checked about the same event, such as a court ruling that cut or annulled a fine. Before, Amazon's two European fines appeared in the grades without the rulings that the report's own risk section gave.
 - A true finding whose grade label is refused goes back to its research agent once. If the label still fails, the statement stays as ordinary research. The same holds for a finding from an undated web page, which was lost before.

@@ -246,6 +246,23 @@ def test_yahoo_split_basis_uses_absolute_instants_during_fall_back(monkeypatch):
         assert chart.on_basis(10, market_yahoo.cutoff({"as_of": cutoff})) == expected
 
 
+@pytest.mark.parametrize("named", ["CBOE", "Cboe BZX", "CboeBZX"])
+def test_a_company_listed_on_the_cboe_exchange_gets_its_prices(tmp_path, monkeypatch, named):
+    rows = [("2023-06-13", 33, 33), ("2023-06-14", 34, 34)]
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: payload(rows, exchange="BTS"))
+    listed = dict(VALUATION["shares"], common_listings=[{"symbol": "COST", "exchange": named, "class": "common"}])
+    company = {**COMPANY, "exchanges": [named]}
+    assert market._filed_venue_matches("COST", listed, "BATS")
+    assert market.scorecard_price(tmp_path, company, VALUATION)["price"] == 34.0
+
+
+def test_a_company_without_a_filed_share_count_keeps_its_closes_and_says_what_is_left_out(tmp_path, monkeypatch):
+    monkeypatch.setattr(market_yahoo, "_open", lambda *a, **kw: payload([("2023-06-14", 34, 34)]))
+    price, history = market.snapshot(tmp_path, COMPANY, {"research_only": "No model."}, materialize=True)
+    assert [row["price"] for row in history] == [34.0]
+    assert price["error"] == "No filed share count could be matched to the close, so the market value is left out."
+
+
 def test_market_snapshot_undoes_future_splits_and_preserves_ex_date_basis(tmp_path, monkeypatch):
     requests = []
 

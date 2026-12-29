@@ -196,7 +196,7 @@ def _session_quote(captured: Row, company: Row, valuation: Row, limit: dt.dateti
             "equivalence_source": f"SEC issuer listing and filed common shares ({listing_source})",
         }  # fmt: skip
     except (market_yahoo.MarketError, KeyError, TypeError, ValueError, OverflowError):
-        return {"error": "The closing price or filed share basis could not be verified."}
+        return {"error": "No filed share count could be matched to the close, so the market value is left out."}
 
 
 def _identity(company: Row) -> Row:
