@@ -53,18 +53,11 @@ def download(
     cache_dir: Path,
     log: Any = print,
     *,
-    cached_only: bool = False,
     exclude: set[str] | None = None,
 ) -> int:
     """Save the company's structured data as a text source and as rows for code. Returns the number of rows."""
     url = COMPANY_FACTS.format(cik)
-    if cached_only:
-        cached = cache_path(cache_dir, url)
-        if not cached.exists():
-            return 0
-        raw = json.loads(cached.read_bytes())
-    else:
-        raw = SecClient(cache_dir, log=log).get_json(url)
+    raw = SecClient(cache_dir, log=log).get_json(url)
     if exclude:
         blocked = {a.replace("-", "") for a in exclude}
         _filter_accessions(raw, lambda accession: accession.replace("-", "") not in blocked)

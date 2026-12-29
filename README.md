@@ -6,7 +6,7 @@ Métis is an app that writes a research report on a US-listed company. It reads 
 
 ![The Amazon report in Métis, with the evidence panel open beside a revenue growth figure.](docs/screens/report.png)
 
-Two reports from December 2, 2026, both marked Final and both checked figure by figure by an independent reviewer. Download an HTML file and open it in your browser. No sign-in is required.
+Two reports from December 2, 2026, both marked Final and both checked figure by figure by an independent reviewer. Métis's rules have changed since then, so a new report on either company can give other grades and values. Download an HTML file and open it in your browser. No sign-in is required.
 
 - **Amazon:** [Report HTML](docs/samples/amazon-2026-12-02.html)
 - **JPMorgan Chase**, which is valued as a bank: [Report HTML](docs/samples/jpmorgan-2026-12-02.html)
@@ -22,7 +22,7 @@ Two reports from December 2, 2026, both marked Final and both checked figure by 
 - Sensitivity checks for operating companies. See how much of operating value depends on cash flows beyond the forecast and how different long-run assumptions affect value per share.
 - A full-year sales estimate that separates reported sales from the remaining forecast. With comparable nine-month filings, a second estimate checks the final quarter against the same quarter last year.
 - A price-trend grade, a dated price and trading block, and peer P/E ratios.
-- A link from every filed figure to the filing it came from, and the source of each market price. Web citations show the publication date when available and when the page was saved.
+- A link from every filed figure to the filing it came from, and the source of each market price. Web citations show the publication date when available, a later date of change if the page gives one, and when the page was saved.
 
 ## How it works
 
@@ -35,7 +35,9 @@ Two reports from December 2, 2026, both marked Final and both checked figure by 
 
 ## Results
 
-On December 2, 2026, after the last round of fixes, Métis wrote reports on JPMorgan Chase and Amazon. Both passed all 13 publication checks and were marked Final. An independent reviewer checked each against its saved sources: no wrong number in JPMorgan's 172 figures and 187 table cells, and Amazon's figures, valuation and grades all reproduced. [Verification runs](docs/results.md#verification-runs-december-2-2026)
+On December 29, 2026, Métis wrote reports on Amazon, the exchange operator Cboe, the manufacturer Deere and the small, loss-making drug maker Geron. Amazon and Cboe passed all 13 publication checks and were marked Final. Deere and Geron passed 11 and were marked Partial. Independent AI reviewers compared all four with their saved sources and found faults in each. The faults that can affect other companies were fixed, but no full report has been written since the last fixes. [Verification runs](docs/results.md#verification-runs-december-29-2026)
+
+On December 2, 2026, after an earlier round of fixes, Métis wrote reports on JPMorgan Chase and Amazon. Both passed all 13 publication checks and were marked Final. An independent reviewer checked each against its saved sources: no wrong number in JPMorgan's 172 figures and 187 table cells, and Amazon's figures, valuation and grades all reproduced. [Verification runs](docs/results.md#verification-runs-december-2-2026)
 
 Before those fixes, round 6 was a blind test on 10 companies Métis had never run, registered before the test.
 

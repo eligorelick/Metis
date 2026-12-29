@@ -297,6 +297,9 @@ def test_saved_closes_bind_the_calculations_and_render_the_block_and_rival_colum
         ev.update(k.get("market") or {})
         ev["calc:" + k["id"]] = {"label": k["label"], "display": k["display"]}
     html = report_presentation._market_grade_block({}, ev) + report_presentation._price_block(ev)
+    history = {"points": [("2026-11-30", 1.02), ("2026-12-28", 0.99)], "omitted": [], "url": "https://example.com"}
+    penny = report_presentation._price_block({**ev, "market:history": history})
+    assert ">1.02<" in penny and ">0.99<" in penny  # not "1" for both
     assert "Month-end closes" in html and "<svg" in html and "calc:price_drawdown" in html and "to_earnings" not in html
     # A number in a calculation's own label ("50 sessions", "52-week") is not a new number; its dates are not numbers.
     checked = narrative_checks.evidence([], rows, facts=facts)

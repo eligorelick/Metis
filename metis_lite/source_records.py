@@ -23,6 +23,11 @@ class EvidenceSource(FilingSource):
 SourceIndex = Mapping[str, Mapping[str, Any]]
 
 
+def page_day(source: Mapping[str, Any]) -> str:
+    """The day a web page gives as its own, with the day of a later update, or '' when it gives none."""
+    return ", last updated ".join(filter(None, (source.get("published"), source.get("updated"))))
+
+
 def response_body(response: Any, limit: int, expanded_limit: int | None = None) -> bytes:
     """Read a complete source, rejecting short transfers and oversized wire or decoded bodies."""
     try:

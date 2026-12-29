@@ -27,6 +27,7 @@
     "name=\"(?:date|pubdate|publish-date|parsely-pub-date|dc.date|DC.date.issued)\"[^>]{0,300}content=\"([^\"]{1,40})\"",
     "\"datePublished\"\\s{0,5}:\\s{0,5}\"([^\"]{1,40})\""
   ],
+  "update_date_pattern": "(?:\"dateModified\"\\s{0,5}:\\s{0,5}\"|article:modified_time\"[^>]{0,300}content=\")([^\"]{1,40})\"",
   "written_dates": [
     "(?<!\\d)(?P<y>20\\d\\d)[-/.](?P<m>\\d\\d)[-/.](?P<d>\\d\\d)",
     "(?<![A-Za-z])(?P<m>Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?\\s+(?P<d>\\d{1,2})(?:st|nd|rd|th)?,?\\s+(?P<y>20\\d\\d)",

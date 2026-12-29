@@ -183,6 +183,11 @@
     "redeemable_minority": "balance-sheet carrying amount of redeemable noncontrolling interests",
     "long_term_investments": "long-term investments and stakes in other companies"
   },
+  "noncurrent_marketable_tags": [
+    "AvailableForSaleSecuritiesDebtSecuritiesNoncurrent",
+    "DebtSecuritiesAvailableForSaleExcludingAccruedInterestNoncurrent",
+    "MarketableSecuritiesNoncurrent"
+  ],
   "investment_tags": [
     "AvailableForSaleSecuritiesDebtSecuritiesCurrent",
     "DebtSecuritiesAvailableForSaleExcludingAccruedInterestCurrent",

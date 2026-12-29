@@ -237,7 +237,7 @@ def test_a_month_passes_when_the_evidence_prints_a_day_in_it(text, passage, pass
 
 
 def test_a_publication_month_is_only_the_month_of_filing():
-    source = dict(publication_date="2026-04-09")
+    source = dict(publication_dates=["2026-04-09"])
     assert judged("The proxy statement was filed in April 2026.", "The board has ten members.", **source) == ""
     assert judged("The plant opened in April 2026.", "The plant opened.", **source)
 

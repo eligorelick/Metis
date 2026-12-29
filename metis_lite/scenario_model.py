@@ -210,9 +210,13 @@ def model_basis(figs: list[Row], company: Row, ends: list[dt.date], reported_qua
         opening = _dated_opening(figs, bank, fiscal, anchor, ends, shares, sources)
     except (ValueError, OverflowError) as exc:
         result.header["problems"].append(str(exc))
+        if not bank:  # the discount rate and the enterprise value need net cash even when no forecast can start
+            result.header["equity_bridge"] = _bridge(figs, anchor, sources)
         return result
+    if not bank:
+        result.header["equity_bridge"] = opening.bridge
     if missing := opening.bridge.get("problems"):
-        result.header.update(equity_bridge=opening.bridge, problems=missing)
+        result.header["problems"] = missing
     else:
         result.header["calendar_source"] = "observed fiscal calendar" if ends else "same month/day as last fiscal close"
         result.header["discount_anchor"] = (opening.periods[0][0] - dt.timedelta(days=1)).isoformat()
@@ -427,10 +431,7 @@ def build(basis: ModelBasis, company: Row, rate: Row | None) -> ScenarioResult:
     model = basis.opening
     if model is None or result["problems"]:
         return result
-    start, bridge = model.start, model.bridge
-    result["starting_state"] = start
-    if not bank:
-        result["equity_bridge"] = bridge
+    result["starting_state"] = model.start
     if bank and (last := observations.get("return_on_equity", [])[-1:]):  # a bank starts from its latest return
         assumptions["starting_roe"] = parameter("starting_roe", (last[0]["value"],) * 3, "company",
                                                 "Latest comparable observation: " + last[0]["formula"], company["as_of"], last)  # fmt: skip

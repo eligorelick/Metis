@@ -59,9 +59,10 @@ def evidence(claims: list[Row], calcs: list[Row], sources: SourceIndex | None = 
                 continue
             issuer = claim.get("company") or known.get("name") or f"CIK {facts[cid]['cik']}"
             item.update(atom=facts[cid], issuer=issuers.get(issuer, issuer))
-        day = _iso_day({"web": source.get("published"), "sec": source.get("filed")}.get(source.get("kind", "")))
-        if day:  # a page's publication or a filing's filed date may be named with the claim
-            item["publication_date"] = day
+        given = {"web": ("published", "updated"), "sec": ("filed",)}.get(source.get("kind", ""), ())
+        # The days that a page or a filing gives as its own may be named with the claim.
+        item["publication_dates"] = days = [day for key in given if (day := _iso_day(source.get(key)))]
+        day = max(days, default="")
         # No look-ahead: a source dated after the cutoff or an excluded filing supports nothing. An undated one backs
         # no scenario or grade sentence, and nothing under a historical cutoff (else it was saved during the run).
         filing = re.search(r"/Archives/edgar/data/\d+/(\d{18})/", source.get("url", ""))
@@ -254,7 +255,7 @@ FISCAL_END = re.compile(r"(?:fiscal year ended|fiscal year from \S+ to|year to) 
 
 
 def _without_bound_dates(text: str, cited: list[Row]) -> str:
-    dates = {(day, day) for item in cited if (day := item.get("publication_date"))}
+    dates = {(day, day) for item in cited for day in item.get("publication_dates", ())}
     months = {day[:7] for day, _ in dates} if re.search(r"\b(?:filed|published)\b", text) else set[str]()
     for item in cited:
         quote = f"{item.get('text', '')} {typed_statement(item)} {item.get('quoted_passage', '')}"

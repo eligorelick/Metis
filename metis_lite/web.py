@@ -23,7 +23,7 @@ from typing import Any
 
 from .reference_data import SOURCE_REFERENCE
 from .sec import SecClient
-from .source_records import response_body
+from .source_records import page_day, response_body
 from .storage import write, write_bytes, write_evidence
 from .text import html_to_text, normalize
 
@@ -172,6 +172,14 @@ def published_date(body: str) -> str:
     return "" if unclear else own[0].isoformat()
 
 
+def updated_date(body: str) -> str:
+    """The one day a page says it was last changed, when that is more than a month after its own date."""
+    first, told = published_date(body), re.findall(SOURCE_REFERENCE["update_date_pattern"], body[:300_000], re.I)
+    changed = {day for value in told for day in _days(value)[:1]}
+    renewed = first and len(changed) == 1 and (max(changed) - dt.date.fromisoformat(first)).days > 31
+    return max(changed).isoformat() if renewed else ""
+
+
 def _unopened(meta_path: Path, url: str, reason: str) -> dict[str, Any]:
     """Keep the address that gave no page, so the report can say so, and return the reason to the agent."""
     write(meta_path.with_suffix(".unopened"), {"url": url, "reason": reason})
@@ -216,8 +224,8 @@ def fetch_page(url: str, run_dir: Path, cache_dir: Path) -> dict[str, Any]:
     meta = {
         "id": rel, "kind": "sec" if is_filing else "web", "url": url, "final_url": final, "title": page_title(body),
         "host": (urllib.parse.urlparse(final).hostname or host).lower(),  # the page's own site, after any redirect
-        "published": published_date(body), "fetched": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
-        "sha256": hashlib.sha256(raw).hexdigest(), "chars": len(text),
+        "published": published_date(body), "updated": updated_date(body), "sha256": hashlib.sha256(raw).hexdigest(),
+        "fetched": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"), "chars": len(text),
     }  # fmt: skip
     write(meta_path, meta, indent=1)
     return {**meta, "text": text}
@@ -243,7 +251,7 @@ def _call(args: dict[str, Any], run_dir: Path, cache_dir: Path) -> tuple[str, bo
     if "error" in result:
         return result["error"], True
     text = result.pop("text")
-    head = SOURCE_REFERENCE["page_header"].format(day=result.get("published") or "none", **result)
+    head = SOURCE_REFERENCE["page_header"].format(day=page_day(result) or "none", **result)
     cut = len(text) > RETURN_CHARS
     body = text[:RETURN_CHARS] + (f"\n[cut at {RETURN_CHARS} characters; Read {result['id']} for more]" if cut else "")
     return head + NOTICE + body, False

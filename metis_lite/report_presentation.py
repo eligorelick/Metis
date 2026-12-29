@@ -472,7 +472,7 @@ def _price_block(ev: dict[str, Row]) -> str:
     rows = [analysis_row(k["label"], [cite([ref], esc(k["display"]), ev)])
             for ref, k in ev.items() if ref.startswith("calc:price_") and "to_earnings" not in ref]  # fmt: skip
     floor = 0.95 * min((v for _, v in history["points"]), default=0)
-    points = [(long_date(d)[:3], v - floor, rounded(v, 0)) for d, v in history["points"]]
+    points = [(long_date(d)[:3], v - floor, rounded(v, 0 if v >= 10 else 2)) for d, v in history["points"]]
     chart = _bars(points, "Month-end closes and latest available close, split-adjusted (US dollars)", line=True)
     notes = "".join(f"<p class='note'>{esc(reason)}</p>" for reason in history["omitted"])
     table = analyst_table(["Price history", "Value"], rows)
@@ -614,7 +614,7 @@ def _issuer_multiples(val: Row, annual: dict[tuple[str, str], Row], calcs: dict[
         elif top is None and equity is None:
             reason = "Dated common shares are unavailable."
         elif top is None:
-            reason = "Enterprise value needs the debt, cash and other claims at this date, which were not established."
+            reason = " ".join(bridge.get("problems") or [_LABELS["no_enterprise_value"]])
         elif not bottom or bottom_id not in ev:
             reason = f"{measure} is unavailable for the comparable fiscal year."
         elif not is_yield and bottom["value"] <= 0:

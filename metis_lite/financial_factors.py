@@ -341,7 +341,8 @@ class Facts:
         bridge = self.valuation.get("equity_bridge") or {}
         liquid = BRIDGE_BALANCES[-1]  # filed noncurrent marketable securities count as liquid investments when filed
         required = {"cash and current liquid investments", "carrying borrowings"}
-        claims = bridge.get("claims", {}) if bridge.get("period_end") == end else {}
+        known = bridge.get("claims", {}).items() if bridge.get("period_end") == end else ()
+        claims = {name: claim for name, claim in known if claim["value"] is not None}
         balances = [(name, sign, claims.get(name) or dated_balance(self.rows, metric, name, end, self.sources))
                     for metric, name, sign in (*BRIDGE_BALANCES[:5], liquid)]  # fmt: skip
         if missing := [name for name, _, claim in balances if name in required and claim["value"] is None]:

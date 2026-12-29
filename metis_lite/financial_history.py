@@ -327,12 +327,6 @@ def _revenue_history(figs: list[Row], fy: AnnualSeries, bank: bool, out: list[Ca
             if f := fy[metric].get(end):
                 key = metric.partition("_")[0] + "_margin"
                 out.append(_annual(key, end, f["value"] / r["value"] * 100, f["id"], r["id"]))
-        ocf, capex = fy["operating_cash_flow"].get(end), fy["capital_expenditures"].get(end)
-        if ocf and capex and not bank:
-            fcf = ocf["value"] - abs(capex["value"])
-            inputs = [ocf["id"], *capex["inputs"]]
-            out.append(_annual("free_cash_flow", end, fcf, *inputs))
-            out.append(_annual("fcf_margin", end, fcf / r["value"] * 100, *inputs, r["id"]))
         if bank and (expense := fy["noninterest_expense"].get(end)):
             ratio = expense["value"] / r["value"] * 100
             out.append(_annual("efficiency_ratio", end, ratio, expense["id"], *r["inputs"]))
@@ -405,19 +399,24 @@ def _equity_history(figs: list[Row], fy: AnnualSeries, rev: dict[str, Row], bank
             out.append(_annual(key, cur, value, *closing["inputs"], *opening["inputs"]))
 
 
-def _annual_cash_and_profit(fy: AnnualSeries, ends: list[str], bank: bool, out: list[Calc]) -> None:
+def _cash_and_profit(fy: AnnualSeries, rev: dict[str, Row], ends: list[str], bank: bool, out: list[Calc]) -> None:
     for end in ends:
         pre, tax = fy["pretax_income"].get(end), fy["income_tax_expense"].get(end)
         if pre and tax and pre["value"] > 0:
             out.append(_annual("tax_rate", end, tax["value"] / pre["value"] * 100, tax["id"], pre["id"]))
         op, da = fy["operating_income"].get(end), fy["depreciation_amortization"].get(end)
         ocf, capex = fy["operating_cash_flow"].get(end), fy["capital_expenditures"].get(end)
-        interest = fy["interest_expense"].get(end)
-        if interest and ocf and capex and pre and tax and pre["value"] > 0 and not bank:
+        interest, pay = fy["interest_expense"].get(end), fy["stock_based_compensation"].get(end)
+        free = None
+        if ocf and capex and not bank:
+            free = _annual("free_cash_flow", end, ocf["value"] - abs(capex["value"]), ocf["id"], *capex["inputs"])
+            out.append(free)
+            if sales := rev.get(end, {}).get("value"):
+                out.append(_annual("fcf_margin", end, free.value / sales * 100, *free.inputs, rev[end]["id"]))
+        if free and interest and pre and tax and pre["value"] > 0:
             after_tax = 1 - tax["value"] / pre["value"]
-            fcff = ocf["value"] - abs(capex["value"]) + interest["value"] * after_tax
-            inputs = [ocf["id"], *capex["inputs"], interest["id"], tax["id"], pre["id"]]
-            out.append(_annual("fcff", end, fcff, *inputs))
+            fcff = free.value + interest["value"] * after_tax
+            out.append(_annual("fcff", end, fcff, *free.inputs, interest["id"], tax["id"], pre["id"]))
             if op and (profit := op["value"] * after_tax) > 0:
                 conversion = 100 * fcff / profit
                 refs = [f"calc:fcff_{end}", op["id"], tax["id"], pre["id"]]
@@ -428,10 +427,8 @@ def _annual_cash_and_profit(fy: AnnualSeries, ends: list[str], bank: bool, out: 
         if op and interest and interest["value"] > 0 and not bank:
             cover = op["value"] / interest["value"]
             out.append(_annual("interest_cover", end, cover, op["id"], interest["id"]))
-        pay = fy["stock_based_compensation"].get(end)
-        if ocf and capex and pay and not bank:
-            cash = ocf["value"] - abs(capex["value"]) - abs(pay["value"])
-            out.append(_annual("fcf_after_stock_pay", end, cash, ocf["id"], *capex["inputs"], pay["id"]))
+        if free and pay:
+            out.append(_annual("fcf_after_stock_pay", end, free.value - abs(pay["value"]), *free.inputs, pay["id"]))
         dividends, buybacks = fy["dividends_paid"].get(end), fy["share_repurchases"].get(end)
         if dividends and buybacks:
             cash = abs(dividends["value"]) + abs(buybacks["value"])
@@ -457,10 +454,10 @@ def history(figs: list[Row], bank: bool) -> list[Calc]:
     usable = scorecard_inputs.with_spending_totals([r for r in figs if not r.get("confidence_blocker")])
     fy = _annual_series(usable)
     rev = _revenue_history(figs, fy, bank, out)
-    ends = sorted(rev)
+    ends = sorted({end for rows in fy.values() for end in rows})
     net = _balance_history(usable, out)
     _equity_history(usable, fy, rev, bank, out)
-    _annual_cash_and_profit(fy, ends, bank, out)
+    _cash_and_profit(fy, rev, ends, bank, out)
     out += _trailing_calcs(usable, bank)
     _leverage_and_deposits(net, ends, bank, out)
     currencies = {f["currency"] for f in usable if f.get("currency")}

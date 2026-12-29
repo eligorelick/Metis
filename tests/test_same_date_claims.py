@@ -211,6 +211,9 @@ def test_scorecard_and_equity_bridge_use_the_same_filed_lease_placement(
         # AAPL's FY2026 balance sheet: $80.2 billion of noncurrent marketable securities beside $56.7 billion current.
         (("Marketable securities", "MarketableSecuritiesCurrent", 5070),
          "Marketable securities", "MarketableSecuritiesNoncurrent", 80213),
+        # Geron's September 2026 balance sheet uses the names that leave out accrued interest.
+        (("Current marketable securities", "DebtSecuritiesAvailableForSaleExcludingAccruedInterestCurrent", 5070),
+         "Noncurrent marketable securities", "DebtSecuritiesAvailableForSaleExcludingAccruedInterestNoncurrent", 51),
     ],
 )  # fmt: skip
 def test_filed_noncurrent_securities_are_separate_from_current_cash(current, label, tag, amount):

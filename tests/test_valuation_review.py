@@ -196,6 +196,18 @@ def test_a_latest_fiscal_year_without_sales_gives_no_value_from_an_older_one():
     assert "operating profit and sales are unavailable for the fiscal year ended 2025-12-31" in result["problems"][0]
 
 
+def test_a_withheld_valuation_keeps_the_net_cash_that_the_filings_give():
+    """A loss-making company has no tax rate and so no forecast, but its enterprise value is still known."""
+    rows = _forecast_fixture("2024-12-31", "2025-12-31", aligned=False)
+    loss = {**fig("net_income", "2025-12-31", -83), "authority": {"start": "2025-01-01"}}
+    for figs in (rows, [*rows, loss]):  # a missing forecast input, then no sales to start from
+        basis = scenario_model.model_basis(figs, COMPANY, [], "2025-12-31")
+        result = scenario_model.build(basis, COMPANY, None)
+        assert result["problems"] and not result["scenarios"]
+        assert result["equity_bridge"]["period_end"] in ("2024-12-31", "2025-12-31")
+        assert result["equity_bridge"]["value"] == 10
+
+
 @pytest.mark.parametrize(
     ("ticker", "claim", "bound", "material"),
     [

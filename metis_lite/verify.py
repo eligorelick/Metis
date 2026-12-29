@@ -17,7 +17,7 @@ from . import agents, run_settings, scorecard_evidence
 from .output_schema import STRING, array, choice, stage_instructions
 from .output_schema import record as object_schema
 from .reference_data import FILING_REFERENCE
-from .source_records import EvidenceSource, SourceIndex
+from .source_records import EvidenceSource, SourceIndex, page_day
 from .text import normalize, passage_found, word_count
 from .web import headline_lines, sec_filing, sec_host, second_hand
 
@@ -321,7 +321,7 @@ def source_facts(src: Mapping[str, Any], company: str) -> str:
         return f"{src.get('title', '')}; SEC filing at {src.get('url', '')}"
     host = src.get("host") or urllib.parse.urlparse(src.get("url", "")).hostname or ""
     return (f"web page on the site {host}, titled \"{src.get('title', '')}\"; publication date "
-            f"the page gives: {src.get('published') or 'none found'}")  # fmt: skip
+            f"the page gives: {page_day(src) or 'none found'}")  # fmt: skip
 
 
 def item_block(it: dict[str, Any], sources: SourceIndex, company: str = "") -> str:

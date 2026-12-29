@@ -50,6 +50,13 @@
 - A segment total that an old filing tagged as the company's operating income is dropped once a later filing tags it as a segment total. Deere's operating margin, EBITDA and interest cover were built on such a total.
 - Growth and cash generation are graded only up to the latest fiscal year. When that year's sales were missing, they were graded on older years: Geron got an F for its sales of 2020 to 2023 while its new drug was selling. No value starts from an older year, and the table of rivals no longer calls one the latest.
 - Money a company received for a share of its future royalties or sales counts as debt, as U.S. accounting rules require. It was missing from net debt, and its cost made the rate on the other borrowings look twice as high.
+- A weakness that a company repaired no longer counts as open because later filings repeat both in their risk factors. Geron's leadership grade was F for a control weakness that its auditor had confirmed as repaired.
+- When a valuation is withheld, the report keeps the net cash that it worked out. Every loss-making company was told that its debt and cash “were not established” when they were. Its enterprise value over sales is now shown, and the discount rate leaves out its cash.
+- Free cash flow, EBITDA and interest cover are worked out for a year whose total sales are missing, and no chart of sales stops at an older year.
+- A web page that is kept up to date carries the day of its last change beside its first date. A market-size page updated in August 2026 was described as “dated February 17, 2020”.
+- Reports on drug makers now research the main trial result and serious side effects of each main product, and which uses a rival's sales cover. For every rival, the research asks which one-time item made up much of its latest revenue or profit.
+- The month-end price chart shows cents for a share under $10.
+- Long-term marketable debt securities filed under the name that leaves out accrued interest count in net cash. Geron's $51.0 million was left out.
 - For a company with a large finance arm, the report gives that arm as the reason for the missing valuation, and the grades that rest on free cash flow say that it is included.
 - A result that met a stated plan is printed with the plan. When no enterprise value can be worked out, the report no longer says that the share count is missing. A report whose cost is not fully known says so in words.
 - An SEC address that does not exist no longer stops a report. The SEC answers some with “403”, as it does when asked too often, and Métis then paused all its SEC requests for 10 to 70 minutes. A research agent now hears at once that the page could not be opened.

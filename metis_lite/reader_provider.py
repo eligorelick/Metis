@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -48,9 +49,7 @@ _REPORT_ENVIRONMENT: ContextVar[Mapping[str, str] | None] = ContextVar("reader_r
 _ON_DONE: ContextVar[Callable[[agents.RunResult], None] | None] = ContextVar("reader_on_done", default=None)
 
 
-def record_usage(callback: Callable[[agents.RunResult], None] | None) -> AbstractContextManager[None]:
-    """Record fresh filing-reader attempts alongside ordinary report stage usage."""
-    return provider_auth.scoped(_ON_DONE, callback)
+record_usage = partial(provider_auth.scoped, _ON_DONE)  # counts fresh reader attempts with the report's own usage
 
 
 def _object(value: Any) -> dict[str, Any]:

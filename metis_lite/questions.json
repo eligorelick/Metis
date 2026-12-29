@@ -386,7 +386,7 @@
   ],
   [
    "G08.07",
-   "How does each competitor define the sector measure and any profit measure of its own?"
+   "How does each competitor define the sector measure and any profit measure of its own, and which one-time fee, gain or charge made up a large part of its latest annual revenue or profit?"
   ],
   [
    "G08.08",
@@ -698,7 +698,7 @@
  "drugs": [
   [
    "G01.drugs.1",
-   "For each marketed product (every member of product_sales and every other product Item 1 says is on sale): the active ingredient, the approved uses, who holds the approval, the date of first approval in the United States and in each other main market, how it is given, who prescribes it, and how it is sold (own sales force, a partner, distributors, specialty pharmacies)"
+   "For each marketed product (every member of product_sales and every other product Item 1 says is on sale): the active ingredient, the approved uses, who holds the approval, the date of first approval in the United States and in each other main market, how it is given, who prescribes it, how it is sold (own sales force, a partner, distributors, specialty pharmacies), and for each main product the main result of its pivotal trial against the comparison group and its most common serious side effects"
   ],
   [
    "G01.drugs.2",
@@ -762,7 +762,7 @@
   ],
   [
    "G07.drugs.1",
-   "For each product above one tenth of revenue and each late-stage candidate: the disease, the number of patients and of treated patients with source and year, the usual treatment, and the marketed products it competes with, with their sales from their makers' filings"
+   "For each product above one tenth of revenue and each late-stage candidate: the disease, the number of patients and of treated patients with source and year, the usual treatment, and the marketed products it competes with, with their sales from their makers' filings and every approved use that those sales cover"
   ],
   [
    "G07.drugs.2",

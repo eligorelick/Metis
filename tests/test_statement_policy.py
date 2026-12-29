@@ -16,6 +16,12 @@ from metis_lite import (
 )
 
 
+@pytest.fixture(autouse=True)
+def sec_contact(monkeypatch):
+    """The saved SEC files are read through the client, which asks for a contact even when it stays offline."""
+    monkeypatch.setenv("EDGAR_CONTACT", "Example Tester tester@example.com")
+
+
 def test_annual_comparative_uses_frozen_primary_when_shared_cache_is_empty(tmp_path):
     from metis_lite import reader_inventory, sec
 
@@ -140,7 +146,7 @@ def test_earnings_accession_binds_in_feed_and_publication(tmp_path):
     (run / "sources/sec_index.json").write_text(json.dumps(index))
     url = "https://data.sec.gov/api/xbrl/companyfacts/CIK0000000001.json"
     (cache / hashlib.sha256(url.encode()).hexdigest()[:32]).write_text(json.dumps(raw))
-    assert structured.download(1, "Example", "2026-03-15", run, cache, cached_only=True) == 2
+    assert structured.download(1, "Example", "2026-03-15", run, cache) == 2
     data = json.loads((run / "structured.json").read_bytes())
     assert data["currency"] == "USD"
     assert [(r["form"], r["val"]) for r in data["rows"]] == [("10-K", 1000), ("8-K/A", -1)]

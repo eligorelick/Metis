@@ -13,6 +13,12 @@ from metis_lite.figures import SCALES
 from metis_lite.text import parse_number, passage_found
 
 
+@pytest.fixture(autouse=True)
+def sec_contact(monkeypatch):
+    """The saved SEC files are read through the client, which asks for a contact even when it stays offline."""
+    monkeypatch.setenv("EDGAR_CONTACT", "Example Tester tester@example.com")
+
+
 def fact(end: str, val: float, start: str = "", filed: str = "2026-02-06", form: str = "10-K") -> dict[str, Any]:
     return {"end": end, "val": val, "filed": filed, "form": form, **({"start": start} if start else {})}
 
@@ -69,7 +75,7 @@ def cash_statement(tmp_path, lines, *, notes="", changes="", investing="", year=
     (tmp_path / source["id"]).write_text(html_to_text(xml), encoding="utf-8")
     structured.cache_path(tmp_path, source["url"]).write_text(xml, encoding="utf-8")
     structured.cache_path(tmp_path, structured.COMPANY_FACTS.format(1)).write_text('{"cik": 1, "facts": {}}')
-    assert structured.download(1, "Example", "2026-03-01", tmp_path, tmp_path, cached_only=True)
+    assert structured.download(1, "Example", "2026-03-01", tmp_path, tmp_path)
     items = []
     structured.apply(tmp_path, items, False)
     return items, verify.load_sources(tmp_path)
@@ -586,7 +592,7 @@ def test_noncurrent_debt_can_use_the_combined_line_when_no_separate_amount_is_fi
     (tmp_path / "sources/sec_index.json").write_text("[]", encoding="utf8")
     data = {"cik": 1, "facts": {"us-gaap": facts(tags)}}
     structured.cache_path(tmp_path, structured.COMPANY_FACTS.format(1)).write_text(json.dumps(data))
-    structured.download(1, "Example", "2026-03-01", tmp_path, tmp_path, cached_only=True)
+    structured.download(1, "Example", "2026-03-01", tmp_path, tmp_path)
     items = []
     structured.apply(tmp_path, items, False)
     valid = binding.authorities(items, verify.load_sources(tmp_path), {"cik": 1, "as_of": "2026-03-01"})
@@ -648,7 +654,7 @@ def test_filed_equity_is_read_at_every_fiscal_year_end(tmp_path, bank):
     (tmp_path / "sources/sec_index.json").write_text("[]", encoding="utf8")
     data = {"cik": 1, "facts": {"us-gaap": facts({"StockholdersEquity": equity, "Revenues": revenue})}}
     structured.cache_path(tmp_path, structured.COMPANY_FACTS.format(1)).write_text(json.dumps(data))
-    structured.download(1, "Example", "2026-03-01", tmp_path, tmp_path, cached_only=True)
+    structured.download(1, "Example", "2026-03-01", tmp_path, tmp_path)
     items: list[dict[str, Any]] = []
     structured.apply(tmp_path, items, bank)
     found = {it["period_end"]: it["definition"] for it in items if it["metric"] == "total_equity"}

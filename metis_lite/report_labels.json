@@ -235,6 +235,7 @@
     "unfiled": "the cost of equity, the top of the plausible range, because no comparable interest was filed",
     "unfiled_note": "No comparable interest expense was filed for {0}, so the cost of debt is set at the cost of equity and tested down to the ten-year Treasury yield."
   },
+  "no_enterprise_value": "Enterprise value needs the debt, cash and other claims at this date, which were not established.",
   "no_model_rate": {
     "no_borrowing_cost": "The cost of capital needs a filed borrowing balance at the model date, and shares and borrowings worth more than the cash.",
     "out_of_range": "The derived discount rate falls outside the valuation model's supported range."
@@ -448,7 +449,7 @@
     "ticker": "the ticker given belongs to the company in brackets, which may be the rival's owner, so that company's figures are not shown as the rival's own",
     "filing": "no annual report from the last fifteen months was found at the SEC",
     "download": "the SEC filing could not be downloaded",
-    "figures": "no comparable figure could be verified"
+    "figures": "none of the figures in this table could be verified"
   },
   "fee_business": "A business of this type can hold money for its customers and pass part of its fees on to others. Filed cash from operations and free cash flow can include changes in that money, and filed revenue can include those fees. So cash flow can differ widely from what the company earned, and margins are not like for like between companies.",
   "bank_comparison": "For a bank, revenue is net interest income plus noninterest income. The margin uses net income. ",

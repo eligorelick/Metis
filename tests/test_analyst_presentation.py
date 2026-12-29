@@ -443,7 +443,7 @@ def test_issuer_multiples_leave_out_enterprise_value_when_the_bridge_has_no_valu
                market_rate=dict(status="derived", quote=quote))  # fmt: skip
     ev: dict = {"calc:fiscal_close_price": {}, "shares": {}, "cash": {}}
     page = view._issuer_multiples(val, {}, {}, ev)
-    assert "Enterprise value needs the debt" in page and "Dated common shares are unavailable" not in page
+    assert "No filed debt." in page and "Dated common shares are unavailable" not in page
     assert "calc:issuer_equity" in ev and "calc:issuer_enterprise" not in ev
 
 

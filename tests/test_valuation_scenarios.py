@@ -306,8 +306,9 @@ def opening_model(ends, revenue=1000.0, margin=0.12):
     periods, fraction = scenario_model.fiscal_periods(ends[-1], ends[-1], [])
     start = dict(revenue=revenue, margin=margin, inputs=["sales"], period="fiscal", start="2025-01-01", end=ends[-1])
     shares = dict(value=10.0, inputs=["shares"], period_end=ends[-1])
-    header = dict(ticker="EX", valuation_date=ends[-1], knowledge_cutoff=ends[-1], problems=[], shares=shares)
     bridge = dict(value=50.0, inputs=[], treatments={})
+    header = dict(ticker="EX", valuation_date=ends[-1], knowledge_cutoff=ends[-1], problems=[], shares=shares,
+                  equity_bridge=bridge)  # fmt: skip
     return scenario_model.ModelBasis([], header, scenario_model.OpeningModel(False, periods, fraction, shares, start,
                                                                              bridge))  # fmt: skip
 

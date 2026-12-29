@@ -70,6 +70,24 @@ The fixes changed seven displays across Bel Fuse and ESCO. The later independent
 
 An error was material when the displayed amount differed from the matching filing amount by more than 2%, when a nonzero amount was shown for a filed zero, or when the issuer, period, scope or unit was wrong. Forecast assumptions were checked for whether the cited evidence supported them.
 
+## Verification runs (December 29, 2026)
+
+Before this version was merged, Métis wrote four reports, one at a time, on the author's signed-in Claude subscription. They used Claude Opus 5.6 for research, writing and checking. After each one, two independent AI reviewers compared it with its saved filings and web pages: one read every written sentence, and one recalculated the figures, grades and values. Each page was also opened at desktop and phone sizes. Proven faults that can affect other companies were fixed with general rules. Each report therefore comes from a slightly different version, and none comes from the final one.
+
+| Company | Integrity | Business | Valuation | Price trend | Claims kept | Cost at list prices |
+| --- | --- | :---: | --- | :---: | ---: | ---: |
+| Amazon | Final, all 13 checks passed | C | F: $0.00 / $39.84 / $71.90 against a $274.04 close | B | 750 of 758 | $44.85 |
+| Cboe Global Markets (exchange) | Final, all 13 checks passed | Withheld | Not offered for this kind of financial company | Withheld | 599 of 604 | $43.87 |
+| Deere (manufacturer with a finance arm) | Partial, 11 of 13 checks passed | Withheld | Withheld | A | 617 of 623 | $44.70 |
+| Geron (small loss-making drug maker) | Partial, 11 of 13 checks passed | F | Withheld | F | 586 of 588 | $41.47 |
+
+- **Amazon.** The reviewers found no false statement and no wrong unit, year or currency. The page did not show that the values leave out Amazon's stakes in other companies, which would raise the bear value from $0.00 to $6.26. It also showed two fines without their later outcome and did not name the questions that were answered only in part. All three are fixed.
+- **Cboe.** The figures and the arithmetic were right. The share price was missing because Métis did not know the exchange label “CBOE”, and the reason printed for that was untrue. Cash from operations was shown without saying that most of its rise was customers' deposits. The label and the reason are fixed, and companies of this kind now carry a note about customers' money.
+- **Deere.** The filed amounts, their units and years and the arithmetic were right, but 12 cells of the key figures called a total of segment profits the company's operating income. The text also described bear, base and bull scenarios although the report had no values. Both are fixed. The fixed code was run again on the saved research without a model, and both faults were gone.
+- **Geron.** The checked amounts match the filings, but some of what the report built on them was wrong. Geron's latest filings print no total for sales, so growth and cash generation were graded F on its sales of 2020 to 2023. The $129.0 million it received for a share of future royalties was not counted as debt. A control weakness that its auditor had confirmed as repaired was still counted as open. The first two are fixed: the fixed code was run again on the saved research without a model, and it withholds those two grades and the business grade and gives the reason. The third is fixed in code and covered by a test, but it needs a new report to take effect.
+
+The reviewers did not check the share prices against a second source, the number of sources or the filings behind the rival tables.
+
 ## Verification runs (December 2, 2026)
 
 After the final round of fixes, Métis wrote fresh reports one at a time, and each was audited before the next began. Each report was read at phone width. An independent AI reviewer checked its figures against the saved filings and web pages and re-derived its valuation and grades.

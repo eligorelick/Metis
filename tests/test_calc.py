@@ -1,9 +1,10 @@
 import datetime as dt
+from dataclasses import asdict
 from typing import Any
 
 import pytest
 
-from metis_lite import contexts, financial_history, market_metrics, xbrl_facts
+from metis_lite import contexts, financial_history, market_metrics, report, xbrl_facts
 from metis_lite import figures as filing_figures
 from metis_lite.figures import filed_authority
 from metis_lite.scorecard_inputs import finite_number
@@ -85,6 +86,19 @@ def test_history_growth_margins_and_cash() -> None:
     assert v["revenue_growth_ytd_2026-09-30"] == pytest.approx(20.0)
     assert v["net_debt"] == pytest.approx(-25.0)
     assert v["return_on_equity_2025-12-31"] == pytest.approx(22.0)
+
+
+def test_free_cash_flow_and_the_charts_do_not_depend_on_a_filed_sales_total() -> None:
+    """A year whose sales are unknown keeps its cash flow, and no chart ends in an older year as if it were the latest."""
+    without = [f for f in FIGS if (f["metric"], f["period_end"]) != ("revenue", "2025-12-31")]
+    without += [fig("revenue", "2023-12-31", 90.0), fig("operating_income", "2023-12-31", 9.0),
+                fig("operating_income", "2024-12-31", 9.0), fig("operating_cash_flow", "2024-12-31", 20.0),
+                fig("capital_expenditures", "2024-12-31", -5.0)]  # fmt: skip
+    calcs = financial_history.history(without, bank=False)  # type: ignore[arg-type]
+    v = by_id(calcs)
+    assert v["free_cash_flow_2025-12-31"] == pytest.approx(25.0) and "fcf_margin_2025-12-31" not in v
+    drawn = report.charts(without, [asdict(c) for c in calcs])
+    assert "Free cash flow" in drawn and "Revenue" not in drawn and "Operating margin" not in drawn
 
 
 def test_bank_history() -> None:

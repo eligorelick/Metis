@@ -3157,6 +3157,20 @@ def test_a_withheld_balance_sheet_names_every_missing_balance():
     assert "cash and current liquid investments and carrying borrowings could not be established" in reason
 
 
+def test_an_incomplete_net_cash_record_does_not_hide_a_balance_the_grade_can_read():
+    # Rite Aid, December 2023: the valuation had no borrowings figure and the scorecard had one from the same filing.
+    day = YEARS[-1]
+    rows = [
+        fig("total_assets", day, 1000, stock=True),
+        fig("cash_investments_total", day, 10, stock=True),
+        fig("long_term_debt_total", day, 500, stock=True),
+    ]
+    unread = {"carrying borrowings": {"state": "unresolved", "value": None, "inputs": []}}
+    valuation = {"equity_bridge": {"period_end": day, "value": None, "claims": unread}}
+    alone, beside = (factors(build(COMPANY, rows, [], valuation=v))["balance_sheet"] for v in (None, valuation))
+    assert (beside["value"], beside["grade"]["letter"]) == (alone["value"], "F")
+
+
 FINED = [
     "In 2021 the regulator imposed a fine of €746 million and corresponding practice revisions.",
     "In September 2025, the tribunal affirmed the decision but reduced the fine to €752 million.",

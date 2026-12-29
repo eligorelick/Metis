@@ -23,7 +23,7 @@ from .structured import _filled_figure
 
 BASES = FILING_CONCEPTS["bases"]
 _T = TypeVar("_T")
-NONCURRENT_MARKETABLE_TAGS = {"AvailableForSaleSecuritiesDebtSecuritiesNoncurrent", "MarketableSecuritiesNoncurrent"}
+NONCURRENT_MARKETABLE_TAGS = set(FILING_CONCEPTS["noncurrent_marketable_tags"])
 _INVESTMENT_TAGS = set(FILING_CONCEPTS["investment_tags"])
 _PREFERRED_TAGS = set(FILING_CONCEPTS["preferred_tags"])
 _PREFERRED_LINE = re.compile(FILING_CONCEPTS["patterns"]["preferred_line"], re.I)

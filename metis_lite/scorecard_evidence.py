@@ -285,11 +285,11 @@ def confirms_end(finding: Row, company: Row) -> bool:
 
 
 def _ends(r: Row, target: Row | None, known: list[Row]) -> bool:
-    """Check that a finding the resolution was judged against is still on record and older than the resolution."""
+    """Check that a finding the resolution was judged against is still on record and no newer than the resolution."""
     if not target or r["stance"] != "resolution":
         return False
     return any(
-        t["filed"] < r["filed"] and any(t == {key: f.get(key) for key in t} for f in known)
+        t["filed"] <= r.get("through", r["filed"]) and any(t == {key: f.get(key) for key in t} for f in known)
         for t in (target, *r.get("also", []))
     )
 
@@ -337,18 +337,22 @@ def bind_claims(items: list[Row], company: Row, sources: Row, history: Row) -> N
                 opened.setdefault((slot, key), []).append(finding)
     for claim, slot, event in endings:
         source, candidate_id = eligible[claim["source"]], claim.get("score_candidate", "")
-        day = source.get("filed") or source["published"]
-        named = [f for f in history.get("adverse", {}).get(slot, []) if f["resolution_id"] == candidate_id]
-        keys = dict.fromkeys([candidate_id, event, *(f.get("event", "") for f in named)])
-        matter = [f for f in [*named, *(f for key in keys for f in opened.get((slot, key), []))] if f["filed"] < day]
         inventory = inventory or checklist(company, sources)
         last = {c["id"]: max(s["filed"] for s in c["sightings"]) for c in inventory[slot]["candidates"]}
+        # Risk factors repeat a weakness and its repair for years, so the end is as new as its latest copy.
+        filed = source.get("filed") or source["published"]
+        day = max(filed, last.get(_matched_candidate(claim, inventory[slot]["candidates"])[0].get("id"), ""))
+        named = [f for f in history.get("adverse", {}).get(slot, []) if f["resolution_id"] == candidate_id]
+        keys = dict.fromkeys([candidate_id, event, *(f.get("event", "") for f in named)])
+        matter = [f for f in [*named, *(f for key in keys for f in opened.get((slot, key), []))] if f["filed"] <= day]
         if any(last.get(f["resolution_id"], "") > day for f in matter):
             continue  # a filing after the end still states the weakness, whether or not the agent quoted it
         # An end counts only against the statements of the matter that the checker is shown with it, newest first.
         unique = {(f["id"], f["filed"], f["resolution_id"]): f for f in matter}.values()  # reports reuse claim IDs
         if ordered := sorted(unique, key=lambda f: f["filed"], reverse=True):
             claim["scorecard_binding"] = {"target": ordered[0]} | ({"also": ordered[1:]} if ordered[1:] else {})
+            if day > filed:
+                claim["scorecard_binding"]["through"] = day
 
 
 def verdict_digest(claim: Row, source: Mapping[str, Any]) -> str:
@@ -508,7 +512,7 @@ def _classify_claims(
                 "checked_disposition": checked,
                 "resolution_target": ended,
                 **({"official": True} if official and target else {}),
-                **({"also": binding["also"]} if binding.get("also") else {}),
+                **{key: binding[key] for key in ("also", "through") if binding.get(key)},
                 **({"reported_end": target} if target and not ended else {}),
                 **({"inputs": binding["pair"]} if binding.get("pair") else {}),
             }
@@ -521,7 +525,7 @@ def retirement_dates(prior: dict[str, str], resolutions: Iterable[Row]) -> dict[
     dates = prior.copy()
     for r in resolutions:
         for key in (r["candidate"], *(f["resolution_id"] for f in r.get("also", []))):
-            dates[key] = max(r["filed"], dates.get(key, ""))
+            dates[key] = max(str(r.get("through", r["filed"])), dates.get(key, ""))
     return dates
 
 
@@ -551,7 +555,7 @@ def _assess_slot(
     resolved = {
         f["fingerprint"]
         for f in [*prior, *carried, *findings.values()]
-        if f["stance"] == "adverse" and f["filed"] < retired.get(f.get("resolution_id"), "")
+        if f["stance"] == "adverse" and f["filed"] <= retired.get(f.get("resolution_id"), "")
     }
     if slot == "delivery":
         findings = {

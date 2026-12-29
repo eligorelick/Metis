@@ -267,6 +267,25 @@ def test_a_filing_that_repeats_the_weakness_after_its_end_keeps_it_open(filed, o
     assert bool(slot["resolved_findings"]) != open_still
 
 
+PAST = "In 2024 the bank entered into a consent order with the OCC over its trade surveillance program."
+REPAIRED = "The bank entered into a consent order with the OCC in 2024, which the OCC terminated on February 10, 2026."
+
+
+@pytest.mark.parametrize("quoted", ["_item-Q1.txt", "_item-Q2.txt"], ids=["same-filing", "later-filing"])
+def test_a_filing_that_recalls_the_weakness_and_repeats_its_end_does_not_reopen_it(quoted):
+    """Risk factors repeat an old weakness and its repair, in the same words, in each filing after it."""
+    sources, claims = evidence()
+    for sid, filed in (("_item-Q1.txt", "2026-02-12"), ("_item-Q2.txt", "2026-02-17")):
+        sources[sid] = {**source(sid, PAST + "\n\n" + REPAIRED), "filed": filed, "form": "10-Q"}
+    found = scorecard_evidence.checklist(COMPANY, sources)["delivery"]["candidates"]
+    named = {row["sightings"][0]["passage"]: row["id"] for row in found}
+    claims[0].update(source=quoted, passage=PAST, text=PAST, score_candidate=named[PAST])
+    claims[1].update(source="_item-Q1.txt", passage=REPAIRED, text=REPAIRED, score_candidate=named[REPAIRED])
+    _, slot = judged(sources, claims)
+    assert PAST in verify.item_block(claims[1], sources, "Example")  # the checker judges the end against it
+    assert not slot["adverse"] and len(slot["resolved_findings"]) == 1
+
+
 NEWS = "Regulators imposed a consent order on the bank over its trade surveillance in 2024."
 
 

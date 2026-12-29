@@ -35,7 +35,7 @@ from .narrative_checks import MISSING as MISSING
 from .narrative_checks import check_report as check_report
 from .output_schema import STRING, array, choice, stage_instructions
 from .output_schema import record as object_schema
-from .source_records import SourceIndex
+from .source_records import SourceIndex, page_day
 from .text import normalize
 
 RULES = stage_instructions("write-report")
@@ -158,7 +158,7 @@ def _evidence_text(cid: str, item: Row, sources: SourceIndex, *, checking: bool)
     if source.get("kind") == "sec":
         origin = f"{source.get('title', '')}, filed {source.get('filed') or 'date unavailable'}"
     else:
-        origin = f"Web publisher: {source.get('host', '')}. Published: {source.get('published') or 'date unavailable'}"
+        origin = f"Web publisher: {source.get('host', '')}. Published: {page_day(source) or 'date unavailable'}"
     statement = typed_statement(item) or claim["text"]
     display = f" [display: {claim['display']}]" if "atom" not in item and claim.get("display") else ""
     parts = [f"{cid} | {claim.get('agent', '')} | {origin} | {statement}{display}"]

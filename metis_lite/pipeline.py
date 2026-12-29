@@ -469,7 +469,7 @@ def estimate_market_rate(
     run_dir: Path, company: Row, figs: list[Row], hist: list[Calc], basis: ModelBasis, price: Row, materialize: bool
 ) -> Row:
     """Price the model's share and debt basis from a comparable quote and dated financing inputs."""
-    date, bridge = basis.header["valuation_date"], basis.opening.bridge if basis.opening else {}
+    date, bridge = basis.header["valuation_date"], basis.header.get("equity_bridge", {})
     if not price.get("error") and not (
         company.get("reporting_currency", "USD") == "USD" and scenario_model.comparable_model_quote(basis.header, price)
     ):

@@ -19,6 +19,7 @@ from .report_presentation import esc as esc
 from .report_valuation import market_block, model_dates, model_rate_block, sensitivity_block
 from .scorecard_types import ScorecardView
 from .share_reconciliation import listed_classes
+from .source_records import page_day
 from .text import company_name, numbers_in
 from .writer import MISSING, SECTIONS
 
@@ -323,8 +324,10 @@ def charts(figs: list[Row], calcs: list[Row], bank: bool = False) -> str:
     by_id = {k["id"]: k for k in calcs}
     if bank:
         rev = sorted((k["id"].rsplit("_", 1)[1], k["value"]) for k in calcs if k["id"].startswith("total_revenue_2"))
+    if rev and rev[-1][0] < max((f["period_end"] for f in figs if f["period_type"] == "fiscal_year"), default=""):
+        rev = []  # bars that stop at an older year would pass for the latest sales
     margin = [(e, by_id[f"operating_margin_{e}"]) for e, _ in rev if f"operating_margin_{e}" in by_id]
-    fcf = [(e, by_id[f"free_cash_flow_{e}"]) for e, _ in rev if f"free_cash_flow_{e}" in by_id]
+    fcf = [(cid[-10:], k) for cid, k in sorted(by_id.items()) if cid.startswith("free_cash_flow_2")]
     currency = next((f["currency"] for f in figs if f["metric"] == "revenue" and f.get("currency")), "usd")
     got = [_bars([(e[:7], v, fmt(v, currency).replace(" billion", "bn").replace(" million", "m")) for e, v in rev],
                  "Revenue by fiscal year end (from the filings)"),
@@ -340,7 +343,7 @@ def _source_title(src: Row, fallback: str) -> str:
     if src.get("bridge_table"):
         return f"{title.partition(': ')[0]} · {'Item 8' if src['form'] == '10-K' else 'Financial statements'}"
     if src.get("kind") == "web":
-        title += f" · Published {day}" if (day := src.get("published")) else " · Publication date unavailable"
+        title += f" · Published {day}" if (day := page_day(src)) else " · Publication date unavailable"
     if saved := src.get("fetched"):
         title += " · Saved " + str(saved).replace("T", " ", 1).replace("+00:00", " UTC")
     return title

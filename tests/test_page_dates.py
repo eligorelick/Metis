@@ -4,7 +4,8 @@ import time
 
 import pytest
 
-from metis_lite.web import published_date
+from metis_lite import narrative_checks, report, verify, writer
+from metis_lite.web import published_date, updated_date
 
 HEAD = "Cloud spending jumped 55% in the third quarter"
 
@@ -162,3 +163,33 @@ def test_structured_data_that_names_only_another_story_does_not_date_the_page():
     )
     assert published_date(page(BODY, meta=other)) == ""
     assert published_date(page(BODY, meta=other.replace("Oracle opens a campus in Texas", HEAD))) == "2026-12-20"
+
+
+def changed(when):
+    """Structured data that gives the day a page was last changed."""
+    return f'<script>{{"dateModified": "{when}"}}</script>'
+
+
+def test_a_page_kept_up_to_date_carries_the_day_of_its_last_change():
+    """Market-size pages keep the date of their first version while their figures are renewed each year."""
+    assert updated_date(page(BODY, meta=ld("2020-02-17") + changed("2026-08-03"))) == "2026-08-03"
+    meta = published("2024-12-13") + '<meta property="article:modified_time" content="2026-11-19T15:38:00+0100"/>'
+    assert updated_date(page(BODY, meta=meta)) == "2026-11-19"
+    # A correction within days is no new version, an undated page stays undated, and other stories' days say nothing.
+    assert updated_date(page(BODY, meta=ld("2026-08-01") + changed("2026-08-03"))) == ""
+    assert updated_date(page(BODY, meta=changed("2026-08-03"))) == ""
+    assert updated_date(page(BODY, meta=ld("2020-02-17") + changed("2026-08-03") + changed("2026-09-09"))) == ""
+
+
+def test_the_writer_the_checker_and_the_source_list_see_the_day_of_the_last_change():
+    source = dict(kind="web", id="w", host="example.com", title="Market size", url="https://example.com/m",
+                  published="2020-02-17", updated="2026-08-03", content="The market is worth $3.69 billion in 2026.")  # fmt: skip
+    claim = dict(id="c", type="claim", status="kept", source="w", agent="sector", text=source["content"],
+                 passage=source["content"])  # fmt: skip
+    shown = writer.evidence([claim], [], {"w": source}, company={"as_of": "2026-12-29"})
+    for text in (writer._evidence_text("c", shown["c"], {"w": source}, checking=False), verify.item_block(claim, {"w": source}),
+                 report._source_title(source, "")):  # fmt: skip
+        assert "2020-02-17, last updated 2026-08-03" in text
+    named = "The market is worth $3.69 billion, on a page updated on August 3, 2026."
+    assert "2026" not in narrative_checks._without_bound_dates(named, [shown["c"]]).split("page")[1]
+    assert writer.evidence([claim], [], {"w": source}, company={"as_of": "2026-01-31"})["c"]["late"]
