@@ -74,6 +74,18 @@ def test_a_forecast_of_bought_growth_says_so_beside_visible_values(bought, grade
     assert any("acquired sales" in line for line in report._report_limits(run)) == (bought and graded)
 
 
+@pytest.mark.parametrize(
+    ("method", "letter", "shown"),
+    [("discounted cash flow to the firm", "graded", True), ("discounted cash flow to the firm", "unavailable", False),
+     ("residual income on opening common equity", "graded", False)],
+)  # fmt: skip
+def test_the_limits_give_the_measured_record_of_the_cases_beside_visible_values(method, letter, shown):
+    run = dict(company=dict(as_of="2026-12-02"), valuation=dict(schema_version="m5", scenarios={"base": {}}, method=method),
+               scorecard=dict(status="calculated", factors=[], market=dict(valuation=dict(status=letter))))  # fmt: skip
+    record = [line for line in report._report_limits(run) if "44%, 40% and 37%" in line]
+    assert bool(record) == shown and all("not the value per share" in line for line in record)
+
+
 @pytest.mark.parametrize("valuation", [{}, dict(schema_version="m4", scenarios={}, research_only="A utility.")])
 def test_a_report_without_values_does_not_warn_that_its_values_are_too_high(valuation):
     run = dict(company=dict(as_of="2026-12-02"), valuation=valuation,
