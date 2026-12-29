@@ -122,24 +122,29 @@ def headline_lines(lines: list[str], title: str) -> list[int]:
 
 
 def _marked(m: re.Match[str]) -> str:
-    """Give a main heading or a time element its own marked line. A time that shows no day gives its attribute."""
+    """Mark a main heading, on its own line, or a time element. A time that shows no day gives its attribute."""
     shown = html.unescape(re.sub(r"<[^>]*>", " ", m[3]))
-    heading = m[1].lower() == "h1"
-    return f"<p>{HEADING if heading else TIME}{html.escape(shown if heading or _days(shown) else m[2])}</p>"
+    if m[1].lower() == "h1":
+        return f"<p>{HEADING}{html.escape(shown)}</p>"
+    return f" {TIME}{html.escape(shown if _days(shown) else m[2])}{TIME} "
 
 
-def _shown_days(body: str) -> set[tuple[dt.date, str]]:
-    """The days on lines beside the headline that hold little but a date, and where each line stands."""
+def _shown_days(body: str) -> set[tuple[dt.date, str, bool]]:
+    """The days on lines beside the headline that hold little but a date, where each line stands, and if it tells an update."""
     marked = re.sub(r"<(h1|time)\b([^>]{0,500})>(.{0,2000}?)</\1>", _marked, body, flags=re.I | re.S)
     lines = html_to_text(marked).splitlines()
-    shown: set[tuple[dt.date, str]] = set()
+    shown: set[tuple[dt.date, str, bool]] = set()
     for spot in headline_lines(lines, page_title(body)):
         below = "\n".join(lines[spot + 1 : spot + 16])[:DATE_REACH].splitlines()
         for i, line in enumerate(lines[max(0, spot - 2) : spot] + below, max(0, spot - 2)):
-            place = "above" if i < spot else "time" if line.startswith(TIME) else "below"
-            rest = re.sub(SOURCE_REFERENCE["date_line_words"], " ", line, flags=re.I)
-            if line.startswith(TIME) or len(re.findall(r"[^\W\d_]+", rest)) <= 2:
-                shown.update((day, place) for day in _days(line))
+            place = "above" if i < spot else "time" if TIME in line else "below"
+            rest = re.sub(f"{TIME}[^{TIME}]*{TIME}", " ", line)
+            told = {kind for kind, words in SOURCE_REFERENCE["date_line_kinds"].items() if re.search(words, rest, re.I)}
+            rest = re.sub(SOURCE_REFERENCE["date_line_words"], " ", rest, flags=re.I)
+            if "event" in told or re.search(r"[^\W\d_]\s*:", rest) or i < spot and not told & {"published", "updated"}:
+                continue  # the day of a call or another story, or a site's clock
+            if "byline" in told or len(re.findall(r"[^\W\d_]+", rest)) <= 2:
+                shown.update((day, place, "updated" in told and "published" not in told) for day in _days(line))
     return shown
 
 
@@ -147,18 +152,23 @@ def published_date(body: str) -> str:
     """The day a page gives its own article, as YYYY-MM-DD, or '' when it gives none or an unclear one."""
     metadata = [[day for value in re.findall(pattern, body[:300_000], re.I) for day in _days(value)[:1]]
                 for pattern in SOURCE_REFERENCE["publication_date_patterns"]]  # fmt: skip
+    stories = [HEADING + story for story in re.findall(SOURCE_REFERENCE["structured_headline"], body[:300_000])]
+    if stories and not headline_lines(stories, page_title(body)):
+        metadata.pop()  # structured data that names only other stories
     own = next(filter(None, metadata), [])
     shown = _shown_days(body) if own or re.search(r"<time\b", body, re.I) else set()
     if not own:
-        timed = {day for day, place in shown if place == "time"}
+        timed = {day for day, place, _ in shown if place == "time"}
         return timed.pop().isoformat() if len(timed) == 1 else ""
     # Metadata often holds the UTC day, so a date line one day away wins.
-    gaps = ((abs(day - stamp).days, day) for day, _ in shown for stamp in sum(metadata, []))
+    gaps = ((abs(day - stamp).days, day) for day, *_ in shown for stamp in sum(metadata, []))
     gap, day = min(gaps, default=(2, own[0]))
     if gap <= 1:
         return day.isoformat()
-    # A date line below the headline that disagrees leaves the day unclear, and so do stories of different days.
-    unclear = any(place != "above" for _, place in shown) or (max(own) - min(own)).days > 1
+    # A date line below the headline that disagrees leaves the day unclear, and so do stories of different days. A later
+    # update does not.
+    unclear = any(place != "above" and not (update and day > own[0]) for day, place, update in shown)
+    unclear = unclear or (max(own) - min(own)).days > 1
     return "" if unclear else own[0].isoformat()
 
 

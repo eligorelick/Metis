@@ -544,16 +544,18 @@ def _brand(name: str, legal: str, former: list[str], text: str) -> str:
     short, *notes = [part.strip() for part in re.split(r"[()]", name) if part.strip()] or [""]
     # A filing also prints its divisions and customers often, but not as often as the filer's own name.
     own = len(re.findall(name_pattern(" ".join(_name_words(legal))), text, re.I))
-    known = _within(legal, short) or any(_within(short, old) for old in former) or any(_within(n, legal) for n in notes)
+    known = any(_within(short, old) for old in former) or any(_within(n, legal) for n in notes)
     if known or _name_words(short) and len(re.findall(name_pattern(short), text)) >= max(BRAND_USES, own):
         return f"{display_name(legal, text)} ({short})"
     return ""
 
 
 def _depositary(form: str, text: str) -> bool:
-    """Whether a 20-F cover registers depositary shares. Its contents page always mentions them, under Item 12."""
-    cover = NAMES["registered"].search(text)
-    return form == "20-F" and "depositary" in (cover[1] if cover else text[:12_000]).lower()
+    """Whether a report's cover registers American depositary shares. Banks also list depositary preferred shares."""
+    cover = NAMES["registered"].search(text)  # a 20-F's contents page always mentions them, under Item 12
+    return bool(
+        NAMES["20-F depositary" if form == "20-F" else "depositary"].search(cover[1] if cover else text[:12_000])
+    )
 
 
 def find_rival(name: str, ticker: str, cache_dir: Path, log: Any = print, *, as_of: str = "") -> dict[str, Any]:

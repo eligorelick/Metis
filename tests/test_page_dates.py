@@ -128,3 +128,37 @@ def test_repeated_tags_and_dates_are_read_in_reasonable_time():
     for part in ("<time>", "<h1>", "<time datetime=''>", '"datePublished"', "October 1, 2026 ", "<p>May 1, 2026</p>"):
         assert published_date(part * (200_000 // len(part))) == ""
     assert time.monotonic() - started < 30
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["Conference call: October 30, 2026", "Annual meeting: October 30, 2026", "Webcast on October 30, 2026"],
+)
+def test_the_day_of_an_event_beside_the_headline_is_not_the_articles(line):
+    assert published_date(page(line, BODY, meta=published("2026-10-29"))) == "2026-10-29"
+
+
+def test_a_site_clock_above_the_headline_is_not_the_articles_date():
+    clock = "<p>Friday, October 30, 2026</p>"
+    assert published_date(page(BODY, meta=published("2026-10-29"), above=clock)) == "2026-10-29"
+
+
+def test_a_later_update_leaves_the_day_of_publication():
+    for line in ("Updated December 1, 2026", "Last modified: December 1, 2026"):
+        assert published_date(page(line, BODY, meta=published("2026-10-29"))) == "2026-10-29"
+    assert published_date(page("Updated October 1, 2026", BODY, meta=published("2026-10-29"))) == ""  # impossible
+
+
+def test_a_time_inside_a_link_to_another_story_does_not_date_the_page():
+    related = '<div>Related: Beta falls <time datetime="2026-12-20">Dec. 20, 2026</time></div>'
+    assert published_date(page("A summary of the article.", related, BODY)) == ""
+    byline = '<div>By The Example News Staff on <time datetime="2026-10-29">October 29, 2026</time></div>'
+    assert published_date(page(byline, related, BODY)) == "2026-10-29"
+
+
+def test_structured_data_that_names_only_another_story_does_not_date_the_page():
+    other = (
+        '<script>{"@type":"Article","headline":"Oracle opens a campus in Texas","datePublished":"2026-12-20"}</script>'
+    )
+    assert published_date(page(BODY, meta=other)) == ""
+    assert published_date(page(BODY, meta=other.replace("Oracle opens a campus in Texas", HEAD))) == "2026-12-20"

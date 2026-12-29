@@ -111,9 +111,7 @@ def context_problem(context: str, passage: str, text: str, title: str | None = N
     top = 0
     if title is not None:  # what stands above a web page's own headline, such as a menu, is about other pages
         table = next((i for i in range(idx, 0, -1) if not rows[i - 1]), 0)  # where the passage's table starts
-        top = max(
-            (i - 2 for i in headline_lines(lines, title) if i <= idx), default=min(table, idx - NO_HEADLINE_REACH)
-        )
+        top = max((i for i in headline_lines(lines, title) if i <= idx), default=min(table, idx - NO_HEADLINE_REACH))
     before, found, _ = lines[idx].partition(norm[:60])
     above = "\n".join([*lines[max(0, top, idx - CONTEXT_REACH) : idx], before if found else ""])
     return "" if passage_found(context, above) else "in the source, but not close above the passage"

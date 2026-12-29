@@ -70,6 +70,15 @@ def test_a_table_by_year_survives_the_restyling_of_its_amounts(filed: tuple[str,
         ("$4,500 million", "C$4.5 billion", False),
         ("NT$4,500 million", "NT$4.5 billion", True),
         ("US$4,500 million", "$4.5 billion", True),
+        *((f"{other} $4,500 million", "$4.5 billion", False) for other in ("CAD", "MXN", "C", "Canadian", "HK")),
+        ("$4,500 million (Canadian dollars)", "$4.5 billion", False),
+        ("a $4,500 million", "a $4.5 billion", True),
+        ("C$4.5 billion", "$4.5 billion", False),
+        ("CAD $4.5 billion", "$4.5 billion", False),
+        ("HK$4,500 million", "$4,500 million", False),
+        ("\u20ac4.5 billion", "$4.5 billion", False),
+        ("US$4.5 billion", "$4.5 billion", True),
+        ("4.5 billion of notes, or $4.5 billion", "$4.5 billion", True),
     ],
 )
 def test_an_amount_may_be_restated_in_another_scale_but_not_changed(filed: str, written: str, passes: bool) -> None:
@@ -84,6 +93,8 @@ def test_an_amount_may_be_restated_in_another_scale_but_not_changed(filed: str, 
         ("$4,500 million", "-$4.5 billion"),
         ("\u2212$4,500 million", "$4.5 billion"),
         ("($4,500 million)", "$4.5 billion"),
+        ("minus $4,500 million", "$4.5 billion"),
+        ("negative $4,500 million", "$4.5 billion"),
     ],
 )
 def test_an_amount_restated_in_another_scale_keeps_its_sign(filed: str, written: str) -> None:
@@ -99,12 +110,15 @@ def test_a_typed_figure_is_still_copied_as_shown(monkeypatch: pytest.MonkeyPatch
 
 
 def test_a_product_name_with_a_digit_may_head_a_table_but_a_measure_may_not() -> None:
-    ev = evidence(g="GLP-1 medicine sales were $812 million in 2025, up 47%, and 737 MAX deliveries were 340 in 2025.")
+    ev = evidence(g="GLP-1 medicine sales were $812 million in 2025, up 47%, and 737 MAX deliveries were 340 in 2025. We "
+                    "cut 5000 US jobs, stores rose to 3400, and level 35% of sales came from Level 3 customers.")  # fmt: skip
     row = [cell("Medicine sales", "g"), cell("$812 million", "g")]
     assert tables(writer.check_report(draft("GLP-1 medicine sales", ["Measure", "2025"], row), ev)[0])
     jets = [cell("Deliveries", "g"), cell("340", "g")]
     assert tables(writer.check_report(draft("Aircraft deliveries", ["Measure", "737 MAX"], jets), ev)[0])
-    for title in ("Sales grew 47%", "Sales of $812 million", "340 deliveries", "GLP-2 medicine sales"):
+    assert tables(writer.check_report(draft("Level 3 customers", ["Measure", "2025"], row), ev)[0])
+    for title in ("Sales grew 47%", "Sales of $812 million", "340 deliveries", "GLP-2 medicine sales", "Up 47", "To 340",
+                  "Cut 5000 US jobs", "Level 35 customers"):  # fmt: skip
         clean, dropped = writer.check_report(draft(title, ["Measure", "2025"], row), ev)
         assert tables(clean) == [] and dropped[0]["reason"] == "table a number in a table heading"
 
@@ -145,6 +159,13 @@ def test_the_required_results_row_stays_without_an_announced_date(earlier: dict[
     clean, dropped = writer.check_report(made, ev, review=review)
     assert [row["cells"][0]["text"] for row in tables(clean)[0]["rows"]] == [RESULTS, "Annual meeting"]
     assert dropped == []
+
+
+def test_a_fixed_row_label_keeps_no_citation_that_does_not_exist() -> None:
+    ev = evidence(r="Example Co released results on October 29, 2026.")
+    made = draft("Dated events", ["Event", "Date"], [cell(RESULTS, "zz99"), cell("October 29, 2026", "r")])
+    clean, _ = writer.check_report(made, ev)
+    assert tables(clean)[0]["rows"][0]["cells"][0]["cites"] == ["r"]
 
 
 def test_a_refused_row_label_is_repaired_and_its_supported_cells_are_left_alone(tmp_path, monkeypatch) -> None:

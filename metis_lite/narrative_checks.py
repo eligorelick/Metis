@@ -187,12 +187,13 @@ NAMED = re.compile(WORDING["named"])
 
 
 def check_heading(text: str, known: str = "") -> str:
-    """Refuse advice wording, and any number other than a year, a date or a name found in ``known`` evidence."""
+    """Refuse advice wording, and any number other than a year, a date or a name written alike in the evidence."""
     if BANNED.search(text):
         return "banned wording in a table heading"
     rest = re.sub(r"\b(?:(?:10-K|10-Q|8-K)(?:/A)?|(?:Q[1-4] )?(?:19|20)\d\d)\b", "", DATE_TOKEN.sub("", text))
     rest = re.sub(rf"\b(?:{MONTH})\.? \d{{1,2}}\b", "", rest, flags=re.I)  # "fiscal years ended December 31"
-    rest = NAMED.sub(lambda m: "" if m[0].casefold() in known else m[0], rest)
+    names = {m[0] for m in NAMED.finditer(known)}
+    rest = NAMED.sub(lambda m: "" if m[0] in names else m[0], rest)
     return "a number in a table heading" if re.search(r"\d", rest) else ""
 
 
@@ -346,15 +347,24 @@ def _check_bound_numbers(remaining: str, evidence: list[dict[str, Any]]) -> str:
     rest = bare_year.sub(lambda m: " " if m[0] in years else m[0], rest)
     # $4,500 million may be restated as $4.5 billion, with its sign. A figure shown to the writer is copied as shown.
     typed = {_scaled(m)[1] for item in evidence for d in _displays(item) for m in AMOUNT_RE.finditer(d)}
-    printed = {a for m in AMOUNT_RE.finditer(filed) if 1e6 <= (a := _scaled(m)[:3])[1] not in typed}
+    amounts = [_scaled(m)[:3] for m in AMOUNT_RE.finditer(filed)]
+    printed = {a for a in amounts if 1e6 <= a[1] not in typed}
+    signs = {value: {a[0] for a in amounts if a[1] == value} for _, value, _ in amounts}
+    for currency, value, *_ in map(_scaled, AMOUNT_RE.finditer(rest)):
+        if currency and currency not in signs.get(value, {currency}):
+            return "amount in another currency than its evidence"
     rest = AMOUNT_RE.sub(lambda m: " " if _scaled(m)[:3] in printed else m[0], rest)
     left, spelled = numbers_in(rest), [m[0].lower() for m in SPELLED_AMOUNT.finditer(rest)]
     if not left and not spelled:
         return ""
     # A number or spelled amount from a cited claim's passage, found word for word in its saved source, or from the
     # checked statement of it, passes. The independent checker still binds each one to its period, unit and subject.
-    amounts = numbers_in(bare_year.sub(" ", filed))
-    if not left & shown and filed and left <= amounts and all(word in filed for word in spelled):
+    if (
+        not left & shown
+        and filed
+        and left <= numbers_in(bare_year.sub(" ", filed))
+        and all(word in filed for word in spelled)
+    ):
         return ""
     return "numeric occurrence has no matching typed fact in its issuer, metric, period and unit scope"
 
@@ -394,7 +404,7 @@ def _units(sec: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any], str]]:
 def bad_headings(table: dict[str, Any], ev: dict[str, Any]) -> Iterator[tuple[list[Any], str, str]]:
     """Yield the path, text and fault of each table title or column heading that cannot be printed."""
     cited = {c for row in table["rows"] for cell in row["cells"] for c in cell["cites"] if c in ev}
-    known = " ".join(f"{ev[c]['text']} {ev[c].get('quoted_passage', '')}" for c in cited).casefold()
+    known = " ".join(f"{ev[c]['text']} {ev[c].get('quoted_passage', '')}" for c in cited)
     for i, text in enumerate([table["title"], *table["columns"]]):
         if why := check_heading(text, known):
             yield ["columns", i - 1] if i else ["title"], text, why
@@ -464,6 +474,8 @@ class _DraftCheck:
         for i, cell in enumerate(row["cells"]):
             if not cell["cites"] and i and BLANK_CELL.fullmatch(cell["text"].strip()):
                 cell = {"text": MISSING, "cites": []}
+            elif fixed and i == 0:
+                cell = {**cell, "cites": []}  # it takes the citations of its row
             label_is_bound = i == 0 and (fixed or bound_row and not cell["cites"] and not BANNED.search(cell["text"]))
             why = "" if label_is_bound else check_sentence(cell, self.ev, True, context if i == 0 else None)
             if not why and i == 0 and not cell["cites"]:
@@ -531,13 +543,17 @@ def check_report(draft: dict[str, Any], ev: dict[str, dict[str, Any]], names: tu
 
 
 AMOUNT_RE = re.compile(WORDING["amount"], re.I)
+OTHER_DOLLAR = re.compile(WORDING["other_dollar"], re.I)  # "CAD $5", "$5 (Canadian dollars)"; \0 stands for the amount
 
 
 def _scaled(m: re.Match[str]) -> tuple[str, Decimal, bool, str]:
     """Read a printed amount as its currency, full value, whether a minus sign or bracket precedes it, and scale."""
     currency, digits, scale = m.group(1, 2, 3) if m[1] else ("", m["count"], "thousand")
-    word, below = (scale or "").lower(), re.search(r"[-\u2212\u2013(]\s?$", m.string[: m.start()])
+    word, before = (scale or "").lower(), m.string[max(0, m.start() - 20) : m.start()]
+    below = re.search(r"(?:[-\u2212\u2013(]|\bminus|\bnegative)\s?$", before, re.I)
     currency = currency.strip().upper().removeprefix("US")  # "C$" and "HK$" are not "$", but "US$" is
+    if other := OTHER_DOLLAR.search(f"{before}\0{m.string[m.end() : m.end() + 30]}"):
+        currency = f"{other[0].casefold().strip(' (')}{currency}"
     return currency, Decimal(digits.replace(",", "")) * Decimal(SCALE_WORDS.get(word, 1)), bool(below), word
 
 

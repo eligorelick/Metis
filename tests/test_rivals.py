@@ -146,6 +146,8 @@ DIRECTORY = [
     filer(27, "Banco Santander, S.A.", "SAN", form="20-F"),
     filer(28, "SANOFI", "SNY", form="20-F"),
     filer(29, "UNLISTED RAIL, LLC"),
+    filer(30, "COCA COLA CO", "KO", text="Coca-Cola HBC is a bottler. " * 6 + "Coca-Cola sells drinks. " * 40),
+    filer(31, "WIDE HOLDINGS INC", "WIDE", text="Acme Stores is a customer. " * 5),
 ]
 
 
@@ -160,6 +162,8 @@ DIRECTORY = [
         ("Compass Group PLC", "COMP", None, "Compass Group PLC", ""),
         ("GE Vernova", "GE", 18, "GE Vernova", "GEV"),
         ("LinkedIn", "MSFT", None, "LinkedIn", ""),  # a business inside the filer is not the filer
+        ("Coca-Cola HBC", "KO", None, "Coca-Cola HBC", ""),  # a separate company can carry the filer's name
+        ("Acme Stores", "WIDE", None, "Acme Stores", ""),  # nor does a customer named a few times
         # Harmless differences keep the rival.
         ("Merck", "MRK", 12, "Merck", "MRK"),
         ("Prudential", "PRU", 13, "Prudential", "PRU"),
@@ -309,6 +313,24 @@ def test_growth_across_a_53_week_year_is_marked_for_a_rival_and_the_company():
 
 COVER = "Securities registered or to be registered pursuant to Section 12(b) of the Act:\n{}\nSecurities registered or to be " \
         "registered pursuant to Section 12(g) of the Act: None\nItem 12.D American Depositary Shares"  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("form", "title", "depositary"),
+    [
+        ("10-K", "American Depositary Shares, each representing 13 ordinary shares", True),
+        ("10-K", "ADSs, each representing 13 ordinary shares", True),
+        ("20-F", "ADSs, each representing five ordinary shares", True),
+        (
+            "10-K",
+            "Depositary Shares, each representing a 1/400th interest in a share of Series A Preferred Stock",
+            False,
+        ),
+        ("10-K", "Common stock", False),
+    ],
+)
+def test_a_cover_says_whether_the_quoted_share_is_a_depositary_share(form, title, depositary):
+    assert sec._depositary(form, COVER.format(title)) is depositary
 
 
 @pytest.mark.parametrize("subject", [False, True])

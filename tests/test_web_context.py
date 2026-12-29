@@ -39,6 +39,20 @@ def checked(tmp_path, context, *, passage=PASSAGE, text=TEXT, title=TITLE, **met
     return items[0], sources, run
 
 
+@pytest.mark.parametrize("between", [[], ["By a reporter"]])
+def test_a_menu_line_just_above_the_headline_is_not_context(tmp_path, between):
+    teaser = "Ford sales climb as trucks sell out everywhere."
+    head = "Cloud market grew 55% in the third quarter"
+    claim, *_ = checked(tmp_path, teaser, text=TEXT.replace(head, "\n".join([teaser, *between, head])))
+    assert claim["context_refused"] == teaser and "not close above" in claim["context_problem"]
+
+
+def test_a_line_far_above_the_passage_but_below_the_headline_is_context(tmp_path):
+    far = "\n".join([LINE, *[f"Paragraph {n} of the article." for n in range(12)]])
+    claim, *_ = checked(tmp_path, LINE, text=TEXT.replace(LINE, far))
+    assert claim["checker_context"] == LINE
+
+
 @pytest.mark.parametrize("host", ["news.example", "www.census.gov"])
 def test_the_checker_sees_a_line_that_stands_above_a_web_passage(tmp_path, host):
     claim, sources, _ = checked(tmp_path, LINE, host=host)
