@@ -273,7 +273,7 @@ async function settings() {
       return;
     }
     const allCodex = stages.every((role) => selection(role).provider === "codex");
-    // Mirrors run_settings.initial: two distinct non-Fable report models unless Fable is chosen.
+    // Mirrors run_settings._claude_reader_pair: two distinct non-Fable report models unless Fable is chosen.
     const preset = config.filing_reader.default, fallback = [preset.reader.model, preset.checker.model];
     const claude = stages.map(selection).filter((s) => s.provider === "claude").map((s) => s.model);
     const pair = allCodex
