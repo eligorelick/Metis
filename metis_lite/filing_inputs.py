@@ -410,45 +410,21 @@ def binding_cet1(text: str, end: str, *, quarterly: bool = False) -> tuple[str, 
     """Read the binding approach, actual ratio and buffered minimum from its two dated columns."""
     current = date.fromisoformat(end)
     day = re.escape(f"{current:%B} {current.day}, {current.year}")
-    binding_pattern = (
-        r"the (Standardized|Advanced) ratios (?:are|were) more binding than the "
-        r"(Standardized|Advanced) ratios with respect to the CET1(?: and Tier 1)? risk-based ratios\."
-        if quarterly
-        else r"the (Advanced|Standardized) risk-based ratios (?:became|were) more binding on the Firm "
-        r"than the (Advanced|Standardized) risk-based ratios[^.]*\."
-    )
-    bindings = list(re.finditer(rf"\bas of {day}, {binding_pattern}", " ".join(text.split()), re.I))
+    wording = FILING_CONCEPTS["cet1_disclosure"]["quarterly" if quarterly else "annual"]
+    patterns = {key: row.replace("{day}", day).replace("{date}", FILED_DATE) for key, row in wording.items()}
+    bindings = list(re.finditer(patterns["binding"], " ".join(text.split()), re.I))
     if not bindings or len({(m[1].lower(), m[2].lower()) for m in bindings}) != 1:
         return None
     binding = bindings[0]
     if binding[1].lower() == binding[2].lower():
         return None
-    note_ref = r"\((?P<note>[a-z])\)" if quarterly else r"(?:\(d\))?"
-    second_ref = r"\((?P=note)\)" if quarterly else note_ref
-    heading = (
-        r"^(The following tables? present the Firm[’']s risk-based capital metrics under both the "
-        r"Standardized and Advanced approaches[^\n]*)\n"
-        if quarterly
-        else ""
-    )
-    units = r"\(in millions, except ratios\)" if quarterly else r"[^\n]*?"
-    prior = r"(?P=prior)" if quarterly else FILED_DATE
-    buffer_caption = r"Represents minimum requirements and regulatory buffers applicable to the Firm"
-    template = (
-        rf"{heading}^Standardized \| Advanced\n{units} \| {day} \| (?P<prior>{FILED_DATE}) "
-        rf"\| Capital ratio requirements{note_ref} \| {day} \| {prior} "
-        rf"\| Capital ratio requirements{second_ref}\n"
-        r"(?:(?!^Standardized \| Advanced).){0,1500}?^CET1 capital ratio \| (?P<ratios>[^\n]+)"
-    )
     buffer = ""
-    if quarterly:
-        template += rf"\n(?:(?!^Standardized \| Advanced|^\([a-z]\)).){{0,1000}}?^\((?P=note)\){buffer_caption}\.[^\n]*"
-    else:
-        if not (note := re.search(rf"\(d\){buffer_caption} for the year ended {day}", text)):
+    if not quarterly:
+        if not (note := re.search(patterns["buffer"], text)):
             return None
         buffer = " " + note[0]
     observations = {}
-    for table in re.finditer(template, text, re.M | re.S):
+    for table in re.finditer(patterns["table"], text, re.M | re.S):
         cells = [cell.strip() for cell in table["ratios"].split("|")]
         if not quarterly:
             cells = [cell for cell in cells if not re.fullmatch(r"\([a-z]\)", cell)]

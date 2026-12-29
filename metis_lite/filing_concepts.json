@@ -433,5 +433,16 @@
       "^EquityAttributableToNoncontrollingInterests?$"
     ],
     "preferred": ["^(?:(?:Non)?Redeemable|Convertible)?(?:Preferred(?:Stock|Shares|Equity)|PreferenceShares)"]
+  },
+  "cet1_disclosure": {
+    "annual": {
+      "binding": "\\bas of {day}, the (Advanced|Standardized) risk-based ratios (?:became|were) more binding on the Firm than the (Advanced|Standardized) risk-based ratios[^.]*\\.",
+      "table": "^Standardized \\| Advanced\\n[^\\n]*? \\| {day} \\| (?P<prior>{date}) \\| Capital ratio requirements(?:\\(d\\))? \\| {day} \\| {date} \\| Capital ratio requirements(?:\\(d\\))?\\n(?:(?!^Standardized \\| Advanced).){0,1500}?^CET1 capital ratio \\| (?P<ratios>[^\\n]+)",
+      "buffer": "\\(d\\)Represents minimum requirements and regulatory buffers applicable to the Firm for the year ended {day}"
+    },
+    "quarterly": {
+      "binding": "\\bas of {day}, the (Standardized|Advanced) ratios (?:are|were) more binding than the (Standardized|Advanced) ratios with respect to the CET1(?: and Tier 1)? risk-based ratios\\.",
+      "table": "^(The following tables? present the Firm[\u2019']s risk-based capital metrics under both the Standardized and Advanced approaches[^\\n]*)\\n^Standardized \\| Advanced\\n\\(in millions, except ratios\\) \\| {day} \\| (?P<prior>{date}) \\| Capital ratio requirements\\((?P<note>[a-z])\\) \\| {day} \\| (?P=prior) \\| Capital ratio requirements\\((?P=note)\\)\\n(?:(?!^Standardized \\| Advanced).){0,1500}?^CET1 capital ratio \\| (?P<ratios>[^\\n]+)\\n(?:(?!^Standardized \\| Advanced|^\\([a-z]\\)).){0,1000}?^\\((?P=note)\\)Represents minimum requirements and regulatory buffers applicable to the Firm\\.[^\\n]*"
+    }
   }
 }
