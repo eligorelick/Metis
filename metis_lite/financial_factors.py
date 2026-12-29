@@ -39,6 +39,7 @@ EVERY_DEAL_SMALL = (
     r"\b(?:not|no|none|neither|nor)\b[^.;]{0,120}\b(?:material|significant)\b|\b(?:immaterial|insignificant)\b",
     r"\b(?:results|revenues?|sales|earnings|financial statements)\b",
 )
+NAMED_YEAR = re.compile(r"\b20\d\d\b")
 SOME_DEALS = re.compile(r"\b(?:other|certain|some|several|remaining|additional|except\w*|excluding|aside)\b", re.I)
 
 
@@ -463,7 +464,7 @@ class Facts:
 
 def _split_before(day: str, passage: str) -> bool:
     """Say whether a passage tells of a completed split, and every year it names had ended by a day."""
-    years = re.findall(r"\b20\d\d\b", passage) if re.search(r"\b(?:effected|completed|effective)\b", passage) else []
+    years = NAMED_YEAR.findall(passage) if re.search(r"\b(?:effected|completed|effective)\b", passage) else []
     return bool(years) and f"{max(years)}-12-31" <= day
 
 
@@ -497,7 +498,8 @@ def growth_without_purchases(
     ends = f.annual[-4:]
     period = {id(row): f.sources[row["source"]].get("period", "") for row in findings}
     settled = {period[id(row)] for row in findings
-               if scorecard_inputs.filing_form({"authority": row}, f.sources) in ANNUAL_FORMS and _every_deal_small(row["passage"])}  # fmt: skip
+               if scorecard_inputs.filing_form({"authority": row}, f.sources) in ANNUAL_FORMS
+               and _every_deal_small(row["passage"], period[id(row)][:4])}  # fmt: skip
     deals = [row for row in findings if period[id(row)] not in settled]
     by_year = {end: amount for end, amount in f.purchases(ends).items() if end not in settled}
     paid = sum(by_year.values())
@@ -520,9 +522,10 @@ def growth_without_purchases(
     return share, 100 * (kept ** (1 / years) - 1)
 
 
-def _every_deal_small(passage: str) -> bool:
-    """Say whether one sentence says plainly that all of a year's acquisitions had no material effect on results."""
+def _every_deal_small(passage: str, year: str) -> bool:
+    """Say whether one sentence says plainly that all acquisitions of its report's year had no material effect."""
     return any(all(re.search(words, sentence, re.I) for words in EVERY_DEAL_SMALL) and not SOME_DEALS.search(sentence)
+               and year in (NAMED_YEAR.findall(sentence) or NAMED_YEAR.findall(passage) or [year])
                for sentence in SENTENCE_BOUNDARY.split(passage))  # fmt: skip
 
 

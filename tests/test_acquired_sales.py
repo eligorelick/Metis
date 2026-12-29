@@ -102,6 +102,10 @@ def test_a_deal_paid_in_shares_needs_their_filed_value_or_its_price():
             "the aggregate, were not material to our consolidated results of operations.",
             True,
         ),  # fmt: skip
+        ("None of our acquisitions in 2024 and 2025 had a material effect on earnings.", True),
+        ("None of our acquisitions in 2024 had a material effect on earnings.", False),  # speaks for another year
+        ("In 2024, we acquired three companies. " + EVERY_DEAL, False),
+        ("In 2025, we acquired Acme. Acquisitions in 2024 had no material effect on our results.", False),
         ("The acquisition of Acme was not material to our results of operations.", False),  # speaks for one deal
         ("The results of other acquisitions completed in 2025 were not material.", False),
         ("Excluding Acme, acquisitions did not have a material effect on our results.", False),
