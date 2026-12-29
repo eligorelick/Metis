@@ -263,15 +263,6 @@ def contact(data: dict[str, Any]) -> str:
     return ""
 
 
-def _claude_reader_pair(report: dict[str, dict[str, str]]) -> dict[str, Any]:
-    """Pair two distinct non-Fable report models unless Fable is chosen, which keeps the calibrated pair."""
-    chosen = [row["model"] for row in report.values() if row["provider"] == "claude"]
-    if FABLE in chosen:
-        return reader_default()
-    pair = [model for model in dict.fromkeys((*chosen, OPUS, SONNET)) if model in MODELS and model != FABLE][:2]
-    return {"provider": "claude", **_filing_pair(pair)}
-
-
 def initial(data: dict[str, Any], catalog: dict[str, list[str]] | None = None) -> dict[str, Any]:
     """Merge saved stage overrides and resolve the optional independent filing pair."""
     report = {**defaults(), **validate(data.get("report", {}), partial=True)}
@@ -284,8 +275,10 @@ def initial(data: dict[str, Any], catalog: dict[str, list[str]] | None = None) -
         if len(eligible) < 2:
             raise ValueError("Automatic Codex filing checks need two models supporting low effort.")
         policy = {"provider": "codex", **_filing_pair(eligible[:2])}
-    elif policy is None:
-        policy = _claude_reader_pair(report)
+    elif policy is None:  # two distinct non-Fable report models, or the calibrated pair when Fable is chosen
+        chosen = [row["model"] for row in report.values() if row["provider"] == "claude"]
+        pair = [model for model in dict.fromkeys((*chosen, OPUS, SONNET)) if model in MODELS and model != FABLE][:2]
+        policy = reader_default() if FABLE in chosen else {"provider": "claude", **_filing_pair(pair)}
     return {**result, "filing_reader": validate_policy(policy), "filing_reader_access": reader_access(policy)}
 
 
