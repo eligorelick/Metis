@@ -25,6 +25,7 @@ from .narrative_checks import (
     cell_where,
     check_sentence,
     evidence,
+    repeats,
     style_amounts,
     typed_statement,
     unit_key,
@@ -293,11 +294,13 @@ def apply_repairs(draft: Row, baseline: Row, targets: list[Row], repairs: Row) -
 
 
 def retain_verified(draft: Row, patched: Row, before: Row, after: Row) -> Row:
-    """Reject a section's patch if it displaces checked prose or cells through a structural check."""
+    """Reject a section's patch if it displaces checked prose or cells, unless new prose holds what it displaced."""
 
-    def units(section: Row) -> Counter[tuple[str, str]]:
-        """Count checked units by content and placement within a section."""
-        return Counter((k, unit_key(x, where)) for k, x, where in _units(section) if x["cites"] and k != HEADING)
+    def units(section: Row) -> Counter[tuple[str, str, str]]:
+        """Count checked units by kind, placement and wording within a section."""
+        return Counter(
+            (k, unit_key(x, where), x["text"]) for k, x, where in _units(section) if x["cites"] and k != HEADING
+        )
 
     prior = {s["key"]: units(s) for s in before["sections"]}
     current = {s["key"]: units(s) for s in after["sections"]}
@@ -305,7 +308,9 @@ def retain_verified(draft: Row, patched: Row, before: Row, after: Row) -> Row:
     result = []
     for sec in patched["sections"]:
         survived = current.get(sec["key"], Counter())
-        if survived and not prior.get(sec["key"], Counter()) - survived:
+        lost = prior.get(sec["key"], Counter()) - survived
+        prose = [text for kind, _, text in survived if kind == "paragraph"]
+        if survived and all(kind == "paragraph" and any(repeats(text, x) for x in prose) for kind, _, text in lost):
             result.append(sec)
         elif sec["key"] in originals:
             result.append(originals[sec["key"]])

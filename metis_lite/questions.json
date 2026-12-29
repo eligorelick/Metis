@@ -469,10 +469,6 @@
    "Official series for long-run growth and inflation: latest values and dates"
   ],
   [
-   "G10.05",
-   "Only when no vendor is connected: a share price reported on a saved page of an accepted source, with its date"
-  ],
-  [
    "G10.06",
    "Share classes: votes, conversion rights and which class is listed; stock splits in the last five years"
   ]
@@ -782,10 +778,6 @@
   ],
   [
    "G10.drugs.1",
-   "The basis of each probability: a published study of clinical development success rates (title, publisher, publication date, years of data) and the rate it gives for the candidate's phase and its disease area or kind of medicine"
-  ],
-  [
-   "G10.drugs.2",
    "Evidence for the fall in sales after loss of exclusivity: the company's own products that lost it (sales in the years before and after, from its filings), comparable products in rivals' filings, and official analyses of generic and biosimilar entry"
   ]
  ],

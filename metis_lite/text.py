@@ -227,6 +227,8 @@ def wrap(line: str) -> list[str]:
 def html_to_text(raw: str) -> str:
     """Convert the supplied HTML into readable text with table rows."""
     raw = re.sub(r"<ix:header>.*?</ix:header>", " ", raw, flags=re.S | re.I)
+    end = raw.rfind(">") + 1  # tags that are never closed after this point would take the parser hours
+    raw = raw[:end] + re.split(r"<(?=[a-zA-Z/!])", raw[end:], maxsplit=1)[0]
     parser = FilingDocument(physical_rows=False)
     parser.feed(raw)
     return html.unescape(parser.finish())

@@ -1,12 +1,13 @@
 """The report names the assigned research questions that ended without a supported answer."""
 
+import io
 import json
 import re
 
 import pytest
 import test_report_integrity
 
-from metis_lite import pipeline, report, research
+from metis_lite import pipeline, report, research, web
 
 
 def answers(run, playbook, *, skip=(), unanswered=()):
@@ -197,3 +198,51 @@ def test_a_section_without_checked_text_says_so():
     run = dict(company=dict(ticker="T", sic=""), calcs=[], figures=[], claims=[])
     page = "".join(report._narrative(run, [dict(key="risks", paragraphs=[], tables=[])]))
     assert "id='leadership'" in page and page.count(report.REPORT_LABELS["empty_section"]) >= 2
+
+
+@pytest.mark.parametrize("playbook", [None, *(name for name in research.QUESTIONS if name != "core")])
+def test_every_question_is_assigned_to_an_agent(playbook):
+    asked = {q for spec in research.SPECS for q, _ in research.questions_for(spec, playbook)}
+    assert asked == {q for q, _ in research.QUESTIONS["core"] + research.QUESTIONS.get(playbook, [])}
+
+
+def test_pages_that_could_not_be_opened_are_counted_under_the_limits(tmp_path, monkeypatch):
+    class Closed:
+        def open(self, req, timeout=40):
+            """Refuse every page but one."""
+            if "opens" in req.full_url and opened:
+                return FakePage()
+            raise OSError("HTTP Error 403: Forbidden")
+
+    class FakePage(io.BytesIO):
+        headers, status = {"Content-Type": "text/plain"}, 200
+
+        def __init__(self):
+            super().__init__(b"The regulator closed the matter. " * 20)
+
+        def geturl(self):
+            return "https://opens.example/page"
+
+    opened, found, run = [], tmp_path / "found", tmp_path / "run"
+    monkeypatch.setattr(web, "public_host", lambda _: True)
+    monkeypatch.setattr(web.urllib.request, "build_opener", lambda *_: Closed())
+    addresses = [
+        "https://www.bls.gov/cpi",
+        "https://www.bls.gov/cpi",
+        "https://survey.example/a",
+        "https://opens.example/page",
+    ]
+    for address in (*addresses, "https://finviz.com/quote.ashx?t=EXM"):  # the last is refused by rule, not by the site
+        assert "error" in web.fetch_page(address, found, tmp_path / "cache")
+    opened.append(True)
+    assert "error" not in web.fetch_page("https://opens.example/page", found, tmp_path / "cache")
+    line = research.unopened_pages(found)
+    assert "could not open: 2." in line and "bls.gov" in line and "survey.example" not in line
+    assert research.unopened_pages(tmp_path / "none") == ""
+    run.mkdir()
+    finished_run(run)
+    for path in (found / "sources/web").glob("*.unopened"):
+        if not path.with_suffix(".json").exists():
+            (run / "sources/web").mkdir(exist_ok=True)
+            (run / "sources/web" / path.name).write_bytes(path.read_bytes())
+    assert line in pipeline.layout(run).read_text(encoding="utf-8")

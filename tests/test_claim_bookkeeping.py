@@ -254,3 +254,63 @@ def test_the_checker_is_told_when_further_copies_are_left_out(copies):
     table = "Heading {} Months Ended | 2026 | 2025\nNet sales | 410 | 395\n" + "Other text.\n" * 70
     shown = verify.context_for("Net sales | 410 | 395", "".join(table.format(n) for n in range(copies)))
     assert "Heading 3" in shown and ("more copies" in shown) == (copies > 4)
+
+
+SEGMENTS = """(In millions)
+Year Ended December 31, | 2023 | 2024 | 2025
+Upstream
+Net sales | $ 62,202 | $ 80,096 | $ 90,757
+Operating expenses | 38,000 | 41,000 | 45,000
+Operating income | 24,202 | 39,096 | 45,757
+Mills
+Net sales | 31,000 | 32,000 | 33,000
+Operating expenses | 30,000 | 31,000 | 31,500
+Operating income | 1,000 | 1,000 | 1,500
+Total operating income | 25,202 | 40,096 | 47,257
+"""
+
+
+def test_the_checker_sees_the_segment_name_that_stands_on_its_own_line():
+    near = verify.context_for("Operating income | 1,000 | 1,000 | 1,500", SEGMENTS)
+    assert "Mills" in near.splitlines() and "Upstream" not in near
+    assert "Upstream" in verify.context_for("Operating income | 24,202 | 39,096 | 45,757", SEGMENTS).splitlines()
+
+
+def test_a_total_row_is_not_shown_under_the_last_segment():
+    assert "Mills" not in verify.context_for("Total operating income | 25,202 | 40,096 | 47,257", SEGMENTS)
+
+
+def test_a_quote_of_a_heading_and_its_row_keeps_its_years_and_units():
+    near = verify.context_for("Mills\nNet sales | 31,000 | 32,000 | 33,000", SEGMENTS)
+    assert "(In millions)" in near and "2023 | 2024 | 2025" in near
+
+
+def test_units_stated_once_for_all_notes_are_shown():
+    said = "All amounts in the Notes to Consolidated Financial Statements are in millions except per share amounts."
+    table = [said, *["Inventories | 1,000 | 1,100"] * 80, "Year | 2024 | 2025", "Net sales | 31,000 | 32,000"]
+    assert "are in millions" in verify.context_for("Net sales | 31,000 | 32,000", "\n".join(table))
+
+
+def test_a_row_of_invisible_characters_is_no_heading():
+    assert not verify.heading_row("\u200b | \u200b | \u200b")
+
+
+def test_words_freed_by_a_second_rejection_let_the_next_quotation_in(tmp_path, monkeypatch):
+    quotes = {
+        f"business.c{n}": " ".join(f"{word}{n}" for word in ["word"] * size) for n, size in enumerate((25, 30, 17))
+    }
+    items = [dict(id=key, status="passage ok", source="web/a.txt", passage=text) for key, text in quotes.items()]
+    sources = {"web/a.txt": dict(id="web/a.txt", kind="web", url="https://news.example/a")}
+
+    def check(run_dir, rows, *args, **kwargs):
+        """Reject the two longer quotations and accept the short one."""
+        for row in (row for row in rows if row["status"] == "passage ok"):
+            row.update(status="kept" if row["id"].endswith("2") else "dropped", reason="checker")
+        return []
+
+    monkeypatch.setattr(verify, "load_sources", lambda run_dir: sources)
+    monkeypatch.setattr(verify, "collect", lambda run_dir: items)
+    monkeypatch.setattr(verify, "code_check", lambda rows, src, run_dir: verify.allow_quotations(rows, src))
+    monkeypatch.setattr(verify, "run_checker", check)
+    kept, _ = verify.verify(tmp_path, "Example")
+    assert [row["status"] for row in kept] == ["dropped", "dropped", "kept"]

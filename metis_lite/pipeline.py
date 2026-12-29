@@ -664,7 +664,8 @@ def _layout_held(run_dir: Path) -> Path:
         "review": review_, "rivals": rivals,
         "usage": _read(run_dir / "usage.json", []), "wall_minutes": state["wall_seconds"] / 60,
         "data_checks": _read(run_dir / "data_checks.json", {}),
-        "missing": missing, "open_questions": research.open_questions(run_dir, company_playbook(company), kept),
+        "missing": missing, "open_questions": [*research.open_questions(run_dir, company_playbook(company), kept),
+                                               *filter(None, [research.unopened_pages(run_dir)])],
     }  # fmt: skip
     return _publish_report(run_dir, report_data, items, ev, score_matches, model_matches, has_key_metrics)
 

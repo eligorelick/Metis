@@ -43,8 +43,12 @@ def context_for(passage: str, text: str) -> str:
     plain = [normalize(line) for line in lines]
     found = ([i for i, line in enumerate(plain) if start in line] for start in (norm, norm[:60], norm[:25]))
     spots = next(filter(None, found), [])
+    if not spots:  # a short first line, such as a segment's name above its row
+        spots = [i for i in range(len(lines)) if plain[i] and " ".join(plain[i : i + 2]) in norm]
     if norm not in "".join(plain[i] for i in spots[:1]):
         spots = spots[:1]  # the passage runs over several lines, and other text can begin the same way
+        if spots and " | " in passage:
+            spots = [next((i for i in range(spots[0], len(lines)) if " | " in lines[i]), spots[0])]
     blocks = dict.fromkeys(_context_at(lines, i, passage) for i in spots[:4])
     if len(spots) > 4:
         blocks["(This source holds more copies of the text, not shown here.)"] = None
@@ -59,9 +63,12 @@ def _context_at(lines: list[str], idx: int, passage: str) -> str:
         units = next((i for i in window if UNITS["any"].search(lines[i])), None)
         heads = next((i for i in window if " | " in lines[i] and YEAR_RE.search(lines[i])
                       and len(re.findall(r"\d,\d{3}", lines[i])) == 0), None)  # fmt: skip
-        sub = next((i for i in window if " | " not in lines[i] and lines[i].rstrip().endswith(":")), None)
+        alone = {i: cells[0] for i in window if len(cells := _cells(lines[i])) == 1}
+        sub = next((i for i, text in alone.items() if text.endswith(":")), None)
+        total = lines[idx].casefold().startswith(("total", "consolidated"))  # belongs to no one segment above it
+        name = None if total else next((i for i, text in alone.items() if _names_rows(text)), None)
         labels = next((i for i in window if heading_row(lines[i])), None)  # "Name | Age | Director Since"
-        keep |= {i for i in (units, heads, sub, labels) if i is not None}  # sub: "Current liabilities:"
+        keep |= {i for i in (units, heads, sub, name, labels) if i is not None}
         if heads is not None and heads > 0 and (" | " in lines[heads - 1] or len(lines[heads - 1]) < 60):
             keep.add(heads - 1)  # the row that names the periods, such as "Three Months Ended | Nine Months Ended"
         while labels is not None and labels > 0 and heading_row(lines[labels - 1]) and labels > idx - 60:
@@ -76,6 +83,18 @@ def _context_at(lines: list[str], idx: int, passage: str) -> str:
     elif UNITS["bare_dollars"].search(passage) and not any(UNITS["any"].search(lines[i]) for i in keep | {idx}):
         doc_units = units_line_above(lines, idx, "the passage")  # "$6,435" in a filing that states millions once
     return "\n".join([doc_units] * bool(doc_units) + [lines[i][:400] for i in sorted(keep) if lines[i].strip()])
+
+
+def _cells(line: str) -> list[str]:
+    """The cells of a table row, or the one text of another line, without those that are blank to the eye."""
+    return [cell for c in line.split(" | ") if (cell := normalize(c))]
+
+
+def _names_rows(text: str) -> bool:
+    """Whether a short line of its own can be the name of a segment or class whose table rows follow it."""
+    if len(text) > 60 or not text[0].isalnum() or not re.search("[a-z]{2}", text):
+        return False
+    return text[-1] not in ".;,:" and text != "table of contents" and not YEAR_RE.search(text)
 
 
 def units_line_above(lines: list[str], idx: int, what: str) -> str:
@@ -119,7 +138,7 @@ def context_problem(context: str, passage: str, text: str, title: str | None = N
 
 def heading_row(line: str) -> bool:
     """Recognize a column header with multiple cells and no plain numeric cell."""
-    cells = [c.strip() for c in line.split(" | ") if c.strip()]
+    cells = _cells(line)
     if len(cells) < 2:
         return False
     return not any(re.sub(r"\(\d{1,2}\)|[$%€£,().\s—–-]", "", c).isdigit() or re.search(r"\d,\d{3}", c) for c in cells)
@@ -437,7 +456,7 @@ def verify(run_dir: Path, company: str, log: Any = print,
                and (it.get("context") or {"context_refused", "checker_context"} & it.keys())]  # fmt: skip
     log(f"  context lines: {sum(refused)} of {len(refused)} refused")
     results = run_checker(run_dir, items, sources, company, log, on_done)
-    if allow_quotations(items, sources):
+    while allow_quotations(items, sources):
         results += run_checker(run_dir, items, sources, company, log, on_done)
     write_json(run_dir / "claims.json", items)
     count = Counter(it["status"] for it in items)

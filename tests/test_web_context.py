@@ -1,12 +1,14 @@
 """A line above a web passage reaches the checker when it is really there, and nothing else reads it."""
 
 import json
+import time
 
 import pytest
 from test_claim_bookkeeping import COMPANY, page
 from test_pipeline import make_run
 
 from metis_lite import agents, narrative_checks, report, research, verify, writer
+from metis_lite.text import html_to_text
 
 LINE = "Synergy Research Group measured spending on cloud services in the third quarter."
 PASSAGE = "Amazon led with a 26% share of the market."
@@ -190,3 +192,10 @@ def test_the_log_leaves_out_claims_that_were_never_compared_with_a_source(tmp_pa
     monkeypatch.setattr(verify, "run_checker", lambda *a, **k: [])
     verify.verify(run, "Example", log.append)
     assert "  context lines: 1 of 1 refused" in log
+
+
+def test_a_page_of_unclosed_tags_is_read_at_once():
+    started = time.monotonic()
+    page = html_to_text("<p>Sales rose.</p> 3 < 5" + "<time " * 200_000)
+    assert page.split() == ["Sales", "rose.", "3", "<", "5"]
+    assert time.monotonic() - started < 10

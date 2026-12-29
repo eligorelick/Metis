@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from copy import deepcopy
 from datetime import date, timedelta
 from decimal import Decimal
+from itertools import pairwise, takewhile
 from typing import Any
 
 from . import binding
@@ -200,14 +201,19 @@ def check_heading(text: str, known: str = "") -> str:
 
 
 GRADE_WORDING = re.compile(WORDING["grade_wording"])
+CREDIT_RATING = re.compile(WORDING["credit_rating"])
 CASE_WORDING = re.compile(r"\b(lower|base|upper|bear|bull) (?:-\s*)?(?:case|scenario)\b", re.I)
 CASE_ALIASES = {"bear": "lower", "bull": "upper"}
 
 
 def _check_judgment(text: str, cited: list[Row]) -> str:
     """No grade letters in prose, and a sentence citing a scenario is about that case: the first case it names."""
-    if GRADE_WORDING.search(text):
-        return "grade letters are supplied by the code scorecard"
+    passages = " ".join(item.get("quoted_passage", "") for item in cited if item["kind"] == "claim")
+    for grade in GRADE_WORDING.finditer(text):  # an agency's credit rating of the debt is a fact, not a grade
+        symbol = re.findall(r"(?<![A-Za-z])[A-F][+-]?(?![A-Za-z])", grade[0])[-1]
+        filed = re.search(rf"(?<![\w+-]){re.escape(symbol)}(?![\w+-])", passages)
+        if not (filed and CREDIT_RATING.search(text)):
+            return "grade letters are supplied by the code scorecard"
     cases = [CASE_ALIASES.get(name, name) for name in map(str.casefold, CASE_WORDING.findall(text))]
     bound = {item["case"] for item in cited if item.get("kind") == "scenario"}
     if bound and (len(bound) != 1 or cases[:1] != list(bound)):
@@ -243,11 +249,13 @@ def typed_statement(item: Row) -> str:
     return binding.figure_phrase(item["atom"], item["issuer"])
 
 
+PERIOD_END = re.compile(r"\b(?:end(?:ed|ing|s)?(?: on)?|as of|as at|through|until)\s+$", re.I)
 FISCAL_END = re.compile(r"(?:fiscal year ended|fiscal year from \S+ to|year to) ((?:19|20)\d\d)-(?:0[3-9]|1[0-2])-\d\d")
 
 
 def _without_bound_dates(text: str, cited: list[Row]) -> str:
     dates = {(day, day) for item in cited if (day := item.get("publication_date"))}
+    months = {day[:7] for day, _ in dates} if re.search(r"\b(?:filed|published)\b", text) else set[str]()
     for item in cited:
         quote = f"{item.get('text', '')} {typed_statement(item)} {item.get('quoted_passage', '')}"
         if item["kind"] == "assumption":  # the fiscal years an assumption was measured from
@@ -258,8 +266,19 @@ def _without_bound_dates(text: str, cited: list[Row]) -> str:
             dates.update((m[1], "FY") for m in FISCAL_END.finditer(quote))
         # The checked statement names the period that its passage's column heading or bare year only implies.
         quote = re.sub(r"(\bfiscal \d{4} and )(?=\d{4}\b)", r"\1fiscal ", quote, flags=re.I)
-        dates.update(window for m in DATE_TOKEN.finditer(quote) if (window := _date_window(m)))
-    return DATE_TOKEN.sub(lambda m: "" if _date_window(m) in dates else m[0], text)
+        windows = {m: window for m in DATE_TOKEN.finditer(quote) if (window := _date_window(m))}
+        dates.update(windows.values())
+        if "atom" not in item:  # a month holds an event whose day the evidence prints, unless a period ends that day
+            months |= {start[:7] for m, (start, end) in windows.items()
+                       if start == end and not PERIOD_END.search(quote[: m.start()])}  # fmt: skip
+
+    def bound(m: re.Match[str]) -> bool:
+        """Whether the evidence prints this date, or a day in this month."""
+        month_alone = m["month"] and not (m["lead"] or m["day"])
+        window = _date_window(m)
+        return window in dates or bool(month_alone and window and window[0][:7] in months)
+
+    return DATE_TOKEN.sub(lambda m: "" if bound(m) else m[0], text)
 
 
 FALL = r"\b(?:fell|declined?|decreased?|dropped|drop|shrank|down|loss|lower|fall)\b"  # words a display of -2.8%
@@ -295,7 +314,9 @@ def check_sentence(s: Row, ev: dict[str, Row], allow_empty: bool = False, label:
         return why
     currencies = {code for item in cited if re.fullmatch("[A-Z]{3}", code := item.get("currency", ""))}
     foreign = currencies - {"USD"}
-    if foreign and (len(currencies) > 1 or COMPARISON.search(text)):
+    issuers = {item["issuer"] if "atom" in item else "" for item in cited}
+    own_figures = len(cited) > 1 and len(issuers) == 1 and "" not in issuers  # one company's filed figures compared
+    if foreign and (len(currencies) > 1 or COMPARISON.search(text) and not own_figures):
         return "not comparable: different reporting currencies"
     if is_quant and foreign and any(currency not in text for currency in foreign):
         return "name the reporting currency"
@@ -464,7 +485,25 @@ class _DraftCheck:
     def _bound_cell(self, cell: Row) -> bool:
         return bool(cell["cites"]) and quantitative(cell["text"]) and not check_sentence(cell, self.ev)
 
+    def _check_headings(self, paragraphs: list[Row], own: list[list[str]]) -> None:
+        """Judge each heading on the evidence of all the paragraphs under it."""
+        for i, para in enumerate(paragraphs):
+            head = para.get("heading", "").strip()
+            under = takewhile(lambda j: not paragraphs[j].get("heading", "").strip(), range(i + 1, len(paragraphs)))
+            unit = {"text": head, "cites": list(dict.fromkeys(c for j in (i, *under) for c in own[j]))}
+            older = {"text": head, "cites": list(dict.fromkeys(own[i]))}  # as reviews before this rule asked it
+            if self.verdicts and not _verdict(self.verdicts, unit, HEADING) and _verdict(self.verdicts, older, HEADING):
+                unit = older
+            refused = _review_reason(self.verdicts, unit, HEADING)
+            if len(head.split()) > 8 or check_heading(head) or numbers_in(head) or refused:
+                head = ""
+            para.update(heading=head, heading_cites=unit["cites"])
+        for para, later in pairwise(paragraphs):  # a heading whose own paragraph is gone stands above the next one
+            if not para["sentences"] and not later["heading"]:
+                later.update(heading=para["heading"], heading_cites=para["heading_cites"])
+
     def _check_paragraphs(self, sec: Row) -> None:
+        own: list[list[str]] = []
         body = [style_amounts(s["text"]) for para in sec["paragraphs"] for s in para["sentences"]]
         for _, para in _paragraphs(sec):
             keep = []
@@ -480,13 +519,9 @@ class _DraftCheck:
                 else:
                     keep.append({**s, "text": shown})
             para["sentences"] = keep
-            head = para.get("heading", "").strip()
-            para["heading_cites"] = list(dict.fromkeys(cites))
-            refused = _review_reason(self.verdicts, {"text": head, "cites": para["heading_cites"]}, HEADING)
-            para["heading"] = (
-                "" if len(head.split()) > 8 or check_heading(head) or numbers_in(head) or refused else head
-            )
+            own.append(cites)
         drop_repeats(sec, self.dropped)
+        self._check_headings(sec["paragraphs"], own)
         sec["paragraphs"] = [p for p in sec["paragraphs"] if p["sentences"]]
 
     def _check_row(self, table: Row, row: Row, section: str) -> bool:

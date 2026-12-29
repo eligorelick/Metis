@@ -162,3 +162,132 @@ def test_repairing_a_sentence_keeps_the_section_although_its_heading_needs_a_new
     before = dict(sections=[{**clean["sections"][0], "paragraphs": after["sections"][0]["paragraphs"]}])
     before["sections"][0]["paragraphs"][0] = {**after["sections"][0]["paragraphs"][0], "heading": "Old heading"}
     assert writer.retain_verified(draft, patched, before, after)["sections"] == patched["sections"]
+
+
+def test_a_heading_is_judged_on_every_paragraph_it_covers():
+    draft, ev = draft_with("Antitrust case and suppliers", *TEXTS)
+    first, second = draft["sections"][0]["paragraphs"][0]["sentences"]
+    apart = dict(
+        heading="Another subject", sentences=[dict(text="The company leases its offices.", cites=["risks.c2"])]
+    )
+    draft["sections"][0]["paragraphs"] = [
+        dict(heading="Antitrust case and suppliers", sentences=[first]), dict(heading="", sentences=[second]), apart,
+    ]  # fmt: skip
+    section, jobs, _ = reviewed(draft, ev)
+    (job,) = [j for j in jobs if "Antitrust case and suppliers" in j["block"]]
+    assert all(text in job["block"] for text in TEXTS)
+    assert section["paragraphs"][0]["heading_cites"] == ["risks.c1", "risks.c2"]
+
+
+def test_a_saved_verdict_on_the_first_paragraph_keeps_the_heading():
+    draft, ev = draft_with("Antitrust case pending", *TEXTS)
+    first, second = draft["sections"][0]["paragraphs"][0]["sentences"]
+    draft["sections"][0]["paragraphs"] = [
+        dict(heading="Antitrust case pending", sentences=[first]), dict(heading="", sentences=[second])]  # fmt: skip
+    *_, verdicts = reviewed(draft, ev)
+    old = dict(text="Antitrust case pending", cites=["risks.c1"])
+    keys = [
+        narrative_checks.unit_key({**old, "cites": cites}, "paragraph heading")
+        for cites in (["risks.c1"], ["risks.c1", "risks.c2"])
+    ]
+    verdicts[keys[0]] = verdicts.pop(keys[1])
+    section = writer.check_report(draft, ev, review=dict(verdicts=verdicts))[0]["sections"][0]
+    assert section["paragraphs"][0]["heading"] == "Antitrust case pending"
+
+
+def test_a_heading_passes_to_the_next_paragraph_it_covers_when_its_own_is_removed():
+    draft, ev = draft_with("Antitrust case pending", *TEXTS)
+    first, second = draft["sections"][0]["paragraphs"][0]["sentences"]
+    draft["sections"][0]["paragraphs"] = [
+        dict(heading="Antitrust case pending", sentences=[first]), dict(heading="", sentences=[second])]  # fmt: skip
+    section, _, _ = reviewed(draft, ev, reject=TEXTS[:1])
+    assert [(p["heading"], p["sentences"][0]["text"]) for p in section["paragraphs"]] == [
+        ("Antitrust case pending", TEXTS[1])
+    ]
+
+
+def test_a_repair_that_holds_a_checked_sentence_does_not_cost_the_section_its_repairs():
+    kept = "Management expects demand for memory products to exceed industry supply."
+    merged = "Management expects demand for memory products to exceed industry supply through the decade."
+    draft, ev = draft_with("", kept, merged, TEXTS[0])
+    after = writer.check_report(draft, ev)[0]
+    assert [s["text"] for s in after["sections"][0]["paragraphs"][0]["sentences"]] == [merged, TEXTS[0]]
+    before = dict(sections=[dict(draft["sections"][0], paragraphs=[dict(heading="", sentences=draft["sections"][0]["paragraphs"][0]["sentences"][:1])])])  # fmt: skip
+    assert writer.retain_verified(before, draft, before, after)["sections"] == draft["sections"]
+    lost = dict(sections=[dict(after["sections"][0], paragraphs=[dict(heading="", sentences=after["sections"][0]["paragraphs"][0]["sentences"][1:])])])  # fmt: skip
+    assert writer.retain_verified(before, draft, before, lost)["sections"] == before["sections"]
+
+
+def judged(text, passage, **item):
+    """The code check of a sentence that cites one claim with the given passage."""
+    ev = {"c": dict(kind="claim", text=passage, quoted_passage=passage) | item}
+    return writer.check_sentence(dict(text=text, cites=["c"]), ev)
+
+
+RATED = "S&P Global Ratings affirmed the A- rating on the senior unsecured notes."
+
+
+@pytest.mark.parametrize(
+    ("text", "passes"),
+    [
+        ("The senior notes are rated A-, according to S&P.", True),
+        ("S&P affirmed its A- rating on the notes.", True),
+        ("S&P affirmed its A rating on the notes.", False),
+        ("The balance sheet earns an A- rating.", False),
+        ("Cash generation is rated A-.", False),
+        ("S&P would give the business an A- rating.", False),
+    ],
+    ids=["rated", "rating", "another-symbol", "no-agency", "a-factor", "no-debt"],
+)
+def test_a_credit_rating_is_told_from_a_grade_of_the_report(text, passes):
+    assert (judged(text, RATED) == "") is passes
+
+
+def test_a_grade_of_the_report_is_never_a_credit_rating():
+    assert "scorecard" in judged("S&P affirmed its A- rating on the notes.", RATED, kind="grade")
+
+
+@pytest.mark.parametrize(
+    ("text", "passage", "passes"),
+    [
+        ("The plant opened in May 2026.", "The plant opened on May 20, 2026.", True),
+        ("The plant opened in June 2026.", "The plant opened on May 20, 2026.", False),
+        ("The plant opened on May 20, 2026.", "The plant opened in May 2026.", False),
+        ("The plant opened in fiscal 2026.", "The plant opened on May 20, 2026.", False),
+        ("Sales grew in December 2025.", "Sales grew in the year ended December 31, 2025.", False),
+        ("Sales grew in September 2026.", "Sales grew in the thirteen weeks ended September 27, 2026.", False),
+    ],
+    ids=["event", "another-month", "finer-than-cited", "fiscal", "year-end", "period-end"],
+)
+def test_a_month_passes_when_the_evidence_prints_a_day_in_it(text, passage, passes):
+    assert (judged(text, passage) == "") is passes
+
+
+def test_a_publication_month_is_only_the_month_of_filing():
+    source = dict(publication_date="2026-04-09")
+    assert judged("The proxy statement was filed in April 2026.", "The board has ten members.", **source) == ""
+    assert judged("The plant opened in April 2026.", "The plant opened.", **source)
+
+
+def own_figure(year, value, issuer="Example NV", **item):
+    """A foreign company's own filed revenue."""
+    atom = dict(metric="revenue", basis="as_reported", value=value, currency="EUR", unit="EUR")
+    return dict(kind="claim", atom=atom, issuer=issuer, currency="EUR", text=f"Revenue in {year}") | item
+
+
+def test_a_foreign_company_can_compare_its_own_figures(monkeypatch):
+    monkeypatch.setattr(narrative_checks, "typed_statement", lambda item: item["text"])
+    monkeypatch.setattr(narrative_checks.binding, "display", lambda atom: f"EUR {atom['value']} billion")
+    ev = {"new": own_figure(2025, 28.3), "old": own_figure(2024, 27.6), "other": own_figure(2024, 27.6, "Rival NV")}
+    ev["plain"] = dict(
+        kind="claim", text="Rival sales were $717 billion.", quoted_passage="Rival sales were $717 billion."
+    )
+
+    def why(text, *cites):
+        """The code's reason to refuse the sentence."""
+        return writer.check_sentence(dict(text=text, cites=list(cites)), ev)
+
+    assert why("Net sales of EUR 28.3 billion were higher than EUR 27.6 billion a year earlier.", "new", "old") == ""
+    assert "currencies" in why("Net sales of EUR 28.3 billion were higher than EUR 27.6 billion.", "new", "other")
+    assert "currencies" in why("Net sales of EUR 28.3 billion were higher than $717 billion.", "new", "plain")
+    assert "currencies" in why("The company is the leading supplier.", "new")

@@ -172,6 +172,12 @@ def published_date(body: str) -> str:
     return "" if unclear else own[0].isoformat()
 
 
+def _unopened(meta_path: Path, url: str, reason: str) -> dict[str, Any]:
+    """Keep the address that gave no page, so the report can say so, and return the reason to the agent."""
+    write(meta_path.with_suffix(".unopened"), {"url": url, "reason": reason})
+    return {"error": reason}
+
+
 def fetch_page(url: str, run_dir: Path, cache_dir: Path) -> dict[str, Any]:
     """Fetch a URL into the run's source cache and return its source metadata or an error."""
     parsed = urllib.parse.urlparse(url)
@@ -197,13 +203,13 @@ def fetch_page(url: str, run_dir: Path, cache_dir: Path) -> dict[str, Any]:
                 ctype = resp.headers.get("Content-Type", "")
                 final = resp.geturl()
         except Exception as exc:  # network errors are reported to the agent, not raised
-            return {"error": f"Could not fetch the page: {exc}"}
+            return _unopened(meta_path, url, f"Could not fetch the page: {exc}")
     if "pdf" in ctype.lower() or raw[:4] == b"%PDF":
-        return {"error": "PDF documents are not supported; find an HTML page instead."}
+        return _unopened(meta_path, url, "PDF documents are not supported; find an HTML page instead.")
     body = raw.decode("utf-8", errors="replace")
     text = html_to_text(body) if "<" in body[:2000] else body
     if len(text.strip()) < 200:
-        return {"error": "The page had almost no readable text (it may need a browser)."}
+        return _unopened(meta_path, url, "The page had almost no readable text (it may need a browser).")
     rel = f"sources/web/{sid}.txt"
     write_evidence(run_dir / rel, text)
     write_bytes(meta_path.with_suffix(".raw"), raw)

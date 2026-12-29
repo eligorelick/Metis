@@ -30,6 +30,11 @@
 
 ### Fixes
 
+- The checker sees the name of the segment a table row belongs to, and the years and units of a quote that spans a heading and its row. Units stated once for all notes, as Kroger does, are recognised. A quotation is no longer lost when a second one from the same page is refused.
+- A paragraph heading is judged on every paragraph under it, and one repaired sentence no longer costs a section its other repairs.
+- True statements are no longer refused for naming a credit rating with its agency and debt, a month whose day the source prints, or two figures of one foreign company.
+- **Limits of this report** counts the web pages that the research could not open and names the official sites among them.
+- Reports on drug makers now research what happened to sales after earlier products lost protection. That question was never given to an agent.
 - Charts draw every bar after a year with a loss, and two dates in the same year get different labels.
 - A table no longer disappears because Métis rewrote an amount in another scale. A refused table heading or row label is named in the repair request instead of the cells under it. The “Next results release” row stays, with a dash when no date is supported.
 - Each rule that withholds a grade or value gives its own reason. When only the bear or bull case is missing, the report and the report list say so instead of calling the whole valuation unavailable.

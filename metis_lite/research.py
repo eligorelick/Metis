@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import urllib.parse
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import asdict, dataclass
@@ -87,9 +88,8 @@ def schema_for(spec: Spec) -> dict[str, Any]:
 
 def questions_for(spec: Spec, playbook: str | None) -> list[list[str]]:
     """Return the question rows for the research spec and optional sector playbook."""
-    core = [q for q in QUESTIONS["core"] if q[0][:3] in spec.groups or q[0] in spec.groups]
-    sector = [q for q in QUESTIONS.get(playbook or "", []) if q[0][:3] in spec.groups]
-    return core + sector
+    asked = QUESTIONS["core"] + QUESTIONS.get(playbook or "", [])
+    return [q for q in asked if q[0][:3] in spec.groups or q[0] in spec.groups]
 
 
 def question_outcomes(run_dir: Path, playbook: str | None, kept: list[dict[str, Any]]) -> dict[str, str]:
@@ -122,6 +122,15 @@ def open_questions(run_dir: Path, playbook: str | None, kept: list[dict[str, Any
     count = [OPEN["count"].format(open=len(still), total=len(outcomes))] if still else []
     closed = list(outcomes.values()).count("closed")
     return [*count, *named, *([OPEN["closed"].format(closed=closed)] if closed else [])]
+
+
+def unopened_pages(run_dir: Path) -> str:
+    """Say how many web pages the agents asked for could not be opened, and name the official sites among them."""
+    gone = [path for path in (run_dir / "sources" / "web").glob("*.unopened") if not path.with_suffix(".json").exists()]
+    hosts = {(urllib.parse.urlparse(read(path, {})["url"]).hostname or "").removeprefix("www.") for path in gone}
+    official = ", ".join(sorted(host for host in hosts if host.endswith(".gov")))
+    said = OPEN["unopened"].format(count=len(gone)) if gone else ""
+    return f"{said} {OPEN['official'].format(hosts=official)}" if official else said
 
 
 def task_prompt(spec: Spec, company: dict[str, Any], playbook: str | None, sources: list[dict[str, Any]],
