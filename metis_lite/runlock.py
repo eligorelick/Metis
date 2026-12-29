@@ -22,10 +22,6 @@ class RunLock:
         self.path = run_dir / "run.lock"
         self._file: IO[bytes] | None = None
 
-    def _try(self) -> bool:
-        with _PROBES:
-            return self._try_locked()
-
     def _try_locked(self) -> bool:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         f = self.path.open("a+b")
@@ -48,11 +44,13 @@ class RunLock:
     def acquire(self, wait: float = 0.0) -> bool:
         """Try to acquire this run's lock for up to wait seconds and return whether it was acquired."""
         deadline = time.monotonic() + wait
-        while not self._try():
+        while True:
+            with _PROBES:
+                if self._try_locked():
+                    return True
             if time.monotonic() >= deadline:
                 return False
             time.sleep(0.1)
-        return True
 
     def release(self) -> None:
         """Release this run's lock if this instance owns it."""
