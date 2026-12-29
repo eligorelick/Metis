@@ -223,7 +223,7 @@
   "all_value_later": "All of the operating value comes from cash flows after the forecast. The forecast years together use more cash than they bring in.",
   "filed_events": {
     "withdrawn": "The company reported on {date} that filed financial statements should no longer be relied on (Form 8-K, Item 4.02), and no saved report with new statements has replaced them.",
-    "bankruptcy": "The company reported a bankruptcy or receivership on {date} (Form 8-K, Item 1.03), and no later saved filing says that it has emerged. A forecast of the business does not show what shareholders would keep.",
+    "bankruptcy": "The company reported a bankruptcy or receivership on {date} (Form 8-K, Item 1.03), and the saved filings do not settle that it has ended. A forecast of the business does not show what shareholders would keep.",
     "merger": "The company agreed to be bought for ${price} a share in cash (Form {form} filed {date}). The price now follows that offer, so a letter that compares it with the case values would mislead."
   },
   "missing_spy_closes": "SPY closes on the same dates were not saved, so the market comparison is left out.",
@@ -424,7 +424,7 @@
     "blank_cell": "({missing}|not (given|reported|disclosed|available|stated|applicable)|n\\.?/?a\\.?|none|[-\\u2013\\u2014]+)?",
     "date": "(?<![\\w$./-])(?:(?P<iso>(?:19|20)\\d{2}-\\d{2}-\\d{2})|(?:(?P<lead>\\d{1,2})\\s+)?(?P<month>{month})\\.?\\s+(?:(?P<day>\\d{1,2}),?\\s+)?(?P<year>(?:19|20)\\d{2})|(?:(?P<quarter>Q[1-4])\\s+)?(?:FY\\s*|fiscal\\s+(?:year\\s+)?)(?P<fiscal>(?:19|20)\\d{2}))(?![\\w/-])",
     "other_dollar": "\\b(?:aud?|cad?|hkd?|nzd?|sgd?|twd|ntd?|mxn|clp|cop|ars|brl|c|(?:australi|canadi|mexic)an|hong kong|new zealand|singapore|taiwan)(?: dollars?)? ?\\0|\\0 ?\\(?(?:(?:(?:australi|canadi|mexic)an|hong kong|new zealand|singapore|taiwan) (?:dollar|peso)s?|aud|cad|hkd|nzd|sgd|twd|mxn)\\b",
-    "amount": "((?:\\b[A-Z]{1,3}(?=\\$))?[$\\u20ac\\u00a3]\\s?|\\b(?:USD|EUR|GBP|CHF|CNY|RMB|JPY|INR|KRW|DKK|SEK|NOK)\\s?(?=\\d))(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?:\\s*(thousand|million|billion|trillion)s?)?\\b|(?<![\\w.$,])(?P<count>\\d{1,3}(?:,\\d{3})+)\\s*thousand\\b",
+    "amount": "((?:\\b[A-Z]{1,3}(?=\\$))?[$\\u20ac\\u00a3]\\s?|\\b(?:USD|EUR|GBP|CHF|CNY|RMB|JPY|INR|KRW|DKK|SEK|NOK|CAD|AUD|HKD|TWD|SGD|BRL|MXN|ILS)\\s?(?=\\d))(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?:\\s*(thousand|million|billion|trillion)s?)?\\b|(?<![\\w.$,])(?P<count>\\d{1,3}(?:,\\d{3})+)\\s*thousand\\b",
     "body_number": "(?<![\\w.+-])(?P<dollar>-?\\$)?(?P<number>-?\\d(?:[\\d,]*\\d)?(?:\\.\\d+)?(?:e[+-]?\\d+)?)(?P<unit>%| (?:USD(?:/shares?)?|shares)(?![\\w/])|(?(dollar)(?![.,]?\\d)|(?!)))",
     "quantity": "\\(?[+−-]?(?:[A-Z]{3} )?[$€£¥]?\\d[\\d,.]*(?: ?[%x×kKmMbBtT]| (?:thousand|million|billion|trillion|bps|percentage points|shares))?\\)?"
   },

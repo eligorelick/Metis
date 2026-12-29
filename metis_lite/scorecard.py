@@ -102,7 +102,7 @@ def _refuse_bought_growth(
     facts: Facts, value: float, knots: tuple[float, ...], findings: list[Row], bank: bool
 ) -> None:
     """Refuse a growth letter that depends on counting sales the company may have bought. An F cannot fall further."""
-    if value < 0:
+    if value < 0 and not bank:
         facts.notes.append(NOTES["sold_businesses"])
     if (letter := _band(interpolate(value, knots))) == "F":
         return

@@ -15,12 +15,10 @@ _STOCK = r"(?:class \w )?(?:common|ordinary) (?:stock|shares)"
 _CASH_MERGER = (
     rf"\beach (?:[\w-]+ ){{{{0,6}}}}shares? of (?:{_OWN} {_STOCK}|{_STOCK}[^;]{{{{0,80}}}}? of (?:the company|{{name}}))\b"
     r"(?:(?!\beach\b).)*\b(?:will|shall)\b[^;]{{0,120}}converted into the right to receive "
-    r"(?![^;]{{0,200}}(?:(?<![$\d.,])\d[\d.]* (?:of an? )?|\b(?:one|number of) )(?:[\w-]+ ){{0,5}}shares?\b)"  # paid in both
-    r"(?=[^;]{{0,160}}\bcash\b)[^;$]{{0,140}}\$(\d[\d,]*\.?\d*)"
+    r"(?![^;]{{0,200}}(?:(?<![$\d.,])\d[\d.]* (?:\([^)]{{0,40}}\) )?(?:of an? )?|\b(?:one|number of) )(?:[\w-]+,? ){{0,6}}shares?\b)"  # paid in both
+    r"(?=[^;]{{0,160}}\bcash\b)[^;$]{{0,140}}(?<!par value )\$(\d[\d,]*\.?\d*)"
 )
-_EMERGED = (
-    r"(?:\bwe|\bthe (?:company|debtors)|\b{name})\b[^.]{{0,80}}?\bemerged from\b[^.]{{0,60}}(?:chapter 11|bankruptcy)"
-)
+_EMERGED = r"(?:\bwe|\bthe (?:company|debtors)|\b{name})\b[^.]{{0,80}}?(?<!shall have )\bemerged from\b[^.]{{0,60}}(?:chapter 11|bankruptcy)"
 
 
 def notices(company: Row, sources: Row) -> dict[str, str]:

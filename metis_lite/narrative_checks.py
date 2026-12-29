@@ -596,7 +596,7 @@ def check_report(draft: Row, ev: dict[str, Row], names: tuple[str, ...] = (),
     return {"sections": sections}, checker.dropped
 
 
-_SAME_CURRENCY = {"US$": "$", "USD": "$", "EUR": "€", "GBP": "£", "CNY": "RMB"}  # "C$" and "HK$" are not "$"
+_SAME_CURRENCY = {"US$": "$", "USD": "$", "EUR": "€", "GBP": "£", "CNY": "RMB", "CAD": "C$", "AUD": "A$", "HKD": "HK$", "TWD": "NT$"}  # fmt: skip
 AMOUNT_RE = re.compile(WORDING["amount"], re.I)
 OTHER_DOLLAR = re.compile(WORDING["other_dollar"], re.I)  # "CAD $5", "$5 (Canadian dollars)"; \0 stands for the amount
 

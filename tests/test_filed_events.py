@@ -94,6 +94,8 @@ def test_leaving_an_earlier_bankruptcy_does_not_end_a_second_one():
     after = filed("2025-11-10", "10-Q", "We emerged from the 2024 Bankruptcy. The Bankruptcy Court approved our loan.")
     assert "2025-08-29" in notices(COMPANY, saved(first, petition, after))["bankruptcy"]
     assert not notices(COMPANY, saved(petition, after))  # with one petition, the same words describe its end
+    promised = "the Company shall have emerged from bankruptcy no later than fifteen months after the Petition Date"
+    assert not notices(COMPANY, saved(filed("2020-10-13", "8-K", promised), petition, after))  # Mallinckrodt's first
 
 
 @pytest.mark.parametrize(
@@ -117,6 +119,13 @@ def test_leaving_an_earlier_bankruptcy_does_not_end_a_second_one():
         ),
         ("our common stock", "$197.00 in cash and 0.3450 of a share of Parent common stock", False),
         ("our common stock", "one share of Parent common stock and $28.22 in cash", False),
+        (
+            "our common stock",
+            '(i) 0.3450 (the "Exchange Ratio") of a share of common stock, par value $0.01, of Parent and (ii) $197 in cash',
+            False,
+        ),
+        ("our common stock", "$9.00 in cash and 0.25 validly issued, fully paid and nonassessable shares", False),
+        ("our common stock", "for each share, par value $0.01 per share, an amount in cash", False),
         ("our common stock", "$30.00 in cash and a number of validly issued shares of Parent stock", False),
     ],
 )

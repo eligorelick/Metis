@@ -333,6 +333,13 @@ def test_yahoo_failure_preserves_reason_without_sensitive_data(tmp_path, monkeyp
     assert json.loads((tmp_path / "market_history.json").read_bytes()) == []
 
 
+def test_a_ticker_that_the_sec_lists_without_an_exchange_gets_a_reason(tmp_path):
+    company = {**COMPANY, "exchanges": [None]}  # as for 144 tickers in the SEC's list of December 2026
+    assert (
+        "could not be matched to a supported exchange" in market.scorecard_price(tmp_path, company, VALUATION)["error"]
+    )
+
+
 def test_default_and_approved_release_use_yahoo(tmp_path, monkeypatch):
     monkeypatch.delenv("METIS_MARKET_SOURCE", raising=False)
     assert run_settings.initial({"edgar_contact": "Fixture"})["market_source"] == "yahoo"

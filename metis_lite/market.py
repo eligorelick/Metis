@@ -71,7 +71,7 @@ def _listing(company: Row) -> tuple[str, bool, str]:
     tickers = company.get("listed_tickers") or []
     exchanges = company.get("exchanges") or []
     mics = {
-        LISTING_MICS.get(exchange.upper())
+        LISTING_MICS.get((exchange or "").upper())
         for listed, exchange in zip(tickers, exchanges, strict=False)
         if listed.upper().replace(".", "-") == symbol
     }

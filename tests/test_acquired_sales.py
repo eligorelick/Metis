@@ -136,6 +136,7 @@ def test_goodwill_alone_gives_way_to_a_larger_price_in_a_checked_passage():
 def test_shrinking_sales_say_that_sold_businesses_count(sales, told):
     # Target's and Moderna's sales fell without a sale of any business, so the note only says what one would do.
     assert any("If the company sold a business" in note for note in growth(sales=sales)["notes"]) == told
+    assert not any("sold a business" in note for note in growth(sales=sales, company=BANK)["notes"])
 
 
 def test_a_banks_purchases_are_compared_with_its_whole_revenue():
