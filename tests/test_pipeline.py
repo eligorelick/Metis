@@ -422,6 +422,8 @@ def test_a_claims_context_line_must_stand_above_its_passage() -> None:
     assert "not close above" in verify.context_problem("(in millions) | 2026 | 2025", "Gadgets | 55", text)  # too far
     assert "not in the source" in verify.context_problem("(in billions) | 2026 | 2025", "Widgets | 410 | 380", text)
     assert "over 40 words" in verify.context_problem(" ".join(["word"] * 41), "Widgets | 410 | 380", text)
+    # An answer may leave the passage empty. The claim is then refused, and the run goes on.
+    assert "the passage is not" in verify.context_problem("(in millions) | 2026 | 2025", " ", text)
 
 
 def test_paragraph_headings_are_kept_only_when_short_and_plain() -> None:

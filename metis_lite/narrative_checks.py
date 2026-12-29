@@ -159,6 +159,9 @@ def repeats(text: str, other: str) -> bool:
             and len(NEGATION.findall(text)) == len(NEGATION.findall(other)))  # fmt: skip
 
 
+REPEAT = "repeats another sentence in this section"
+
+
 def drop_repeats(sec: Row, dropped: list[dict[str, str]]) -> None:
     """Remove repeated body sentences from a section and record their rejections."""
     body = [x for para in sec["paragraphs"] for x in para["sentences"]]
@@ -173,8 +176,7 @@ def drop_repeats(sec: Row, dropped: list[dict[str, str]]) -> None:
             for j, y in enumerate(body)
         ):
             gone.add(id(x))
-            reason = "repeats another sentence in this section"
-            dropped.append({"kind": "sentence", "section": sec["key"], "text": x["text"], "reason": reason})
+            dropped.append({"kind": "sentence", "section": sec["key"], "text": x["text"], "reason": REPEAT})
     for para in sec["paragraphs"]:
         para["sentences"] = [x for x in para["sentences"] if id(x) not in gone]
 
@@ -463,17 +465,20 @@ class _DraftCheck:
         return bool(cell["cites"]) and quantitative(cell["text"]) and not check_sentence(cell, self.ev)
 
     def _check_paragraphs(self, sec: Row) -> None:
+        body = [style_amounts(s["text"]) for para in sec["paragraphs"] for s in para["sentences"]]
         for _, para in _paragraphs(sec):
             keep = []
             cites: list[str] = []  # fixed before the checker's rejections, so that a heading's verdict stays its own
             for s in para["sentences"]:
-                why = check_sentence(s, self.ev)
+                why, shown = check_sentence(s, self.ev), style_amounts(s["text"])
                 unseen = self.verdicts is not None and not _verdict(self.verdicts, s)  # by a review of an older version
-                cites += [] if why or unseen else s["cites"]
+                if not why and unseen and sum(repeats(shown, text) for text in body) > 1:
+                    why, unseen = REPEAT, False  # no review is sent a repeat
+                cites += [] if unseen or why not in ("", REPEAT) else s["cites"]
                 if why := why or _review_reason(self.verdicts, s):
                     self.dropped.append({"kind": "sentence", "section": sec["key"], "text": s["text"], "reason": why})
                 else:
-                    keep.append({**s, "text": style_amounts(s["text"])})
+                    keep.append({**s, "text": shown})
             para["sentences"] = keep
             head = para.get("heading", "").strip()
             para["heading_cites"] = list(dict.fromkeys(cites))

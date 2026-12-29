@@ -42,6 +42,8 @@ Métis withholds the price-trend grade when Yahoo Finance’s exchange differs f
 
 After a stock split, values per share stay on the share count filed before the split until a later filing reports the new count. The report says so and leaves the valuation letter blank. Yahoo Finance can also return no closing prices for the sessions just after a split, which leaves the price trend blank.
 
+The yearly change in the share count is checked against the next filing’s cover only at its closing date. A count from the start of the three years that includes shares the company bought back and holds is not recognized. When Métis uses diluted counts instead, they are averages over each year, so a large issue or buyback shows later and smaller than it was.
+
 Extremely small nonzero percentages can be rounded by more than 2%. The report preserves a nonzero digit.
 
 Bank analysis was limited in v0.2: Métis marked its one JPMorgan Chase report Partial, with all five bank financial factors and the valuation withheld. After the fixes of December 2, 2026 a new JPMorgan Chase report graded all seven business factors, gave a valuation and passed every publication check. One bank is not a test of the method, and a bank's total loans are not a required figure, because banks file that line gross, net or partly at fair value. [JPMorgan Chase results](results.md#jpmorgan-chase)
@@ -95,6 +97,8 @@ A finished report can leave research questions unanswered. **Limits of this repo
 AI models write the reports. Métis checks reported figures and the filed inputs behind its calculations, but the checks can miss errors. Models can overlook disclosures or misread a table. The report links to its evidence and shows the assumptions behind its estimates.
 
 Grades for competitive advantage and leadership can vary from run to run because the research can find different filings and web pages, and an independent checker must accept the evidence each time. A moat slot averages its findings, so the grade rises when an unfavorable finding is missed or rejected. [Costco example](results.md#costco)
+
+The filing search for leadership weaknesses also finds old orders, very small fines and orders that the company says it has not received. Each leaves its area ungraded until the research reviews it.
 
 A weakness reported in a company filing stays in the leadership grade, in this report and later ones, until a later company filing or a dated page on a U.S. government site shows it ended. A news report that it ended appears beside the finding and does not change the grade. A weakness reported only on a web page counts in the report that found it and is not carried into later ones. When several filings describe the same matter, the checker judges the end against all the earlier ones together, and a later filing keeps the matter open. That includes a later filing in which Métis's own search finds the same weakness when the research did not quote it. JPMorgan Chase's December 2026 report, made under the earlier rule, still counted a 2024 consent order that a saved news page reported as terminated in 2026. Under the current rule it would count until the research saves the regulator's own page or a company filing that says so.
 

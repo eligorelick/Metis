@@ -25,6 +25,7 @@ from metis_lite import (
 from metis_lite.figures import filed_authority
 from metis_lite.scorecard import BANK, GENERAL, PAYOUT_POINTS, POINTS, build, interpolate
 from metis_lite.scorecard_evidence import assess, qualitative
+from tools import check_score_dispersion
 from tools.check_score_dispersion import ceiling_ok
 
 COMPANY = {"ticker": "TEST", "cik": 1, "as_of": "2026-02-20", "playbook": None, "sic": "5331"}
@@ -1633,6 +1634,17 @@ def test_dispersion_check_requires_enough_observations_and_strict_ceiling_limit(
     assert ceiling_ok([50] * 11 + [100] * 2)
 
 
+def test_dispersion_tool_replays_operating_companies(tmp_path, monkeypatch, capsys):
+    rows = [fig("revenue", YEARS[-1], 100), fig("operating_income", YEARS[-1], 12)]
+    monkeypatch.setattr(check_score_dispersion, "replay_inputs", lambda *_: (COMPANY, rows, [], {}))
+    monkeypatch.setattr(
+        "sys.argv", ["tool", str(tmp_path), "--additional-runs", str(tmp_path), "--sec-cache", str(tmp_path)]
+    )
+    with pytest.raises(SystemExit, match="at least four distinct scores"):  # one made-up company, eight times
+        check_score_dispersion.main()
+    assert "12.000% (" in capsys.readouterr().out
+
+
 def test_fixed_weights_and_consecutive_years():
     rows = [
         fig(m, end, v)
@@ -2685,6 +2697,49 @@ def test_an_unlabelled_share_count_is_the_single_common_class_only_when_no_filin
     assert measured(between)["score"] is None  # another year's filing names the second class
 
 
+def _filed_counts(opening, closing, scale, *others):
+    """Year-end share counts beside the three diluted averages of the latest annual report."""
+    rows = _year_end_shares(opening, closing, closing_classes=())
+    for row in rows:
+        row["authority"] |= {"scale": scale, "basis": "us-gaap:CommonStockSharesOutstanding"}
+    averages = [
+        fig("diluted_shares", day, value, unit="shares", basis="us-gaap:DilutedShares")
+        for day, value in zip(YEARS[1:], (100, 110, 121), strict=True)
+    ]
+    for row in averages:
+        row["id"], row["authority"]["form"] = "sec_data." + row["id"], "10-K"
+    return factors(build(COMPANY, [*rows, *averages, *others], [], fiscal_years=YEARS))["capital_allocation"]
+
+
+@pytest.mark.parametrize(
+    ("opening", "closing", "scale", "counted"),
+    [
+        (1_800_000_000, 1_716_000_000, "millions", False),  # Disney, December 2026: "Issued - 1.8 billion shares"
+        (1_830_000_000, 1_700_000_000, "millions", False),
+        (1_830_000_000, 1_716_000_000, "millions", True),
+        (55_000_000, 54_000_000, "millions", True),  # Whirlpool: at most 0.9% off
+        (180, 171, "units", True),  # written out in full, so nothing is rounded
+    ],
+)
+def test_a_share_count_rounded_to_two_digits_does_not_measure_a_yearly_change(opening, closing, scale, counted):
+    graded = _filed_counts(opening, closing, scale)
+    expected = 100 * ((closing / opening) ** (1 / 3) - 1) if counted else 10
+    assert graded["value"] == pytest.approx(expected) and ("diluted" in graded["label"]) is not counted
+
+
+def test_a_year_end_count_that_includes_treasury_shares_does_not_measure_dilution():
+    # Boeing, December 2026: 1,012,261,159 shares issued at every year end showed 0.0% while the shares outstanding
+    # rose by almost 10% a year. The next cover page counts only the shares outstanding.
+    def cover(day, value):
+        return fig("common_shares_outstanding", day, value, stock=True, unit="shares", accession="0001-26-001")
+
+    issued = 1_012_261_159
+    graded = _filed_counts(issued, issued, "units", cover("2026-01-23", 785_347_096))
+    assert graded["value"] == pytest.approx(10) and "diluted" in graded["label"]
+    close = _filed_counts(issued, issued, "units", cover("2026-01-23", 1_000_000_000), cover("2026-01-30", 700_000_000))
+    assert close["value"] == 0 and "diluted" not in close["label"]  # the next cover page decides, not a later one
+
+
 @pytest.mark.parametrize(
     ("passage", "counts"),
     [
@@ -2803,6 +2858,10 @@ CONTROL = [
     "The dual class structure of our common stock concentrates voting control with our founder.",
     "We have a multi-class capital structure.",
     "The Board of Directors is currently divided into three classes with staggered, three-year terms.",
+    "Our Board currently consists of nine members divided into three classes, with each director elected to a three-year term.",
+    "Our board of directors is divided into three staggered classes of directors.",
+    "Each Class B common share possesses voting rights equal to one-ten-thousandth (1/10,000) of the voting rights of a Class A share.",
+    "Each share of Class B Stock is entitled to one-ten-thousandth (1/10,000) of one vote per share on all matters.",
 ]
 WEAK = [
     "We did not maintain effective controls over the revenue process.",
@@ -2832,6 +2891,13 @@ def test_the_filing_search_finds_orders_votes_and_weak_controls_in_the_words_fil
         ("1A", "delivery", "We may face oversight if we become subject to a corporate integrity agreement."),
         ("1A", "delivery", "In 2025 we paid $40 million to settle the class action lawsuit."),
         ("1A", "delivery", "Other companies in our industry have received warning letters."),
+        (
+            "5",
+            "rights_related",
+            "Each Class B share has economic rights equal to one-fifteen-hundredth (1/1,500) of the "
+            "rights of a Class A share.",
+        ),
+        ("5", "rights_related", "The holders of one-third of the voting power of our common stock make a quorum."),
         ("8", "rights_related", "Each stockholder is entitled to one vote per share (no dual class structure)."),
         (
             "cover",

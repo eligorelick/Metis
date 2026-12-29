@@ -9,6 +9,7 @@ from math import prod
 
 from . import captive_finance, figures, input_confidence, scorecard_inputs
 from .figures import Row, cik
+from .filing_inputs import COVER_SHARES
 from .financial_history import BRIDGE_BALANCES, dated_balance, primary_revenue, revenue_pair
 from .reference_data import SCORECARD_RUBRIC
 from .scorecard_evidence import SENTENCE_BOUNDARY
@@ -361,6 +362,12 @@ class Facts:
             return self.diluted_change()
         chosen = [r for r in rows if r["id"] in a["ids"] + b["ids"]]
         opening, closing = a["value"], b["value"]
+        covers = [(r["period_end"], r["value"]) for r in self.rows if self.scope(r)[0] == COVER_SHARES]
+        _, next_cover = min((cover for cover in covers if cover[0] > last), default=("", closing))
+        # "1.8 billion" can be 50 million off, and shares issued include treasury shares, which a cover page leaves out.
+        scaled = [r["value"] for r in chosen if input_confidence._authority(r).get("scale", "units") != "units"]
+        if self.one_class and (min(map(_digits, scaled), default=50) < 50 or closing > 1.1 * next_cover):
+            return self.diluted_change()
         split_days = {
             r["period_end"] for r in self.rows if r["metric"] == "share_split" and first < r["period_end"] <= last
         }
@@ -425,6 +432,11 @@ def _split_before(day: str, passage: str) -> bool:
     """Say whether a passage tells of a completed split, and every year it names had ended by a day."""
     years = re.findall(r"\b20\d\d\b", passage) if re.search(r"\b(?:effected|completed|effective)\b", passage) else []
     return bool(years) and f"{max(years)}-12-31" <= day
+
+
+def _digits(count: float) -> int:
+    """The digits a rounded count was filed with: 18 for 1.8 billion, where rounding can hide up to half of one."""
+    return int(f"{count:.0f}".rstrip("0") or 0)
 
 
 def _filed(row: Row) -> str:

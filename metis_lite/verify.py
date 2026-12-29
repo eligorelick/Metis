@@ -106,7 +106,7 @@ def context_problem(context: str, passage: str, text: str, title: str | None = N
     norm = normalize(passage)
     starts = (i for i, line in enumerate(lines) if norm[:60] in line)
     later = (i for i, line in enumerate(lines) if len(line) >= 20 and line[:40] in norm)  # it runs over several lines
-    if (idx := next(starts, next(later, None))) is None:
+    if not norm or (idx := next(starts, next(later, None))) is None:
         return "in the source, but the passage is not"
     top = 0
     if title is not None:  # what stands above a web page's own headline, such as a menu, is about other pages
