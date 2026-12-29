@@ -27,9 +27,9 @@ BATCH = 25
 SECOND_HAND = "the source repackages data or opinion; it is not an original source"
 CHECKER_RULES = stage_instructions("check-claims")
 
-VERDICT_SCHEMA = object_schema(
-    verdicts=array(object_schema(id=STRING, verdict=choice(["supported", "unsupported", "unclear"]), reason=STRING))
-)
+# "statement only": the statement is true, but it does not show the scorecard label proposed with it.
+VERDICTS = ["supported", "statement only", "unclear", "unsupported"]
+VERDICT_SCHEMA = object_schema(verdicts=array(object_schema(id=STRING, verdict=choice(VERDICTS), reason=STRING)))
 
 
 def context_for(passage: str, text: str) -> str:
@@ -390,7 +390,7 @@ def judge(check_dir: Path, jobs: list[dict[str, str]], rules: str, header: str, 
         agents.require_meter(res, on_done)
         if res.ok:
             answers = res.output.get("verdicts", [])  # of two answers for one item, a rejection counts
-            by_id = {v["id"]: v for v in sorted(answers, key=lambda v: v["verdict"] != "supported")}
+            by_id = {v["id"]: v for v in sorted(answers, key=lambda v: VERDICTS.index(v["verdict"]))}
             for j in batch:
                 if j["id"] in by_id:
                     cache[j["key"]] = {**by_id[j["id"]], "model": res.model}
@@ -433,6 +433,10 @@ def run_checker(run_dir: Path, items: list[dict[str, Any]], sources: SourceIndex
             it["status"], it["check_reason"] = "kept", v["reason"]
             if it.get("question", "").startswith("scorecard."):
                 it["scorecard_verdict"] = scorecard_evidence.verdict_digest(it, sources[it["source"]])
+        elif v["verdict"] == VERDICTS[1] and it.get("question", "").startswith("scorecard."):  # ordinary research now
+            it["status"], it["check_reason"], it["question"] = "kept", v["reason"], ""
+            for key in ("score_event", "score_candidate", "scorecard_binding"):
+                it.pop(key, None)
         else:
             it["status"], it["reason"] = "dropped", f"checker: {v['verdict']} ({v['reason']})"
     return results
