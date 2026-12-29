@@ -127,7 +127,7 @@ def test_factor_evidence_preserves_zero_and_explains_missing_areas_as_text() -> 
 
 
 def test_business_note_keeps_the_capital_of_a_name_after_a_colon() -> None:
-    reason = "Métis could not read the debt, cash and assets of the company without its financing business."
+    reason = "Same-period external industrial debt, liquidity and assets for captive finance could not be reconciled."
     blank = {"id": "balance_sheet", "label": "Balance sheet", "score": None, "reason": reason, "unavailable": [reason]}
     note = report_presentation.business_note({"business": {"status": "graded"}, "factors": [blank]})  # type: ignore
     assert "Balance sheet was not graded: Métis could not read" in note
