@@ -617,11 +617,11 @@ def make_server(app: App, port: int = PORT) -> Server:
     return Server(("127.0.0.1", port), type("BoundHandler", (Handler,), {"app": app}))
 
 
-def ask(port: int, path: str, body: bytes | None = None) -> dict[str, Any]:
+def ask(port: int, path: str, body: bytes | None = None, timeout: int = 2) -> dict[str, Any]:
     """Call the app that answers on a local port. Empty when there is none."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     request = urllib.request.Request(f"http://127.0.0.1:{port}/api/{path}", body, {"X-Metis": "1"})
-    with contextlib.suppress(Exception), opener.open(request, timeout=2) as reply:
+    with contextlib.suppress(Exception), opener.open(request, timeout=timeout) as reply:
         answer: dict[str, Any] = json.loads(reply.read())
         return answer if answer.get("app") == "metis-lite" else {}
     return {}
@@ -643,7 +643,7 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 server = make_server(App(ROOT / "runs", ROOT / "settings.json"), port)
             except OSError:  # another launch was first, or another program has the port
-                port += not ask(port, "ping")
+                port += not ask(port, "ping", timeout=10)  # a launch on a busy computer can be slow to answer
     url = f"http://127.0.0.1:{port}/"
     if browser:
         threading.Timer(0.6 if server else 0, lambda: webbrowser.open(url)).start()

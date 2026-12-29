@@ -117,6 +117,15 @@ def test_launches_at_the_same_moment_leave_one_app(port, launch, updated):
     assert build(port + 1) == ""
 
 
+def test_a_copy_that_is_slow_to_answer_is_not_taken_for_another_program(port, launch, tmp_path):
+    first = app_mod.make_server(app_mod.App(tmp_path, tmp_path / "settings.json"), port)
+    second = launch(port)
+    time.sleep(6)  # the first copy has the address but does not answer yet, as on a busy computer
+    with serving(first):
+        assert second.wait(20) == 0
+        assert build(port) == app_mod.BUILD and build(port + 1) == ""
+
+
 def test_another_program_on_the_address_moves_the_app_to_the_next(port, launch):
     class Other(BaseHTTPRequestHandler):
         """A program that is not Metis."""
