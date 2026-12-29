@@ -215,11 +215,10 @@ def _issuer_matches(run: Row, ev: Row, html: str) -> bool:
         if own and any(filing_figures.cik(value) != expected for value in identities if value):
             return False
     fiscal_label = report.esc(report.fiscal_year_label(company, sources, run["figures"]))
-    header = html.partition('<p class="meta">')
+    title, _, meta = html.partition('<p class="meta">')
     names = (company_name(company), company["name"])  # a report laid out before display names shows the SEC name
-    return any(f"<h1>{report.esc(n)}</h1>" in header[0] for n in names) and header[2].partition("</p>")[0].endswith(
-        fiscal_label
-    )
+    named = any(f"<h1>{report.esc(n)}</h1>" in title for n in names)
+    return named and meta.partition("</p>")[0].endswith(fiscal_label)
 
 
 def _publish_report(

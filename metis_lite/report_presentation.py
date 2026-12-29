@@ -648,8 +648,7 @@ def case_block(val: Mapping[str, Any], ev: dict[str, Row], *, valuation_reasons:
     reason = val.get("research_only", "")
     reasons = [reason] if reason else [*val.get("case_problems", {}).values(), *val.get("problems", [])]
     reasons = reasons or ["No saved cases."]
-    title = "No valuation offered." if reason else "Valuation not available."
-    out = f"<p><strong>{title}</strong></p>"
+    out = f"<p><strong>{'No valuation offered.' if reason else 'Valuation not available.'}</strong></p>"
     if set(reasons).issubset(valuation_reasons):
         return out + '<p>See the <a href="#valuation-grade">valuation grade</a> for the reason.</p>'
     return out + _withheld({"unavailable": reasons}, ev, "report:scenarios", grade=False)
