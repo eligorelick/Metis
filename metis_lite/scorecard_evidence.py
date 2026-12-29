@@ -7,7 +7,6 @@ import json
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import date
-from functools import cache
 from pathlib import Path
 from typing import Any, cast
 
@@ -134,20 +133,12 @@ def evidence_sources(company: dict[str, Any], sources: dict[str, Any]) -> dict[s
 
 def latest_fiscal_year(company: dict[str, Any], sources: dict[str, Any], figures: list[dict[str, Any]]) -> str:
     """Use owned annual filings first and verified annual figures as a fallback."""
-    periods = (row["period"] for row in own_sources(company, sources, annual=True).values())
-    return max(periods, default="") or max(
-        (r["period_end"] for r in figures if r["period_type"] == "fiscal_year"), default=""
-    )
-
-
-def _scanned(company: dict[str, Any], filed: dict[str, Any]) -> dict[str, Any]:
-    """Search the latest annual report and every filing after it, in full."""
-    annual = company.get("annual_form", "10-K")
-    day = max((s["filed"] for s in filed.values() if s.get("form") == annual), default="")
-    return {sid: s for sid, s in filed.items() if s["filed"] >= day}
+    periods = [row["period"] for row in own_sources(company, sources, annual=True).values()]
+    return max(periods or [r["period_end"] for r in figures if r["period_type"] == "fiscal_year"], default="")
 
 
 SENTENCE_BOUNDARY = re.compile(r"(?<!\b[A-Z]\.)(?<=[.!?])\s+(?=[A-Z])")
+NOT_FINDINGS = re.compile(r"(?:item\s+\d+[a-z]?\b|changes in and disagreements with accountants\b)", re.I)
 ORDER_ID = re.compile(r"\b(?:order|docket|case) (?:no\. ?|number )([a-z0-9]+(?:[-:/][a-z0-9]+)+)", re.I)
 
 
@@ -183,32 +174,24 @@ def _excerpt(text: str, start: int, stop: int) -> str:
 def checklist(company: dict[str, Any], sources: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Build the adverse filing search used by both research and grading, with all sightings retained."""
     filed = own_sources(company, sources)
-
-    @cache
-    def sentences(sid: str) -> tuple[int, list[tuple[int, str]]]:
-        """Return the excluded-heading count and numbered sentences of a saved filing."""
-        excluded = 0
-        blocks: list[tuple[int, str]] = []
-        for number, line in _passages(filed[sid]["content"].splitlines()):
-            if re.match(r"^(?:item\s+\d+[a-z]?\b|changes in and disagreements with accountants\b)", line, re.I):
-                excluded += 1
-            else:
-                blocks.extend((number, sentence) for sentence in SENTENCE_BOUNDARY.split(line))
-        return excluded, blocks
-
-    scanned = _scanned(company, filed)
+    annual = company.get("annual_form", "10-K")
+    latest = max((s["filed"] for s in filed.values() if s.get("form") == annual), default="")
+    texts = []  # the latest annual report and every filing after it: headings left out, and numbered sentences
+    for sid, src in filed.items():
+        if src["filed"] >= latest and src.get("content", "").strip():
+            lines = _passages(src["content"].splitlines())
+            kept = [(number, line) for number, line in lines if not NOT_FINDINGS.match(line)]
+            sentences = [(number, part) for number, line in kept for part in SENTENCE_BOUNDARY.split(line)]
+            texts.append((sid, src, len(lines) - len(kept), sentences))
     output = {}
     for slot in SLOTS:
         searches = []
         events: dict[str, dict[str, Any]] = {}
         patterns = [(rule, re.compile(pattern, re.I)) for rule, pattern in TRIGGERS[slot].items()]
-        for sid, src in sorted(scanned.items()):
-            if not src.get("content", "").strip():
-                continue
+        for sid, src, excluded, sentences in texts:
             ref = {"source": sid, "accession": src["accession"], "filed": src["filed"]}
             matches = []
-            excluded, blocks = sentences(sid)
-            for line_number, sentence in blocks:
+            for line_number, sentence in sentences:
                 for rule, pattern in patterns:
                     for match in pattern.finditer(sentence):
                         prefix = sentence[max(0, match.start() - 65) : match.start()]
@@ -222,12 +205,11 @@ def checklist(company: dict[str, Any], sources: dict[str, Any]) -> dict[str, dic
                         identifier = _hash(slot, rule, normalize(sentence))
                         sighting = {**ref, "line": line_number, "passage": passage, "trigger": match[0]}
                         matches.append({"id": identifier, "passage": passage})
-                        if identifier not in events:
-                            # A docket groups a proceeding without merging distinct candidate passages.
-                            docket = ORDER_ID.search(sentence) if rule == "regulatory_order" else None
-                            identity = _hash(slot, rule, docket[1].lower()) if docket else ""
-                            events[identifier] = dict(id=identifier, rule=rule, sightings=[], economic_event=identity)
-                        event = events[identifier]
+                        # A docket groups a proceeding without merging distinct candidate passages.
+                        docket = ORDER_ID.search(sentence) if rule == "regulatory_order" else None
+                        identity = _hash(slot, rule, docket[1].lower()) if docket else ""
+                        found = dict(id=identifier, rule=rule, sightings=[], economic_event=identity)
+                        event = events.setdefault(identifier, found)
                         if sighting not in event["sightings"]:
                             event["sightings"].append(sighting)
             digest = _hash(src["content"])
@@ -242,25 +224,22 @@ QUESTION = re.compile(r"scorecard\.([a-z_]+)\.(adverse|mixed|favorable|resolutio
 INELIGIBLE = "the source is neither this company's filing nor a web page with a named publisher and a publication date by the cutoff"
 
 
-def _matching_sightings(claim: dict[str, Any], candidate: dict[str, Any]) -> list[dict[str, Any]]:
-    passage = normalize(claim["passage"])
-    return [
-        sighting
-        for sighting in candidate["sightings"]
-        if claim["source"] == sighting["source"]
-        and normalize(sighting["trigger"]) in passage
-        and (normalize(sighting["passage"]) in passage or passage in normalize(sighting["passage"]))
-    ]
-
-
 def _matched_candidate(
     claim: dict[str, Any], candidates: list[dict[str, Any]]
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    if candidate_id := claim.get("score_candidate"):
-        matches = [(c, hits) for c in candidates if (hits := _matching_sightings(claim, c))]
-        if len(matches) == 1 and matches[0][0]["id"] == candidate_id:
-            return matches[0]
-    return {}, []
+    """Find the one candidate a claim quotes, if it is also the one it names, with the sightings quoted."""
+    passage, quoted = normalize(claim["passage"]), []
+    for candidate in candidates if claim.get("score_candidate") else ():
+        sightings = [
+            s
+            for s in candidate["sightings"]
+            if claim["source"] == s["source"]
+            and normalize(s["trigger"]) in passage
+            and (normalize(s["passage"]) in passage or passage in normalize(s["passage"]))
+        ]
+        if sightings:
+            quoted.append((candidate, sightings))
+    return quoted[0] if len(quoted) == 1 and quoted[0][0]["id"] == claim["score_candidate"] else ({}, [])
 
 
 def eligible_filing(finding: dict[str, Any], company: dict[str, Any]) -> bool:
