@@ -510,9 +510,7 @@ class _DraftCheck:
 def check_report(draft: Row, ev: dict[str, Row], names: tuple[str, ...] = (),
                  review: Row | None = None) -> tuple[Row, list[dict[str, str]]]:  # fmt: skip
     """Filter a draft against evidence and optional review, returning the report and rejection log."""
-    order = {k: i for i, (k, _) in enumerate(SECTIONS)}
-    sections = sorted((deepcopy(s) for s in draft.get("sections", []) if s["key"] in order),
-                      key=lambda s: order[s["key"]])  # fmt: skip
+    sections = [deepcopy(s) for key, _ in SECTIONS for s in draft.get("sections", []) if s["key"] == key]
     checker = _DraftCheck(ev, names, review)
     for sec in sections:
         sec.setdefault("meaning", {"sentences": []})
