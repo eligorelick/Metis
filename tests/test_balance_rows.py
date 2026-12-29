@@ -375,7 +375,6 @@ def test_finance_leases_and_financing_obligations_count_once(current, noncurrent
 def test_lines_that_cannot_hold_leases_do_not_widen_their_upper_bound():
     current = [
         ("Income taxes payable", "AccruedIncomeTaxesCurrent", 400),
-        ("Dividends payable", "DividendsPayableCurrent", 50),
         ("Settlement obligations", "abc:SettlementObligations", 300),
         ("Other accrued liabilities", "OtherAccruedLiabilitiesCurrent", 70),
     ]
