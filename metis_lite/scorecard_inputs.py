@@ -115,13 +115,13 @@ def with_spending_totals(figures: list[Row]) -> list[Row]:
     return out
 
 
-def consolidated(row: dict[str, Any]) -> bool:
+def consolidated(row: Row) -> bool:
     """Exclude dimensioned and security-class observations from company totals."""
     authority = row.get("authority") or {}
     return not authority.get("dimensions") and not authority.get("security_class")
 
 
-def filing_form(row: Row, sources: dict[str, Any]) -> str:
+def filing_form(row: Row, sources: Row) -> str:
     """Read the statement form from its saved source or structured citation."""
     a = row.get("authority") or {}
     cited, filed, _ = a.get("passage", "").rsplit(" | ", 1)[-1].partition(" filed ")
@@ -136,7 +136,7 @@ def perimeter(row: Row) -> str:
     return row.get("scope") or a.get("scope") or question.get("scope") or "consolidated"
 
 
-def saved_inputs(run_dir: Path, sources: dict[str, Any]) -> list[dict[str, Any]]:
+def saved_inputs(run_dir: Path, sources: Row) -> list[Row]:
     """Load archived operational input rows whose source records are present."""
     lines = set(sources.get(SOURCE, {}).get("content", "").splitlines())
     path = run_dir / "structured.json"
@@ -157,7 +157,7 @@ def _filed_measure(figure_id: str, authority: FigureAuthority, kind: str, approa
     )  # fmt: skip
 
 
-def typed_rows(rows: list[dict[str, Any]], lines: set[str]) -> list[dict[str, Any]]:
+def typed_rows(rows: list[Row], lines: set[str]) -> list[Row]:
     """Filter disclosure rows to supported metrics and exact saved source passages."""
     revisions = {
         (r["tag"], fact_scope(r)): r["scorecard_revision_metric"]
@@ -191,9 +191,7 @@ def typed_rows(rows: list[dict[str, Any]], lines: set[str]) -> list[dict[str, An
 CET1_LABELS = FILING_CONCEPTS["cet1_labels"]
 
 
-def regulatory_inputs(
-    company: dict[str, Any], sources: dict[str, Any], claims: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
+def regulatory_inputs(company: Row, sources: Row, claims: list[Row]) -> list[Row]:
     """Derive regulatory capital rows from archived bank disclosures and checked claims."""
     out = []
     filed = own_sources(company, sources)

@@ -88,11 +88,8 @@ class Facts:
 
     def consolidated(self, metric: str, end: str = "", annual: bool = True, basis: str = "") -> list[Row]:
         """Return unsegmented, class-neutral rows on the requested measurement basis."""
-        kind = "fiscal_year" if annual else "balance_sheet_date"
-        if end:
-            rows = (self.years if annual else self.balances).get(end, {}).get(metric, [])
-        else:
-            rows = [r for r in self.rows if r["metric"] == metric and r["period_type"] == kind]
+        periods = self.years if annual else self.balances
+        rows = [r for day in ([end] if end else periods) for r in periods.get(day, {}).get(metric, [])]
         rows = [r for r in rows if scorecard_inputs.consolidated(r) and (not basis or self.scope(r)[0] == basis)]
         filed = [r for r in rows if r["id"].startswith("sec_data.primary_")] if end else []
         return filed or rows
@@ -486,15 +483,15 @@ def _refuse_bought_growth(f: Facts, findings: list[Row], bank: bool) -> None:
                        f"the fiscal year ended {end}, below the {ACQUISITION_MATERIALITY:g}% materiality threshold.")  # fmt: skip
 
 
-def _operating_profitability(company: Row, facts: Facts) -> tuple[float, str, tuple[float, ...], Row]:
+def _operating_profitability(facts: Facts) -> tuple[float, str, tuple[float, ...], Row]:
     end = facts.dates(1)[0]
     revenue = facts.comparable_revenue([end])[0]
     operating = facts.latest(facts.consolidated("operating_income", end), "operating income", end)
     _match_flows([operating, revenue])
     value = _ratio(operating["value"], revenue["value"])
     details: Row = {"method": "reported_operating_margin", "period_end": end}
-    cohort = SECTOR_NORMS.get(str(company.get("sic", "")))
-    if not cohort or company["as_of"][:10] < "2026-02-01":
+    cohort = SECTOR_NORMS.get(str(facts.company.get("sic", "")))
+    if not cohort or facts.company["as_of"][:10] < "2026-02-01":
         return value, "Reported operating margin (general anchors)", (-10, 0, 8, 18, 55), details
     m = cohort["margin"]
     details.update(

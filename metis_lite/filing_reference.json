@@ -129,6 +129,11 @@
       "II"
     ]
   ],
+  "section_headings": {
+    "item": "^\\s*(?:PART\\s+(I{1,3}|IV)\\b[\\s.,:\\-\\u2014\\u2013|]*)?ITEM\\s*(\\d{1,2}[A-C]?)\\s*[.:\\-\\u2014\\u2013|]",
+    "part": "^\\s*PART\\s+(I{1,3}|IV)\\b",
+    "page_reference": "\\bon pages?\\s+\\d+(?:\\s*[-–—]\\s*\\d+)?\\s+of (?:this|the) form\\s+\\S+\\s+for\\b"
+  },
   "company_names": {
     "noise": "\\([^)]*\\)|[/\\\\]\\s*[A-Z]{2,4}\\s*[/\\\\]?$|(?<=\\b\\w)\\.(?=\\w\\b)|'",
     "legal_form": "\\b(inc|incorporated|corp|corporation|co|company|companies|llc|ltd|limited|lp|the|and|plc|ag|se|kgaa|nv|sa|asa|ab|oyj|spa)\\b",

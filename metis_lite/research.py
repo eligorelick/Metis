@@ -18,9 +18,7 @@ from .reference_data import bank_method as bank_method
 from .reference_data import playbook_for as playbook_for
 from .report_inputs import distinct_rivals, read
 
-QUESTIONS: dict[str, list[list[str]]] = json.loads(
-    (Path(__file__).parent / "questions.json").read_text(encoding="utf-8")
-)
+QUESTIONS: dict[str, list[list[str]]] = json.loads(Path(__file__).with_name("questions.json").read_bytes())
 QUESTION_ID = re.compile(r"\bG\d\d\.(?:[a-z]+\.)?\d+\b", re.I)
 OPEN: dict[str, Any] = REPORT_LABELS["open_questions"]
 SECTOR_NAMES = REPORT_LABELS["sector_names"]
@@ -163,10 +161,7 @@ def task_prompt(spec: Spec, company: dict[str, Any], playbook: str | None, sourc
             if scorecard_evidence.SLOTS[slot] != family or not findings:
                 continue
             lines.append(stage_instructions("research-prior-findings").format(slot=slot))
-            for finding in findings:
-                lines.append(
-                    f"- {finding['resolution_id']} | {finding['filed']} | {finding['url']} | {finding['passage']}"
-                )
+            lines.extend(f"- {f['resolution_id']} | {f['filed']} | {f['url']} | {f['passage']}" for f in findings)
     if spec.name == "financials":
         lines.append(stage_instructions("research-financial-features"))
     if company.get("annual_form") == "20-F":
@@ -284,11 +279,10 @@ REPAIR_RULES = stage_instructions("research-repair")
 def repair(run_dir: Path, company: dict[str, Any], agent: str, failed: list[dict[str, Any]],
            log: Any = print, on_done: Callable[[agents.RunResult], None] | None = None) -> bool:  # fmt: skip
     """Retry the agent's failed claims against saved evidence and return whether the repair succeeded."""
-    failed = repair_pending(run_dir, agent, failed)
-    if not failed:
+    if not (failed := repair_pending(run_dir, agent, failed)):
         return True
     path = run_dir / "agents" / "repairs" / f"{agent}.json"
-    before = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    before = read(path)
     lines = [f"Company: {company['name']} ({company['ticker']}). Claims to repair:"]
     for it in failed:
         lines += ["", f"id: {it['id'].split('.', 1)[1]}", f"question: {it.get('question', '')}", f"text: {it['text']}",

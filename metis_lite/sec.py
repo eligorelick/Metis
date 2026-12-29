@@ -286,8 +286,7 @@ def select_filings(filings: list[Filing], as_of: str = "") -> list[Filing]:
             annual,
             *(f for f in reversed(by_date) if f.form in ("6-K", "6-K/A", "20-F/A") and f.filed >= annual.filed),
         ]
-    quarter = next((f for f in by_date if f.form in FORM_10Q), None)
-    chosen = [annual, quarter] if quarter else [annual]
+    chosen = [annual, *[f for f in by_date if f.form in FORM_10Q][:1]]
     proxies = [f for f in by_date if f.form in FORM_PROXY]
     floor = min(annual.filed, proxy_floor(as_of or by_date[0].filed))
     chosen.extend([f for f in proxies if f.filed >= floor] or proxies[:1])
@@ -325,22 +324,8 @@ def parse_index(html: str) -> list[tuple[str, str, str]]:
     return rows
 
 
-HEAD_RE = re.compile(
-    r"^\s*(?:PART\s+(I{1,3}|IV)\b[\s.,:\-\u2014\u2013|]*)?ITEM\s*(\d{1,2}[A-C]?)\s*[.:\-\u2014\u2013|]", re.I
-)
-PART_RE = re.compile(r"^\s*PART\s+(I{1,3}|IV)\b", re.I)
-PAGE_REFERENCE = re.compile(r"\bon pages?\s+\d+(?:\s*[-–—]\s*\d+)?\s+of (?:this|the) form\s+\S+\s+for\b", re.I)
-
-
-Q_WORDS = [(word, part) for word, part in FILING_REFERENCE["quarter_heading_parts"]]
-
-
-def _q_part(heading: str, item: str) -> str:
-    """The part of a 10-Q an Item belongs to, read from its heading words; '' when they do not say."""
-    low = heading.lower()
-    return next((part for words, part in Q_WORDS if words in low and f"{part}-{item}" in ITEM_NAMES_10Q), "")
-
-
+HEADINGS = {key: re.compile(pattern, re.I) for key, pattern in FILING_REFERENCE["section_headings"].items()}
+Q_WORDS: list[list[str]] = FILING_REFERENCE["quarter_heading_parts"]
 # A table-of-contents row ends on its page: "Item 7: | MD&A | 30"
 CONTENTS_ENTRY = re.compile(r"\|\s*\d{1,3}\s*\|?\s*$")
 SUBSTANTIAL_ITEM = 400  # characters; longer than any table-of-contents row
@@ -374,15 +359,6 @@ def _filing_order_heads(heads: list[tuple[int, str]], length: int, order: list[s
     return out[::-1]
 
 
-def _longest_per_item(heads: list[tuple[int, str]], length: int) -> dict[str, tuple[int, int]]:
-    """Where each Item's longest stretch starts and its size, for a filing not printed in the form's Item order."""
-    best: dict[str, tuple[int, int]] = {}
-    for (start, key), (end, _) in pairwise([*heads, (length, "")]):
-        if key not in best or end - start > best[key][1]:
-            best[key] = (start, end - start)
-    return best
-
-
 def split_sections(text: str, form: str) -> list[tuple[str, str, str]]:
     """Split 10-K or 10-Q text into (item key, title, text) tuples in filing order."""
     quarterly = form in FORM_10Q
@@ -393,25 +369,28 @@ def split_sections(text: str, form: str) -> list[tuple[str, str, str]]:
     for line in text.splitlines(keepends=True):
         start = offset
         offset += len(line)
-        heading = HEAD_RE.match(line)
+        heading = HEADINGS["item"].match(line)
         if heading is None:
-            if standalone_part := PART_RE.match(line):
+            if standalone_part := HEADINGS["part"].match(line):
                 part = standalone_part[1].upper()
             continue
-        if PAGE_REFERENCE.search(line[heading.end() :]) or CONTENTS_ENTRY.search(line[heading.end() :]):
+        if HEADINGS["page_reference"].search(line[heading.end() :]) or CONTENTS_ENTRY.search(line[heading.end() :]):
             continue
         part, item = (heading[1] or part).upper(), heading[2].upper()
-        key = f"{_q_part(line, item) or part}-{item}" if quarterly else item
+        # The words of a 10-Q heading name the Item's part, when they say; otherwise it is the last part printed.
+        named = (p for words, p in Q_WORDS if words in line.lower() and f"{p}-{item}" in names)
+        key = f"{next(named, part)}-{item}" if quarterly else item
         if key in names:
             heads.append((start, key))
     if not heads:
         return [("full", "Full document", text)]
     starts = _filing_order_heads(heads, len(text), list(names))
-    kept = {key for _, key in starts}
-    for key, (start, size) in _longest_per_item(heads, len(text)).items():
-        # printed out of form order, as in a cross-reference 10-K: add it, keeping the form-order run for the rest
-        if size >= SUBSTANTIAL_ITEM and key not in kept:
-            starts.append((start, key))
+    spans = [(end - start, start, key) for (start, key), (end, _) in pairwise([*heads, (len(text), "")])]
+    for missing in {key for _, key in heads} - {key for _, key in starts}:
+        # printed out of form order, as in a cross-reference 10-K: add its longest stretch to the form-order run
+        size, start, _ = max((span for span in spans if span[2] == missing), key=lambda span: span[0])
+        if size >= SUBSTANTIAL_ITEM:
+            starts.append((start, missing))
     starts.sort()
     out: list[tuple[str, str, str]] = []
     if starts[0][0]:
