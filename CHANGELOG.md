@@ -5,6 +5,9 @@
 ### Changes
 
 - Companies whose income statement prints no operating profit, such as Pfizer, Eli Lilly and Nucor, now get one, worked out line by line from the statement. Their profitability, business and valuation letters no longer stay blank for that reason. Lines that can hold operating costs, such as one called only “other”, can still withhold them, and the report says so.
+- Working capital and depreciation are read from the lines of the filed cash flow statement, once those lines add up to its printed total. More companies get a value per share, such as Microsoft, McDonald's, Procter & Gamble, PayPal and Nucor. Lease and commission costs that a company files under a data tag of its own now offset the payments, as at Kroger and Salesforce.
+- Profit before tax is read from its printed line when the company gives that line an unusual data tag.
+- Preferred shares that are only authorized, with none issued, no longer leave the balance sheet unconfirmed. Neither does a line with an amount only for an older date, or redeemable owners' equity that was last filed as zero.
 - Segment profit no longer stands in for a company's operating profit. Disney's profitability had been graded on it, a B at 18.4% of sales instead of a C at 12.6%.
 - Lease and sales-commission payments no longer count as new capital when operating profit already bears their cost. Values had been too low for companies such as Crocs, whose base case goes from $184 to $189 a share.
 - When one matter decides the leadership letter, the report names it and gives the letter without it.
