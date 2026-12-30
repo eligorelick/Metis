@@ -347,7 +347,9 @@ def primary_observations(
                     investing = caption.rstrip(":") == "total capital expenditures"
                 elif tag == "PaymentsForCapitalImprovements":
                     # The tag alone can describe a narrower purchase such as leasehold improvements.
-                    whole = re.search(r"^capital expenditures:?$|\bproperty\b.*\bequipment\b", caption)
+                    whole = re.search(
+                        r"^(?:capital expenditures:?$|(?!improvements\b).*\bproperty\b.*\bequipment\b)", caption
+                    )
                     if not whole or basis != "us-gaap:" + tag:
                         continue
                 elif (

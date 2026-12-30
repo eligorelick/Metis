@@ -1268,6 +1268,7 @@ def test_cash_generation_sums_separately_filed_investing_lines(
         ("Capital expenditures", "PaymentsForCapitalImprovements", True, True),
         ("Additions to property, equipment and leasehold improvements", "PaymentsForCapitalImprovements", True, True),
         ("Leasehold improvements", "PaymentsForCapitalImprovements", True, False),
+        ("Improvements to property and equipment", "PaymentsForCapitalImprovements", True, False),
         ("Capital expenditures", "PaymentsForCapitalImprovements", False, False),
         ("Capital expenditures", "PaymentsToAcquireIntangibleAssets", True, False),
         ("Equipment", "PaymentsToAcquirePropertyPlantAndEquipment", True, True),

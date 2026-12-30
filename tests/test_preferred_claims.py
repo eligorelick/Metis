@@ -124,23 +124,6 @@ def test_common_stock_printed_by_class_belongs_to_the_equity_that_adds_up():
     assert _filing_groups(raw, 1, "USD", DATE, "")[DATE]["preferred"][0].value == 0
 
 
-def test_other_owners_are_read_from_a_line_with_a_company_tag():
-    """Hewlett Packard Enterprise tags its non-controlling interests itself."""
-    raw = _statement(surplus="Placeholder").replace(b"Other equity", b"Non-controlling interests")
-    raw = raw.replace(b"us-gaap:Placeholder", b"abc:OtherOwnersEquity")
-    assert _filing_groups(raw, 1, "USD", DATE, "")[DATE]["minority_interest"][0].value == 5e6
-
-
-def test_a_small_redeemable_line_does_not_stand_in_for_all_other_owners():
-    """General Motors prints stock awards of its Cruise unit above equity, and its other owners' $3.9 billion below."""
-    awards = "<tr><td>Noncontrolling interest - Cruise stock awards</td><td>{fact}</td></tr>"
-    raw = _statement(surplus="MinorityInterest", before_equity=awards)
-    raw = raw.replace(b"Other equity", b"Noncontrolling interests")
-    raw = raw.replace(b"TemporaryEquityCarryingAmountAttributableToParent", b"RedeemableNoncontrollingInterestEquityCarryingAmount")  # fmt: skip
-    at = _filing_groups(raw, 1, "USD", DATE, "")[DATE]
-    assert "redeemable_minority" in at and "minority_interest" not in at
-
-
 @pytest.mark.parametrize(
     ("label", "tag"),
     [
@@ -199,30 +182,6 @@ def test_a_line_with_an_amount_only_in_an_older_column_does_not_hide_anything(cu
     )
     raw = _statement(extra=context, before_equity=line)
     assert bool(_filing_groups(raw, 1, "USD", DATE, "")[DATE].get("preferred")) is read
-
-
-@pytest.mark.parametrize(
-    ("other", "empty", "borrowed"),
-    [
-        (("Accounts payable", "AccountsPayableCurrent", 10), "Long-term debt, less current maturities", 20),
-        (("Notes payable to banks", "NotesPayable", 10), "Long-term debt, less current maturities", 30),
-        # A line of the liabilities was not read.
-        (("Accounts payable", "AccountsPayableCurrent", 5), "Long-term debt, less current maturities", None),
-        # No long-term line is printed as empty, so the other liability may be the rest of the debt.
-        (("Exchangeable securities, net", "OtherLiabilitiesNoncurrent", 10), "Short-term borrowings", None),
-    ],
-)
-def test_debt_that_is_all_due_within_a_year_needs_an_empty_long_term_line(other, empty, borrowed):
-    """Rite Aid moved all its debt into current maturities in 2023 and printed a dash for long-term debt."""
-    lines = [
-        ("Current maturities of long-term debt", "LongTermDebtCurrent", 20),
-        other,
-        ("Total liabilities", "Liabilities", 30),
-    ]
-    source = dict(id="sources/sec/balance.txt", period=DATE, filed="2026-02-01", accession="0000000001-26-000001")
-    raw = _statement(liabilities=lines, before_equity=f"<tr><td>{empty}</td><td>—</td></tr>")
-    found = {r["metric"]: r for r in _statement_claims(raw, source, 1, "USD", False, "")}
-    assert found.get("statement_debt", {}).get("number") == (borrowed and borrowed * 1e6)
 
 
 def test_dimensioned_payables_do_not_block_equity_or_masquerade_as_debt():

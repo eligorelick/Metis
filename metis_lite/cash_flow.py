@@ -13,18 +13,19 @@ from .xbrl_facts import TAGS, WORKED_OUT
 DEPRECIATION, CAPITAL = "depreciation_amortization", "working_capital_investment"
 _CASH = "us-gaap:NetCashProvidedByUsedInOperatingActivities"
 _TOTALS = (_CASH + "ContinuingOperations", _CASH)  # discontinued operations stay out where the filing separates them
-_HEADING = re.compile(r"\bchanges? in\b|\bworking capital\b", re.I)
+_HEADING = re.compile(r"^(?!.*\bfair value\b)(?:.*\bchanges? in\b|working capital\b)", re.I)
 _SUBTOTAL = re.compile(r"\btotal\b|adjust|net cash|\bchanges? in\b", re.I)
 _CHANGE = re.compile(r"IncreaseDecrease", re.I)
 _NOT_CAPITAL = re.compile(r"Deferred(?:Income)?Tax|DiscontinuedOperation", re.I)
 _DEPRECIATION = re.compile(r"Depreciation|AmortizationOf\w*IntangibleAssets|IntangibleAssetsAmortization|:AdjustmentForAmortization")  # fmt: skip
 _FIRST_CHOICE = "us-gaap:" + TAGS[DEPRECIATION][0]  # no other filed row replaces an amount with this tag
-_DEPRECIATION_LABEL = re.compile(r"^depreciation(?: and amortization)?$|\bamortization of (?:(?:acquired|other|purchased) )?intangible", re.I)  # fmt: skip
+_DEPRECIATION_LABEL = re.compile(r"^depreciation(?: expense| and amortization| of property\b.*)?$|\bamortization of (?:(?:acquired|other|purchased) )?intangible", re.I)  # fmt: skip
 # A line that also holds impairments, or is about investments or things rented out, whose purchases stand apart.
 _MIXED = re.compile(r"impairment|lease|unrealized|vehicle", re.I)
 # A lease, commission or bad-debt cost is in operating profit already, so it offsets its share of the changes.
 _LEASE_COST = re.compile(r":(?:OperatingLeaseRightOfUseAssetAmortizationExpense|OperatingLease(?:Cost|Expense))$")
-_OTHER_COST = re.compile(r":(?:CapitalizedContractCostAmortization|AmortizationOfDeferredSalesCommissions|ProvisionForDoubtfulAccounts)$")  # fmt: skip
+_OTHER_COST = re.compile(r":(?:CapitalizedContractCostAmortization|AmortizationOfDeferredSalesCommissions)$")
+_BAD_DEBT = "us-gaap:ProvisionForDoubtfulAccounts"
 _LEASE_PAYMENT = re.compile(r"\blease payments?\b", re.I)
 OTHER_SHARE = 0.25  # lines under the heading that are not tagged as changes can be this share of those that are
 
@@ -82,7 +83,9 @@ def _capital(lines: list[Line], heading: int | None) -> list[Line]:
         if (heading is None or line[0] > heading) and not _NOT_CAPITAL.search(line[2]["definition"])
     ]
     changes = [line for line in under if _CHANGE.search(line[2]["definition"])]
-    costs = [line for line in lines if _OTHER_COST.search(line[2]["definition"])]
+    receivables = any("receivable" in (label + fact["definition"]).lower() for _, label, fact in changes)
+    costs = [line for line in lines if _OTHER_COST.search(line[2]["definition"])
+             or receivables and line[2]["definition"] == _BAD_DEBT]  # fmt: skip
     leases = [line for line in lines if _LEASE_COST.search(line[2]["definition"])]
     others = [line for line in under if line not in [*changes, *costs, *leases]]
     if heading is None:

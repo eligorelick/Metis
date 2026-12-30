@@ -28,7 +28,6 @@ NONCURRENT_MARKETABLE_TAGS = set(FILING_CONCEPTS["noncurrent_marketable_tags"])
 _INVESTMENT_TAGS = set(FILING_CONCEPTS["investment_tags"])
 _PREFERRED_TAGS = set(FILING_CONCEPTS["preferred_tags"])
 _PREFERRED_LINE = re.compile(FILING_CONCEPTS["patterns"]["preferred_line"], re.I)
-_OTHER_OWNERS = re.compile(r"non-?controlling interests?\b", re.I)
 
 
 FilingInput = bytes | InlineFiling
@@ -289,8 +288,6 @@ def _drop_printed_totals(at: Components) -> None:
 
 _PRESENTATION = "BalanceSheetPresentationZero"
 _DISPLAYED_ZERO = "DisplayedPreferredStockZero"
-# A line for long-term debt that prints a dash in its first column.
-_EMPTY_LONG_TERM_DEBT = re.compile(r"(?=\D*\b(?:borrowings?|debt|loans|notes)\b)\D*\b(?:long-term|non-?current|less (?:the )?current|net of current)\b\D*\s[-–—](?:\s|$)", re.I)  # fmt: skip
 _LEASE_ZERO = "FinanceLeaseTaggingZero"
 _FINANCE_LEASE = re.compile(r"(?!.*(?:Debt|TextBlock|BusinessCombination)).*(?:FinanceLease|CapitalLease)", re.I)
 _OPERATING_LEASE = {"OperatingLeaseLiability", "OperatingLeaseLiabilityCurrent", "OperatingLeaseLiabilityNoncurrent"}
@@ -458,18 +455,12 @@ def _presentation_claims(
     claims = {}
     if parent_only and not any(_ZERO_TAGS[_MINORITY].search(tag) for tag in tags):
         claims[_MINORITY] = presentation_zero
-    elif len(named := [f for f in operands if _OTHER_OWNERS.match(f.row)]) == 1 and not named[0].us_gaap:
-        claims[_MINORITY] = named[0]  # filed under a tag of the company's own
     preferred_disclosed = any(_ZERO_TAGS["preferred"].search(tag) for tag in preferred_tags)
     if not preferred_disclosed and not _ZERO_LINES["preferred"].search(labels):
         claims["preferred"] = presentation_zero
     if not liabilities:
         return claims
     roles = [(f, classify(f.row.partition(" | ")[0], f.tag, "noncurrent")) for f in liabilities]
-    read = {role for _, role in roles}
-    printed = (" ".join(map(_text, tr)) for tr in table)
-    if "maturity" in read and "noncurrent" not in read and any(map(_EMPTY_LONG_TERM_DEBT.match, printed)):
-        claims["noncurrent"] = presentation_zero  # all of it is due within a year
     lease_tags = {f.tag for f, role in roles if "lease liability" in f.row.lower() and not role}
     tagged = [f for f in index.values() if f.date == end and _borrowing_tag(f.tag) and f.tag not in lease_tags
               and not any("LettersOfCredit" in member for _, member in f.dimensions)]  # fmt: skip

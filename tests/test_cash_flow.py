@@ -15,6 +15,7 @@ RECEIVABLES, INVENTORIES, PAYABLES = (
     f"IncreaseDecreaseIn{name}" for name in ("AccountsReceivable", "Inventories", "AccountsPayable")
 )
 DEPRECIATION, CAPITAL, PRETAX = "depreciation_amortization", "working_capital_investment", "pretax_income"
+LEASE, COMMISSION = "OperatingLeaseRightOfUseAssetAmortizationExpense", "CapitalizedContractCostAmortization"
 
 
 @pytest.fixture(autouse=True)
@@ -107,7 +108,10 @@ PLAIN = [("Depreciation and amortization", "DepreciationAndAmortization", 50)]
         # MasTec tags its amortization line as a cost of sales.
         ([("Depreciation", "Depreciation", 434),
           ("Amortization of intangible assets", "CostOfGoodsAndServicesSoldAmortization", 169)], [603]),
-        ([("Depreciation", "x:WearOfPlant", 60), ("Amortization", "AmortizationOfIntangibleAssets", 10)], [70]),
+        # Kyndryl prints a lease cost that is called depreciation; it stands apart.
+        ([("Depreciation", "Depreciation", 60), ("Depreciation of right-of-use assets", LEASE, 30),
+          ("Amortization", "AmortizationOfIntangibleAssets", 10)], [70]),
+        ([("Depreciation of property and equipment", "x:WearOfPlant", 60), ("Amortization", "AmortizationOfIntangibleAssets", 10)], [70]),
         ([*PLAIN, ("Unrealized depreciation of investments", "x:UnrealizedDepreciationOfInvestments", 500)], [50]),
     ],
 )  # fmt: skip
@@ -169,7 +173,7 @@ def test_a_statement_without_a_heading_is_read_by_its_tags(tmp_path):
 
 def test_a_row_of_dashes_is_not_the_heading(tmp_path):
     rows = [*PLAIN, ("Stock pay", "ShareBasedCompensation", 9)]
-    dashes = "</td></tr><tr><td>Change in fair value of contingent consideration</td><td>—</td></tr><tr><td>"
+    dashes = "</td></tr><tr><td>Change in accounting method</td><td>—</td></tr><tr><td>"
     items, sources = cash_statement(tmp_path, [], [*rows, *CHANGES], heading=dashes)
     assert amounts(items, sources, CAPITAL) == [25]
 
@@ -192,7 +196,7 @@ def test_a_change_under_a_company_tag_counts_without_a_heading(tmp_path):
     """Arthur J. Gallagher tags one of its changes itself, and no heading stands above them."""
     accrued = "x:NetChangeInAccruedCompensation"
     above = [*PLAIN, ("Change in fair value of warrants", "x:WarrantChange", 8), CHANGES[0],
-             ("Net change in accrued compensation", accrued, 12), ("Stock pay", "ShareBasedCompensation", 6), *CHANGES[1:]]  # fmt: skip
+             ("Change in fair value of notes", "x:NoteChange", 3), ("Net change in accrued compensation", accrued, 12), ("Stock pay", "ShareBasedCompensation", 6), *CHANGES[1:]]  # fmt: skip
     items, sources = cash_statement(tmp_path, above, heading="")
     assert amounts(items, sources, CAPITAL) == [13]
 
@@ -210,6 +214,21 @@ def test_the_heading_can_be_worded_in_other_ways(tmp_path, heading):
         tmp_path, [("Other", "IncreaseDecreaseInOther", 9), *PLAIN], CHANGES, heading=heading
     )
     assert amounts(items, sources, CAPITAL) == [25]
+
+
+def test_a_heading_about_other_items_does_not_start_the_changes(tmp_path):
+    above = [("Items not requiring working capital:</td></tr><tr><td>Write-offs", "x:WriteOffs", 900), *PLAIN]
+    items, sources = cash_statement(tmp_path, above, CHANGES)
+    assert amounts(items, sources, CAPITAL) == [25]
+
+
+@pytest.mark.parametrize(("line", "expected"), [("Trade receivables", 50), ("Prepaid expenses", 530)])
+def test_bad_debts_offset_only_receivables(tmp_path, line, expected):
+    """Customers who never pay are a cost, not new receivables. A lender's receivables stand elsewhere."""
+    above = [*PLAIN, ("Provision for credit losses", "ProvisionForDoubtfulAccounts", 480)]
+    changes = [(line, "IncreaseDecreaseInOtherOperatingAssets", -500), CHANGES[1]]
+    items, sources = cash_statement(tmp_path, above, changes)
+    assert amounts(items, sources, CAPITAL) == [expected]
 
 
 @pytest.mark.parametrize("case", ["does not add up", "untagged line"])
@@ -237,15 +256,11 @@ def test_only_continuing_operations_count_where_the_statement_separates_them(tmp
     assert amounts(items, sources, CAPITAL) == [25]
 
 
-LEASE, COMMISSION = "OperatingLeaseRightOfUseAssetAmortizationExpense", "CapitalizedContractCostAmortization"
-
-
 @pytest.mark.parametrize(
     ("tag", "beside", "in_note", "expected"),
     [
         (LEASE, "", False, 50),  # operating profit already bears 480 of the 500 paid
         (COMMISSION, "", False, 50),
-        ("ProvisionForDoubtfulAccounts", "", False, 50),  # customers who never pay are a cost, not new receivables
         (LEASE, "", True, 530),  # a cost told only in a note is no part of the column
         ("OperatingLeaseCost", "Impairment of leases", False, 50),
         ("OperatingLeaseCost", "Lease payments", False, 530),  # Yellow and Goodyear print the payment beside its cost
