@@ -288,6 +288,7 @@ def _drop_printed_totals(at: Components) -> None:
 
 _PRESENTATION = "BalanceSheetPresentationZero"
 _DISPLAYED_ZERO = "DisplayedPreferredStockZero"
+_EMPTY_LONG_TERM_DEBT = re.compile(r"(?:long-term|non-?current) (?:borrowings|debt)(?:,? (?:excluding|less|net)\b[^|]*)? \| (?:\$ \| )?[-–—](?: \||$)", re.I)  # fmt: skip
 _LEASE_ZERO = "FinanceLeaseTaggingZero"
 _FINANCE_LEASE = re.compile(r"(?!.*(?:Debt|TextBlock|BusinessCombination)).*(?:FinanceLease|CapitalLease)", re.I)
 _OPERATING_LEASE = {"OperatingLeaseLiability", "OperatingLeaseLiabilityCurrent", "OperatingLeaseLiabilityNoncurrent"}
@@ -461,6 +462,11 @@ def _presentation_claims(
     if not liabilities:
         return claims
     roles = [(f, classify(f.row.partition(" | ")[0], f.tag, "noncurrent")) for f in liabilities]
+    known = all(
+        role or f.us_gaap and "Compromise" not in f.tag or re.search(r"(?<!on)Current$", f.tag) for f, role in roles
+    )
+    if known and "noncurrent" not in {role for _, role in roles} and any(_EMPTY_LONG_TERM_DEBT.match(_row_text(tr)) for tr in table):  # fmt: skip
+        claims["noncurrent"] = presentation_zero  # the line for long-term debt prints a dash
     lease_tags = {f.tag for f, role in roles if "lease liability" in f.row.lower() and not role}
     tagged = [f for f in index.values() if f.date == end and _borrowing_tag(f.tag) and f.tag not in lease_tags
               and not any("LettersOfCredit" in member for _, member in f.dimensions)]  # fmt: skip

@@ -35,9 +35,7 @@ Line = tuple[int, str, Fact]  # the row number, the printed label, and the amoun
 
 
 def _row(row: ET.Element, facts: Mapping[meaning.FactKey, Fact]) -> tuple[str, dict[Period, Fact]]:
-    """Return a statement row's label and its amount for each period: money paid out is printed in brackets.
-
-    A row that prints only dashes is no heading, so it has no label."""
+    """Return a row's label and its amount for each period. Brackets mean paid out. A row of dashes has no label."""
     label, before, dashed = "", "", False
     amounts: dict[Period, Fact] = {}
     for cell in row:

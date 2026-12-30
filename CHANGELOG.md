@@ -8,6 +8,7 @@
 - Working capital and depreciation are read from the lines of the filed cash flow statement, once those lines add up to its printed total. More companies get a value per share, such as Microsoft, McDonald's, Procter & Gamble, PayPal and Nucor. Lease and commission costs now offset payments that a company files under a data tag of its own, as at Kroger and Salesforce, and bad debts offset the receivables they belong to.
 - Assets obtained through finance leases count as capital spending in the forecast. Leaving them out made the values of heavy users of such leases too high, such as Microsoft.
 - The value per share is withheld when the bull value would be more than five times the base value. Chevron's cases ran from $36 to $865 a share after one spring of high oil prices.
+- Debt that a company reclassified as due within a year, as Rite Aid did before its bankruptcy, is read in full.
 - More balance sheets and share counts can be confirmed: common stock printed by class, and a share class that ended years ago, as at GoDaddy.
 - Companies that report in their own currency and translate the latest year into U.S. dollars, as JD.com does, get their filed figures and fundamentals grades. Before, such a report found no usable figures.
 - Profit before tax is read from its printed line when the company gives that line an unusual data tag.
