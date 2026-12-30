@@ -54,6 +54,7 @@
     "statement_preferred": "Preferred carrying equity from the balance sheet",
     "statement_interest": "Interest expense from the income statement",
     "statement_cash_interest": "Cash paid for interest, net of capitalized interest",
+    "finance_lease_additions": "Assets obtained through finance leases",
     "finance_lease_total": "Finance lease liabilities",
     "operating_lease_total": "Operating lease liabilities",
     "finance_lease_current": "Current finance lease liabilities",

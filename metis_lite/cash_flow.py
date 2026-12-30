@@ -13,17 +13,17 @@ from .xbrl_facts import TAGS, WORKED_OUT
 DEPRECIATION, CAPITAL = "depreciation_amortization", "working_capital_investment"
 _CASH = "us-gaap:NetCashProvidedByUsedInOperatingActivities"
 _TOTALS = (_CASH + "ContinuingOperations", _CASH)  # discontinued operations stay out where the filing separates them
-_HEADING = re.compile(r"\bchanges? in\b", re.I)
+_HEADING = re.compile(r"\bchanges? in\b|\bworking capital\b", re.I)
 _SUBTOTAL = re.compile(r"\btotal\b|adjust|net cash|\bchanges? in\b", re.I)
 _CHANGE = re.compile(r"IncreaseDecrease", re.I)
 _NOT_CAPITAL = re.compile(r"Deferred(?:Income)?Tax|DiscontinuedOperation", re.I)
 _DEPRECIATION = re.compile(r"Depreciation|AmortizationOf\w*IntangibleAssets|IntangibleAssetsAmortization|:AdjustmentForAmortization")  # fmt: skip
-_COMPLETE = {"us-gaap:" + tag for tag in TAGS[DEPRECIATION] if tag != "Depreciation"}
+_FIRST_CHOICE = "us-gaap:" + TAGS[DEPRECIATION][0]  # no other filed row replaces an amount with this tag
 # A line that also holds impairments, or is about things rented out, whose purchases stand apart from capital spending.
 _MIXED = re.compile(r"impairment|lease|vehicle", re.I)
-# A lease or commission cost is in operating profit already, so it offsets the payment among the changes.
+# A lease, commission or bad-debt cost is in operating profit already, so it offsets its share of the changes.
 _LEASE_COST = re.compile(r":(?:OperatingLeaseRightOfUseAssetAmortizationExpense|OperatingLease(?:Cost|Expense))$")
-_CONTRACT_COST = re.compile(r":(?:CapitalizedContractCostAmortization|AmortizationOfDeferredSalesCommissions)$")
+_OTHER_COST = re.compile(r":(?:CapitalizedContractCostAmortization|AmortizationOfDeferredSalesCommissions|ProvisionForDoubtfulAccounts)$")  # fmt: skip
 _LEASE_PAYMENT = re.compile(r"\blease payments?\b", re.I)
 OTHER_SHARE = 0.25  # lines under the heading that are not tagged as changes can be this share of those that are
 
@@ -52,7 +52,7 @@ def _row(row: ET.Element, facts: Mapping[meaning.FactKey, Fact]) -> tuple[str, d
 
 def _adds_up(lines: list[Line], total: float) -> list[Line] | None:
     """Return the lines from the opening profit down that add up to the total. The profit is among the first five."""
-    unit = max((10.0 ** (f["exponent"] - len(f["printed"].partition(".")[2])) for *_, f in lines), default=1.0)
+    unit = max((meaning.last_digit(f) for *_, f in lines), default=1.0)
 
     def near(amount: float, parts: list[Line]) -> bool:
         """Allow for the rounding of each printed line."""
@@ -70,16 +70,19 @@ def _adds_up(lines: list[Line], total: float) -> list[Line] | None:
 def _capital(lines: list[Line], heading: int | None) -> list[Line]:
     """Return the changes in operating capital, with the costs that offset payments among them.
 
-    They stand under the "Changes in" heading. A statement without one is read by its tags alone."""
+    They stand under the "Changes in" heading. A statement without one is read by its tags, and by the words
+    "change in" on any other line among those."""
     under = [
         line
         for line in lines
         if (heading is None or line[0] > heading) and not _NOT_CAPITAL.search(line[2]["definition"])
     ]
     changes = [line for line in under if _CHANGE.search(line[2]["definition"])]
-    costs = [line for line in lines if _CONTRACT_COST.search(line[2]["definition"])]
+    costs = [line for line in lines if _OTHER_COST.search(line[2]["definition"])]
     leases = [line for line in lines if _LEASE_COST.search(line[2]["definition"])]
-    others = [line for line in under if heading is not None and line not in [*changes, *costs, *leases]]
+    others = [line for line in under if line not in [*changes, *costs, *leases]]
+    if heading is None:
+        others = [x for x in others if changes and changes[0][0] < x[0] < changes[-1][0] and _HEADING.search(x[1])]
     if sum(abs(f["signed"]) for *_, f in others) > OTHER_SHARE * sum(abs(f["signed"]) for *_, f in changes):
         return []
     counted = [*changes, *others]
@@ -89,15 +92,15 @@ def _capital(lines: list[Line], heading: int | None) -> list[Line]:
 
 
 def _depreciation(lines: list[Line]) -> list[Line]:
-    """Return every depreciation and amortization line, or none when one of them holds more than that."""
+    """Return every depreciation and amortization line, or none when one holds more than that or is filed as such."""
     found = [line for line in lines if _DEPRECIATION.search(line[2]["definition"]) and line[2]["signed"] > 0]
     if any(_MIXED.search(line[1] + line[2]["definition"]) for line in found):
         return []
     if len(found) == 1 and not found[0][2]["dimensions"]:
         _, label, fact = found[0]
         only_depreciation = fact["definition"] == "us-gaap:Depreciation" and "amorti" not in label.lower()
-        if only_depreciation or fact["definition"] in _COMPLETE:
-            return []  # the filed row says it all; amortization in a note is checked where that row is read
+        if only_depreciation or fact["definition"] == _FIRST_CHOICE:
+            return []  # the filed row is used; amortization in a note is checked where that row is read
     return found
 
 

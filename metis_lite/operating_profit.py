@@ -84,7 +84,7 @@ def _below(lines: list[Line], tags: list[set[str]], tax: int) -> dict[Period, li
     total = max(sold, key=lambda i: (max(f["signed"] for f in lines[i][1].values()), i))
     pretax = before_tax[-1]
     periods = [period for period in pretax[1] if period in lines[total][1]]
-    unit = min(10.0 ** (f["exponent"] - len(f["printed"].partition(".")[2])) for _, row in lines[total:tax] for f in row.values())  # fmt: skip
+    unit = min(meaning.last_digit(f) for _, row in lines[total:tax] for f in row.values())
     sales = _amounts(lines[total], periods)
     middle = lines[total + 1 : lines.index(pretax)]
     costs = _cost_lines(middle, sales, periods, unit)
@@ -142,7 +142,7 @@ def read(filing: meaning.InlineFiling, lender: bool = False) -> dict[str, Any] |
 def pretax(filing: meaning.InlineFiling) -> list[dict[str, Any]]:
     """Read profit before tax from its printed line when the company tags that line as something else.
 
-    The line less the tax has to give a profit printed below it."""
+    The line less the tax has to give a profit printed below it, within the rounding of those lines."""
     rows: dict[Period, dict[str, Any]] = {}
     statements = list(_statements(filing))
     if any(row & _PRETAX for _, tags, _ in statements for row in tags):
@@ -151,7 +151,9 @@ def pretax(filing: meaning.InlineFiling) -> list[dict[str, Any]]:
         printed = [line for line in lines[:tax] if _BEFORE_TAX.search(line[0])]
         for period, fact in printed[-1][1].items() if printed else ():
             after = [line[1][period]["signed"] for line in lines[tax:] if period in line[1]]
-            if fact["dimensions"] or period not in lines[tax][1] or fact["signed"] - after[0] not in after[1:]:
+            if fact["dimensions"] or period not in lines[tax][1]:
+                continue
+            if not any(_near([fact["signed"] - after[0]], [left], meaning.last_digit(fact)) for left in after[1:]):
                 continue
             rows.setdefault(period, dict(tag=xbrl_facts.WORKED_OUT["pretax_income"], start=period[0], end=period[1],
                                          val=fact["signed"], unit=fact["unit"], formula=PRINTED_PRETAX,

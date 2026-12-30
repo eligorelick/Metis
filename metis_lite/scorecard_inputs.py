@@ -95,6 +95,9 @@ def with_spending_totals(figures: list[Row]) -> list[Row]:
     """Give history and reinvestment the same spending lines, preserving every contributing figure ID."""
     out = []
     periods: dict[tuple[str, str], list[Row]] = {}
+    owed = {row["metric"] for row in figures if row["metric"].startswith("finance_lease_") and row["value"]}
+    if owed == {"finance_lease_additions"}:  # no such lease is owed, so the tag was put on operating leases
+        figures = [row for row in figures if row["metric"] not in owed]
     for row in figures:
         if row["metric"] != "capital_expenditures":
             out.append(row)

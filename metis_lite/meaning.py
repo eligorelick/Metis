@@ -16,6 +16,11 @@ EPS_TAGS = ("NetIncomeLoss", "WeightedAverageNumberOfSharesOutstandingBasic", "E
 _EPS_TAGS = {f"us-gaap:{tag}" for tag in EPS_TAGS}
 
 
+def last_digit(fact: dict[str, Any]) -> float:
+    """Return what one unit of the last printed digit is worth."""
+    return 10.0 ** (fact["exponent"] - len(fact["printed"].partition(".")[2]))
+
+
 def cell_text(element: ET.Element) -> str:
     """Return the visible filing text of a cell or row with normalized whitespace."""
     return " ".join("".join(element.itertext()).replace("\u200b", "").split())

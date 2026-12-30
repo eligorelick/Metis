@@ -345,6 +345,8 @@ def test_cases_out_of_bear_to_bull_order_leave_the_valuation_unavailable(monkeyp
         # Chevron, 2026-12-24: one spring of high oil prices and no net new capital gave $36, $99 and $865 a share.
         ((-7.0, 1.0, 20.0), (5.0, 6.0, 14.0), 0.0, "wide_cases"),
         ((-7.0, 1.0, 8.0), (5.0, 6.0, 14.0), 0.0, ""),
+        # Air Products, 2026-12-30: two years of write-offs gave a base value of $0 beside a bull value of $331.
+        ((-7.0, 1.0, 8.0), (-3.0, 0.1, 14.0), 0.0, "wide_cases"),
     ],
 )
 def test_a_spending_boom_that_would_never_pay_off_leaves_the_valuation_unavailable(
@@ -363,11 +365,11 @@ def test_a_spending_boom_that_would_never_pay_off_leaves_the_valuation_unavailab
     opening = opening_model(ends, 1242.0, margins[-1] / 100)
     if reason == "OUT_OF_ORDER":
         opening.opening.bridge["value"] = 5000.0
+    elif margins[0] < 0:
+        opening.opening.bridge["value"] = -200.0
     result = scenario_model.build(opening, {"ticker": "EX", "as_of": ends[-1]}, rate)
-    if reason == "wide_cases":
-        assert result["problems"][0].startswith("The bull value would be ") and len(result["problems"]) == 1
-    else:
-        assert result["problems"] == ([getattr(scenario_model, reason)] if reason else [])
+    stated = scenario_model.NOTES.get(reason) or getattr(scenario_model, reason, "")
+    assert result["problems"] == ([stated] if reason else [])
     assert bool(result["scenarios"]) == (not reason)
 
 

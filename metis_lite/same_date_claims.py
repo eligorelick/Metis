@@ -28,6 +28,7 @@ NONCURRENT_MARKETABLE_TAGS = set(FILING_CONCEPTS["noncurrent_marketable_tags"])
 _INVESTMENT_TAGS = set(FILING_CONCEPTS["investment_tags"])
 _PREFERRED_TAGS = set(FILING_CONCEPTS["preferred_tags"])
 _PREFERRED_LINE = re.compile(FILING_CONCEPTS["patterns"]["preferred_line"], re.I)
+_OTHER_OWNERS = re.compile(r"non-?controlling interests?\b", re.I)
 
 
 FilingInput = bytes | InlineFiling
@@ -354,7 +355,7 @@ def _equity_column(
         cells = list(tr)[1:]
         read = [list(meaning.row_facts(cell, index)) for cell in cells]
         dated = [f for found in read for f in found if f.date == end]
-        facts = [f for f in dated if not f.dimensions or f.tag == "CommonStockValue" and in_equity]
+        facts = [f for f in dated if not f.dimensions or f.tag == "CommonStockValue" and "Assets" in at]
         if not facts:
             detail = "Assets" in at and "Liabilities" not in at and not in_equity
             if dated and detail and all(f.us_gaap for f in dated):
@@ -455,6 +456,8 @@ def _presentation_claims(
     claims = {}
     if parent_only and not any(_ZERO_TAGS[_MINORITY].search(tag) for tag in tags):
         claims[_MINORITY] = presentation_zero
+    elif named := next((f for f in operands if _OTHER_OWNERS.match(f.row)), None):
+        claims[_MINORITY] = named  # filed under a tag of the company's own
     preferred_disclosed = any(_ZERO_TAGS["preferred"].search(tag) for tag in preferred_tags)
     if not preferred_disclosed and not _ZERO_LINES["preferred"].search(labels):
         claims["preferred"] = presentation_zero

@@ -114,6 +114,10 @@ def test_cover_listings_distinguish_common_class_from_preferred_and_debt():
     assert not listing_match("ABC", {"A"}, listing)
     assert not listing_match("ABC-P", {"A", "B"}, listing)
     assert not listing_match("ABCD", {"A", "B"}, listing)
+    # Air Products and GoDaddy list one stock, called class A, and count all common shares together.
+    assert listing_match("ABC", {"common"}, listing) and listing_match("ABC", set(), listing)
+    second = [*listing, dict(listing[0], symbol="ABD", security_class="C")]
+    assert not listing_match("ABC", {"common"}, second)
 
 
 def test_direct_balance_and_later_cover_are_distinct_chemed_observations():

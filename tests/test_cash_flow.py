@@ -111,6 +111,14 @@ def test_depreciation_is_every_such_line_of_a_statement_that_adds_up(tmp_path, l
     assert amounts(items, sources, DEPRECIATION) == expected
 
 
+def test_part_of_depreciation_filed_elsewhere_does_not_replace_the_statement_line(tmp_path):
+    """McDonald's files the 447 inside its overhead costs under the tag Métis tries first, beside 2,097 in all."""
+    part = cash_cell("Depreciation and amortization", "DepreciationDepletionAndAmortization", 447)
+    line = ("Depreciation and amortization", "DepreciationAndAmortization", 2097)
+    items, sources = cash_statement(tmp_path, [line], CHANGES, notes=part)
+    assert amounts(items, sources, DEPRECIATION) == [2097]
+
+
 def test_amortization_in_a_note_leaves_depreciation_alone_incomplete(tmp_path):
     note = cash_cell("Amortization expense", "AmortizationOfIntangibleAssets", 110)
     items, sources = cash_statement(tmp_path, [("Depreciation", "Depreciation", 1237)], CHANGES, notes=note)
@@ -154,8 +162,22 @@ def test_a_statement_without_a_heading_is_read_by_its_tags(tmp_path):
     assert amounts(items, sources, CAPITAL) == [25]
 
 
+def test_a_change_under_a_company_tag_counts_without_a_heading(tmp_path):
+    """Arthur J. Gallagher tags one of its changes itself, and no heading stands above them."""
+    accrued = "x:NetChangeInAccruedCompensation"
+    above = [*PLAIN, ("Change in fair value of warrants", "x:WarrantChange", 8), CHANGES[0],
+             ("Net change in accrued compensation", accrued, 12), ("Stock pay", "ShareBasedCompensation", 6), *CHANGES[1:]]  # fmt: skip
+    items, sources = cash_statement(tmp_path, above, heading="")
+    assert amounts(items, sources, CAPITAL) == [13]
+
+
 @pytest.mark.parametrize(
-    "heading", ["Change in operating assets and liabilities, net:", "Other changes in assets:\u200b"]
+    "heading",
+    [
+        "Change in operating assets and liabilities, net:",
+        "Other changes in assets:\u200b",
+        "Working capital that provided (used) cash:",
+    ],
 )
 def test_the_heading_can_be_worded_in_other_ways(tmp_path, heading):
     items, sources = cash_statement(
@@ -201,6 +223,7 @@ LEASE, COMMISSION = "OperatingLeaseRightOfUseAssetAmortizationExpense", "Capital
     [
         (LEASE, "", False, 50),  # operating profit already bears 480 of the 500 paid
         (COMMISSION, "", False, 50),
+        ("ProvisionForDoubtfulAccounts", "", False, 50),  # customers who never pay are a cost, not new receivables
         (LEASE, "", True, 530),  # a cost told only in a note is no part of the column
         ("OperatingLeaseCost", "Impairment of leases", False, 50),
         ("OperatingLeaseCost", "Lease payments", False, 530),  # Yellow and Goodyear print the payment beside its cost
@@ -270,6 +293,7 @@ def _income_statement(pretax_tag, *, tax=300, profit=700, label="Earnings before
     [
         (_income_statement("mcd:IncomeBeforeProvisionForIncomeTaxes"), [1000]),
         (_income_statement("IncomeLossIncludingPortionAttributableToNoncontrollingInterest"), [1000]),
+        (_income_statement("x:Profit", profit=701), [1000]),  # rounding, as in McDonald's 2024 report
         (_income_statement("x:Profit", profit=650), []),  # the tax does not lead from this line to the profit
         (_income_statement("x:Profit", label="Earnings of joint ventures"), []),
     ],

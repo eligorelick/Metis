@@ -177,13 +177,17 @@ def _new_capital(
     if not (rows := _compatible(flow, *metrics)[1:]):
         return []
     spending, depreciation, filed = (row["value"] for row in rows)
+    # The forecast deducts the debt of these leases, and depreciation covers the assets, so the assets count as bought.
+    leased = _compatible(flow, "revenue", "finance_lease_additions")[1:]
+    bought = abs(spending) + sum(abs(row["value"]) for row in leased)
     # Capital released in one year is no recurring source of cash, so it counts as none.
     build = filed if change is None else change
     if added and added > 0:  # added sales can't need more: the rest is another payment, such as a tax deposit
         build = min(build, added)
-    net = max(abs(spending) - abs(depreciation) + build, 0.0)
-    formula = "cash capex - depreciation + increase in operating capital, not below zero"
-    return [_observation(net, rows, formula, end)]
+    net = max(bought - abs(depreciation) + build, 0.0)
+    formula = "cash capex" + " + assets obtained through finance leases" * bool(leased)
+    formula += " - depreciation + increase in operating capital, not below zero"
+    return [_observation(net, [*rows, *leased], formula, end)]
 
 
 def since_fiscal_year(parts: list[Row], figures: list[Row]) -> History:

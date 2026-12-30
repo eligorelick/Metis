@@ -115,6 +115,22 @@ def test_employee_trust_is_contra_equity_but_other_equity_can_include_minorities
     assert "minority_interest" not in other
 
 
+def test_common_stock_printed_by_class_belongs_to_the_equity_that_adds_up():
+    """Globus Medical prints class A and class B stock, and no preferred stock line above them."""
+    classes = _statement().replace(b"UnitAxis", b"ClassAxis")
+    line = classes.partition(b"<tr><td>Common stock</td>")[2].partition(b"</tr>")[0]
+    raw = classes.replace(line, line.replace(b'contextRef="parent"', b'contextRef="segment"'))
+    assert raw != classes
+    assert _filing_groups(raw, 1, "USD", DATE, "")[DATE]["preferred"][0].value == 0
+
+
+def test_other_owners_are_read_from_a_line_with_a_company_tag():
+    """Hewlett Packard Enterprise tags its non-controlling interests itself."""
+    raw = _statement(surplus="Placeholder").replace(b"Other equity", b"Non-controlling interests")
+    raw = raw.replace(b"us-gaap:Placeholder", b"abc:OtherOwnersEquity")
+    assert _filing_groups(raw, 1, "USD", DATE, "")[DATE]["minority_interest"][0].value == 5e6
+
+
 @pytest.mark.parametrize(
     ("label", "tag"),
     [

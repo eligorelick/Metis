@@ -103,6 +103,9 @@
     "working_capital_investment": [
       "IncreaseDecreaseInOperatingCapital"
     ],
+    "finance_lease_additions": [
+      "RightOfUseAssetObtainedInExchangeForFinanceLeaseLiability"
+    ],
     "common_income": [
       "NetIncomeLossAvailableToCommonStockholdersBasic"
     ],
@@ -266,7 +269,8 @@
       "capital_expenditures"
     ],
     "general_extra": [
-      "working_capital_investment"
+      "working_capital_investment",
+      "finance_lease_additions"
     ],
     "additional_annual": [
       "cash_taxes",

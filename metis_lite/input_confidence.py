@@ -516,7 +516,9 @@ def valuation_share_restriction(figures: list[Row]) -> str:
 def valuation_share_counts(figures: list[Row], anchor: str, *, bank: bool = False, ticker: str = "") -> Row | None:
     """Sum the latest complete filed cover count, or use the latest diluted weighted average."""
     cover = [r for r in figures if _authority(r).get("basis") == "dei:EntityCommonStockSharesOutstanding"]
-    multiple = [r for r in figures if r["metric"] in GROUPS["shares"] and len(r.get("share_classes", [])) > 1]
+    last = max((r["period_end"] for r in cover), default="")  # classes last counted two years before it are gone
+    multiple = [r for r in figures if r["metric"] in GROUPS["shares"] and len(r.get("share_classes", [])) > 1
+                and int(r["period_end"][:4]) + 1 >= int(last[:4] or 0)]  # fmt: skip
     if valuation_share_restriction(figures):
         return None
     if multiple:
