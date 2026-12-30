@@ -140,24 +140,23 @@ def test_a_redirect_is_judged_by_the_page_it_ends_on(tmp_path, monkeypatch, barr
     assert ("not used as a source" in page["error"]) if barred else page["host"] == "localhost"
 
 
-def excise_statement(
-    net, *, tag="us-gaap:ExciseAndSalesTaxes", label="Less: excise taxes", earnings="EarningsPerShareDiluted"
-):
-    """Sales figures that a 10-K gives before and after excise taxes, as the figure checks receive them."""
+def excise_statement(net, *, tag="us-gaap:ExciseAndSalesTaxes", label="Less: excise taxes",
+                     earnings="EarningsPerShareDiluted", form="10-K", start="2025-01-01"):  # fmt: skip
+    """Sales figures that a filing gives before and after excise taxes, as the figure checks receive them."""
     lines = (("Sales", "us-gaap:Revenues", 1000), (label, tag, 100),
              ("Revenues net of excise taxes", "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax", net),
              ("Diluted", f"us-gaap:{earnings}", 2))  # fmt: skip
     rows = "".join(
         f'<tr><td>{name}</td><td><nonFraction name="{basis}" contextRef="y" unitRef="usd" scale="6">{value}'
         "</nonFraction></td></tr>" for name, basis, value in lines)  # fmt: skip
-    xml = ('<html><context id="y"><identifier>7</identifier><startDate>2025-01-01</startDate><endDate>2025-12-31'
+    xml = ('<html><context id="y"><identifier>7</identifier><startDate>' + start + '</startDate><endDate>2025-12-31'
            f'</endDate></context><unit id="usd"><measure>USD</measure></unit><table>{rows}</table></html>')  # fmt: skip
-    source = dict(cik=7, accession="0000000007-26-000001", form="10-K", filed="2026-02-01", period="2025-12-31",
+    source = dict(cik=7, accession="0000000007-26-000001", form=form, filed="2026-02-01", period="2025-12-31",
                   url="https://www.sec.gov/Archives/edgar/data/7/000000000726000001/a.htm", kind="sec")  # fmt: skip
     found = filing_recovery.primary_observations(meaning.InlineFiling(xml.encode(), 7), source, "", "USD")
     figures = [row for row in found if row["metric"] == "revenue"]
     return [{**row, "id": f"sec_data.primary_{n}", "authority": dict(
-        cik="7", unit="USD", start="2025-01-01", end="2025-12-31", filed="2026-02-01", basis=row["definition"],
+        cik="7", unit="USD", start=start, end="2025-12-31", filed="2026-02-01", basis=row["definition"],
         accession="0000000007-26-000001")} for n, row in enumerate(figures)]  # fmt: skip
 
 
@@ -181,6 +180,8 @@ def test_sales_before_excise_taxes_are_not_used_as_revenue(tag, label):
 def test_an_income_statement_is_known_by_earnings_from_continuing_operations_or_per_unit(earnings):
     """Monster Beverage and Ares Management. Ares also tags part of its revenue as the total in a note."""
     assert len(excise_statement(900, earnings=earnings)) == 2
+    quarter = excise_statement(900, earnings=earnings, form="10-Q", start="2025-10-01")
+    assert [row["period_type"] for row in quarter] == ["quarter", "quarter"]
 
 
 @pytest.mark.parametrize("tag", ["Revenues", "RevenuesNetOfInterestExpense"])

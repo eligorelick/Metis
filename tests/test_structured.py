@@ -311,12 +311,16 @@ def test_extract_keeps_each_period_once_from_the_latest_filing() -> None:
     assert earlier["interim_end"] is None and not [r for r in earlier["rows"] if r["end"] == "2026-09-30"]
 
 
-@pytest.mark.parametrize("form,kept", [("10-Q", 34), ("10-K/A", -1)])
-def test_a_full_year_in_a_quarterly_report_does_not_replace_the_annual_reports(form, kept) -> None:
-    """McEwen's first-quarter report of 2026 carries a full-year amount that is not the company's profit."""
-    profit = [year(2025, 34 * M, filed="2026-03-17"), year(2025, -1 * M, filed="2026-05-06", form=form)]
-    data = xbrl_facts.extract({"cik": 1, "facts": {"us-gaap": facts({"NetIncomeLoss": profit})}}, "2026-12-30")
-    assert [r["val"] for r in data["rows"]] == [kept * M]
+@pytest.mark.parametrize("form,restated,kept", [("10-Q", False, 34), ("10-Q", True, -1), ("10-K/A", False, -1)])
+def test_a_full_year_in_a_quarterly_report_replaces_the_annual_reports_only_as_a_restatement(form, restated, kept):
+    """McEwen's holds an affiliate's loss. Macy's corrects its own past years, with their earnings per share."""
+    later = dict(filed="2026-05-06", form=form)
+    profit = [year(2025, 34 * M, filed="2026-03-17"), year(2025, -1 * M, **later)]
+    tags = facts({"NetIncomeLoss": profit, "Revenues": [year(2025, 200 * M, filed="2026-03-17")]})
+    if restated:
+        tags |= facts({"EarningsPerShareDiluted": [year(2025, -0.01, **later)]}, "USD/shares")
+    data = xbrl_facts.extract({"cik": 1, "facts": {"us-gaap": tags}}, "2026-12-30")
+    assert [r["val"] for r in data["rows"] if r["tag"] == "NetIncomeLoss"] == [kept * M]
 
 
 def test_a_transition_report_supplies_its_stub_period_balance_sheet() -> None:
@@ -397,6 +401,13 @@ def test_payouts_are_the_amount_that_the_cash_flow_statement_prints(tmp_path, me
     assert facts.paid_out(metric, ["2025-12-31"]) == 136 * M
 
 
+def test_a_banks_dividends_come_from_the_tag_for_common_shares(tmp_path):
+    """Farmers National Banc files a second amount under the general tag. Its payout is measured on common profit."""
+    filed = {"PaymentsOfDividends": 40 * M, "PaymentsOfDividendsCommonStock": 25 * M, "NetIncomeLoss": 60 * M}
+    items = apply_facts(tmp_path, filed, bank=True)
+    assert [r["number"] for r in items if r["metric"] == "dividends_paid"] == [25 * M]
+
+
 def test_buybacks_are_read_under_the_tag_for_all_equity(tmp_path):
     """Sherwin-Williams files no other tag."""
     items = apply_facts(tmp_path, {"Revenues": 23_000 * M, "PaymentsForRepurchaseOfEquity": 1_656 * M})
@@ -411,6 +422,17 @@ def test_buybacks_are_read_under_the_tag_for_all_equity(tmp_path):
         ("Purchases of restaurant businesses", "PaymentsToAcquireOtherProductiveAssets", True, 900),  # McDonald's
         ("Capital spending", "PaymentsToAcquireOtherProductiveAssets", False, 170),
         ("Packaging machinery spending", "PaymentsToAcquireMachineryAndEquipment", False, None),  # one part of it
+        ("Packaging machinery spending", "PaymentsToAcquireMachineryAndEquipment", True, 900 + 170),
+        ("Capital maintenance expenditures", "PaymentsForCapitalImprovements", True, 900 + 170),  # Churchill Downs
+        ("Total capital expenditures", "PaymentsToAcquireMachineryAndEquipment", True, 900),  # not added to its parts
+        ("Capital expenditures (1)", "PaymentsForCapitalImprovements", False, 170),
+        ("Payments for internal use software", "PaymentsForSoftware", True, 900 + 170),
+        (
+            "Additions to buildings, equipment and software",
+            "xrx:PaymentsToAcquirePropertyPlantAndEquipmentAndSoftware",
+            False,
+            170,
+        ),
         ("Capital expenditures (excluding vessels)", "PaymentsToAcquireOtherProductiveAssets", False, None),
     ],
 )

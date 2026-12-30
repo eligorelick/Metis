@@ -270,6 +270,24 @@ def test_an_unfinished_report_graded_by_earlier_rules_is_graded_again(full, name
     assert pipeline.publication(full)[1]
 
 
+def test_an_unfinished_report_is_not_graded_against_tables_an_earlier_version_made(full, monkeypatch):
+    monkeypatch.setattr(pipeline.structured, "download", lambda *a, **k: 1)
+    pipeline.run("EXM", full, lambda _: None)
+    pipeline.invalidate_publication(full)
+    card = json.loads((full / "scorecard.json").read_text(encoding="utf8"))
+    slots = [slot for factor in card["factors"] for slot in factor.get("slots", [])]
+    for slot in slots:
+        slot["inventory_history"]["sources/sec/primary-table-0000000001-26-000001.txt"] = "earlier"
+    run_settings.write(full / "scorecard.json", card)
+    saved_by_earlier_rules(full, "company.json", "statement_method")
+    pipeline.run("EXM", full, lambda _: None)
+    graded = json.loads((full / "scorecard.json").read_text(encoding="utf8"))["factors"]
+    assert slots and not [
+        gap for factor in graded for slot in factor.get("slots", []) for gap in slot["inventory_gaps"]
+    ]
+    assert pipeline.publication(full)[1]
+
+
 def finished(run):
     """Mark a run folder as holding a finished report."""
     run.mkdir(exist_ok=True)

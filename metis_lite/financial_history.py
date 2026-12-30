@@ -91,9 +91,7 @@ def figure_checks(figs: list[Row], bank: bool) -> list[str]:
         ):
             implied = ni["value"] / sh["value"]
             if abs(implied - eps["value"]) > max(0.06 * abs(eps["value"]), 0.02):
-                eps_unit = eps.get("unit", "usd_per_share")
-                eps_unit = "usd_per_share" if eps_unit == "USD/shares" else eps_unit
-                shown, filed = figures.fmt(implied, eps_unit), figures.fmt(eps["value"], eps_unit)
+                shown, filed = (figures.fmt(v, eps.get("unit", "usd_per_share")) for v in (implied, eps["value"]))
                 notes.append(CHECKS["per_share"].format(income=numerator_label, end=end, implied=shown, filed=filed))
     for end, pre in sorted(fy["pretax_income"].items()):
         tax = fy["income_tax_expense"].get(end)
@@ -333,13 +331,12 @@ def _revenue_history(figs: list[Row], fy: AnnualSeries, bank: bool, out: list[Ca
     ytd = _series([r for r in figs if not r.get("confidence_blocker") and r["period_type"] == "year_to_date"
                    and fiscal_year_to_date(r.get("period_start") or (r.get("authority") or {}).get("start", ""),
                                            r["period_end"], rev)], "revenue", "year_to_date")  # fmt: skip
-    if not bank and len(ytd) >= 2:
-        prev_end, cur_end = sorted(ytd)[-2:]
-        ycur, yprev = ytd[cur_end], ytd[prev_end]
-        if yprev["value"] and one_year_apart(prev_end, cur_end):
-            out.append(Calc(f"revenue_growth_ytd_{cur_end}", f"Revenue growth, year to date to {cur_end}",
-                            (ycur["value"] / yprev["value"] - 1) * 100, "percent",
-                            "year-to-date revenue / same period a year earlier - 1", [ycur["id"], yprev["id"]]))  # fmt: skip
+    end = max(ytd, default="")
+    before = next((r for day, r in ytd.items() if one_year_apart(day, end)), None)
+    if not bank and before and before["value"]:
+        out.append(Calc(f"revenue_growth_ytd_{end}", f"Revenue growth, year to date to {end}",
+                        (ytd[end]["value"] / before["value"] - 1) * 100, "percent",
+                        "year-to-date revenue / same period a year earlier - 1", [ytd[end]["id"], before["id"]]))  # fmt: skip
     return rev
 
 
@@ -380,8 +377,8 @@ def _equity_history(figs: list[Row], fy: AnnualSeries, rev: dict[str, Row], bank
     equity = {d: book for d in sorted(dates) if (book := figures.book_equity(figs, d, common=bank, series=True))}
     preferred = {r["period_end"] for r in figs if r["metric"] in ("preferred_equity", "statement_preferred")}
     for end, ni in sorted(_own_income(fy).items()):
-        eq = equity.get(end)
-        if not bank and ni["metric"] == "common_income" and end in preferred:  # profit after preferred dividends
+        eq, common = equity.get(end), fy["common_income"].get(end)
+        if not bank and common and common["value"] == ni["value"] and end in preferred:  # after preferred dividends
             eq = figures.book_equity(figs, end, common=True, series=True)
         if bank and eq and (income := fy["common_income"].get(end)):
             prior = next((book for d, book in equity.items() if d < end and one_year_apart(d, end)), None)

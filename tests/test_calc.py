@@ -105,8 +105,18 @@ def test_return_on_equity_leaves_out_the_profit_of_other_owners() -> None:
     # Common shareholders' profit is after preferred dividends, so their equity leaves out the preferred shares.
     preferred = [fig("preferred_equity", day, 40.0, "balance_sheet_date")]
     assert by_id(financial_history.history([*figs, ours, *preferred], bank=False))[f"return_on_equity_{day}"] == 12.5
+    same = whole | {"value": 20.0}  # Invesco has filed the common shareholders' profit as its net income
+    figures = [*figs[:-1], same, ours, *preferred]
+    assert by_id(financial_history.history(figures, bank=False))[f"return_on_equity_{day}"] == 12.5
     unsettled = [*preferred, fig("preferred_equity", day, 60.0, "balance_sheet_date")]
     assert f"return_on_equity_{day}" not in by_id(financial_history.history([*figs, ours, *unsettled], bank=False))
+
+
+def test_growth_this_year_compares_the_same_months_when_earlier_quarters_are_known_too() -> None:
+    """Splunk's quarterly reports give sales for three, six and nine months. The growth had disappeared."""
+    half = fig("revenue", "2026-06-30", 55.0, "year_to_date") | {"period_start": "2026-01-01"}
+    calcs = by_id(financial_history.history([*FIGS, half], bank=False))  # type: ignore[arg-type]
+    assert calcs["revenue_growth_ytd_2026-09-30"] == pytest.approx(20.0)
 
 
 def test_free_cash_flow_and_the_charts_do_not_depend_on_a_filed_sales_total() -> None:

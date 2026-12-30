@@ -185,7 +185,12 @@ def extract(
 
 INVESTING_SPEND = "capital spending in filed investing activities"
 # Some companies file all capital spending under a tag for one kind of purchase. Its printed line then names it all.
-_ALL_SPENDING = r"(?:total )?capital (?:expenditures|spending)(?: \(including\b.*)?:?$"
+_ALL_SPENDING = r"capital (?:expenditures|spending)(?: \((?:including\b.*|\d+\)))?:?$"
+_PART_OF_SPENDING = (
+    r"(?:capital \w+ expenditures|(?!total\b).*\bspending):?$"  # counts only beside another spending line
+)
+# A company's own tag for its spending line.
+_OWN_SPENDING = re.compile(r"(?!us-gaap:)\S*:PaymentsTo(?:AcquirePropertyPlantAndEquipment|.* .*capital expenditures)")
 SPENDING_LINES = {
     "PaymentsToAcquireOtherProductiveAssets": _ALL_SPENDING,
     **dict.fromkeys(("PaymentsForCapitalImprovements", "PaymentsToAcquireMachineryAndEquipment"),
@@ -325,19 +330,19 @@ def primary_observations(
         and minimum <= xbrl_facts.period_days(r["period_start"], r["period_end"]) <= maximum
     )  # fmt: skip
     for table in meaning.table_rows(document.root):
-        tags = {n.get("name", "").split(":")[-1] for row in table for n in row.iterfind(".//{*}nonFraction")}
+        names = (n.get("name", "") for row in table for n in row.iterfind(".//{*}nonFraction"))
+        tags = {name.split(":")[-1].removesuffix("ContinuingOperations") for name in names}
         recast = "IncomeLossFromDiscontinuedOperationsNetOfTax" in tags
         cash = {"NetCashProvidedByUsedInOperatingActivities", "NetCashProvidedByUsedInInvestingActivities"} <= tags
         income = not tags.isdisjoint(FILING_CONCEPTS["per_share_tags"]) and not cash
         excise_statement = income or {"GrossProfit", "OperatingIncomeLoss"} <= tags
-        spending = cash or "PaymentsToAcquireProductiveAssets" in tags
-        if not (spending or excise_statement or annual):
+        if not (cash or excise_statement or "PaymentsToAcquireProductiveAssets" in tags):
             continue
         captions = [_text(tr[0]).casefold() if len(tr) else "" for tr in table]
         groups = [list(meaning.row_facts(row, facts)) for row in table]
         net_sales = _net_sales(table, groups, captions) if excise_statement else {}
-
-        positions = {(r["definition"], r["column"]): i for i, group in enumerate(groups) for r in group}
+        positions = {(r["definition"].removesuffix("ContinuingOperations"), r["column"]): i
+                     for i, group in enumerate(groups) for r in group}  # fmt: skip
         for i, (tr, caption, group) in enumerate(zip(table, captions, groups, strict=True)):
             for r in group:
                 basis = r["definition"]
@@ -350,29 +355,20 @@ def primary_observations(
                 if not cash and basis == "us-gaap:PaymentsToAcquireProductiveAssets":
                     investing = caption.rstrip(":") == "total capital expenditures"
                 elif tag in SPENDING_LINES:
-                    if basis != "us-gaap:" + tag or not re.match(SPENDING_LINES[tag], caption):
+                    others = tags & (SPENDING_LINES.keys() | scorecard_inputs.CAPEX_TAGS.keys()) - {tag}
+                    named = re.match(SPENDING_LINES[tag], caption) or others and re.match(_PART_OF_SPENDING, caption)
+                    if basis != "us-gaap:" + tag or not named:
                         continue
-                elif (
-                    investing
-                    and metric is None
-                    and not basis.startswith("us-gaap:")
-                    and tag.startswith("PaymentsTo")
-                    and "capital expenditures" in caption
-                ):
+                elif investing and metric is None and _OWN_SPENDING.match(f"{basis} {caption}"):
                     basis, metric = INVESTING_SPEND, "capital_expenditures"
-                primary_income = income and (metric == "revenue" or recast and metric == "operating_income")
-                primary_cash = cash and metric in ("operating_cash_flow", "dividends_paid", "share_repurchases")
-                if (
-                    excise
-                    or (investing and metric == "capital_expenditures")
-                    or (annual and (primary_income or primary_cash))
-                ):
+                yearly = income and recast and metric == "operating_income"
+                yearly |= cash and metric in ("operating_cash_flow", "dividends_paid", "share_repurchases")
+                printed = income and metric == "revenue" or investing and metric == "capital_expenditures"
+                wanted = excise or printed or annual and yearly
+                if metric and wanted and (period := _period(r, fiscal_ends)):
                     scope = "continuing operations" if recast and (income or excise) else "consolidated"
-                    if metric and (period := _period(r, fiscal_ends)):
-                        observation = _measure(
-                            [{**r, **provenance, "row": _text(tr)}], metric, basis, period_type=period
-                        )
-                        out.append(dict(observation, scope=scope, **excise))
+                    observation = _measure([{**r, **provenance, "row": _text(tr)}], metric, basis, period_type=period)
+                    out.append(dict(observation, scope=scope, **excise))
     return out
 
 

@@ -310,6 +310,7 @@ _TEMPORARY = set(FILING_CONCEPTS["temporary_equity_tags"])
 _TOTAL = "LiabilitiesAndStockholdersEquity"
 _LEASE_BOUND = "Finance lease upper bound"
 _BOUNDS = (_LEASE_BOUND, "Carrying borrowings upper bound", "Preferred equity upper bound", "Noncontrolling equity upper bound")  # fmt: skip
+_RELATED = (("us-gaap:RelatedPartyTransactionsByRelatedPartyAxis", "us-gaap:RelatedPartyMember"),)
 _LIABILITY_TOTALS = {"LiabilitiesCurrent", "LiabilitiesNoncurrent"}
 _SEPARATE = set(FILING_CONCEPTS["separate_liabilities"])
 
@@ -351,11 +352,13 @@ def _equity_column(
     liabilities: list[DatedFact] = []
     components: list[DatedFact] = []
     in_equity = segmented = False
+    own = 0  # how many equity lines come before the parent's total
     for tr in table:
         cells = list(tr)[1:]
         read = [list(meaning.row_facts(cell, index)) for cell in cells]
         dated = [f for found in read for f in found if f.date == end]
         facts = [f for f in dated if not f.dimensions or f.tag == "CommonStockValue" and "Assets" in at]
+        facts = facts or [f for f in dated if f.dimensions == _RELATED]
         if not facts:
             detail = "Assets" in at and "Liabilities" not in at and not in_equity
             if dated and detail and all(f.us_gaap for f in dated):
@@ -377,6 +380,7 @@ def _equity_column(
         )
         if f.tag in totals:
             at[f.tag] = f
+            own = len(components) if f.tag in _PARENT else own
         elif in_equity or "Liabilities" in at:
             if not f.value and f.us_gaap and f.tag == "CommitmentsAndContingencies":
                 continue
@@ -389,7 +393,7 @@ def _equity_column(
     assets, total = at.get("Assets"), at.get(_TOTAL)
     parent, equity, temporary = ([at[tag] for tag in at.keys() & group] for group in (_PARENT, _EQUITY, _TEMPORARY))
     parent_matches = parent and equity and _agrees(parent, equity)
-    equity = equity or parent
+    own, equity = own if equity else 0, equity or parent
     leaves = [f for f in liabilities if f.tag not in _LIABILITY_TOTALS]
     current = next((i for i, f in enumerate(liabilities) if f.tag == "LiabilitiesCurrent"), len(liabilities))
     subtotals = [f for f in liabilities if f.tag in _LIABILITY_TOTALS]
@@ -410,7 +414,7 @@ def _equity_column(
         return [], [], False, []
     if not _agrees(liabilities, leaves) or any(f.value < 0 for f in leaves):
         leaves = liabilities
-    others = [] if parent_matches else [f for f in components if not _PARENT_COMPONENT.match(f.tag)]
+    others = [] if parent_matches else [f for f in components[own:] if not _PARENT_COMPONENT.match(f.tag)]
     gap = bool(others and parent and equity != parent and _agrees(parent + others, equity))
     return [assets, total, *parts, *components], others, gap, [] if segmented else leaves
 

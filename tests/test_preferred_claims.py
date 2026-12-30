@@ -127,6 +127,12 @@ def test_the_difference_between_two_printed_equity_totals_belongs_to_outside_own
         raw = _statement(retained=83, total=93, after_total=both)
         claims = {c["metric"]: c["number"] for c in _statement_claims(raw, SOURCE, 1, "USD", False, "")}
         assert claims.get("minority_interest") == (7e6 if valid else None)
+    # Bunge prints "Registered shares" of $2 million under its own tag. They are within rounding, and its own holders'.
+    both = line.format("Non-controlling interests", tags[0], 7) + line.format("Total equity", tags[1], 100)
+    raw = _statement(retained=86, total=93, after_total=both, surplus="OtherAdditionalCapital")
+    raw = b">2<".join(raw.rsplit(b">5<", 1))
+    claims = {c["metric"]: c["number"] for c in _statement_claims(raw, SOURCE, 1, "USD", False, "")}
+    assert claims["minority_interest"] == 7e6
 
 
 def test_an_equity_line_that_may_hold_outside_owners_is_the_most_they_can_own():
@@ -246,6 +252,20 @@ def test_dimensioned_payables_do_not_block_equity_or_masquerade_as_debt():
     at = _filing_groups(_statement(liabilities=lines), 1, "USD", DATE, "")[DATE]
     assert at["preferred"][0].value == at["minority_interest"][0].value == 0
     assert not at.get("statement_debt") or at["statement_debt"][0].value == 0
+
+
+def test_a_line_owed_to_related_parties_is_one_of_the_liabilities_that_add_up():
+    """Atlas Energy Solutions prints its payables to related parties under a tag that others use for a detail."""
+    lines = [
+        ("Accounts payable", "AccountsPayableCurrent", 26),
+        ("Accounts payable - related parties", "AccountsPayableOtherCurrent", 4, "segment"),
+        ("Total liabilities", "Liabilities", 30),
+    ]
+    raw = _statement(liabilities=lines)
+    assert not _filing_groups(raw, 1, "USD", DATE, "")[DATE].get("minority_interest")
+    raw = raw.replace(b"abc:UnitAxis", b"us-gaap:RelatedPartyTransactionsByRelatedPartyAxis")
+    raw = raw.replace(b"abc:ConsumerMember", b"us-gaap:RelatedPartyMember")
+    assert _filing_groups(raw, 1, "USD", DATE, "")[DATE]["minority_interest"][0].value == 0
 
 
 @pytest.mark.parametrize("tag", ["LongTermDebtNoncurrent", "OtherLiabilitiesNoncurrent"])

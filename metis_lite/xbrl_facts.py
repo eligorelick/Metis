@@ -354,14 +354,18 @@ def _repeats(row: dict[str, Any], exact: dict[str, Any]) -> bool:
 def _fact_rows(data: dict[str, Any], as_of: str, currency: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     rows: list[dict[str, Any]] = []
     revisions: list[dict[str, Any]] = []
+    eps = _tag_periods(data, "EarningsPerShareDiluted", as_of, statement_unit("diluted_eps", currency))
+    # The years whose earnings per share a filing gives. An affiliate's figures come without them.
+    whole = {(r["accession"], r["end"]) for peers in eps for r in peers if r["kind"] == "fiscal_year"}
     for tag, (metric, _) in statement_concepts().items():
         unit = "shares" if tag == "PreferredStockSharesOutstanding" else statement_unit(metric, currency)
         for peers in _tag_periods(data, tag, as_of, unit):
             peers = [r for r in peers if r["accession"]] or peers
             # A note's rounded "$19.1 billion" repeats its own filing's 19,087 million: keep only the exact figure.
             peers = [r for r in peers if not any(_repeats(r, other) for other in peers)]
-            if peers[0]["kind"] == "fiscal_year":  # a quarterly report is no source for a year that a 10-K gives
-                peers = [r for r in peers if not r["form"].startswith("10-Q")] or peers
+            if peers[0]["kind"] == "fiscal_year":  # a 10-Q replaces a 10-K's year only when it restates the company's
+                annual = [r for r in peers if not r["form"].startswith("10-Q") or (r["accession"], r["end"]) in whole]
+                peers = annual or peers
             latest = max(r["filed"] for r in peers)
             rows.extend(r for r in peers if r["filed"] == latest)
             if metric and len({r["val"] for r in peers}) > 1:

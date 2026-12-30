@@ -419,7 +419,7 @@ def display(a: Row) -> str:
         digits, _ = xbrl.value_text(value / SCALES[scale], unit + "/shares")
         prefix = "$" if unit == "USD" else unit + " "
         return prefix + digits + ("" if scale == "units" else " " + scale.removesuffix("s"))
-    rendered = fmt(value, {"USD": "usd", "USD/shares": "usd_per_share"}.get(unit, unit))
+    rendered = fmt(value, unit)
     return rendered + " per share" if unit.endswith("/shares") else rendered
 
 
