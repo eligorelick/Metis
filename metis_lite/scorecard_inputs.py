@@ -13,21 +13,19 @@ from typing import Any, TypeGuard
 from .figures import MAGNITUDES, FigureAuthority, Row, _filed, _scope, filed_authority, same_value
 from .filing_types import FILING_CONCEPTS, row_authority
 from .scorecard_evidence import _checked_source, own_sources
-from .xbrl_facts import fact_scope
+from .xbrl_facts import TAGS, fact_scope
 
 # Scope-specific concepts. Generic provisions and gross charge-offs are different measures.
-CREDIT_TAGS, DECLARED_DIVIDEND_TAGS, REVENUE_TAGS, BORROWING_TAGS, CAPITAL_TAGS, ADDITIONAL_TAGS, ACQUISITION_TAGS = (
+CREDIT_TAGS, DECLARED_DIVIDEND_TAGS, BORROWING_TAGS, CAPITAL_TAGS, ADDITIONAL_TAGS, ACQUISITION_TAGS = (
     {key: (metric, label) for key, (metric, label) in FILING_CONCEPTS[group + "_tags"].items()}
-    for group in ("credit", "declared_dividend", "revenue", "borrowing", "capital", "additional", "acquisition")
+    for group in ("credit", "declared_dividend", "borrowing", "capital", "additional", "acquisition")
 )
-REVENUE_TOTALS = ("Revenues", "RegulatedAndUnregulatedOperatingRevenue", "Revenue", "SalesRevenueNet")
 CAPEX_COMPONENTS, CAPEX_TOTALS = FILING_CONCEPTS["capex_components"], FILING_CONCEPTS["capex_totals"]
 CAPEX_TAGS = {
     tag: ("capital_expenditures", "Capital spending") for group in (CAPEX_TOTALS, *CAPEX_COMPONENTS) for tag in group
 }
-EXTRA_TAGS = REVENUE_TAGS | CREDIT_TAGS | DECLARED_DIVIDEND_TAGS | CAPITAL_TAGS | ADDITIONAL_TAGS
-SCORECARD_TAGS = EXTRA_TAGS | BORROWING_TAGS | CAPEX_TAGS | ACQUISITION_TAGS
-SCORECARD_TAGS.update(dict.fromkeys(REVENUE_TOTALS, ("revenue", "Reported revenue")))
+SCORECARD_TAGS = CREDIT_TAGS | DECLARED_DIVIDEND_TAGS | CAPITAL_TAGS | ADDITIONAL_TAGS | BORROWING_TAGS | CAPEX_TAGS
+SCORECARD_TAGS |= ACQUISITION_TAGS | dict.fromkeys(TAGS["revenue"], ("revenue", "Reported revenue"))
 SCORECARD_TAGS["WeightedAverageNumberOfDilutedSharesOutstanding"] = ("diluted_shares", "Diluted shares")
 
 

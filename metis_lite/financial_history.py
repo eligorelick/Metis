@@ -11,7 +11,7 @@ from .figures import METRICS, TRAILING_FORMULA, BridgeTotal, Calc, Row, _scope, 
 from .input_confidence import SUPERSEDED, standard_balance
 from .reference_data import FILING_REFERENCE, REPORT_LABELS
 from .same_date_claims import claim_bound, finance_lease_scope, presentation_evidence
-from .xbrl_facts import fiscal_year_to_date
+from .xbrl_facts import TAGS, fiscal_year_to_date
 
 AnnualSeries = dict[str, dict[str, Row]]
 CHECKS: dict[str, str] = REPORT_LABELS["figure_checks"]
@@ -32,6 +32,12 @@ def _annual_series(figs: list[Row]) -> AnnualSeries:
         ):
             series[row["metric"]].setdefault(row["period_end"], row)
     return series
+
+
+def _own_income(fy: AnnualSeries) -> dict[str, Row]:
+    """Net income by year: the common shareholders' part where the filed line includes the profit of other owners."""
+    whole = [end for end, r in fy["net_income"].items() if (r.get("definition") or "").endswith("ProfitLoss")]
+    return fy["net_income"] | {end: r for end, r in fy["common_income"].items() if end in whole}
 
 
 def _trailing_calcs(figs: list[Row], bank: bool) -> list[Calc]:
@@ -73,7 +79,7 @@ def figure_checks(figs: list[Row], bank: bool) -> list[str]:
     for end in sorted(dates):
         if not figures.common_shares(figs, end):
             notes.append(CHECKS["share_classes"].format(end=end))
-    for end, ni in sorted((fy["net_income"] | fy["diluted_common_income"]).items()):
+    for end, ni in sorted((_own_income(fy) | fy["diluted_common_income"]).items()):
         numerator_label = METRICS["diluted_common_income"] if end in fy["diluted_common_income"] else "Net income"
         sh, eps = fy["diluted_shares"].get(end), fy["diluted_eps"].get(end)
         if (
@@ -248,16 +254,10 @@ def _balance_at(rows: list[Row], metric: str, end: str, sources: Row) -> Row | N
 
 
 def primary_revenue(rows: list[Row]) -> list[Row]:
-    """Return peers of the primary consolidated revenue line in one fiscal year."""
-    order = (*scorecard_inputs.REVENUE_TOTALS, "RevenueFromContractWithCustomerExcludingAssessedTax")
-
-    def rank(row: Row) -> tuple[int, str]:
-        """Prefer the filed revenue totals over component tags."""
-        tag = (row.get("authority") or {}).get("basis", "").split(":")[-1]
-        return (order.index(tag) if tag in order else len(order), tag)
-
-    best = min(map(rank, rows), default=None)
-    return [r for r in rows if rank(r) == best]
+    """Return peers of the primary consolidated revenue line in one fiscal year, a total before a component."""
+    tags = [(row.get("authority") or {}).get("basis", "").removeprefix("us-gaap:") for row in rows]
+    best = next((tag for tag in TAGS["revenue"] if tag in tags), min(tags, default=""))
+    return [row for row, tag in zip(rows, tags, strict=True) if tag == best]
 
 
 def revenue_pair(rows: list[Row], earlier: Row, later: Row) -> tuple[Row, Row] | None:
@@ -378,16 +378,13 @@ def _balance_history(figs: list[Row], out: list[Calc]) -> tuple[str, Calc] | Non
 def _equity_history(figs: list[Row], fy: AnnualSeries, rev: dict[str, Row], bank: bool, out: list[Calc]) -> None:
     dates = {r["period_end"] for r in figs if r["metric"] == "total_equity"}
     equity = {d: book for d in sorted(dates) if (book := figures.book_equity(figs, d, common=bank, series=True))}
-    for end, ni in sorted(fy["net_income"].items()):
+    for end, ni in sorted(_own_income(fy).items()):
         eq = equity.get(end)
         if bank and eq and (income := fy["common_income"].get(end)):
             prior = next((book for d, book in equity.items() if d < end and one_year_apart(d, end)), None)
             if prior:
-                average = (eq["value"] + prior["value"]) / 2
-                total, pref = eq["inputs"]
-                old_total, old_pref = prior["inputs"]
-                refs = [income["id"], total, old_total, pref, old_pref]
-                out.append(_annual("bank_roe", end, 100 * income["value"] / average, *refs))
+                average, refs = (eq["value"] + prior["value"]) / 2, [*eq["inputs"], *prior["inputs"]]
+                out.append(_annual("bank_roe", end, 100 * income["value"] / average, income["id"], *refs))
         elif not bank and eq and eq["value"] > 0:
             out.append(_annual("return_on_equity", end, ni["value"] / eq["value"] * 100, ni["id"], *eq["inputs"]))
     year_ends = [d for d in equity if d in fy["net_income"] or d in rev]

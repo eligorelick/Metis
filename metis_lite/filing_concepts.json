@@ -42,24 +42,6 @@
       "Common cash dividends declared"
     ]
   },
-  "revenue_tags": {
-    "Revenues": [
-      "revenue",
-      "Reported revenue"
-    ],
-    "RevenueFromContractWithCustomerExcludingAssessedTax": [
-      "revenue",
-      "Revenue from contracts with customers"
-    ],
-    "ifrs-full:Revenue": [
-      "revenue",
-      "Reported revenue"
-    ],
-    "ifrs-full:RevenueFromContractsWithCustomers": [
-      "revenue",
-      "Revenue from contracts with customers"
-    ]
-  },
   "capex_totals": [
     "PaymentsToAcquireProductiveAssets",
     "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets"
@@ -67,7 +49,8 @@
   "capex_components": [
     [
       "PaymentsToAcquirePropertyPlantAndEquipment",
-      "PaymentsToAcquireOtherPropertyPlantAndEquipment"
+      "PaymentsToAcquireOtherPropertyPlantAndEquipment",
+      "PaymentsToAcquireMachineryAndEquipment"
     ],
     [
       "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"

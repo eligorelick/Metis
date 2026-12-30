@@ -88,6 +88,22 @@ def test_history_growth_margins_and_cash() -> None:
     assert v["return_on_equity_2025-12-31"] == pytest.approx(22.0)
 
 
+def test_return_on_equity_leaves_out_the_profit_of_other_owners() -> None:
+    """Freeport, Simon Property and Interactive Brokers tag only the profit of the whole group as net income."""
+    day = "2025-12-31"
+    whole = fig("net_income", day, 40.0) | {"definition": "ProfitLoss"}
+    figs = [fig("revenue", day, 100.0), fig("total_equity", day, 200.0, "balance_sheet_date"), whole]
+    ours = fig("common_income", day, 20.0)
+    found = {c.id: c for c in financial_history.history([*figs, ours], bank=False)}
+    assert found[f"return_on_equity_{day}"].value == pytest.approx(10.0)
+    assert ours["id"] in found[f"return_on_equity_{day}"].inputs
+    assert found[f"net_margin_{day}"].value == pytest.approx(40.0)  # the group's profit over the group's sales
+    alone = by_id(financial_history.history(figs, bank=False))  # no other owners' share is filed
+    assert alone[f"return_on_equity_{day}"] == pytest.approx(20.0)
+    shares = [fig("diluted_shares", day, 10.0), fig("diluted_eps", day, 2.0)]
+    assert financial_history.figure_checks([*figs, ours, *shares], bank=False) == []
+
+
 def test_free_cash_flow_and_the_charts_do_not_depend_on_a_filed_sales_total() -> None:
     """A year whose sales are unknown keeps its cash flow, and no chart ends in an older year as if it were the latest."""
     without = [f for f in FIGS if (f["metric"], f["period_end"]) != ("revenue", "2025-12-31")]

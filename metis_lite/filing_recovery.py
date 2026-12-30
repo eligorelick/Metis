@@ -186,6 +186,7 @@ def extract(
 
 
 INVESTING_SPEND = "capital spending in filed investing activities"
+OTHER_PURCHASES = "us-gaap:PaymentsToAcquireOtherProductiveAssets"  # some file all capital spending under this tag
 PRIMARY_TAGS = {
     **dict.fromkeys(xbrl_facts.TAGS["revenue"], "revenue"),
     **dict.fromkeys((*scorecard_inputs.CAPEX_TAGS, INVESTING_SPEND), "capital_expenditures"),
@@ -355,8 +356,7 @@ def primary_observations(
                 elif (
                     investing
                     and metric is None
-                    and not basis.startswith("us-gaap:")
-                    and tag.startswith("PaymentsTo")
+                    and (basis == OTHER_PURCHASES or not basis.startswith("us-gaap:") and tag.startswith("PaymentsTo"))
                     and "capital expenditures" in caption
                 ):
                     basis, metric = INVESTING_SPEND, "capital_expenditures"
