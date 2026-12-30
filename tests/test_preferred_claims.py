@@ -192,22 +192,26 @@ def test_a_line_with_an_amount_only_in_an_older_column_does_not_hide_anything(cu
 
 
 @pytest.mark.parametrize(
-    ("other", "borrowed"),
+    ("other", "empty", "borrowed"),
     [
-        (("Accounts payable", "AccountsPayableCurrent", 10), 20),
-        (("Notes payable to banks", "NotesPayable", 10), 30),
-        (("Accounts payable", "AccountsPayableCurrent", 5), None),  # a line of the liabilities was not read
+        (("Accounts payable", "AccountsPayableCurrent", 10), "Long-term debt, less current maturities", 20),
+        (("Notes payable to banks", "NotesPayable", 10), "Long-term debt, less current maturities", 30),
+        # A line of the liabilities was not read.
+        (("Accounts payable", "AccountsPayableCurrent", 5), "Long-term debt, less current maturities", None),
+        # No long-term line is printed as empty, so the other liability may be the rest of the debt.
+        (("Exchangeable securities, net", "OtherLiabilitiesNoncurrent", 10), "Short-term borrowings", None),
     ],
 )
-def test_debt_that_is_all_due_within_a_year_is_read_without_a_long_term_line(other, borrowed):
-    """Rite Aid moved all its debt into current maturities in 2023 and left the long-term line blank."""
+def test_debt_that_is_all_due_within_a_year_needs_an_empty_long_term_line(other, empty, borrowed):
+    """Rite Aid moved all its debt into current maturities in 2023 and printed a dash for long-term debt."""
     lines = [
         ("Current maturities of long-term debt", "LongTermDebtCurrent", 20),
         other,
         ("Total liabilities", "Liabilities", 30),
     ]
     source = dict(id="sources/sec/balance.txt", period=DATE, filed="2026-02-01", accession="0000000001-26-000001")
-    found = {r["metric"]: r for r in _statement_claims(_statement(liabilities=lines), source, 1, "USD", False, "")}
+    raw = _statement(liabilities=lines, before_equity=f"<tr><td>{empty}</td><td>—</td></tr>")
+    found = {r["metric"]: r for r in _statement_claims(raw, source, 1, "USD", False, "")}
     assert found.get("statement_debt", {}).get("number") == (borrowed and borrowed * 1e6)
 
 

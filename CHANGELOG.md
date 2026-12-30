@@ -5,7 +5,7 @@
 ### Changes
 
 - Companies whose income statement prints no operating profit, such as Pfizer, Eli Lilly and Nucor, now get one, worked out line by line from the statement. Their profitability, business and valuation letters no longer stay blank for that reason. Lines that can hold operating costs, such as one called only “other”, can still withhold them, and the report says so.
-- Working capital and depreciation are read from the lines of the filed cash flow statement, once those lines add up to its printed total. More companies get a value per share, such as Microsoft, McDonald's, Procter & Gamble, PayPal and Nucor. Lease and commission costs that a company files under a data tag of its own now offset the payments, as at Kroger and Salesforce, and bad debts offset the receivables they belong to.
+- Working capital and depreciation are read from the lines of the filed cash flow statement, once those lines add up to its printed total. More companies get a value per share, such as Microsoft, McDonald's, Procter & Gamble, PayPal and Nucor. Lease and commission costs now offset payments that a company files under a data tag of its own, as at Kroger and Salesforce, and bad debts offset the receivables they belong to.
 - Assets obtained through finance leases count as capital spending in the forecast. Leaving them out made the values of heavy users of such leases too high, such as Microsoft.
 - The value per share is withheld when the bull value would be more than five times the base value. Chevron's cases ran from $36 to $865 a share after one spring of high oil prices.
 - Debt that a company reclassified as due within a year, as Rite Aid did before its bankruptcy, is read in full.

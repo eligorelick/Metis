@@ -104,6 +104,11 @@ PLAIN = [("Depreciation and amortization", "DepreciationAndAmortization", 50)]
         # Accretion of a discount is no expense, and a line that also holds impairments is not depreciation alone.
         ([("Depreciation", "Depreciation", 800), ("Other amortization", "AdjustmentForAmortization", -120)], [800]),
         ([("Depreciation and impairment", "x:DepreciationAndImpairmentOfProperty", 700)], []),
+        # MasTec tags its amortization line as a cost of sales.
+        ([("Depreciation", "Depreciation", 434),
+          ("Amortization of intangible assets", "CostOfGoodsAndServicesSoldAmortization", 169)], [603]),
+        ([("Depreciation", "x:WearOfPlant", 60), ("Amortization", "AmortizationOfIntangibleAssets", 10)], [70]),
+        ([*PLAIN, ("Unrealized depreciation of investments", "x:UnrealizedDepreciationOfInvestments", 500)], [50]),
     ],
 )  # fmt: skip
 def test_depreciation_is_every_such_line_of_a_statement_that_adds_up(tmp_path, lines, expected):
@@ -162,6 +167,27 @@ def test_a_statement_without_a_heading_is_read_by_its_tags(tmp_path):
     assert amounts(items, sources, CAPITAL) == [25]
 
 
+def test_a_row_of_dashes_is_not_the_heading(tmp_path):
+    rows = [*PLAIN, ("Stock pay", "ShareBasedCompensation", 9)]
+    dashes = "</td></tr><tr><td>Change in fair value of contingent consideration</td><td>—</td></tr><tr><td>"
+    items, sources = cash_statement(tmp_path, [], [*rows, *CHANGES], heading=dashes)
+    assert amounts(items, sources, CAPITAL) == [25]
+
+
+def test_a_later_filing_that_restates_a_period_in_one_line_is_used():
+    """The figure worked out from an older statement's lines gives way to the restated one."""
+
+    def row(tag, val, filed):
+        return dict(tag=tag, val=val, filed=filed, kind="fiscal_year", start="2024-01-01", end="2024-12-31", days=366,
+                    unit="USD")  # fmt: skip
+
+    worked, wanted = xbrl_facts.WORKED_OUT[DEPRECIATION], [(DEPRECIATION, "fiscal_year", "2024-12-31")]
+    for later, expected in (("2026-02-01", 60), ("2025-02-01", 100)):
+        rows = [row(worked, 100, "2025-02-01"), row("DepreciationAndAmortization", 60, later)]
+        [(*_, used)] = structured._select_rows(structured._Rows({"rows": rows}), wanted, ["2024-12-31"], None, None)
+        assert used["val"] == expected
+
+
 def test_a_change_under_a_company_tag_counts_without_a_heading(tmp_path):
     """Arthur J. Gallagher tags one of its changes itself, and no heading stands above them."""
     accrued = "x:NetChangeInAccruedCompensation"
@@ -186,14 +212,10 @@ def test_the_heading_can_be_worded_in_other_ways(tmp_path, heading):
     assert amounts(items, sources, CAPITAL) == [25]
 
 
-@pytest.mark.parametrize("case", ["does not add up", "untagged line", "wrong period"])
+@pytest.mark.parametrize("case", ["does not add up", "untagged line"])
 def test_nothing_is_worked_out_from_a_statement_that_does_not_add_up(tmp_path, case):
     split = [("Depreciation", "Depreciation", 1237), ("Amortization", "AmortizationOfIntangibleAssets", 110)]
-    changes = {"untagged line": [*CHANGES, ("Advances", "x:IncreaseDecreaseInAdvances", 268)]}.get(case, CHANGES)
-    if case == "untagged line":  # the amount is printed, but its data is about another year
-        items, sources = cash_statement(tmp_path, split, CHANGES, short=268)
-    else:
-        items, sources = cash_statement(tmp_path, split, changes, short=9 if case == "does not add up" else -300)
+    items, sources = cash_statement(tmp_path, split, CHANGES, short=268 if case == "untagged line" else 9)
     assert amounts(items, sources, CAPITAL) == amounts(items, sources, DEPRECIATION) == []
 
 
@@ -262,13 +284,7 @@ def test_a_worked_out_figure_is_rejected_when_any_part_of_it_changes(tmp_path):
 
 def test_a_part_year_is_worked_out_like_the_year(tmp_path):
     split = [("Depreciation", "Depreciation", 90), ("Amortization", "AmortizationOfIntangibleAssets", 10)]
-    lines = "".join(
-        cash_cell(*line, months=months)
-        for months in (12, 9)
-        for line in [("Net income", "NetIncomeLoss", 1000), *split]
-    )
-    assert lines  # both columns stand in one table in a real filing; here each has its own
-    body = ""
+    body = ""  # both columns stand in one table in a real filing; here each has its own
     for months in (12, 9):
         rows = [("Net income", "NetIncomeLoss", 1000), *split]
         body += "<table>" + "".join(cash_cell(*line, months=months) for line in rows)

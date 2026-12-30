@@ -186,6 +186,9 @@ def _select_rows(
                     continue
                 like = latest_part["days"]
         row = rows.one(tags, period_type, end, like)
+        if row and row["tag"] == xbrl.WORKED_OUT.get(metric):  # a later filing can restate the period in one line
+            printed = rows.one(TAGS[metric], period_type, end, like)
+            row = printed if printed and printed.get("filed", "") > row.get("filed", "") else row
         if not row or row.get("share_components"):
             continue
         if period_type == "year_to_date" and not xbrl.fiscal_year_to_date(row["start"], end, fiscal_years):

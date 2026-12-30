@@ -19,8 +19,9 @@ _CHANGE = re.compile(r"IncreaseDecrease", re.I)
 _NOT_CAPITAL = re.compile(r"Deferred(?:Income)?Tax|DiscontinuedOperation", re.I)
 _DEPRECIATION = re.compile(r"Depreciation|AmortizationOf\w*IntangibleAssets|IntangibleAssetsAmortization|:AdjustmentForAmortization")  # fmt: skip
 _FIRST_CHOICE = "us-gaap:" + TAGS[DEPRECIATION][0]  # no other filed row replaces an amount with this tag
-# A line that also holds impairments, or is about things rented out, whose purchases stand apart from capital spending.
-_MIXED = re.compile(r"impairment|lease|vehicle", re.I)
+_DEPRECIATION_LABEL = re.compile(r"^depreciation(?: and amortization)?$|\bamortization of (?:(?:acquired|other|purchased) )?intangible", re.I)  # fmt: skip
+# A line that also holds impairments, or is about investments or things rented out, whose purchases stand apart.
+_MIXED = re.compile(r"impairment|lease|unrealized|vehicle", re.I)
 # A lease, commission or bad-debt cost is in operating profit already, so it offsets its share of the changes.
 _LEASE_COST = re.compile(r":(?:OperatingLeaseRightOfUseAssetAmortizationExpense|OperatingLease(?:Cost|Expense))$")
 _OTHER_COST = re.compile(r":(?:CapitalizedContractCostAmortization|AmortizationOfDeferredSalesCommissions|ProvisionForDoubtfulAccounts)$")  # fmt: skip
@@ -33,8 +34,10 @@ Line = tuple[int, str, Fact]  # the row number, the printed label, and the amoun
 
 
 def _row(row: ET.Element, facts: Mapping[meaning.FactKey, Fact]) -> tuple[str, dict[Period, Fact]]:
-    """Return a statement row's label and its amount for each period: money paid out is printed in brackets."""
-    label, before = "", ""
+    """Return a statement row's label and its amount for each period: money paid out is printed in brackets.
+
+    A row that prints only dashes is no heading, so it has no label."""
+    label, before, dashed = "", "", False
     amounts: dict[Period, Fact] = {}
     for cell in row:
         text = meaning.cell_text(cell)
@@ -47,7 +50,8 @@ def _row(row: ET.Element, facts: Mapping[meaning.FactKey, Fact]) -> tuple[str, d
             signed = -abs(fact["signed"]) if paid else abs(fact["signed"])
             amounts.setdefault((fact["period_start"], fact["period_end"]), dict(fact, label=label, signed=signed))
         before = text
-    return label, amounts
+        dashed = dashed or text.strip("$ ") in {"-", "–", "—"}
+    return "" if dashed and not amounts else label, amounts
 
 
 def _adds_up(lines: list[Line], total: float) -> list[Line] | None:
@@ -93,7 +97,8 @@ def _capital(lines: list[Line], heading: int | None) -> list[Line]:
 
 def _depreciation(lines: list[Line]) -> list[Line]:
     """Return every depreciation and amortization line, or none when one holds more than that or is filed as such."""
-    found = [line for line in lines if _DEPRECIATION.search(line[2]["definition"]) and line[2]["signed"] > 0]
+    named = (x for x in lines if _DEPRECIATION.search(x[2]["definition"]) or _DEPRECIATION_LABEL.search(x[1]))
+    found = [line for line in named if line[2]["signed"] > 0]
     if any(_MIXED.search(line[1] + line[2]["definition"]) for line in found):
         return []
     if len(found) == 1 and not found[0][2]["dimensions"]:

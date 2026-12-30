@@ -271,6 +271,7 @@
   "earlier_method": {
     "valuation": "This report uses an earlier valuation method. ",
     "scorecard": "This report uses earlier grading rules. ",
+    "company": "This report read the company's filed figures by earlier rules. ",
     "finished": "The published report is unchanged. Use a new directory for a fresh report.",
     "unfinished": "Run the report again to work out its values and grades by the current rules."
   },

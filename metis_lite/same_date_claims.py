@@ -289,6 +289,8 @@ def _drop_printed_totals(at: Components) -> None:
 
 _PRESENTATION = "BalanceSheetPresentationZero"
 _DISPLAYED_ZERO = "DisplayedPreferredStockZero"
+# A line for long-term debt that prints a dash in its first column.
+_EMPTY_LONG_TERM_DEBT = re.compile(r"(?=\D*\b(?:borrowings?|debt|loans|notes)\b)\D*\b(?:long-term|non-?current|less (?:the )?current|net of current)\b\D*\s[-–—](?:\s|$)", re.I)  # fmt: skip
 _LEASE_ZERO = "FinanceLeaseTaggingZero"
 _FINANCE_LEASE = re.compile(r"(?!.*(?:Debt|TextBlock|BusinessCombination)).*(?:FinanceLease|CapitalLease)", re.I)
 _OPERATING_LEASE = {"OperatingLeaseLiability", "OperatingLeaseLiabilityCurrent", "OperatingLeaseLiabilityNoncurrent"}
@@ -464,8 +466,10 @@ def _presentation_claims(
     if not liabilities:
         return claims
     roles = [(f, classify(f.row.partition(" | ")[0], f.tag, "noncurrent")) for f in liabilities]
-    if "maturity" in (read := {role for _, role in roles}) and "noncurrent" not in read:
-        claims["noncurrent"] = presentation_zero  # every line was read, so all the long-term debt is due within a year
+    read = {role for _, role in roles}
+    printed = (" ".join(map(_text, tr)) for tr in table)
+    if "maturity" in read and "noncurrent" not in read and any(map(_EMPTY_LONG_TERM_DEBT.match, printed)):
+        claims["noncurrent"] = presentation_zero  # all of it is due within a year
     lease_tags = {f.tag for f, role in roles if "lease liability" in f.row.lower() and not role}
     tagged = [f for f in index.values() if f.date == end and _borrowing_tag(f.tag) and f.tag not in lease_tags
               and not any("LettersOfCredit" in member for _, member in f.dimensions)]  # fmt: skip
