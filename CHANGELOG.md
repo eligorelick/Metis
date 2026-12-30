@@ -10,7 +10,7 @@
 - The value per share is withheld when the bull value would be more than five times the base value. Chevron's cases ran from $36 to $865 a share after one spring of high oil prices.
 - Debt that a company reclassified as due within a year, as Rite Aid did before its bankruptcy, is read in full.
 - More balance sheets and share counts can be confirmed: common stock printed by class, other owners' equity under a company's own data tag, and a share class that ended years ago, as at GoDaddy.
-- Companies that report in their own currency and translate the latest year into U.S. dollars, as many Chinese ones do, get their filed figures and fundamentals grades. Before, a report on JD.com found no usable figures.
+- Companies that report in their own currency and translate the latest year into U.S. dollars, as JD.com does, get their filed figures and fundamentals grades. Before, such a report found no usable figures.
 - Profit before tax is read from its printed line when the company gives that line an unusual data tag.
 - Preferred shares that are only authorized, with none issued, no longer leave the balance sheet unconfirmed. Neither does a line with an amount only for an older date, or redeemable owners' equity that was last filed as zero.
 - Segment profit no longer stands in for a company's operating profit. Disney's profitability had been graded on it, a B at 18.4% of sales instead of a C at 12.6%.
