@@ -1,6 +1,5 @@
 """Synthetic provider status, launch and accounting cases."""
 
-import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -320,17 +319,12 @@ def test_automatic_claude_filing_reader_avoids_fable_when_report_does(claude_rea
     assert plan_opus["filing_reader"]["checker"]["model"] == run_settings.SONNET
 
 
-def test_legacy_codex_resume_binds_the_workspace_user(tmp_path):
-    workspace = "legacy-workspace"
-    first = json.dumps([workspace, "first-user"])
-    account_file = tmp_path / run_settings.ACCOUNT_FILES["codex"]
-    run_settings.write(account_file, {"fingerprint": hashlib.sha256(workspace.encode()).hexdigest()})
-    run_settings.pin_account(tmp_path, first, "codex", create=False)
-    assert run_settings.account_key(tmp_path, first, "codex") == workspace
-    run_settings.pin_account(tmp_path, first, "codex", create=False)
-    for other in ([workspace, "other-user"], ["other-workspace", "first-user"]):
-        with pytest.raises(provider_auth.IncludedUsageError, match="sign-in changed"):
-            run_settings.pin_account(tmp_path, json.dumps(other), "codex", create=False)
+@pytest.mark.parametrize("other", [["workspace", "other-user"], ["other-workspace", "user"]])
+def test_another_chatgpt_user_or_workspace_cannot_continue_a_report(tmp_path, other):
+    run_settings.pin_account(tmp_path, '["workspace","user"]', "codex")
+    run_settings.pin_account(tmp_path, '["workspace","user"]', "codex", create=False)
+    with pytest.raises(provider_auth.IncludedUsageError, match="ChatGPT sign-in changed"):
+        run_settings.pin_account(tmp_path, json.dumps(other), "codex", create=False)
 
 
 @pytest.mark.parametrize(

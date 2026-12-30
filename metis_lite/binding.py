@@ -128,7 +128,8 @@ def _evaluate_derivation(
         and isinstance(formula, str)
         and period_type != "balance_sheet_date"
         and row.get("definition") == xbrl.DERIVED
-        and first["basis"] in operating_profit.PRETAX
+        and f" worked out as {formula} | " in row.get("passage", "")
+        and operating_profit.is_pretax({first["basis"]}, first["passage"].partition(" | ")[0])
         and all(a["unit"] == a["currency"] == currency for a in authorities)
         and not any(a.get("dimensions") or a.get("security_class") for a in authorities)
         and (lines := operating_profit.lines_left_out(formula, authorities)) is not None

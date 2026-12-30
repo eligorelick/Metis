@@ -12,17 +12,22 @@ BASE = "income before income taxes"
 LENDS = ", with interest also earned as sales"  # ends the formula when interest paid can be an operating cost
 GAIN_LIMIT = 0.02  # a gain above this share of sales, not known to be non-operating, leaves operating profit unsettled
 _SPLIT_LINES = {"srt:ProductOrServiceAxis"}  # goods and services printed as separate lines of one statement
-_WORDS = ("interest_line", "non_operating_line", "total_line", "catch_all_line", "operating_profit_line")
-_INTEREST, _NON_OPERATING, _TOTAL, _CATCH_ALL, _PRINTED = (
-    re.compile(FILING_CONCEPTS["patterns"][name], re.I) for name in _WORDS
+_WORDS = ("interest", "non_operating", "total", "catch_all", "operating_profit", "before_tax")
+_INTEREST, _NON_OPERATING, _TOTAL, _CATCH_ALL, _PRINTED, _BEFORE_TAX = (
+    re.compile(FILING_CONCEPTS["patterns"][name + "_line"], re.I) for name in _WORDS
 )
-_SALES, PRETAX = (
+_SALES, _PRETAX = (
     {tag if ":" in tag else "us-gaap:" + tag for tag in xbrl_facts.TAGS[metric]}
     for metric in ("revenue", "pretax_income")
 )
 
 Period = tuple[str, str]
 Line = tuple[str, dict[Period, dict[str, Any]]]  # the printed label, and one fact for each period
+
+
+def is_pretax(tags: set[str], label: str) -> bool:
+    """Know profit before tax by its tag, or by its printed label when the company tags the line as something else."""
+    return bool(tags & _PRETAX or _BEFORE_TAX.search(label))
 
 
 def _amounts(line: Line, periods: list[Period]) -> list[float]:
@@ -72,7 +77,7 @@ def _below(lines: list[Line], tags: list[set[str]], tax: int) -> dict[Period, li
     None means that the lines do not lead from sales to profit before tax in every column. All lines are costs, except
     the one smallest set of them that has to be income for the statement to add up."""
     sold = [i for i in range(tax) if tags[i] & _SALES]
-    before_tax = [line for line, row in zip(lines[:tax], tags, strict=False) if row & PRETAX]
+    before_tax = [line for line, row in zip(lines[:tax], tags, strict=False) if is_pretax(row, line[0])]
     if not sold or not before_tax:
         return None
     total = max(sold, key=lambda i: (max(f["signed"] for f in lines[i][1].values()), i))
@@ -99,10 +104,11 @@ def _below(lines: list[Line], tags: list[set[str]], tax: int) -> dict[Period, li
     below = [(line, 1) for line in lines[:total] if _NON_OPERATING.search(line[0])]  # inside total revenue
     below += [(line, sign) for line, sign in signed if _INTEREST.search(line[0]) or _NON_OPERATING.search(line[0])]
     below += [(line, 0) for line in lines[:total] if below and _INTEREST.search(line[0]) and (line, 1) not in below]
-    gains = [line for line, sign in signed if sign > 0 and (line, 1) not in below and re.search("gain", line[0], re.I)]
+    gains = [[sign * n for n in _amounts(line, periods)] for line, sign in [*((line, 1) for line in lines[:total]), *signed]
+             if (line, sign) not in below and re.search("gain|fair value", line[0], re.I)]  # fmt: skip
     return {
         period: [(pretax, 1), *((line, sign) for line, sign in below if period in line[1])]
-        for period, sale, *found in zip(periods, sales, *(_amounts(line, periods) for line in gains), strict=True)
+        for period, sale, *found in zip(periods, sales, *gains, strict=True)
         if below and max(found, default=0) <= GAIN_LIMIT * sale
     }
 
@@ -114,7 +120,7 @@ def read(filing: meaning.InlineFiling, lender: bool = False) -> dict[str, Any] |
     rows: dict[Period, dict[str, Any]] = {}
     found = False
     for lines, tags, tax in _statements(filing):
-        if any("us-gaap:OperatingIncomeLoss" in row or _PRINTED.search(line[0]) for line, row in zip(lines, tags, strict=True)):  # fmt: skip
+        if not found and any("us-gaap:OperatingIncomeLoss" in row or _PRINTED.search(line[0]) for line, row in zip(lines, tags, strict=True)):  # fmt: skip
             return {"printed": True, "rows": []}
         periods = _below(lines, tags, tax)
         found |= periods is not None

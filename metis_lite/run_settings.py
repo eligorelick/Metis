@@ -342,19 +342,9 @@ def configured(data: dict[str, Any]) -> dict[str, Any]:
     return initial(data)
 
 
-def account_key(directory: Path, account: str, provider: str) -> str:
-    """Use the original v0.2.1 account identifier only when its existing fingerprint matches."""
-    if provider == "codex" and (old := codex_transport.legacy_account(account)):
-        pin = read(directory / ACCOUNT_FILES[provider])
-        if pin == {"fingerprint": hashlib.sha256(old.encode()).hexdigest()}:
-            return old
-    return account
-
-
 def pin_account(directory: Path, account: str, provider: str = "claude", *, create: bool = True) -> None:
     """Bind each process and resumption of a report to the same verified account."""
-    bound = account_key(directory, account, provider)
-    digest = hashlib.sha256(bound.encode()).hexdigest()
+    digest = hashlib.sha256(account.encode()).hexdigest()
     path = directory / ACCOUNT_FILES[provider]
     accounts = (snapshot(directory) or {}).get("accounts")
     matches_snapshot = accounts is not None and accounts.get(provider) == digest
@@ -364,14 +354,6 @@ def pin_account(directory: Path, account: str, provider: str = "claude", *, crea
     if (accounts is not None and not matches_snapshot) or read(path).get("fingerprint") != digest:
         label = "Claude Max" if provider == "claude" else "ChatGPT"
         raise provider_auth.IncludedUsageError(f"{label} sign-in changed since the report was started.")
-    if bound != account:
-        # Older reports pinned the workspace alone. Bind its first verified user on upgrade.
-        subject = directory / ".report-codex-user.json"
-        fingerprint = {"fingerprint": hashlib.sha256(account.encode()).hexdigest()}
-        with contextlib.suppress(FileExistsError):
-            write(subject, fingerprint, immutable=True)
-        if read(subject) != fingerprint:
-            raise provider_auth.IncludedUsageError("ChatGPT sign-in changed since the report was started.")
 
 
 def pin(directory: Path, settings_file: Path, cwd: Path) -> dict[str, Any]:
@@ -387,8 +369,7 @@ def pin(directory: Path, settings_file: Path, cwd: Path) -> dict[str, Any]:
                 pin_account(directory, account, provider, create=False)
         settings["billing"] = _billing(settings)
         settings["accounts"] = {
-            provider: hashlib.sha256(account_key(directory, account, provider).encode()).hexdigest()
-            for provider, account in accounts.items()
+            provider: hashlib.sha256(account.encode()).hexdigest() for provider, account in accounts.items()
         }
         write(directory / SNAPSHOT, settings, immutable=True)
     for provider, account in accounts.items():

@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import shutil
 from collections import Counter, defaultdict
 from copy import deepcopy
 from decimal import Decimal
@@ -95,6 +96,12 @@ def _load(run: Path, company: Row) -> tuple[Row, dict[str, Row], Row, list[Row]]
     return policy, inventory, snapshot, packets
 
 
+def start_over(run: Path) -> None:
+    """Drop the filed rows, and the reading plan and decisions that rest on them, before the filings are read again."""
+    for name in (xbrl_facts.ROWS_FILE, QUESTIONS, DECISIONS):
+        (run / name).unlink(missing_ok=True)
+
+
 def prepare(run: Path, company: Row, _first: list[Row], cache: Path, policy: Row) -> None:
     """Freeze the selected filings and prompt inputs before starting either reader."""
     policy = run_settings.validate_policy(policy)
@@ -117,6 +124,10 @@ def prepare(run: Path, company: Row, _first: list[Row], cache: Path, policy: Row
     inventory, snapshot, packets = _inputs(run, company)
     if not policy_file.exists():
         run_settings.write(policy_file, policy, immutable=True)
+    asked = {reader_provider._Batch(packet, policy).key for packet in packets}
+    for path in (run / ".paired-reader").glob("*/"):
+        if path.name not in asked:  # it answers questions from before the filings were read again
+            shutil.rmtree(path)
     plan = _plan(company, policy, inventory, snapshot, packets)
     run_settings.write(run / QUESTIONS, plan, immutable=True)
 

@@ -7,6 +7,8 @@
 - Companies whose income statement prints no operating profit, such as Pfizer, Eli Lilly and Nucor, now get one, worked out line by line from the statement. Their profitability, business and valuation letters no longer stay blank for that reason. Lines that can hold operating costs, such as one called only “other”, can still withhold them, and the report says so.
 - Segment profit no longer stands in for a company's operating profit. Disney's profitability had been graded on it, a B at 18.4% of sales instead of a C at 12.6%.
 - When one matter decides the leadership letter, the report names it and gives the letter without it.
+- A rival's operating margin is left out of the table when it rests on lines that can hold operating costs.
+- A report left unfinished on an earlier version reads the company's filed figures again under the current rules. It keeps the filing readers' answers that still apply.
 - The value per share is withheld when the base case would have new investment earn less than it costs for ten years, as in a building boom. The few years used cannot show whether such spending pays off. Before, Amazon's report showed values of $0, $40 and $72 beside a price of $274.
 - The findings beside the business letter are the latest one of each evidence area. An order still in force comes before one that a court or regulator ended, and an ended one says so.
 - Sales by insiders that the SEC's ownership pages split into many rows are added up for each person and year, with the dates of the first and last sale, before the research reads them.

@@ -355,6 +355,49 @@ def test_compact_exclusion_filters_company_facts_before_selection(run, monkeypat
     assert not (run / xbrl_facts.ROWS_FILE).exists()
 
 
+def test_an_unfinished_report_of_an_earlier_version_keeps_no_answers_about_the_earlier_figures(run, monkeypatch):
+    """The readers' questions rest on the filed rows. Rows read again need the questions asked again."""
+    from metis_lite import pipeline, reader, reader_provider, run_settings
+
+    policy = run_settings.reader_default()
+    packets = [dict(source_id="annual", sections=["Text"], requests=[dict(id=name)]) for name in ("same", "changed")]
+    keys = [reader_provider._Batch(packet, policy).key for packet in packets]
+    company = dict(
+        cik=1, name="Example Co", as_of="2026-11-17", ticker="EXM", sic="3711", history=True, structured=True
+    )
+
+    def freeze(asked):
+        """Plan the reading, as a report does before the readers start, and seal an answer for each question."""
+        monkeypatch.setattr(reader, "_inputs", lambda *_: ({}, {}, asked))
+        (run / reader.reader_inventory.DIRECTORY).mkdir(exist_ok=True)
+        reader.prepare(run, company, [], run / "cache", policy)
+
+    freeze(packets)
+    for key in keys:
+        run_settings.write(run / ".paired-reader" / key / "reader.json", {}, immutable=True)
+    run_settings.write(run / reader.DECISIONS, {}, immutable=True)
+    pipeline._write(run / "company.json", company)
+    prepared = pipeline._prepare_filings("EXM", run, run / "cache", "2026-11-18", lambda _: None)
+    assert prepared["structured"] and prepared["statement_method"] == structured.METHOD
+    assert not (run / reader.QUESTIONS).exists() and not (run / reader.DECISIONS).exists()
+    freeze(packets[:1])
+    assert [path.name for path in (run / ".paired-reader").iterdir()] == keys[:1]  # paid for, and still an answer
+    pipeline._prepare_filings("EXM", run, run / "cache", "2026-11-18", lambda _: None)
+    assert (run / reader.QUESTIONS).exists()  # a report of this version keeps its plan
+
+    industries = []
+
+    def refused(*args, sic, **kwargs):
+        industries.append(sic)
+        raise OSError("The SEC did not answer.")
+
+    monkeypatch.setattr(structured, "download", refused)
+    pipeline._write(run / "company.json", company)
+    pipeline._prepare_filings("EXM", run, run / "cache", "2026-11-18", lambda _: None)
+    assert industries == ["3711"]  # a lender is known by its industry
+    assert not (run / xbrl_facts.ROWS_FILE).exists()  # rows read by the earlier version are not graded by this one
+
+
 def test_empty_structured_refresh_removes_the_stale_source_reference(run, monkeypatch):
     monkeypatch.setattr(FakeSec, "get_json", lambda *_: {"cik": 1, "facts": {}})
     index = run / "sources/sec_index.json"

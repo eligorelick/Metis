@@ -61,15 +61,6 @@ def _identity(client: codex_auth.Server) -> str:
     raise provider_auth.IncludedUsageError(REQUIRED)
 
 
-def legacy_account(identity: str) -> str | None:
-    """Recover the verified account ID used by reports created before managed sign-in."""
-    with suppress(ValueError):
-        pair = json.loads(identity)
-        if isinstance(pair, list) and len(pair) == 2 and all(isinstance(v, str) and v for v in pair):
-            return str(pair[0])
-    return None
-
-
 def account_catalog() -> tuple[str, dict[str, list[str]]]:
     """Load the included-use account and supported model efforts."""
     codex_auth.require_grant()

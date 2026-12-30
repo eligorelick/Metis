@@ -115,7 +115,7 @@ def test_qualitative_factors_explain_their_slots_without_internal_wording() -> N
 
 
 def test_the_matter_that_decides_a_letter_stands_right_under_the_grade() -> None:
-    note = "One matter decides this letter. Without it the letter would be B instead of F: A payment."
+    note = "Without this one matter the letter would be B instead of F: A payment."
     factor = _factor("leadership", "graded", [_slot("controls_audit", 0, "Checked")], notes=[note])
     html = report_presentation.factor_block(factor, {}, {})
     assert note in html and html.index(note) < html.index("<h4>")

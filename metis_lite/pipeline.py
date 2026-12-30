@@ -164,6 +164,7 @@ def _prepare_filings(ticker: str, run_dir: Path, cache: Path, today: str, log: A
         _write(run_dir / "company.json", company)
     if company.get("statement_method") != structured.METHOD:  # new, or an unfinished run started by an earlier version
         log("Step 1c: the financial data the company filed with the SEC in structured form")
+        reader.start_over(run_dir)
         try:
             issuer = company["cik"], company["name"], company["as_of"]
             excluded = set(company.get("excluded_accessions", ()))

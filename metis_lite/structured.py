@@ -354,10 +354,9 @@ def _filled_figure(
         refs = [leaf["row_id"] for leaf in row.get("derivation_rows", [])]
         suffix = hashlib.sha256(repr((row["row_id"], row["line"], refs)).encode()).hexdigest()[:16]
         it["id"] += "_" + suffix
-    authority = row_authority(row, metric, source)
     derivation_rows = row.get("derivation_rows", [])
-    worked_out = ("derivation_rows", "formula", "share_components")
-    if authority and not any(row.get(key) for key in worked_out):
+    worked_out = any(row.get(key) for key in ("derivation_rows", "formula", "share_components"))
+    if not worked_out and (authority := row_authority(row, metric, source)):
         it["authority"] = authority
     inputs: list[Row] = []
     for leaf in derivation_rows:
@@ -385,20 +384,10 @@ def _filled_figure(
 def _peer_rows(run: Path, cache: Path, peer: Row, filing: FilingSource, bank: bool) -> tuple[list[Row], FilingSource]:
     """Select comparable annual facts from this accession using the subject's filing reader."""
     cik, sic = int(figures.cik(peer["cik"])), str(peer.get("sic", ""))
-    cached = cache_path(cache, COMPANY_FACTS.format(cik))
-    raw: Row = {"cik": cik, "facts": {}}
-    try:
-        feed = json.loads(cached.read_bytes())
-    except (FileNotFoundError, ValueError):
-        feed = {}
-    if (
-        isinstance(feed, dict)
-        and isinstance(feed.get("facts"), dict)
-        and str(feed.get("cik", "")).lstrip("0") == str(cik)
-    ):
-        raw = feed
-        _filter_accessions(raw, lambda accession: accession == filing["accession"])
-
+    raw = storage.read(cache_path(cache, COMPANY_FACTS.format(cik)))
+    if not isinstance(raw.get("facts"), dict) or str(raw.get("cik", "")).lstrip("0") != str(cik):
+        raw = {"cik": cik, "facts": {}}
+    _filter_accessions(raw, lambda accession: accession == filing["accession"])
     currency = include_filed_statements(raw, run, cache, cik, filing["filed"], source=filing, sic=sic)
     data = xbrl.extract(raw, filing["filed"], currency)
     current = filing["period"]

@@ -141,7 +141,7 @@ def _reporting_basis(raw: dict[str, Any], as_of: str) -> tuple[bool, str]:
     return foreign, units.pop() if len(units) == 1 else ""
 
 
-# Lines used only to work out operating income where the income statement prints none.
+# Lines read only to check or complete one of the measures above.
 HELPERS: dict[str, str] = _CATALOG["helpers"]
 YEARS_KEPT = 6
 FLOW_PERIODS: dict[str, list[str]] = _CATALOG["flow_periods"]
