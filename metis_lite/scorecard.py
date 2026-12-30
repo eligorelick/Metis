@@ -44,7 +44,7 @@ from .scorecard_types import (
 
 FILENAME = "scorecard.json"
 HISTORY_FILENAME = ".scorecard-evidence.sqlite3"
-VERSION = "1.1"
+VERSION = "1.2"
 FINANCIAL_WEIGHTS = (15, 15, 15, 15, 10)
 BANDS = ((80, "A"), (65, "B"), (50, "C"), (35, "D"), (0, "F"))
 POINTS = (0, 25, 50, 75, 100)

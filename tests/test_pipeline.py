@@ -142,6 +142,17 @@ def test_layout_refuses_a_run_saved_by_an_earlier_method_in_plain_words(tmp_path
         pipeline.layout(run)
 
 
+def test_layout_refuses_a_research_only_run_whose_saved_grades_have_another_shape(tmp_path: Path) -> None:
+    # An insurer's valuation has no method version, so only the scorecard's version tells that its record changed.
+    run = make_run(tmp_path)
+    (run / "valuation.json").write_text(
+        json.dumps({"research_only": True, "problems": ["An insurer."]}), encoding="utf-8"
+    )
+    (run / "scorecard.json").write_text(json.dumps({"status": "calculated", "rubric_version": "1.1"}), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="earlier grading rules"):
+        pipeline._uses_earlier_method(run)
+
+
 def test_context_for_table_row_gives_headings() -> None:
     text = "Statement of income\n(In millions)\nYears ended | 2025 | 2024\nRevenue | 10 | 9\nCost | 4 | 3\n"
     ctx = verify.context_for("Cost | 4 | 3", text)
