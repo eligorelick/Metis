@@ -1,5 +1,7 @@
 """Evidence that a matter ended after the company's own filing described it as open."""
 
+import html
+
 import pytest
 from test_scorecard import COMPANY, check_findings, factors, source
 
@@ -63,6 +65,40 @@ def test_what_else_was_checked_about_the_same_event_stands_beside_the_finding(la
         sources, claims = evidence(**changes)
         claims[1].update(question="", label_refused=True)
         assert not any("developments" in f for f in judged(sources, claims)[1]["adverse"])
+
+
+def test_the_grade_summary_does_not_present_an_overturned_order_as_standing():
+    sources, claims = evidence()
+    result, slot = judged(sources, claims)
+    alone = report_presentation.explain(result, COMPANY, sources, {})
+    assert "Reported ended" in alone and "The OCC terminated its 2024" in alone and "remains subject" not in alone
+    # Of the orders still in force, the latest word stands for the area: a court's cut and not the first amount.
+    [ended] = slot["adverse"]
+    fine = {
+        **ended,
+        "id": "fine",
+        "reason": "In 2021 a regulator fined it $9 million.",
+        "passage": "A fine of $9 million.",
+    }
+    cut = {
+        **fine,
+        "id": "cut",
+        "reason": "In 2025 a court cut the fine to $7 million.",
+        "passage": "It was cut to $7 million.",
+    }
+    old = {
+        **fine,
+        "id": "old",
+        "reason": "It paid a fine.",
+        "passage": "It paid a fine in 2020.",
+        "filed": "2020-02-01",
+    }
+    for listed in ([ended, fine, cut, old], [cut, old, fine, ended]):  # one filing can state both
+        slot["adverse"] = slot["findings"] = listed
+        factors(result)["leadership"]["negative"] = [f["reason"] for f in listed]
+        page = report_presentation.explain(result, COMPANY, sources, {})
+        assert "cut the fine to $7 million" in page
+        assert not any(words in page for words in ("remains subject", "fined it $9 million", "It paid a fine", "OCC"))
 
 
 def test_the_regulators_own_document_confirms_the_end():
@@ -301,11 +337,16 @@ def reported(sources, claims, published="2026-01-10"):
 def test_an_end_covers_a_news_report_of_the_same_matter(host):
     sources, claims = evidence(host=host)
     reported(sources, claims)
-    _, slot = judged(sources, claims, kept=("open", "news", "end"))
+    result, slot = judged(sources, claims, kept=("open", "news", "end"))
     assert NEWS in verify.item_block(claims[2], sources, "Example")  # the checker judges the end against it too
     ended = host.endswith(".gov")
     assert {f["id"] for f in slot["adverse"]} == (set() if ended else {"open", "news"})
     assert len(slot["resolved_findings"]) == (2 if ended else 0)
+    if not ended:  # the grade summary tells the end, and neither report of the open matter
+        page = report_presentation.explain(result, COMPANY, sources, {})
+        assert "Reported ended" in page and ENDED in html.unescape(page) and NEWS not in page and ACTIVE not in page
+        slot["reported_ends"][0]["also"][0]["filed"] = "2024-01-10"  # an earlier report's finding under the same ID
+        assert NEWS in report_presentation.explain(result, COMPANY, sources, {})
 
 
 def test_a_news_report_dated_after_the_end_keeps_the_matter_open():

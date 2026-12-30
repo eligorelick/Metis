@@ -4,6 +4,11 @@
 
 ### Changes
 
+- The value per share is withheld when the base case would have new investment earn less than it costs for ten years, as in a building boom. The few years used cannot show whether such spending pays off. Before, Amazon's report showed values of $0, $40 and $72 beside a price of $274.
+- The findings beside the business letter are the latest one of each evidence area. An order still in force comes before one that a court or regulator ended, and an ended one says so.
+- Sales by insiders that the SEC's ownership pages split into many rows are added up for each person and year, with the dates of the first and last sale, before the research reads them.
+- When the check refuses a sentence, the rewrite is told which facts only that sentence carried. A publisher with a digit in its name, such as NY1, no longer costs a sentence.
+- The run folder no longer holds `assumptions.json`, a copy of what `valuation.json` contains.
 - Settings lists the models that the installed Claude Code and Codex CLIs offer, so new ones such as Claude Opus 5.6 appear without a Métis update. Report stages, the filing reader and `switch-model` accept them. The defaults and the automatic filing pair stay as they were.
 - **Limits of this report** counts the research questions that ended without a supported answer and names the important ones, such as pending legal decisions, debt maturities and current guidance. It also counts the questions that a research agent closed as not applicable. Research agents now say why they could not answer a question. `python tools/question_coverage.py RUN_DIR` prints the same counts for saved runs.
 - A page on a U.S. government site can show that a filed weakness ended, as a later company filing can. A news report that it ended appears beside the finding and leaves the grade unchanged.

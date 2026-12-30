@@ -33,7 +33,6 @@ from .scorecard_inputs import finite_number, iso_day
 from .scorecard_types import (
     BusinessGrade,
     FinancialFactor,
-    FinancialMeasure,
     Grade,
     MarketGrade,
     MarketMeasure,
@@ -45,7 +44,7 @@ from .scorecard_types import (
 
 FILENAME = "scorecard.json"
 HISTORY_FILENAME = ".scorecard-evidence.sqlite3"
-VERSION = "1.1"
+VERSION = "1.2"
 FINANCIAL_WEIGHTS = (15, 15, 15, 15, 10)
 BANDS = ((80, "A"), (65, "B"), (50, "C"), (35, "D"), (0, "F"))
 POINTS = (0, 25, 50, 75, 100)
@@ -200,7 +199,7 @@ def _technical_grade(ticker: str | None, cutoff: date, history: list[Row], grade
     score = interpolate(result, tuple(x for x, _ in grade["knots"]))
     grade.update({
         "score": score, "status": "graded", "letter": _band(score), "coverage": 100, "value": result,
-        "price_date": end.isoformat(), "market_basis": "split_adjusted_close", "inputs": [summary], "reason": reason,
+        "price_date": end.isoformat(), "inputs": [summary], "reason": reason,
         "unavailable": [], "positive": [reason] if score > 50 else [], "negative": [reason] if score < 50 else [],
     })  # fmt: skip
 
@@ -213,7 +212,7 @@ def _market_measures(price: Row) -> dict[str, MarketMeasure]:
         market[key] = MarketMeasure(
             score=None, status="unavailable", value=None, letter=None, coverage=0, reason=reason,
             knots=list(zip(row["knots"], POINTS, strict=True)) if row["knots"] else [], inputs=[], price_date=None,
-            market_basis=None, positive=[], negative=[], unavailable=[reason],
+            positive=[], negative=[], unavailable=[reason],
         )  # fmt: skip
     return market
 
@@ -286,7 +285,7 @@ def _market_score(
                       measurement_confidence="Estimated" if valuation.get("estimates") else confidence)  # fmt: skip
         card.update({
             "status": "graded", "letter": letter, "coverage": 100, "value": price["price"] / middle,
-            "price_date": quote_date, "market_basis": price["share_basis"], "reason": reason, "unavailable": [],
+            "price_date": quote_date, "reason": reason, "unavailable": [],
             "positive": [reason] if letter in "AB" else [],
             "negative": [reason] if letter in "DF" else [],
             "formula": "closing price against the bear, base and bull values per share",
@@ -387,15 +386,15 @@ def _financial_factor(
             entry["label"] = BANK_ALLOCATION_INPUTS[entry["metric"]]
     ids = set(facts.used)
     calculations = ["calc:" + c["id"] for c in calcs if c.get("figure_inputs") and set(c["figure_inputs"]) <= ids]
-    factor = FinancialMeasure(
+    measured = WeightedScore(score=score, weight=weight, confidence=confidence if score is not None else None)
+    return FinancialFactor(
         id=key, label=label, unit="percentage_points" if bank and key == "balance_sheet" else "percent",
-        score=score, value=value, score_cap=cap, confidence=confidence if score is not None else None,
-        conflict=refusal.startswith("Conflicting "), weight=weight,
+        **measured, value=value, score_cap=cap, conflict=refusal.startswith("Conflicting "),
         knots=list(zip(knots, anchors, strict=True)) if knots else [], reason=reason, notes=facts.notes,
         positive=facts.positives, negative=facts.negatives, unavailable=[reason] if score is None else [],
         inputs=shown_inputs, evidence=evidence, calculation_ids=calculations,
+        grade=_summary([measured], allowed=not facts.other_method or key in ROUTE_NEUTRAL),
     )  # fmt: skip
-    return FinancialFactor(**factor, grade=_summary([factor], allowed=not facts.other_method or key in ROUTE_NEUTRAL))
 
 
 FAMILY_TOO_FEW = "Fewer than two of its three evidence areas could be graded."

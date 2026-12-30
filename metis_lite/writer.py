@@ -125,7 +125,7 @@ def judgment_context(
             "per_share": fmt(outcome["per_share"], "usd_per_share"),
             "each_input_alone_against_the_base_value": effects,
             "assumptions": parameters,
-            "limitations": _selected(val, "method", "problems", "assumption_coverage", "market_status", "estimates"),
+            "limitations": _selected(val, "method", "problems", "market_status", "estimates"),
         }
         label = f"{case.title()} scenario"
         result[f"scenario:{case}"] = {"kind": "scenario", "case": case, "label": label, "record": record}
@@ -195,6 +195,7 @@ def repair_targets(draft: Row, clean: Row, ev: Row, review: Row, dropped: list[d
     original = {s["key"]: s for s in draft["sections"]}
     targets: list[Row] = []
     verdicts = review.get("verdicts", {})
+    used = {cid for sec in clean["sections"] for _, x, _ in _units(sec) for cid in x.get("cites", [])}
     for key, _ in SECTIONS:
         sec = original.get(key, {})
         rendered = {unit_key(x, where) for _, x, where in _units(baseline.get(key, {}))}
@@ -203,6 +204,10 @@ def repair_targets(draft: Row, clean: Row, ev: Row, review: Row, dropped: list[d
         def add(kind: str, path: list[Any], old: Any, reason: str, *, key: str = key, **placement: Any) -> None:
             """Register the location and reason for one requested repair."""
             target = {"id": f"{key}.{len(targets)}", "section": key, "kind": kind, "path": path, "original": old}
+            units = old.get("sentences", [old]) if isinstance(old, dict) else []
+            cited = dict.fromkeys(cid for x in units for cid in x.get("cites", []) if cid in ev and cid not in used)
+            if lost := [cid for cid in cited if not ev[cid].get("late")]:
+                reason = f"{reason.rstrip('.')}. Only this carried {', '.join(lost)}: keep those facts, with their names and amounts."
             targets.append({**target, "reason": reason, **placement})
 
         if not sec.get("paragraphs"):

@@ -518,7 +518,6 @@ def scorecard_disclosures(
         observation: dict[str, Any] | tuple[str, float, str],
         *,
         approach: str = "",
-        classes: tuple[str, ...] = (),
     ) -> None:
         """Append a scorecard evidence row for the supplied metric, value and filing passage."""
         if isinstance(observation, tuple):
@@ -533,7 +532,7 @@ def scorecard_disclosures(
             row_id="sec_data.disclosure_" + digest, issuer=str(cik), tag=basis, scorecard_revision_metric=metric,
             start=start, end=end, kind="fiscal_year" if start else "instant",
             filed=src["filed"], accession=src["accession"], line=line, column=column,
-            unit=unit, scale="units", val=val, decimals=decimals, share_classes=classes, regulatory_approach=approach,
+            unit=unit, scale="units", val=val, decimals=decimals, share_classes=(), regulatory_approach=approach,
         ))  # fmt: skip
 
     end = src.get("period", "")

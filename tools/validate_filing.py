@@ -130,7 +130,6 @@ def summarize(
                     "research_only",
                     "problems",
                     "shares",
-                    "assumption_coverage",
                 )
             },
             "cases": {

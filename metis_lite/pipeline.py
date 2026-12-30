@@ -459,9 +459,6 @@ def estimate(
             scenario_model.add_market_cross_checks(val, price, record["calculations"])
         val["market_rate"] = record
     contexts.trace([*calcs, *val["calcs"]], eligible)
-    if materialize:
-        saved = {"schema_version": val["schema_version"], "assumptions": list(val["assumptions"].values())}
-        _write(run_dir / "assumptions.json", {**saved, "coverage": val["assumption_coverage"]})
     return val
 
 

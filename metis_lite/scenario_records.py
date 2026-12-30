@@ -47,13 +47,6 @@ class ScenarioAssumption(TypedDict):
     rejected_observations: NotRequired[list[DriverObservation]]
 
 
-class AssumptionCoverage(TypedDict):
-    """Number of case values, in total and by source type."""
-
-    fields: int
-    counts: dict[str, int]
-
-
 class ScenarioOutcome(TypedDict):
     """Discounted forecast results shared by operating-company and bank cases."""
 
@@ -83,7 +76,6 @@ class ScenarioResult(TypedDict):
     valuation_date: str
     discount_anchor: str
     assumptions: dict[str, ScenarioAssumption]
-    assumption_coverage: AssumptionCoverage
     history: dict[str, list[DriverObservation]]
     problems: list[str]
     case_problems: NotRequired[dict[str, str]]

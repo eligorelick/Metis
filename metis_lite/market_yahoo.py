@@ -23,8 +23,7 @@ from .source_records import response_body
 SOURCE = "Yahoo Finance (historical daily chart)"
 SOURCE_ID = "yahoo"
 FILING_ONLY = "filing-only"
-HOST = "https://query1.finance.yahoo.com"
-CHART_PATH = "/v8/finance/chart/"
+CHARTS = "https://query1.finance.yahoo.com/v8/finance/chart/"
 EASTERN = "America/New_York"
 EXCHANGES: dict[str, str] = FILING_REFERENCE["yahoo_mics"]
 
@@ -235,5 +234,5 @@ def chart(ticker: str, start: dt.date, *, instrument_type: str = "EQUITY") -> Ch
     # Historic bars are restated for later splits. Request through retrieval so the response also includes those events.
     query = urllib.parse.urlencode(dict(period1=int(begin.timestamp()), period2=math.ceil(now.timestamp()),
                                          interval="1d", events="div,splits", includePrePost="false"))  # fmt: skip
-    url = f"{HOST}{CHART_PATH}{urllib.parse.quote(key)}?{query}"
+    url = f"{CHARTS}{urllib.parse.quote(key)}?{query}"
     return _parse(_get(url), key, start, now, url, instrument_type)

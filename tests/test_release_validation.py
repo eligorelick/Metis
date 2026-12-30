@@ -508,7 +508,7 @@ def test_release_run_resumes_uncommitted_acceptance_without_fmp(validation, tmp_
     assert {slot["id"] for factor in scorecard["factors"] for slot in factor.get("slots", [])} == set(
         research.scorecard_evidence.SLOTS
     )
-    assert (directory / "assumptions.json").exists()
+    assert "assumptions" in pipeline._read(directory / "valuation.json")
     assert not any(
         any(directory.glob(pattern))
         for pattern in release_validation.MARKET_INPUTS

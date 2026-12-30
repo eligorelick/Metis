@@ -578,7 +578,6 @@ def calc_authorities(calcs: list[Row], figures: dict[str, Row]) -> dict[str, Row
                     "currency": next(iter(currencies), ""),
                     "periods": periods,
                     "leaves": sorted(leaf for leaf in leaves if not leaf.startswith("market:")),
-                    "market_inputs": sorted(leaf for leaf in leaves if leaf.startswith("market:")),
                 },
             }
         resolved[cid] = leaves

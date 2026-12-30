@@ -264,3 +264,36 @@ def test_a_foreign_company_can_compare_its_own_figures(monkeypatch):
     assert "currencies" in why("Net sales of EUR 28.3 billion were higher than EUR 27.6 billion.", "new", "other")
     assert "currencies" in why("Net sales of EUR 28.3 billion were higher than $717 billion.", "new", "plain")
     assert "currencies" in why("The company is the leading supplier.", "new")
+
+
+def test_a_publisher_named_with_a_digit_brings_no_new_number():
+    # AMZN, 2026-12-29: "NY1 reported" read as the number 1, so Google Cloud's growth was refused.
+    said = "Google Cloud's revenue increased 103% to $30.7 billion."
+    claim = {"id": "g", "text": said, "passage": said, "source": "w"}
+    for host, name, passes in (("ny1.com", "NY1", True), ("www.law360.com", "Law360", True), ("ny1.com", "NY2", False),
+                               ("ny1.com", "1", False), ("1.com", "1", False), ("3m.com", "3M", False), ("news.example", "NY1", False)):  # fmt: skip
+        sources = {"w": {"id": "w", "kind": "web", "host": host, "published": "2026-10-28", "content": said}}
+        ev = writer.evidence([claim], [], sources)
+        sentence = {"text": f"Google Cloud's revenue increased 103% to $30.7 billion, {name} reported.", "cites": ["g"]}
+        assert (writer.check_sentence(sentence, ev) == "") == passes, name
+
+
+def test_a_repair_hears_which_facts_only_the_refused_sentence_carried():
+    # AMZN, 2026-12-29: OpenAI and Anthropic, the customers behind $578 billion, left the report with a refused conclusion.
+    texts = ["OpenAI expanded its commitment.", "Anthropic expanded its commitment.", "Chip supply is limited."]
+    ev = writer.evidence([{"id": i, "text": t, "passage": t} for i, t in zip("abc", texts, strict=True)], [])
+    kept = {"text": texts[2], "cites": ["c"]}
+    refused = {"text": "Commitments concentrate revenue in OpenAI and Anthropic.", "cites": ["a", "b", "c"]}
+    draft = {"sections": [{"key": "business", "paragraphs": [{"sentences": [kept, refused]}], "tables": [],
+                           "meaning": {"sentences": [kept]}}]}  # fmt: skip
+    verdicts = {writer.unit_key(kept): {"verdict": "supported"},
+                writer.unit_key(refused): {"verdict": "unsupported", "reason": "No concentration is stated."}}  # fmt: skip
+    clean, dropped = writer.check_report(draft, ev, review={"verdicts": verdicts})
+    targets = writer.repair_targets(draft, clean, ev, {"verdicts": verdicts}, dropped)
+    [target] = [t for t in targets if t["kind"] == "sentence"]
+    assert "No concentration is stated.). Only this carried a, b: keep those facts" in target["reason"]
+    ev["b"]["late"] = True  # dated after the cutoff, so never to be restated
+    clean, dropped = writer.check_report(draft, ev, review={"verdicts": verdicts})
+    targets = writer.repair_targets(draft, clean, ev, {"verdicts": verdicts}, dropped)
+    [target] = [t for t in targets if t["kind"] == "sentence"]
+    assert "dated after the report cutoff" in target["reason"] and "carried a: keep" in target["reason"]

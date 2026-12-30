@@ -325,12 +325,44 @@ def test_cases_out_of_bear_to_bull_order_leave_the_valuation_unavailable(monkeyp
     monkeypatch.setattr(scenario_model.drivers, "observations", lambda *args: history)
     rate = dict(RATE, base=9.0, risk_free=dict(rate=4.5, date="2025-12-30"))
     result = scenario_model.build(opening_model(ends, 1242.0, 0.11), {"ticker": "EX", "as_of": ends[-1]}, rate)
-    assert result["problems"] == [scenario_model.OUT_OF_ORDER]
+    assert result["problems"] == [scenario_model.UNPAID_SPENDING]
     # No case value reaches the letter, the report or the writer.
     assert not result["scenarios"] and "range" not in result and not result["calcs"]
     graded = scorecard._market_score({"as_of": ends[-1], "ticker": "EX"}, result, {"price": 60.0}, [], "general", set())
     assert graded["valuation"]["letter"] is None
-    assert scenario_model.OUT_OF_ORDER in graded["valuation"]["unavailable"]
+    assert scenario_model.UNPAID_SPENDING in graded["valuation"]["unavailable"]
+
+
+@pytest.mark.parametrize(
+    ("growths", "margins", "share", "reason"),
+    [
+        # AMZN, 2026-12-29: capital of 122% of added sales for ten years at a 7.5% return against an 11.6% cost gave
+        # $0, $40 and $72 a share beside a price of $274. Only the wider margins kept the cases in order.
+        ((7.0, 8.0, 9.0), (6.0, 10.0, 14.0), 0.95, "UNPAID_SPENDING"),  # new capital earns its cost at 87.8%
+        ((7.0, 8.0, 9.0), (6.0, 10.0, 14.0), 0.85, ""),
+        ((-4.0, -2.0, 3.0), (7.0, 10.0, 14.0), 1.10, ""),  # sales shrink in the base case, so nothing is invested
+        ((1.0, 8.0, 25.0), (1.0, 1.0, -40.0), 0.0, "OUT_OF_ORDER"),  # losses on faster growth, and no new capital
+    ],
+)
+def test_a_spending_boom_that_would_never_pay_off_leaves_the_valuation_unavailable(
+    monkeypatch, growths, margins, share, reason
+):
+    ends = ("2023-12-31", "2024-12-31", "2025-12-31")
+    added = [10 * growth for growth in growths]
+    history = {
+        "revenue_growth": [year(g, end, sales) for g, end, sales in zip(growths, ends, added, strict=True)],
+        "operating_margin": [year(m, end) for m, end in zip(margins, ends, strict=True)],
+        "tax_rate": [year(21.0, end) for end in ends],
+        "new_capital": [year(share * abs(sales), end) for end, sales in zip(ends, added, strict=True)],
+    }
+    monkeypatch.setattr(scenario_model.drivers, "observations", lambda *args: history)
+    rate = dict(RATE, base=9.0, risk_free=dict(rate=4.5, date="2025-12-30"))
+    opening = opening_model(ends, 1242.0, margins[-1] / 100)
+    if reason == "OUT_OF_ORDER":
+        opening.opening.bridge["value"] = 5000.0
+    result = scenario_model.build(opening, {"ticker": "EX", "as_of": ends[-1]}, rate)
+    assert result["problems"] == ([getattr(scenario_model, reason)] if reason else [])
+    assert bool(result["scenarios"]) == (not reason)
 
 
 def test_each_case_states_what_every_changed_input_alone_does_to_the_base_value(monkeypatch, tmp_path):
@@ -593,12 +625,9 @@ def test_estimate_publishes_dated_cases_and_bound_driver_evidence(tmp_path: Path
     assert val["report_date"] == val["knowledge_cutoff"] == "2027-03-01"
     assert val["assumptions"]["revenue_growth"]["cases"]["base"]["source_type"] == "company"
     assert {spec["source_type"] for a in val["assumptions"].values() for spec in a["cases"].values()} == {"company"}
-    assert val["assumption_coverage"]["fields"] == 3 * len(val["assumptions"])
     assert len(val["scenarios"]) == 3
     assert all(len(case["rows"]) == 11 for case in val["scenarios"].values())
     assert val["sensitivity"]["per_share"][2][1] == pytest.approx(val["range"]["base"])
-    persisted = pipeline._read(tmp_path / "assumptions.json")
-    assert persisted["assumptions"] == list(val["assumptions"].values())
     facts = {f["id"]: {**f["authority"], "period_type": f["period_type"]} for f in figs}
     assert len(binding.calc_authorities(val["calcs"], facts)) == 3
     missing_period = {fid: {k: v for k, v in fact.items() if k != "period_type"} for fid, fact in facts.items()}
