@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Container, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import date
 from pathlib import Path
 from typing import Any, cast
@@ -13,7 +13,7 @@ from typing import Any, cast
 from .figures import METRICS, Row, excluded_accessions
 from .figures import cik as normalize_cik
 from .filing_types import archive_cik
-from .reference_data import SCORECARD_RUBRIC
+from .reference_data import REPORT_LABELS, SCORECARD_RUBRIC
 from .scorecard_types import QualitativeSlot
 from .text import WRAP, normalize, normalized_source, parse_number, passage_found
 
@@ -590,14 +590,18 @@ def _assess_slot(
     return cast(QualitativeSlot, output)
 
 
-def last_told(findings: list[Row], ended: Container[str]) -> list[Row]:
-    """Keep the latest finding, by its filing and then by the last year it names, with those still in force first."""
+def latest_word(slot: Mapping[str, Any]) -> list[Row]:
+    """Return the latest finding that counts, by its filing and the last year it names, or else a reported end."""
+    found = slot["adverse"] or [f for f in slot["findings"] if f["stance"] in ("favorable", "mixed")]
+    ends = slot.get("reported_ends", [])
     order = []
-    for place, row in enumerate(findings):
-        years = re.findall(r"\b(?:19|20)\d\d\b", f"{row['reason']} {row['passage']}")
-        named = max((year for year in years if year <= row["filed"]), default="")
-        order.append((row["id"] not in ended, row["filed"], named, place))
-    return [findings[max(order)[-1]]] if order else []
+    for place, row in enumerate(found):
+        years = [y for y in re.findall(r"\b(?:19|20)\d\d\b", f"{row['reason']} {row['passage']}") if y <= row["filed"]]
+        # An end can cover several statements of a matter. One still in force comes first.
+        over = [e for e in ends if any(t.items() <= row.items() for t in (e["reported_end"], *e.get("also", [])))]
+        order.append((not over, row["filed"], max(years, default=""), place, over))
+    *_, place, over = max(order, default=(0, []))
+    return [{**over[0], "stance": REPORT_LABELS["reported_end"]}] if over else found[place : place + 1]
 
 
 def qualitative(

@@ -361,12 +361,8 @@ def explain(score: CalculatedScorecard, company: Row, sources: dict[str, Row], e
     factors: list[Mapping[str, Any]] = list(score["factors"])
     measured = [f for f in factors if f.get("score") is not None]
     economic = ""
-    head: list[Row] = []
     slots = [s for f in factors for s in f.get("slots", []) if s["score"] is not None and f["score"] is not None]
-    for s in slots:  # the latest finding of each area that counts, and an order still in force before one that ended
-        ends = {x["reported_end"]["id"]: {**x, "stance": _LABELS["reported_end"]} for x in s.get("reported_ends", [])}
-        found = s["adverse"] or [x for x in s["findings"] if x["stance"] in ("favorable", "mixed")]
-        head += [ends.get(x["id"], x) for x in scorecard_evidence.last_told(found, ends)]
+    head = [f for s in slots for f in scorecard_evidence.latest_word(s)]
     head = sorted(_distinct(head), key=lambda f: f["stance"] != "adverse")[:2]
     if len({f["score"] for f in measured}) > 1:  # one factor, or a tie, has no strongest
         best, weakest = max(measured, key=lambda f: f["score"]), min(measured, key=lambda f: f["score"])

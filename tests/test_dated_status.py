@@ -1,5 +1,7 @@
 """Evidence that a matter ended after the company's own filing described it as open."""
 
+import html
+
 import pytest
 from test_scorecard import COMPANY, check_findings, factors, source
 
@@ -335,11 +337,16 @@ def reported(sources, claims, published="2026-01-10"):
 def test_an_end_covers_a_news_report_of_the_same_matter(host):
     sources, claims = evidence(host=host)
     reported(sources, claims)
-    _, slot = judged(sources, claims, kept=("open", "news", "end"))
+    result, slot = judged(sources, claims, kept=("open", "news", "end"))
     assert NEWS in verify.item_block(claims[2], sources, "Example")  # the checker judges the end against it too
     ended = host.endswith(".gov")
     assert {f["id"] for f in slot["adverse"]} == (set() if ended else {"open", "news"})
     assert len(slot["resolved_findings"]) == (2 if ended else 0)
+    if not ended:  # the grade summary tells the end, and neither report of the open matter
+        page = report_presentation.explain(result, COMPANY, sources, {})
+        assert "Reported ended" in page and ENDED in html.unescape(page) and NEWS not in page and ACTIVE not in page
+        slot["reported_ends"][0]["also"][0]["filed"] = "2024-01-10"  # an earlier report's finding under the same ID
+        assert NEWS in report_presentation.explain(result, COMPANY, sources, {})
 
 
 def test_a_news_report_dated_after_the_end_keeps_the_matter_open():
