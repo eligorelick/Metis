@@ -152,6 +152,7 @@
       "PaymentsOfOrdinaryDividends"
     ],
     "share_repurchases": [
+      "PaymentsForRepurchaseOfEquity",
       "PaymentsForRepurchaseOfCommonStock"
     ],
     "common_stock_issuance": [

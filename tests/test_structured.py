@@ -374,6 +374,13 @@ def test_dividends_paid_are_the_filed_total_when_one_kind_is_filed_beside_it(tmp
     assert [r["number"] for r in items if r["metric"] == "dividends_paid"] == [9_629 * M]
 
 
+@pytest.mark.parametrize("beside", [{}, {"PaymentsForRepurchaseOfCommonStock": 1_700 * M}])
+def test_buybacks_are_read_under_the_tag_for_all_equity(tmp_path, beside):
+    """Sherwin-Williams files no other tag. D.R. Horton gives a rounded amount in a note under the narrower one."""
+    items = apply_facts(tmp_path, {"Revenues": 23_000 * M, "PaymentsForRepurchaseOfEquity": 1_656 * M, **beside})
+    assert [r["number"] for r in items if r["metric"] == "share_repurchases"] == [1_656 * M]
+
+
 @pytest.mark.parametrize(
     "caption,tag,own_line,expected",
     [
