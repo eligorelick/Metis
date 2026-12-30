@@ -15,11 +15,12 @@ from typing import TypeVar
 
 from . import figures, filing_inputs, meaning, reader_inventory, scorecard_inputs, xbrl_facts
 from .figures import Row
-from .filing_inputs import cell_text as _text
 from .filing_types import FILING_CONCEPTS, DatedFact, FilingSource, filed_figure, row_authority
 from .meaning import InlineFiling
+from .meaning import cell_text as _text
 from .reference_data import bank_method
 from .structured import _filled_figure
+from .text import parse_number
 
 BASES = FILING_CONCEPTS["bases"]
 _T = TypeVar("_T")
@@ -351,7 +352,8 @@ def _equity_column(
     in_equity = segmented = False
     for tr in table:
         cells = list(tr)[1:]
-        dated = [f for cell in cells for f in meaning.row_facts(cell, index) if f.date == end]
+        read = [list(meaning.row_facts(cell, index)) for cell in cells]
+        dated = [f for found in read for f in found if f.date == end]
         facts = [f for f in dated if not f.dimensions or f.tag == "CommonStockValue" and in_equity]
         if not facts:
             detail = "Assets" in at and "Liabilities" not in at and not in_equity
@@ -361,7 +363,9 @@ def _equity_column(
                 if all(_borrowing_tag(f.tag) or f.tag.startswith("OtherLiabilities") for f in dated):
                     segmented = True
                     continue
-            if "Assets" in at and filing_inputs.has_statement_amount(tr, table):
+            # Amounts that are all tagged for older columns leave nothing unread for this date.
+            unread = dated or any(not f and parse_number(_text(c)) for c, f in zip(cells, read, strict=True))
+            if "Assets" in at and unread and filing_inputs.has_statement_amount(tr, table):
                 return [], False, []
             continue
         f = replace(facts[0], row=_row_text(tr))
@@ -521,7 +525,9 @@ def _filing_groups(
                                 replace(asset, value=0, tag=_DISPLAYED_ZERO, row=_row_text(tr))
                             ]
             if saved is not None:
-                preferred_tags = {f["definition"].split(":")[-1] for f in filing.facts if f["period_end"] == end}
+                preferred_tags = {
+                    f["definition"].split(":")[-1] for f in filing.facts if f["period_end"] == end and f["signed"]
+                }
                 presentation = _presentation_claims(table, facts, end, preferred_tags, saved, last_funding)
                 groups[end].update({role: [fact] for role, fact in presentation.items() if role not in groups[end]})
             _supplement_debt(facts, groups)

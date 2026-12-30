@@ -427,7 +427,10 @@
       "^(?:(?:Non)?Redeemable)?(?:MinorityInterest|NoncontrollingInterest)s?$",
       "^EquityAttributableToNoncontrollingInterests?$"
     ],
-    "preferred": ["^(?:(?:Non)?Redeemable|Convertible)?(?:Preferred(?:Stock|Shares|Equity)|PreferenceShares)"]
+    "preferred": [
+      "^(?!.*(?:Authorized|Unissued|Par(?:OrStated)?Value))(?:(?:Non)?Redeemable|Convertible)?(?:Preferred(?:Stock|Shares|Equity)|PreferenceShares)",
+      "Preferred(?:Stock|Share).*(?:Issued|Outstanding)$"
+    ]
   },
   "cet1_disclosure": {
     "annual": {

@@ -4,20 +4,17 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
-from collections import Counter
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, cast
 
 from . import figures, storage
 from . import xbrl_facts as xbrl
-from .figures import METRICS, SCALES, FiledFigure, Row
+from .figures import METRICS, FiledFigure, Row
 from .filing_inputs import cache_path, dated_sources, include_filed_statements
 from .filing_types import FilingSource, row_authority
 from .reference_data import REPORT_LABELS, bank_method
 from .sec import COMPANY_FACTS, FORM_10K, SecClient, _read_index, _write_index
-from .text import parse_number
 from .xbrl_facts import SOURCE_ID, TAGS
 
 
@@ -88,7 +85,7 @@ def download(
     return len(data["rows"])
 
 
-METHOD = "3"  # raise it when saved rows would be read by other rules than today's
+METHOD = "4"  # raise it when saved rows would be read by other rules than today's
 ROW_KIND = {"fiscal_year": "fiscal_year", "balance_sheet_date": "instant"}
 
 
@@ -102,9 +99,6 @@ class _Rows:
 
     def __init__(self, data: Row) -> None:
         self.by: dict[tuple[str, str, str], list[Row]] = {}
-        self.extensions = list(
-            dict.fromkeys(r["tag"] for r in data["rows"] if xbrl.CHANGE_EXTENSION.fullmatch(r["tag"]))
-        )
         for r in [*data["rows"], *data.get("scorecard_revisions", [])]:
             self.by.setdefault((r["tag"], r["kind"], r["end"]), []).append(r)
         for rows in self.by.values():
@@ -114,22 +108,9 @@ class _Rows:
         """Every row that could hold this figure, whatever the tag or (for part of a year) the length."""
         kind = ROW_KIND.get(period_type, "part_year")
         tags = TAGS.get(metric, [])
-        if metric == "operating_capital_change":
-            tags = tags + self.extensions
         if metric == "long_term_debt" and (tags[0], kind, end) in self.by:
             tags = tags[:1]  # The combined line includes leases and cannot corroborate debt alone.
         return [r for tag in tags for r in self.by.get((tag, kind, end), [])]
-
-    def changes(self, metric: str, cash: Row) -> list[Row]:
-        """Collect nonzero changes, or the costs printed above them, from the same operating cash flow column."""
-        inline, above = "cash_flow" in cash, metric == "operating_capital_cost"
-        keys = ("accession", "start", "unit") + (("cash_flow", "column") if inline else ())
-        return [
-            r for r in self.all(metric, cash["kind"], cash["end"])
-            if r["val"] and all(r.get(k) == cash.get(k) for k in keys)
-            and (bool(r.get("cash_label")) != above and cash.get("column") if inline
-                 else not above and r["tag"] not in self.extensions)
-        ]  # fmt: skip
 
     def one(self, tags: list[str], period_type: str, end: str, like: int = 0) -> Row | None:
         """Pick the first matching tag by period, using like for comparable year-to-date durations."""
@@ -158,106 +139,12 @@ class _Rows:
         return None
 
 
-_Block = list[tuple[str, list[float]]]
-_SUBTOTAL = re.compile(r"total adjustments|net cash .*\b(continuing|discontinued) (operations|operating activities)")
-
-
-def _amounts(line: list[str], width: int) -> list[float] | None:
-    cells = [0.0 if cell in {"—", "–", "-"} else parse_number(cell) for cell in line[1:]]
-    labelled = bool(cells) and len(cells) == (width or len(cells)) and parse_number(line[0]) is None
-    return [cell for cell in cells if cell is not None] if labelled and None not in cells else None
-
-
-def operating_capital_blocks(content: str) -> list[_Block]:
-    """Return the labelled amount rows printed under each "Change(s) in ..." heading of a filed statement."""
-    # Some filings put a zero-width space in every spacer cell, including the heading.
-    lines = [[cell for cell in line.strip().split(" | ") if cell != "\u200b"] for line in content.splitlines()]
-    lines = [row for row in lines if any(row)]
-    blocks: list[_Block] = []
-    for index, line in enumerate(lines):
-        if len(line) == 1 and re.search(r"\bchanges? in\b", line[0], re.I):
-            rows: _Block = []
-            for later in lines[index + 1 : index + 40]:
-                if (cells := _amounts(later, len(rows[0][1]) if rows else 0)) is None:
-                    break
-                rows.append((later[0].casefold(), cells))
-            blocks.append(rows)
-    return blocks
-
-
-def _changes(rows: _Block, cash: float, labels: list[tuple[str, int]] | None = None) -> list[int]:
-    """Return one column's changes, in filed units, above the row that prints the filed operating cash flow."""
-    for position, (label, totals) in enumerate(rows):
-        if "cash" not in label or "discontinued" in label or not ("operat" in label or label == "cash from activities"):
-            continue
-        terms = rows[:position]
-        while terms and _SUBTOTAL.fullmatch(terms[-1][0]):
-            terms.pop()
-        for column, total in enumerate(totals):
-            if total and (scale := next((n for n in SCALES.values() if cash / n == total), None)):
-                printed = [(name, round(cells[column] * scale)) for name, cells in terms if cells[column]]
-                if Counter(labels or []) <= Counter(printed):
-                    return sorted(value for _, value in printed)
-    return []
-
-
-def _printed_direction(row: Row, blocks: list[_Block], cash: float) -> int:
-    """Read the cash effect of a company's own line from the sign its statement prints, or 0 when that is unclear."""
-    printed = [sign for sign in (1, -1)
-               if any(_changes(block, cash, [(row["cash_label"], round(sign * row["val"]))]) for block in blocks)]  # fmt: skip
-    return printed[0] if len(printed) == 1 else 0
-
-
-# A lease payment printed above the changes: only amount rows stand between it and their heading, unlike in a note.
-_PAID_ABOVE = re.compile(r"^[^|\n]*\blease payments?\b[^|\n]*\|.*\n(?:[^|\n]*\|.*\n|[^\w|\n]*\n)*"
-                         r"[^|\n.]*\bchanges? in\b[^|\n.]*$", re.I | re.M)  # fmt: skip
-RESIDUAL_SHARE = 0.25  # an "Other" line larger than this share of the tagged changes is not a residual
-
-
-def _operating_capital_rows(run_dir: Path, rows: _Rows, periods: list[tuple[str, str]]) -> list[tuple[str, str, Row]]:
-    """Select a period's tagged operating-capital changes when they are every such line of its filed statement."""
-    texts: dict[str, str] = {}
-    for source in _read_index(run_dir):
-        path, accession = run_dir / source["id"], source.get("form") in ("10-K", "10-Q") and source.get("accession")
-        if accession and not source.get("rival") and path.is_file():
-            texts[accession] = texts.get(accession, "") + path.read_text("utf-8") + "\n"
-    selected: list[tuple[str, str, Row]] = []
-    metric = "operating_capital_change"
-    for kind, end in periods:
-        cash = rows.one(TAGS["operating_cash_flow"], kind, end)
-        if not cash or cash["unit"] != "USD" or rows.all("working_capital_investment", kind, end):
-            continue
-        group = rows.changes(metric, cash)
-        if not group:
-            continue
-        blocks = operating_capital_blocks(text := texts.get(cash["accession"], ""))
-        group = [{**f, "direction": _printed_direction(f, blocks, cash["val"]) if f["tag"] in rows.extensions
-                  else xbrl.capital_direction(f["tag"])} for f in group]  # fmt: skip
-        effects = [round(f["direction"] * f["val"]) for f in group]
-        labels = [(f["cash_label"], v) for f, v in zip(group, effects, strict=True) if f.get("cash_label")]
-        if not any(sorted(effects) == _changes(block, cash["val"], labels) for block in blocks):
-            other = rows.changes("operating_capital_residual", cash)
-            if len(other) != 1 or other[0].get("cash_label", "other") not in {"other", "other, net"}:
-                continue
-            extra = round(xbrl.capital_direction(other[0]["tag"]) * other[0]["val"])
-            if abs(extra) > RESIDUAL_SHARE * sum(map(abs, effects)):
-                continue
-            labels.append((other[0].get("cash_label", "other"), extra))
-            if not any(sorted([*effects, extra]) == _changes(block, cash["val"], labels) for block in blocks):
-                continue
-            group += other
-        paid = _PAID_ABOVE.search(text)  # then no change holds the lease payment
-        group += [r for r in rows.changes("operating_capital_cost", cash) if not (paid and "Lease" in r["tag"])]
-        selected.extend((metric, kind, {**f, "components": len(group)}) for f in group)
-    return selected
-
-
 def _wanted_periods(
     bank: bool, years: list[str], balance_dates: list[str], interim: str | None, prior: str | None
 ) -> list[tuple[str, str, str]]:
     """Collect metrics in statement order, with a shared schedule for company and peer reports."""
     flows = xbrl.FLOW_PERIODS
-    extra = flows["bank_extra"] if bank else []
+    extra = flows["bank_extra" if bank else "general_extra"]
     annual = (xbrl.FLOWS_BANK if bank else xbrl.FLOWS) + flows["additional_annual"] + extra
     wanted = [(m, "fiscal_year", end) for m in annual for end in years]
     if interim and prior:
@@ -283,11 +170,11 @@ def _select_rows(
     selected = []
     year_tag: dict[str, str] = {}
     for metric, period_type, end in dict.fromkeys(wanted):
-        tags = [*TAGS[metric], *([xbrl.DERIVED] if metric == "operating_income" else [])]
+        tags = [*filter(None, [xbrl.WORKED_OUT.get(metric)]), *TAGS[metric]]
+        if metric == "operating_income":  # a printed line comes before the one worked out from another year's filing
+            tags = [*TAGS[metric], xbrl.DERIVED]
         if metric == "preferred_equity":
             tags.append("NoPreferredSharesOutstanding")
-        if metric == "depreciation_amortization":
-            tags.append(xbrl.DA_SUM)
         like = 0
         if period_type == "year_to_date":
             # Both interim columns must use the fiscal year's tag to calculate a trailing amount.
@@ -372,10 +259,13 @@ def _filled_figure(
             inputs.append({"id": leaf["row_id"], "authority": leaf_authority})
     if inputs and len(inputs) == len(derivation_rows):
         it["derivation"] = {"formula": row["formula"], "inputs": [leaf["id"] for leaf in inputs], "figures": inputs}
-    optional = ("decimals", "share_classes", "common_listings", "consolidated_treasury", "components", "direction")
+    optional = ("decimals", "share_classes", "common_listings", "consolidated_treasury")
     cast(Row, it).update({key: row[key] for key in optional if row.get(key)})
-    what = METRICS[metric] + (f", worked out by code as {row['formula']} (the income statement prints no "
-                              "operating income line)," if row["tag"] == xbrl.DERIVED else "")  # fmt: skip
+    what = METRICS[metric] + (
+        f", worked out by code as {row['formula']}," if row["tag"] in xbrl.WORKED_OUT.values() else ""
+    )
+    if row["tag"] == xbrl.DERIVED:
+        what = what[:-1] + " (the income statement prints no operating income line),"
     when = {"fiscal_year": "the fiscal year ended", "year_to_date": f"the period from {row['start']} to",
             "quarter": "the quarter (three months) ended", "balance_sheet_date": "the balance sheet date"}[period_type]  # fmt: skip
     unit = "per share" if row["unit"] == "USD/shares" else xbrl.unit_label(row["unit"], "units")
@@ -488,15 +378,13 @@ def apply(run_dir: Path, items: list[Row], bank: bool, *, historical_balances: b
     revenue_comparatives = [] if bank else _revenue_comparatives(rows, years)
     ids = {it["id"] for it in items}
     filled = 0
-    cash_flows = [(kind, end) for metric, kind, end in wanted if metric == "operating_cash_flow"]
-    working_capital = [] if bank else _operating_capital_rows(run_dir, rows, cash_flows)
     comparatives = [
         (metric, kind, prior)
         for metric, kind, row in selected
         for prior in rows.by[row["tag"], row["kind"], row["end"]]
         if prior.get("accession") and xbrl.fact_scope(prior) == xbrl.fact_scope(row) and prior is not row
     ]
-    for metric, period_type, row in [*selected, *bridge_rows, *comparatives, *revenue_comparatives, *working_capital]:
+    for metric, period_type, row in [*selected, *bridge_rows, *comparatives, *revenue_comparatives]:
         if row["line"] not in lines:
             continue
         it = _filled_figure(metric, period_type, row, currency, lines)

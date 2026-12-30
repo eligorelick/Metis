@@ -144,6 +144,37 @@ def test_hidden_convertible_preferred_fact_blocks_an_absence_claim():
     assert not _filing_groups(raw, 1, "USD", DATE, "")[DATE].get("preferred")
 
 
+@pytest.mark.parametrize(
+    ("tag", "amount", "none_outstanding"),
+    [
+        ("us-gaap:PreferredStockSharesAuthorized", 5, True),
+        ("us-gaap:PreferredStockParOrStatedValuePerShare", 1, True),
+        ("us-gaap:PreferredStockSharesIssued", 0, True),
+        ("us-gaap:PreferredStockSharesIssued", 5, False),
+        ("us-gaap:PreferredStockLiquidationPreferenceValue", 5, False),
+        ("abc:SpinOffPreferredStockNumberOfSharesIssued", 5, False),
+    ],
+)
+def test_preferred_shares_that_are_only_authorized_are_not_outstanding(tag, amount, none_outstanding):
+    raw = _statement(
+        extra=f'<ix:nonFraction contextRef="parent" name="{tag}" unitRef="shares">{amount}</ix:nonFraction>'
+    )
+    assert bool(_filing_groups(raw, 1, "USD", DATE, "")[DATE].get("preferred")) is none_outstanding
+
+
+@pytest.mark.parametrize(("current", "read"), [("—", True), ("4", False)])
+def test_a_line_with_an_amount_only_in_an_older_column_does_not_hide_anything(current, read):
+    """Kohl's prints its credit line because it borrowed a year earlier; an untagged amount for this date still counts."""
+    older = '<ix:nonFraction contextRef="older" name="us-gaap:LineOfCredit" unitRef="USD" scale="6">45</ix:nonFraction>'
+    line = f"<tr><td>Borrowings under credit facility</td><td>{current}</td><td>{older}</td></tr>"
+    context = (
+        '<context id="older"><entity><identifier>1</identifier></entity>'
+        "<period><instant>2024-12-31</instant></period></context>"
+    )
+    raw = _statement(extra=context, before_equity=line)
+    assert bool(_filing_groups(raw, 1, "USD", DATE, "")[DATE].get("preferred")) is read
+
+
 def test_dimensioned_payables_do_not_block_equity_or_masquerade_as_debt():
     lines = [
         ("Accounts payable to related parties", "AccountsPayableCurrent", 20, "segment"),

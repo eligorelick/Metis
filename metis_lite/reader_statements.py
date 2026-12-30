@@ -139,11 +139,14 @@ def _requests(source: Row, company: Row, snapshot: Row, years: list[str], latest
     bank = bank_method(company)
     currency = company.get("reporting_currency") or snapshot.get("currency") or "USD"
     windows = _windows(source, snapshot, years, latest)
+    worked_out = {(row["tag"], row.get("start"), row["end"]) for row in snapshot.get("rows", [])}
     for kind, start, end in windows:
         base, banking = (BALANCE, BANK_BALANCE) if kind == INSTANT else ([*FLOW, DISPOSALS], BANK_FLOW)
         for metric in [*base, *(banking if bank else ())]:
             unprinted = metric == "operating_income" and snapshot.get("operating_profit_printed") is False
-            if not unprinted and (kind != "quarter" or metric not in CASH_FLOW):
+            # The readers may not add lines up, so they are not asked for an amount that code worked out from several.
+            known = unprinted or (xbrl_facts.WORKED_OUT.get(metric), start, end) in worked_out
+            if not known and (kind != "quarter" or metric not in CASH_FLOW):
                 yield _request(company, metric, currency, kind, start, end)
     reported = {end for kind, _, end in windows if kind == INSTANT}
     cover = {

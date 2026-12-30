@@ -8,7 +8,7 @@ from collections import Counter
 from collections.abc import Mapping
 from typing import Any, cast
 
-from . import operating_profit, reader, reader_statements, share_reconciliation
+from . import cash_flow, operating_profit, reader, reader_statements, share_reconciliation
 from . import xbrl_facts as xbrl
 from .figures import MAGNITUDES, METRICS, SCALES, Row, cik, excluded_accessions, filed_shape, fmt
 from .filing_recovery import PRIMARY_TAGS, REPORT_BASES, TABLE_PREFIX
@@ -90,20 +90,6 @@ def _evaluate_derivation(
     first = authorities[0]
     tags = [a["basis"].removeprefix("us-gaap:") for a in authorities]
     vals = [a["value"] for a in authorities]
-    if metric == "depreciation_amortization" and formula == row.get("definition") == xbrl.DA_SUM:
-        if (
-            len(tags) == 2
-            and tags[1] == "AmortizationOfIntangibleAssets"
-            and xbrl.separate_depreciation(tags[0], first["passage"].partition(" | ")[0])
-            and [a["metric"] for a in authorities] == [metric, tags[1]]
-            and first.get("column")
-            and first["column"] == authorities[1].get("column")
-            and min(vals) >= 0
-            and period_type != "balance_sheet_date"
-            and all(a["unit"] == currency and not a.get("dimensions") for a in authorities)
-        ):
-            return sum(vals)
-        return None
     if metric == "preferred_equity":
         if (
             period_type != "balance_sheet_date"
@@ -124,18 +110,24 @@ def _evaluate_derivation(
             return None
         return vals[0] - vals[1]
     if (
-        metric == "operating_income"
-        and isinstance(formula, str)
-        and period_type != "balance_sheet_date"
-        and row.get("definition") == xbrl.DERIVED
-        and f" worked out as {formula} | " in row.get("passage", "")
-        and operating_profit.is_pretax({first["basis"]}, first["passage"].partition(" | ")[0])
-        and all(a["unit"] == a["currency"] == currency for a in authorities)
-        and not any(a.get("dimensions") or a.get("security_class") for a in authorities)
-        and (lines := operating_profit.lines_left_out(formula, authorities)) is not None
+        row.get("definition") != xbrl.WORKED_OUT.get(metric or "")
+        or period_type == "balance_sheet_date"
+        or f" worked out as {formula} | " not in row.get("passage", "")
+        or any(a["unit"] != currency or a["currency"] != currency for a in authorities)
     ):
-        return first["value"] - sum(amount for _, amount in lines)
-    return None
+        return None
+    labels = [a["passage"].partition(" | ")[0] for a in authorities]
+    if metric in (cash_flow.DEPRECIATION, cash_flow.CAPITAL):
+        total = sum(vals) if metric == cash_flow.DEPRECIATION else -sum(vals)
+        return total if formula == cash_flow.formula(metric, labels) else None
+    if any(a.get("dimensions") or a.get("security_class") for a in authorities):
+        return None
+    if not operating_profit.is_pretax({first["basis"]}, labels[0]):
+        return None
+    if metric == "pretax_income":
+        return first["value"] if formula == operating_profit.PRINTED_PRETAX and len(vals) == 1 else None
+    lines = operating_profit.lines_left_out(formula, authorities)
+    return None if lines is None else first["value"] - sum(amount for _, amount in lines)
 
 
 def derived_authority(row: Row, company: Row | None, sources: SourceIndex | None = None) -> Row | None:
@@ -300,9 +292,6 @@ def _printed_value_matches(a: Row, src: EvidenceSource, metric: str, period_type
             ):
                 return False
             cells = cells[:6]
-        elif metric == "operating_capital_change":
-            if not xbrl.capital_direction(basis):
-                return False
         elif basis.removeprefix("us-gaap:") not in TAGS.get(metric, []):
             return False
         printed = [_structured_amount(a, cells)]

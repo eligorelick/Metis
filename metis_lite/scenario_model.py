@@ -88,11 +88,11 @@ def _bridge(figures: list[Row], end: str, sources: Row | None = None) -> Row:
         claim = dated_balance(figures, metric, name, end, sources)
         state = claim["state"]
         if state == "unresolved":
-            if metric in {
-                "redeemable_minority",
-                "statement_marketable_equity",
-                "statement_marketable_debt",
-            } and not any(f["metric"] == metric and (f["value"] or f.get("confidence_blocker")) for f in figures):
+            filed = [f for f in figures if f["metric"] == metric]
+            last = max((f["period_end"] for f in filed if f["period_end"] <= end), default="")
+            open_rows = [f for f in filed if f["period_end"] >= last and (f["value"] or f.get("confidence_blocker"))]
+            optional = {"redeemable_minority", "statement_marketable_equity", "statement_marketable_debt"}
+            if metric in optional and not open_rows:  # never filed, or last filed as zero
                 assumptions.append(name)
                 continue
             problems.append(f"Filed {name} could not be established at {end}.")

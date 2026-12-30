@@ -15,9 +15,9 @@ from typing import Any
 
 from . import filing_inputs, meaning, scorecard_inputs, sec, share_reconciliation, xbrl_facts
 from .figures import METRICS, SCALES, Row
-from .filing_inputs import cell_text as _text
 from .filing_types import FILING_CONCEPTS, DatedFact, FilingSource, filed_figure, row_authority
 from .meaning import InlineFiling
+from .meaning import cell_text as _text
 from .reference_data import FILING_REFERENCE, bank_method
 from .same_date_claims import _claim, _row_text
 
