@@ -117,13 +117,13 @@ def _reporting_basis(raw: dict[str, Any], as_of: str) -> tuple[bool, str]:
         if dated_fact(r, as_of) and 350 <= period_days(r.get("start", ""), r["end"]) <= 380
     ]
 
-    foreign = raw.get("foreign_research")
-    if foreign is None:
-        foreign = _annual_form(r for r, _ in annual) in FOREIGN_ANNUALS
+    foreign = raw.get("foreign_research", _annual_form(r for r, _ in annual) in FOREIGN_ANNUALS)
     policy = {**raw, "foreign_research": foreign}
-    observed = [(r["end"], u) for r, u in annual if statement_source(policy, r)]
-    latest = max((end for end, _ in observed), default="")
-    units = {u for end, u in observed if end == latest}
+    observed = {(r["end"], r["filed"], u) for r, u in annual if statement_source(policy, r)}
+    latest, filed, _ = max(observed, default=("", "", ""))
+    units = {u for end, _, u in observed if end == latest}
+    if len(units) > 1:  # a translation covers only the filing's latest year
+        units = {u for end, day, u in observed if end < latest and day == filed}
     return foreign, units.pop() if len(units) == 1 else ""
 
 
