@@ -117,6 +117,11 @@ def test_growth_this_year_compares_the_same_months_when_earlier_quarters_are_kno
     half = fig("revenue", "2026-06-30", 55.0, "year_to_date") | {"period_start": "2026-01-01"}
     calcs = by_id(financial_history.history([*FIGS, half], bank=False))  # type: ignore[arg-type]
     assert calcs["revenue_growth_ytd_2026-09-30"] == pytest.approx(20.0)
+    whole_year = fig("revenue", "2026-12-31", 130.0) | {
+        "period_start": "2026-01-01"
+    }  # Apple's last nine months are old
+    calcs = by_id(financial_history.history([*FIGS, half, whole_year], bank=False))  # type: ignore[arg-type]
+    assert "revenue_growth_ytd_2026-09-30" not in calcs
 
 
 def test_free_cash_flow_and_the_charts_do_not_depend_on_a_filed_sales_total() -> None:

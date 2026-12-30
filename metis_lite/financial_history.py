@@ -333,7 +333,7 @@ def _revenue_history(figs: list[Row], fy: AnnualSeries, bank: bool, out: list[Ca
                                            r["period_end"], rev)], "revenue", "year_to_date")  # fmt: skip
     end = max(ytd, default="")
     before = next((r for day, r in ytd.items() if one_year_apart(day, end)), None)
-    if not bank and before and before["value"]:
+    if not bank and before and before["value"] and end > ends[-1]:
         out.append(Calc(f"revenue_growth_ytd_{end}", f"Revenue growth, year to date to {end}",
                         (ytd[end]["value"] / before["value"] - 1) * 100, "percent",
                         "year-to-date revenue / same period a year earlier - 1", [ytd[end]["id"], before["id"]]))  # fmt: skip
