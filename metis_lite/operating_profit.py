@@ -9,6 +9,7 @@ from . import meaning, xbrl_facts
 from .filing_types import FILING_CONCEPTS
 
 BASE = "income before income taxes"
+LENDS = ", with interest also earned as sales"  # ends the formula when interest paid can be an operating cost
 GAIN_LIMIT = 0.02  # a gain above this share of sales, not known to be non-operating, leaves operating profit unsettled
 _SPLIT_LINES = {"srt:ProductOrServiceAxis"}  # goods and services printed as separate lines of one statement
 _WORDS = ("interest_line", "non_operating_line", "total_line", "catch_all_line", "operating_profit_line")
@@ -67,6 +68,7 @@ def _cost_lines(middle: list[Line], sales: list[float], periods: list[Period], u
 def _below(lines: list[Line], tags: list[set[str]], tax: int) -> dict[Period, list[tuple[Line, int]]] | None:
     """Return, for each period, the lines that are not operating and whether each adds to profit (1) or cuts it (-1).
 
+    A zero marks interest earned as sales, which stays in.
     None means that the lines do not lead from sales to profit before tax in every column. All lines are costs, except
     the one smallest set of them that has to be income for the statement to add up."""
     sold = [i for i in range(tax) if tags[i] & _SALES]
@@ -96,6 +98,7 @@ def _below(lines: list[Line], tags: list[set[str]], tax: int) -> dict[Period, li
         return {}  # interest printed twice as a cost: lending is part of the business
     below = [(line, 1) for line in lines[:total] if _NON_OPERATING.search(line[0])]  # inside total revenue
     below += [(line, sign) for line, sign in signed if _INTEREST.search(line[0]) or _NON_OPERATING.search(line[0])]
+    below += [(line, 0) for line in lines[:total] if below and _INTEREST.search(line[0]) and (line, 1) not in below]
     gains = [line for line, sign in signed if sign > 0 and (line, 1) not in below and re.search("gain", line[0], re.I)]
     return {
         period: [(pretax, 1), *((line, sign) for line, sign in below if period in line[1])]
@@ -116,9 +119,10 @@ def read(filing: meaning.InlineFiling, lender: bool = False) -> dict[str, Any] |
         periods = _below(lines, tags, tax)
         found |= periods is not None
         for (start, end), below in (periods or {}).items():
-            facts = [dict(line[1][start, end], label=line[0], sign=sign) for line, sign in below]
+            facts = [dict(line[1][start, end], label=line[0], sign=sign) for line, sign in below if sign]
             value = facts[0]["signed"] - sum(f["sign"] * f["signed"] for f in facts[1:])
             formula = BASE + "".join(f" {'less' if f['sign'] > 0 else 'plus'} {f['label']}" for f in facts[1:])
+            formula += LENDS * (len(facts) < len(below))
             rows.setdefault((start, end), dict(start=start, end=end, val=value, statement_lines=facts, formula=formula,
                                                unit=facts[0]["unit"]))  # fmt: skip
     return {"printed": False, "rows": [] if lender else list(rows.values())} if found else None
@@ -126,7 +130,7 @@ def read(filing: meaning.InlineFiling, lender: bool = False) -> dict[str, Any] |
 
 def lines_left_out(formula: str, authorities: list[dict[str, Any]]) -> list[tuple[str, float]] | None:
     """Read back what each named line of a worked-out profit adds to profit before tax, or None if the words differ."""
-    rest, found = formula.removeprefix(BASE), []
+    rest, found = formula.removeprefix(BASE).removesuffix(LENDS), []
     for authority in authorities[1:]:
         label = authority["passage"].partition(" | ")[0]
         sign = 1 if rest.startswith(f" less {label}") else -1 if rest.startswith(f" plus {label}") else 0
@@ -138,7 +142,9 @@ def lines_left_out(formula: str, authorities: list[dict[str, Any]]) -> list[tupl
 
 
 def unexplained(row: dict[str, Any]) -> float:
-    """Return what lines called only "other" add to profit before tax. Such a line can hold operating costs."""
+    """Return what lines that can hold operating costs add to profit before tax: any called only "other", and
+    interest paid by a company that earns interest as sales."""
     derivation = row.get("derivation") or {"formula": "", "figures": []}
-    lines = lines_left_out(derivation["formula"], [leaf["authority"] for leaf in derivation["figures"]])
-    return sum(amount for label, amount in lines or [] if _CATCH_ALL.search(label))
+    lines = lines_left_out(derivation["formula"], [leaf["authority"] for leaf in derivation["figures"]]) or []
+    lends = derivation["formula"].endswith(LENDS)
+    return sum(n for label, n in lines if _CATCH_ALL.search(label) or (lends and n < 0 and _INTEREST.search(label)))

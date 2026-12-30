@@ -248,7 +248,7 @@
     "carrying_basis": "Cash and securities outside operations add to enterprise value. Borrowings and senior equity claims reduce it. Operating leases remain in operating profit.",
     "date_gap": "The forecast starts with the full fiscal year after {opened}, with net cash of that date, because comparable interim sales and operating profit were unavailable. The time from then to {measured}",
     "calendar": "Projected fiscal year ends use the month and day of the last filed fiscal close, {close}.",
-    "other_line": "The income statement prints no operating profit, and lines called only \"other\" equal {share:.0f}% of the profit worked out for the {period} to {end}. They can hold operating costs, so a rule withholds the values.",
+    "other_line": "The income statement prints no operating profit, and lines that can hold operating costs equal {share:.0f}% of the profit worked out for the {period} to {end}. Those are lines called only \"other\", and interest paid when interest is earned as sales, so a rule withholds the values.",
     "unaligned": "Aligned operating profit and sales are unavailable for the fiscal year ended {end}.",
     "finance_arm": "The company has a large finance arm at {end}. This model cannot value its lending and debt apart from the rest.",
     "restricted_shares": "{restriction}. No filed economic common share count for the valuation was established at {anchor}.",

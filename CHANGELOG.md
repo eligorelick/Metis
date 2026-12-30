@@ -4,7 +4,7 @@
 
 ### Changes
 
-- Companies whose income statement prints no operating profit, such as Pfizer, Eli Lilly and Nucor, now get one, worked out line by line from the statement. Their profitability, business and valuation letters no longer stay blank for that reason. Lines called only “other” can still withhold them, and the report says so.
+- Companies whose income statement prints no operating profit, such as Pfizer, Eli Lilly and Nucor, now get one, worked out line by line from the statement. Their profitability, business and valuation letters no longer stay blank for that reason. Lines that can hold operating costs, such as one called only “other”, can still withhold them, and the report says so.
 - Segment profit no longer stands in for a company's operating profit. Disney's profitability had been graded on it, a B at 18.4% of sales instead of a C at 12.6%.
 - When one matter decides the leadership letter, the report names it and gives the letter without it.
 - The value per share is withheld when the base case would have new investment earn less than it costs for ten years, as in a building boom. The few years used cannot show whether such spending pays off. Before, Amazon's report showed values of $0, $40 and $72 beside a price of $274.

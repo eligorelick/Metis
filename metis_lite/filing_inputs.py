@@ -193,11 +193,9 @@ def include_filed_statements(
         tagged = [r["dimensions"] for r in rows if r["definition"] == "us-gaap:OperatingIncomeLoss"]
         if src["form"].removesuffix("/A") == "10-K" and ("printed" in statement or tagged):
             raw["operating_profit_printed"] = statement.get("printed", {} in tagged)
-        derived = raw["facts"].setdefault("us-gaap", {}).setdefault(xbrl_facts.DERIVED, {"units": {}})["units"]
+        feed = raw["facts"].setdefault("us-gaap", {}).setdefault(xbrl_facts.DERIVED, {"units": {}})["units"]
         for r in statement["rows"]:
-            derived.setdefault(r["unit"], []).append(
-                dict(r, accn=src["accession"], filed=src["filed"], form=src["form"])
-            )
+            feed.setdefault(r["unit"], []).append(r | dict(accn=src["accession"], filed=src["filed"], form=src["form"]))
         text = html_to_text(filing.raw.decode("utf8", errors="replace"))
         if scorecard_rows is not None:
             scorecard_rows.extend(scorecard_disclosures(src, text, cik, facts=rows))

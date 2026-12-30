@@ -160,6 +160,19 @@ def test_interest_printed_twice_as_a_cost_marks_a_lending_business():
     assert read([SALES, *COSTS, funding, *BELOW, before_tax(195, 162)]) == {"printed": False, "rows": []}
 
 
+@pytest.mark.parametrize(("label", "cost"), [("Finance and interest income", -80), ("Service revenue", 0)])
+def test_interest_paid_can_be_an_operating_cost_when_interest_is_earned_as_sales(tmp_path, monkeypatch, label, cost):
+    """CNH and America's Car-Mart lend to customers, so what they pay for the money is a cost of those sales."""
+    lines = [("Net sales", "x:Sales", 800, 720), (label, "x:Finance", 200, 180),
+             ("Total revenues", "Revenues", 1000, 900), *COSTS, ("Interest expense", "InterestExpense", 80, 70),
+             before_tax(170, 140)]  # fmt: skip
+    assert values(read(lines)) == {"2025": 250, "2024": 210}
+    monkeypatch.setenv("EDGAR_CONTACT", "Example Tester tester@example.com")
+    profits, sources = download(tmp_path, lines)
+    assert binding.authorities([profits["2025"]], sources, COMPANY_1)
+    assert operating_profit.unexplained(profits["2025"]) == cost * 1e6
+
+
 def test_other_income_printed_inside_total_revenue_is_taken_out():
     """Chevron adds the income of its affiliates and its other income to sales before it prints total revenues."""
     lines = [("Sales and other operating revenues", "x:Sales", 950, 860), ("Income from equity affiliates", "x:Equity", 40, 30),
@@ -227,7 +240,7 @@ def test_the_values_are_withheld_when_the_opening_profit_rests_on_a_line_called_
     start = scenario_model._start_general([sales, worked_out(profit, 20)], "2025-12-31", "2025-12-31")
     assert start["margin"] == 0.2
     for amount in (21, -21):
-        with pytest.raises(ValueError, match='lines called only "other" equal 1[01]% of the profit'):
+        with pytest.raises(ValueError, match="can hold operating costs equal 1[01]% of the profit"):
             scenario_model._start_general([sales, worked_out(profit, amount)], "2025-12-31", "2025-12-31")
 
 

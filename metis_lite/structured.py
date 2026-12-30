@@ -65,12 +65,10 @@ def download(
 
     if str(raw.get("cik", cik)).lstrip("0") != str(cik):
         raise ValueError("Company Facts issuer does not match the requested CIK")
-    disclosures: list[Row] = []
-    currency = include_filed_statements(
-        raw, run_dir, cache_dir, cik, as_of, exclude, scorecard_rows=disclosures, sic=sic
-    )
+    disclosed: list[Row] = []
+    currency = include_filed_statements(raw, run_dir, cache_dir, cik, as_of, exclude, scorecard_rows=disclosed, sic=sic)
     data = xbrl.extract(raw, as_of, currency)
-    data["scorecard_disclosures"] = disclosures
+    data["scorecard_disclosures"] = disclosed
     index = [s for s in _read_index(run_dir) if s["id"] != SOURCE_ID]
     data["earnings_index"] = raw.get("earnings_index", [])
     data["operating_profit_printed"] = raw.get("operating_profit_printed")
