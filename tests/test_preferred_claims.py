@@ -2,9 +2,11 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
+from metis_lite.financial_history import dated_balance
 from metis_lite.same_date_claims import _filing_groups, _statement_claims
 
 DATE = "2025-12-31"
+SOURCE = dict(id="sources/sec/balance.txt", period=DATE, filed="2026-02-01", accession="0000000001-26-000001")
 
 
 def _statement(
@@ -113,6 +115,28 @@ def test_employee_trust_is_contra_equity_but_other_equity_can_include_minorities
     assert "Employee benefit trust" in at["preferred"][0].row
     other = _filing_groups(_statement(surplus="OtherAdditionalCapital"), 1, "USD", DATE, "")[DATE]
     assert "minority_interest" not in other
+
+
+def test_the_difference_between_two_printed_equity_totals_belongs_to_outside_owners():
+    """Hewlett Packard Enterprise prints both totals, with the line between them under a tag few companies use."""
+    line = "<tr><td>{}</td><td><ix:nonFraction contextRef='parent' name='us-gaap:{}' unitRef='USD' scale='6' decimals='-6'>{}</ix:nonFraction></td></tr>"
+    tags = ("StockholdersEquityAttributableToNoncontrollingInterestContinuingOperations",
+            "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest")  # fmt: skip
+    for outside, whole, valid in ((7, 100, True), (17, 110, False)):  # the second does not add up to the total assets
+        both = line.format("Non-controlling interests", tags[0], outside) + line.format("Total equity", tags[1], whole)
+        raw = _statement(retained=83, total=93, after_total=both)
+        claims = {c["metric"]: c["number"] for c in _statement_claims(raw, SOURCE, 1, "USD", False, "")}
+        assert claims.get("minority_interest") == (7e6 if valid else None)
+
+
+def test_an_equity_line_that_may_hold_outside_owners_is_the_most_they_can_own():
+    """Eli Lilly prints other equity of $22 million. That line alone kept the whole valuation blank."""
+    rows = _statement_claims(_statement(surplus="OtherAdditionalCapital"), SOURCE, 1, "USD", False, "")
+    assert not [r for r in rows if r["metric"] == "minority_interest"]
+    claim = dated_balance(
+        [{**r, "value": r["number"]} for r in rows], "minority_interest", "noncontrolling equity", DATE
+    )
+    assert (claim["state"], claim["value"]) == ("bounded", 0) and 5e6 <= claim["upper"] <= 6e6
 
 
 def test_common_stock_printed_by_class_belongs_to_the_equity_that_adds_up():

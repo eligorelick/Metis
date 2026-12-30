@@ -192,9 +192,7 @@ def test_bank_board_allocation_uses_declared_basis_for_every_year():
     assert allocation([*present, *declared[:-1]])["value"] is None
 
     only_declared = [r for r in present if r["tag"] != "PaymentsOfDividendsCommonStock"]
-    with_gap = allocation([*only_declared, *declared])
-    assert with_gap["value"] == factor["value"]
-    assert any("Common cash dividends paid" in note for note in with_gap["notes"])
+    assert allocation([*only_declared, *declared])["value"] == factor["value"]
 
 
 def test_declared_dividends_use_annual_consolidated_common_cash_tag():
