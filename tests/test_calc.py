@@ -102,6 +102,11 @@ def test_return_on_equity_leaves_out_the_profit_of_other_owners() -> None:
     assert alone[f"return_on_equity_{day}"] == pytest.approx(20.0)
     shares = [fig("diluted_shares", day, 10.0), fig("diluted_eps", day, 2.0)]
     assert financial_history.figure_checks([*figs, ours, *shares], bank=False) == []
+    # Common shareholders' profit is after preferred dividends, so their equity leaves out the preferred shares.
+    preferred = [fig("preferred_equity", day, 40.0, "balance_sheet_date")]
+    assert by_id(financial_history.history([*figs, ours, *preferred], bank=False))[f"return_on_equity_{day}"] == 12.5
+    unsettled = [*preferred, fig("preferred_equity", day, 60.0, "balance_sheet_date")]
+    assert f"return_on_equity_{day}" not in by_id(financial_history.history([*figs, ours, *unsettled], bank=False))
 
 
 def test_free_cash_flow_and_the_charts_do_not_depend_on_a_filed_sales_total() -> None:

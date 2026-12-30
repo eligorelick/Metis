@@ -390,9 +390,8 @@ def _exclude_gross_sales(rows: list[Row]) -> None:
     for key, peers in reconciled.items():
         gross = {(row["gross_sales"], row.get("gross_sales_basis", "").removeprefix("us-gaap:"))
                  for row in peers if row.get("gross_sales") is not None}  # fmt: skip
-        totals = {r["value"] for r in peers if r["id"].startswith("sec_data.primary_")
-                  and _authority(r).get("basis") == "us-gaap:Revenues"}  # fmt: skip
-        total = next(iter(totals)) if len(totals) == 1 and not gross else None
+        total = min((r["value"] for r in peers if not gross and r["id"].startswith("sec_data.primary_")
+                     and _authority(r).get("basis") in ("us-gaap:Revenues", "us-gaap:RevenuesNetOfInterestExpense")), default=None)  # fmt: skip
         for row in peers:
             a = _authority(row)
             basis = a.get("basis", "").removeprefix("us-gaap:")

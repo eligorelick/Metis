@@ -140,11 +140,13 @@ def test_a_redirect_is_judged_by_the_page_it_ends_on(tmp_path, monkeypatch, barr
     assert ("not used as a source" in page["error"]) if barred else page["host"] == "localhost"
 
 
-def excise_statement(net, *, tag="us-gaap:ExciseAndSalesTaxes", label="Less: excise taxes"):
+def excise_statement(
+    net, *, tag="us-gaap:ExciseAndSalesTaxes", label="Less: excise taxes", earnings="EarningsPerShareDiluted"
+):
     """Sales figures that a 10-K gives before and after excise taxes, as the figure checks receive them."""
     lines = (("Sales", "us-gaap:Revenues", 1000), (label, tag, 100),
              ("Revenues net of excise taxes", "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax", net),
-             ("Diluted", "us-gaap:EarningsPerShareDiluted", 2))  # fmt: skip
+             ("Diluted", f"us-gaap:{earnings}", 2))  # fmt: skip
     rows = "".join(
         f'<tr><td>{name}</td><td><nonFraction name="{basis}" contextRef="y" unitRef="usd" scale="6">{value}'
         "</nonFraction></td></tr>" for name, basis, value in lines)  # fmt: skip
@@ -172,6 +174,21 @@ def test_sales_before_excise_taxes_are_not_used_as_revenue(tag, label):
     assert usable == [900e6] and len(rows) == 2
     (blocked,) = [row["confidence_blocker"] for row in rows if row.get("confidence_blocker")]
     assert "deducts excise taxes from these sales" in blocked
+
+
+@pytest.mark.parametrize("earnings", ["IncomeLossFromContinuingOperationsPerDilutedShare",
+                                      "NetIncomeLossPerOutstandingLimitedPartnershipUnitBasicNetOfTax"])  # fmt: skip
+def test_an_income_statement_is_known_by_earnings_from_continuing_operations_or_per_unit(earnings):
+    """Monster Beverage and Ares Management. Ares also tags part of its revenue as the total in a note."""
+    assert len(excise_statement(900, earnings=earnings)) == 2
+
+
+@pytest.mark.parametrize("tag", ["Revenues", "RevenuesNetOfInterestExpense"])
+def test_fees_printed_above_a_larger_revenue_total_are_not_used_as_revenue(tag):
+    rows = [{**row, "authority": {**row["authority"], "basis": row["authority"]["basis"].replace("Revenues", tag)}}
+            for row in excise_statement(27, tag="x:Other", label="Net interest income")]  # fmt: skip
+    input_confidence._exclude_gross_sales(rows)
+    assert [row["value"] for row in rows if not row.get("confidence_blocker")] == [1000e6] and len(rows) == 2
 
 
 def test_neither_sales_figure_is_used_when_the_excise_deduction_does_not_add_up():

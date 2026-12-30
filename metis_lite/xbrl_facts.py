@@ -360,6 +360,8 @@ def _fact_rows(data: dict[str, Any], as_of: str, currency: str) -> tuple[list[di
             peers = [r for r in peers if r["accession"]] or peers
             # A note's rounded "$19.1 billion" repeats its own filing's 19,087 million: keep only the exact figure.
             peers = [r for r in peers if not any(_repeats(r, other) for other in peers)]
+            if peers[0]["kind"] == "fiscal_year":  # a quarterly report is no source for a year that a 10-K gives
+                peers = [r for r in peers if not r["form"].startswith("10-Q")] or peers
             latest = max(r["filed"] for r in peers)
             rows.extend(r for r in peers if r["filed"] == latest)
             if metric and len({r["val"] for r in peers}) > 1:

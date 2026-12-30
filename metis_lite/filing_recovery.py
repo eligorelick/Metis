@@ -166,8 +166,6 @@ def extract(
     for src, filing in filing_inputs.cached_filings(
         run, cache, cik, sorted(sources.values(), key=lambda s: s["filed"])
     ):
-        for row in primary_observations(filing, src, "", currency, capex_only=True):
-            output[row["definition"], row["period_start"], row["period_end"]] = row
         rows = meaning.fact_index(
             r
             for r in filing.dated_facts(src["period"], currency, currency + "/shares", "shares")
@@ -186,10 +184,17 @@ def extract(
 
 
 INVESTING_SPEND = "capital spending in filed investing activities"
-OTHER_PURCHASES = "us-gaap:PaymentsToAcquireOtherProductiveAssets"  # some file all capital spending under this tag
+# Some companies file all capital spending under a tag for one kind of purchase. Its printed line then names it all.
+_ALL_SPENDING = r"(?:total )?capital (?:expenditures|spending)(?: \(including\b.*)?:?$"
+SPENDING_LINES = {
+    "PaymentsToAcquireOtherProductiveAssets": _ALL_SPENDING,
+    **dict.fromkeys(("PaymentsForCapitalImprovements", "PaymentsToAcquireMachineryAndEquipment"),
+                    _ALL_SPENDING + r"|(?!improvements\b).*\bproperty\b.*\bequipment\b"),
+}  # fmt: skip
 PRIMARY_TAGS = {
     **dict.fromkeys(xbrl_facts.TAGS["revenue"], "revenue"),
     **dict.fromkeys((*scorecard_inputs.CAPEX_TAGS, INVESTING_SPEND), "capital_expenditures"),
+    **{tag: metric for metric in ("dividends_paid", "share_repurchases") for tag in xbrl_facts.TAGS[metric]},
     **FILING_CONCEPTS["primary_tags"],
 }
 
@@ -295,25 +300,23 @@ def primary_observations(
     currency: str,
     *,
     fiscal_ends: Iterable[str] = (),
-    capex_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Recover the cover, annual statement cells and interim investing lines from the original filing."""
     cik = str(src.get("cik") or document.facts[0]["issuer"] if document.facts else "")
     provenance = _provenance(src)
     out = []
     form = src["form"].removesuffix("/A")
-    if not capex_only:
-        listings = share_reconciliation.common_listings(document.root)
-        shares = filing_inputs._share_contexts(document.facts, text, src["period"], listings, cover_only=True)
-        for r in shares:
-            if r["definition"] == filing_inputs.COVER_SHARES and r["period_end"] <= src["filed"]:
-                cover = _measure([{**r, **provenance, "row": r["row_text"] or r["printed"], "issuer": cik}],
-                                 "common_shares_outstanding", r["definition"])  # fmt: skip
-                out.append({**cover, **{k: r[k] for k in ("dimensions", "security_class", "share_classes", "consolidated_treasury")},
-                            "common_listings": listings})  # fmt: skip
-        out.extend(_class_eps(document, src, currency, listings, fiscal_ends))
+    listings = share_reconciliation.common_listings(document.root)
+    shares = filing_inputs._share_contexts(document.facts, text, src["period"], listings, cover_only=True)
+    for r in shares:
+        if r["definition"] == filing_inputs.COVER_SHARES and r["period_end"] <= src["filed"]:
+            cover = _measure([{**r, **provenance, "row": r["row_text"] or r["printed"], "issuer": cik}],
+                             "common_shares_outstanding", r["definition"])  # fmt: skip
+            out.append({**cover, **{k: r[k] for k in ("dimensions", "security_class", "share_classes", "consolidated_treasury")},
+                        "common_listings": listings})  # fmt: skip
+    out.extend(_class_eps(document, src, currency, listings, fiscal_ends))
     annual = form == "10-K"
-    if not annual and (capex_only or form != "10-Q"):
+    if form not in ("10-K", "10-Q"):
         return out
     minimum, maximum = (349, 377) if annual else (1, 348)
     facts = meaning.fact_index(
@@ -325,10 +328,10 @@ def primary_observations(
         tags = {n.get("name", "").split(":")[-1] for row in table for n in row.iterfind(".//{*}nonFraction")}
         recast = "IncomeLossFromDiscontinuedOperationsNetOfTax" in tags
         cash = {"NetCashProvidedByUsedInOperatingActivities", "NetCashProvidedByUsedInInvestingActivities"} <= tags
-        income = bool({"EarningsPerShareBasic", "EarningsPerShareDiluted"} & tags) and not cash
-        excise_statement = not capex_only and (income or {"GrossProfit", "OperatingIncomeLoss"} <= tags)
+        income = not tags.isdisjoint(FILING_CONCEPTS["per_share_tags"]) and not cash
+        excise_statement = income or {"GrossProfit", "OperatingIncomeLoss"} <= tags
         spending = cash or "PaymentsToAcquireProductiveAssets" in tags
-        if not (spending or excise_statement or (annual and not capex_only)):
+        if not (spending or excise_statement or annual):
             continue
         captions = [_text(tr[0]).casefold() if len(tr) else "" for tr in table]
         groups = [list(meaning.row_facts(row, facts)) for row in table]
@@ -346,26 +349,23 @@ def primary_observations(
                 investing = start is not None and stop is not None and i < stop and (start < i or stop < start)
                 if not cash and basis == "us-gaap:PaymentsToAcquireProductiveAssets":
                     investing = caption.rstrip(":") == "total capital expenditures"
-                elif tag == "PaymentsForCapitalImprovements":
-                    # The tag alone can describe a narrower purchase such as leasehold improvements.
-                    whole = re.search(
-                        r"^(?:capital expenditures:?$|(?!improvements\b).*\bproperty\b.*\bequipment\b)", caption
-                    )
-                    if not whole or basis != "us-gaap:" + tag:
+                elif tag in SPENDING_LINES:
+                    if basis != "us-gaap:" + tag or not re.match(SPENDING_LINES[tag], caption):
                         continue
                 elif (
                     investing
                     and metric is None
-                    and (basis == OTHER_PURCHASES or not basis.startswith("us-gaap:") and tag.startswith("PaymentsTo"))
+                    and not basis.startswith("us-gaap:")
+                    and tag.startswith("PaymentsTo")
                     and "capital expenditures" in caption
                 ):
                     basis, metric = INVESTING_SPEND, "capital_expenditures"
                 primary_income = income and (metric == "revenue" or recast and metric == "operating_income")
-                primary_cash = cash and metric == "operating_cash_flow"
+                primary_cash = cash and metric in ("operating_cash_flow", "dividends_paid", "share_repurchases")
                 if (
                     excise
                     or (investing and metric == "capital_expenditures")
-                    or (annual and not capex_only and (primary_income or primary_cash))
+                    or (annual and (primary_income or primary_cash))
                 ):
                     scope = "continuing operations" if recast and (income or excise) else "consolidated"
                     if metric and (period := _period(r, fiscal_ends)):

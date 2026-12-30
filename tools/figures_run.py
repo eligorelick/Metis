@@ -16,6 +16,7 @@ from typing import Any, TypedDict
 from metis_lite import (
     agents,
     contexts,
+    filing_inputs,
     filing_recovery,
     pipeline,
     research,
@@ -243,7 +244,16 @@ def _save_validation_facts(run: Path, company: dict[str, Any], cache: Path) -> N
         contexts.validate(history, company, verify.load_sources(run))
     balances = [r for r in pipeline.own_figures(history) if r["period_type"] == "balance_sheet_date"]
     recovered = filing_recovery.extract(run, cache, company["cik"], currency, extra_observations=panel_observations)
-    verify.write_json(run / "validation_facts.json", [*recovered, *balances])
+    annual = {s["url"]: s for s in sec._read_index(run) if s.get("accession") and s.get("form") in ("10-K", "10-K/A")
+              and not s.get("rival") and not s.get("filing_table")}  # fmt: skip
+    oldest_first = sorted(annual.values(), key=lambda s: s["filed"])
+    spending = {
+        (row["definition"], row["period_start"], row["period_end"]): row
+        for source, filing in filing_inputs.cached_filings(run, cache, company["cik"], oldest_first)
+        for row in filing_recovery.primary_observations(filing, source, "", currency)
+        if row["metric"] == "capital_expenditures"
+    }
+    verify.write_json(run / "validation_facts.json", [*recovered, *spending.values(), *balances])
 
 
 def _save_figures(run: Path, company: dict[str, Any], items: list[dict[str, Any]]) -> None:

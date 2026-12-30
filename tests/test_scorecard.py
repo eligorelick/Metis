@@ -1553,11 +1553,9 @@ def _buybacks(repurchases, dividends, *lines, **company):
     """Grade a shrinking share count: free cash flow is 80 a year, None is an untagged amount, `lines` the statement."""
     rows = [fig("common_shares_outstanding", day, count, stock=True, unit="shares")
             for day, count in ((YEARS[0], 100), (YEARS[-1], 90))]  # fmt: skip
-    amounts = {"operating_cash_flow": 100, "capital_expenditures": 20, "share_repurchases": repurchases}
+    amounts = {"operating_cash_flow": 100, "capital_expenditures": 20, "dividends_paid": dividends,
+               "share_repurchases": repurchases}  # fmt: skip
     rows += [fig(metric, end, value) for end in YEARS[-3:] for metric, value in amounts.items() if value is not None]
-    by_tag = dividends if isinstance(dividends, dict) else {"": dividends} if dividends is not None else {}
-    rows += [fig("dividends_paid", end, value, **({"basis": tag} if tag else {}))
-             for end in YEARS[-3:] for tag, value in by_tag.items()]  # fmt: skip
     printed = ["Cash flows from financing activities:", *(f"{label} | ({value}) | ({value})" for label, value in lines),
                f"Net cash used in financing activities | ({sum(v for _, v in lines)}) | ({sum(v for _, v in lines)})"]  # fmt: skip
     filings = {f"_{end}.txt": {**source(f"_{end}.txt", "\n".join(printed)), "period": end} for end in YEARS[-3:]}
@@ -1580,14 +1578,6 @@ def test_buyback_credit_grows_from_ninety_percent_cover_to_full():
         assert part["score"] == pytest.approx(cap) and part["grade"]["letter"] != "A"
         assert "Free cash flow covered" in " ".join(part["notes"])
     assert "covered 98% of" in " ".join(_buybacks(80 / 0.985 - 10, 10)["notes"])  # never rounded up to full cover
-
-
-@pytest.mark.parametrize("total,cap", [(14, None), (30, 50)])
-def test_buyback_credit_counts_the_dividend_total_when_common_dividends_are_filed_beside_it(total, cap):
-    # Xerox files both amounts, TransDigm a special dividend sixty times its dividend equivalents.
-    paid = {"us-gaap:PaymentsOfDividends": total, "us-gaap:PaymentsOfDividendsCommonStock": 10}
-    graded = _buybacks(60, paid)
-    assert graded["score_cap"] == cap and "Conflicting" not in " ".join(graded["notes"])
 
 
 def test_grades_on_cash_flow_say_that_they_include_a_large_financing_business():

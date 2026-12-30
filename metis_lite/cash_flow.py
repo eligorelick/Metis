@@ -19,7 +19,7 @@ _CHANGE = re.compile(r"IncreaseDecrease", re.I)
 _NOT_CAPITAL = re.compile(r"Deferred(?:Income)?Tax|DiscontinuedOperation", re.I)
 _DEPRECIATION = re.compile(r"Depreciation|AmortizationOf\w*IntangibleAssets|IntangibleAssetsAmortization|:AdjustmentForAmortization")  # fmt: skip
 _FIRST_CHOICE = "us-gaap:" + TAGS[DEPRECIATION][0]  # no other filed row replaces an amount with this tag
-_DEPRECIATION_LABEL = re.compile(r"^depreciation(?: expense| and amortization| of property\b.*)?$|\bamortization of (?:(?:acquired|other|purchased) )?intangible", re.I)  # fmt: skip
+_DEPRECIATION_LABEL = re.compile(r"^depreciation(?: expense| and amortization| of property\b.*)?$|\bamortization (?:expense )?of (?:(?:acquired|other|purchased) )?intangible", re.I)  # fmt: skip
 # A line that also holds impairments, or is about investments or things rented out, whose purchases stand apart.
 _MIXED = re.compile(r"impairment|lease|unrealized|vehicle", re.I)
 # A lease, commission or bad-debt cost is in operating profit already, so it offsets its share of the changes.

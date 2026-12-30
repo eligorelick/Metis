@@ -94,6 +94,9 @@ PLAIN = [("Depreciation and amortization", "DepreciationAndAmortization", 50)]
         # Nucor's amortization and Microsoft's whole line carry tags that the plain reading does not know.
         ([("Depreciation", "Depreciation", 827), ("Amortization", "AdjustmentForAmortization", 235)], [1062]),
         ([("Depreciation, amortization, and other", "msft:DepreciationAmortizationAndOther", 14460)], [14460]),
+        ([("Depreciation, depletion and accretion expense", "aesi:DepreciationDepletionAndAccretionExpense", 165),
+          ("Amortization expense of acquired intangible assets", "aesi:AmortizationExpenseOfAcquiredIntangibleAssets", 24)],
+         [189]),
         # General Electric's "Depreciation and amortization" leaves out the amortization printed below it.
         ([("Depreciation and amortization", "DepreciationDepletionAndAmortization", 863),
           ("Amortization of intangible assets", "AmortizationOfIntangibleAssets", 357)], [1220]),

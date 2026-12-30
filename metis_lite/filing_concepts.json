@@ -49,8 +49,7 @@
   "capex_components": [
     [
       "PaymentsToAcquirePropertyPlantAndEquipment",
-      "PaymentsToAcquireOtherPropertyPlantAndEquipment",
-      "PaymentsToAcquireMachineryAndEquipment"
+      "PaymentsToAcquireOtherPropertyPlantAndEquipment"
     ],
     [
       "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"
@@ -341,9 +340,21 @@
     "TemporaryEquityCarryingAmount",
     "TemporaryEquityCarryingAmountAttributableToParent"
   ],
+  "per_share_tags": [
+    "EarningsPerShareBasic",
+    "EarningsPerShareDiluted",
+    "EarningsPerShareBasicAndDiluted",
+    "IncomeLossFromContinuingOperationsPerBasicShare",
+    "IncomeLossFromContinuingOperationsPerDilutedShare",
+    "IncomeLossFromContinuingOperationsPerBasicAndDilutedShare",
+    "NetIncomeLossPerOutstandingLimitedPartnershipUnitBasicNetOfTax",
+    "NetIncomeLossNetOfTaxPerOutstandingLimitedPartnershipUnitDiluted"
+  ],
   "primary_tags": {
     "PaymentsToAcquirePropertyAndEquipment": "capital_expenditures",
     "PaymentsForCapitalImprovements": "capital_expenditures",
+    "PaymentsToAcquireMachineryAndEquipment": "capital_expenditures",
+    "PaymentsToAcquireOtherProductiveAssets": "capital_expenditures",
     "OperatingIncomeLoss": "operating_income",
     "EarningsPerShareDiluted": "diluted_eps",
     "NetCashProvidedByUsedInOperatingActivities": "operating_cash_flow",

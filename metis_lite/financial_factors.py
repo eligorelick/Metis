@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from contextlib import suppress
-from itertools import groupby, pairwise
+from itertools import pairwise
 from math import prod
 
 from . import captive_finance, figures, input_confidence, operating_profit, scorecard_inputs
@@ -271,13 +271,7 @@ class Facts:
                           if s["period"] == day for rows, _ in statement_sections(s["content"], *FINANCING)]  # fmt: skip
             if not statements or any(re.search(words, label, re.I) for rows in statements for label, _ in rows):
                 raise Unavailable(NOTES["payout_unread"].format(name=name, end=day))
-        paid = 0.0
-        for day in filed:  # the largest amount of a year is the total, since the other tags hold parts of it
-            tags = groupby(sorted(self.consolidated(metric, day), key=self.scope), key=self.scope)
-            total = max((self.latest(list(rows), metric, day) for _, rows in tags), key=lambda r: abs(r["value"]))
-            self.match_periods([day], [total])
-            paid += abs(total["value"])
-        return paid
+        return sum(abs(v) for v in self.series(metric, filed)) if filed else 0
 
     def capex(self, end: str) -> list[Row]:
         """Use an inclusive filed total or distinct productive-asset purchases."""

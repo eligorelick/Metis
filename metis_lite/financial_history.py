@@ -378,8 +378,11 @@ def _balance_history(figs: list[Row], out: list[Calc]) -> tuple[str, Calc] | Non
 def _equity_history(figs: list[Row], fy: AnnualSeries, rev: dict[str, Row], bank: bool, out: list[Calc]) -> None:
     dates = {r["period_end"] for r in figs if r["metric"] == "total_equity"}
     equity = {d: book for d in sorted(dates) if (book := figures.book_equity(figs, d, common=bank, series=True))}
+    preferred = {r["period_end"] for r in figs if r["metric"] in ("preferred_equity", "statement_preferred")}
     for end, ni in sorted(_own_income(fy).items()):
         eq = equity.get(end)
+        if not bank and ni["metric"] == "common_income" and end in preferred:  # profit after preferred dividends
+            eq = figures.book_equity(figs, end, common=True, series=True)
         if bank and eq and (income := fy["common_income"].get(end)):
             prior = next((book for d, book in equity.items() if d < end and one_year_apart(d, end)), None)
             if prior:

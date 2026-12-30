@@ -311,6 +311,14 @@ def test_extract_keeps_each_period_once_from_the_latest_filing() -> None:
     assert earlier["interim_end"] is None and not [r for r in earlier["rows"] if r["end"] == "2026-09-30"]
 
 
+@pytest.mark.parametrize("form,kept", [("10-Q", 34), ("10-K/A", -1)])
+def test_a_full_year_in_a_quarterly_report_does_not_replace_the_annual_reports(form, kept) -> None:
+    """McEwen's first-quarter report of 2026 carries a full-year amount that is not the company's profit."""
+    profit = [year(2025, 34 * M, filed="2026-03-17"), year(2025, -1 * M, filed="2026-05-06", form=form)]
+    data = xbrl_facts.extract({"cik": 1, "facts": {"us-gaap": facts({"NetIncomeLoss": profit})}}, "2026-12-30")
+    assert [r["val"] for r in data["rows"]] == [kept * M]
+
+
 def test_a_transition_report_supplies_its_stub_period_balance_sheet() -> None:
     # A 10-KT after a fiscal year change is the annual report Métis reads, so its statements must count too.
     kt = {"filed": "2024-09-10", "form": "10-KT"}
@@ -367,17 +375,31 @@ def test_a_lenders_revenue_is_its_total_net_of_interest_expense(tmp_path, contra
     assert [r["number"] for r in items if r["metric"] == "revenue"] == [72_229 * M]
 
 
-def test_dividends_paid_are_the_filed_total_when_one_kind_is_filed_beside_it(tmp_path):
-    """TransDigm files its dividend equivalents under the narrower tag, beside a far larger special dividend."""
-    paid = {"PaymentsOfDividendsCommonStock": 159 * M, "PaymentsOfDividends": 9_629 * M}
-    items = apply_facts(tmp_path, {"Revenues": 9_000 * M, **paid})
-    assert [r["number"] for r in items if r["metric"] == "dividends_paid"] == [9_629 * M]
+DIVIDENDS = ("dividends_paid", "PaymentsOfDividendsCommonStock", "PaymentsOfDividends")
+BUYBACKS = ("share_repurchases", "PaymentsForRepurchaseOfCommonStock", "PaymentsForRepurchaseOfEquity")
 
 
-@pytest.mark.parametrize("beside", [{}, {"PaymentsForRepurchaseOfCommonStock": 1_700 * M}])
-def test_buybacks_are_read_under_the_tag_for_all_equity(tmp_path, beside):
-    """Sherwin-Williams files no other tag. D.R. Horton gives a rounded amount in a note under the narrower one."""
-    items = apply_facts(tmp_path, {"Revenues": 23_000 * M, "PaymentsForRepurchaseOfEquity": 1_656 * M, **beside})
+@pytest.mark.parametrize("total_printed", [True, False])
+@pytest.mark.parametrize("metric,common,total", [DIVIDENDS, BUYBACKS])
+def test_payouts_are_the_amount_that_the_cash_flow_statement_prints(tmp_path, metric, common, total, total_printed):
+    """TransDigm prints its total. Primerica's other tag holds what its subsidiaries paid to it, and is in a note."""
+    from metis_lite import financial_factors, financial_history, pipeline, same_date_claims
+
+    printed, noted = (total, common) if total_printed else (common, total)
+    items, _ = cash_statement(tmp_path, [], investing=cash_cell("Paid to shareholders", printed, 136))
+    aside = apply_facts(tmp_path / "facts", {"Revenues": 900 * M, noted: 272 * M, printed: 136 * M})
+    items += [r for r in aside if r["metric"] == metric]
+    company = dict(cik=1, reporting_currency="USD", as_of="2026-03-01")
+    same_date_claims.apply_report(tmp_path, tmp_path, company, items)
+    rows = pipeline.own_figures(items)
+    assert financial_history._annual_series(rows)[metric]["2025-12-31"]["value"] == 136 * M
+    facts = financial_factors.Facts(company, rows, ["2025-12-31"], {})
+    assert facts.paid_out(metric, ["2025-12-31"]) == 136 * M
+
+
+def test_buybacks_are_read_under_the_tag_for_all_equity(tmp_path):
+    """Sherwin-Williams files no other tag."""
+    items = apply_facts(tmp_path, {"Revenues": 23_000 * M, "PaymentsForRepurchaseOfEquity": 1_656 * M})
     assert [r["number"] for r in items if r["metric"] == "share_repurchases"] == [1_656 * M]
 
 
@@ -387,6 +409,9 @@ def test_buybacks_are_read_under_the_tag_for_all_equity(tmp_path, beside):
         ("Capital expenditures (including capitalized software)", "PaymentsToAcquireOtherProductiveAssets", False, 170),
         ("Property and equipment purchases", "PaymentsToAcquireMachineryAndEquipment", False, 170),
         ("Purchases of restaurant businesses", "PaymentsToAcquireOtherProductiveAssets", True, 900),  # McDonald's
+        ("Capital spending", "PaymentsToAcquireOtherProductiveAssets", False, 170),
+        ("Packaging machinery spending", "PaymentsToAcquireMachineryAndEquipment", False, None),  # one part of it
+        ("Capital expenditures (excluding vessels)", "PaymentsToAcquireOtherProductiveAssets", False, None),
     ],
 )
 def test_capital_spending_under_another_tag_is_known_by_its_printed_line(tmp_path, caption, tag, own_line, expected):
@@ -398,8 +423,9 @@ def test_capital_spending_under_another_tag_is_known_by_its_printed_line(tmp_pat
     company = dict(cik=1, reporting_currency="USD", as_of="2026-03-01")
     same_date_claims.apply_report(tmp_path, tmp_path, company, items)
     rows = [r for r in pipeline.own_figures(items) if r["metric"] == "capital_expenditures"]
-    assert rows and all(r["id"] in binding.authorities(items, verify.load_sources(tmp_path), company) for r in rows)
-    assert [r["value"] for r in scorecard_inputs.with_spending_totals(rows)] == [expected * 1e6]
+    assert all(r["id"] in binding.authorities(items, verify.load_sources(tmp_path), company) for r in rows)
+    totals = [r["value"] for r in scorecard_inputs.with_spending_totals(rows)]
+    assert totals == ([expected * 1e6] if expected else [])
 
 
 def test_filed_history_supplies_new_revenue_to_calculations_and_valuation(tmp_path):

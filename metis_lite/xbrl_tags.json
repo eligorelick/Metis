@@ -147,13 +147,13 @@
       "AllocatedShareBasedCompensationExpense"
     ],
     "dividends_paid": [
-      "PaymentsOfDividends",
       "PaymentsOfDividendsCommonStock",
+      "PaymentsOfDividends",
       "PaymentsOfOrdinaryDividends"
     ],
     "share_repurchases": [
-      "PaymentsForRepurchaseOfEquity",
-      "PaymentsForRepurchaseOfCommonStock"
+      "PaymentsForRepurchaseOfCommonStock",
+      "PaymentsForRepurchaseOfEquity"
     ],
     "common_stock_issuance": [
       "ProceedsFromIssuanceOfCommonStock"
