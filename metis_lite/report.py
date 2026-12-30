@@ -24,10 +24,10 @@ from .text import company_name, numbers_in
 from .writer import MISSING, SECTIONS
 
 CSS = """
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 var(--sans)}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 var(--sans)}
 main{max-width:62rem;margin:auto;padding:clamp(24px,5vw,56px) clamp(16px,4vw,32px) 100px}
 h1{font:600 2.1rem/1.12 var(--serif);margin:.5em 0 .25em;overflow-wrap:anywhere}
-h2{font:600 1.35rem/1.2 var(--serif);border-top:1px solid var(--rule);margin:2em 0 .7em;padding-top:.8em;scroll-margin-top:12px}
+h2{font:600 1.35rem/1.2 var(--serif);border-top:1px solid var(--border);margin:2em 0 .7em;padding-top:.8em;scroll-margin-top:12px}
 h3{font:600 .95rem/1.4 var(--sans);color:var(--muted);margin:1.5em 0 .4em}
 h4{margin:1em 0 .35em}p,main ul,blockquote{max-width:70ch}main ul{padding-left:1.25em}li+li{margin-top:.35em}
 .brandline{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:right}.brandline svg{height:22px;width:auto;flex:none}
@@ -42,7 +42,7 @@ background:var(--surface);border-top:2px solid var(--accent);font-variant-numeri
 min-width:1.75em;height:1.75em;padding:0 .15em;border:1px solid var(--muted);border-radius:2px;color:var(--ink);font:600 1em/1 var(--sans)}
 .withheld-mark{margin-right:.35em}.withheld-mark::before{content:'—' / ''}.withheld-mark+[data-grade]{display:inline;height:auto;border:0;padding:0}
 .grade{display:flex;align-items:center;flex-wrap:wrap;gap:.5em;margin:1em 0}.grade .coverage{color:var(--muted)}
-.notice,.judg{border-left:1px solid var(--rule);padding-left:1em}.strip{max-width:70ch}
+.notice,.judg{border-left:1px solid var(--border);padding-left:1em}.strip{max-width:70ch}
 .s{cursor:pointer}.s:not(:has(sup)),.s sup{text-decoration:underline dotted var(--muted);text-underline-offset:.2em}
 .s:is(:hover,:focus-visible,.on),.s:is(:hover,:focus-visible,.on) sup{text-decoration-color:var(--accent)}
 button.s{border:0;background:none;padding:0;color:inherit;font:inherit;text-align:inherit}
@@ -53,24 +53,24 @@ main a:is(:hover,:focus),.panel a:is(:hover,:focus){color:var(--accent);text-dec
 .wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;margin:.6em 0;font:.875rem/1.45 var(--sans);overflow-wrap:normal}
 .n,.chart,.case-value{font-variant-numeric:tabular-nums lining-nums}
 th,td{border-bottom:1px solid var(--line);padding:.5em .65em;text-align:left;vertical-align:top}
-th{font-weight:600}thead th{color:var(--muted);font-size:.9em;border-bottom-color:var(--rule)}
+th{font-weight:600}thead th{color:var(--muted);font-size:.9em;border-bottom-color:var(--border)}
 .n,.analyst thead th:nth-child(n+3),.analyst:has(tbody th+td.n) thead th:nth-child(2){text-align:right}td.n{white-space:nowrap}.n .origin{display:block}.n .origin,.n small{white-space:normal}
-.panel{position:fixed;inset:auto 0 0;width:auto;max-width:none;max-height:62vh;margin:0;overflow:auto;background:var(--bg);color:var(--ink);
-border:0;border-top:1px solid var(--rule);padding:16px 20px;font-size:.9rem;overflow-wrap:anywhere}
-.panel::backdrop{background:transparent}.panel .x{float:right;border:1px solid var(--muted);background:var(--bg);color:inherit;
+.panel{position:fixed;inset:auto 0 0;width:auto;max-width:none;max-height:62vh;margin:0;overflow:auto;background:var(--paper);color:var(--ink);
+border:0;border-top:1px solid var(--border);padding:16px 20px;font-size:.9rem;overflow-wrap:anywhere}
+.panel::backdrop{background:transparent}.panel .x{float:right;border:1px solid var(--muted);background:var(--paper);color:inherit;
 border-radius:2px;padding:5px 12px;font:600 .85rem var(--sans);cursor:pointer}
 .ev{border-top:1px solid var(--line);padding:10px 0}.ev .detail,.ev blockquote{white-space:pre-line}
-.ev blockquote{margin:8px 0;padding-left:12px;border-left:1px solid var(--rule)}
+.ev blockquote{margin:8px 0;padding-left:12px;border-left:1px solid var(--border)}
 details{margin:.7em 0}summary{cursor:pointer;font-weight:600;font-size:.95em}
 .chart{margin:1em 0}.chart svg{width:100%;height:auto;max-width:560px;font-family:var(--sans)}
 .chart figcaption{font-weight:600;font-size:.875em;color:var(--muted)}
-.chart rect,.chart circle,.chart text{fill:var(--ink)}.chart rect.neg{fill:var(--neg)}
-.chart polyline{stroke:var(--ink)}.chart text.ax{fill:var(--muted)}.chart line{stroke:var(--rule)}
+.chart rect,.chart circle,.chart text{fill:var(--ink)}.chart rect.neg{fill:var(--stop)}
+.chart polyline{stroke:var(--ink)}.chart text.ax{fill:var(--muted)}.chart line{stroke:var(--border)}
 .assessment,ul.small{overflow-wrap:anywhere}.cover-data .small{font-size:.875rem;margin:1em 0 0}.cover-data a{font-size:inherit}.cards{display:grid;gap:0 24px;grid-template-columns:repeat(2,minmax(0,1fr))}
 .card{padding:.75em 0;border-top:1px solid var(--line);min-width:0}.card h3{margin:0 0 .5em}.card p{margin:.5em 0}
-.cases{grid-template-columns:repeat(3,minmax(0,1fr));gap:0 16px}.cases .card{border:0}.cases h3{text-transform:uppercase;border-bottom:1px solid var(--rule);padding-bottom:.45em}
+.cases{grid-template-columns:repeat(3,minmax(0,1fr));gap:0 16px}.cases .card{border:0}.cases h3{text-transform:uppercase;border-bottom:1px solid var(--border);padding-bottom:.45em}
 .case-value{display:block;text-align:right;font-size:1.15em;font-weight:600}
-@media(min-width:900px){.panel{left:auto;right:20px;bottom:20px;width:460px;border:1px solid var(--rule)}}
+@media(min-width:900px){.panel{left:auto;right:20px;bottom:20px;width:460px;border:1px solid var(--border)}}
 @media screen and (max-width:680px), print and (max-width:760px){.cover-data{grid-template-columns:1fr}.cards,.cases{grid-template-columns:1fr}}
 @media screen and (max-width:480px){table{font-size:.8rem}th,td{padding:.45em .3em}.assumption .origin{display:block}.analyst td.n{white-space:normal}}
 @page{size:auto;margin:18mm 16mm;font:9pt 'Schibsted Grotesk',system-ui,sans-serif;color:#575a5e;

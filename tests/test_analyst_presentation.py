@@ -162,7 +162,7 @@ def test_key_figures_cover_five_years_and_the_latest_interim_periods():
     table = report.figures_table(years + parts + interim + [cash], [])
     assert "fy2019" not in table and "fy2020" not in table
     assert all(f'data-c="fy{y}"' in table for y in range(2021, 2026))
-    assert "wc8" not in table and "Increase in a filed operating asset" not in table
+    assert "wc8" not in table and "Cash flow line used to work out" not in table
     annual, latest = table.split("Latest quarter and year to date")
     assert "cash26" not in annual
     heads = re.findall(r"<th class='n'>([^<]+)</th>", latest)

@@ -32,14 +32,12 @@ DA_SUM = "Depreciation and amortization from separate cash flow lines"
 _CATALOG = json.loads(Path(__file__).with_name("xbrl_tags.json").read_bytes())
 TAGS: dict[str, list[str]] = _CATALOG["tags"]
 
-# The cash effect of an increase in each operating asset (-1) or liability (+1) of a filed cash-flow statement.
-OPERATING_CAPITAL_COMPONENTS: dict[str, int] = _CATALOG["operating_capital_components"]
-TAGS["operating_capital_change"] = list(OPERATING_CAPITAL_COMPONENTS)
-# A filed "Other" line some companies print among those changes (Micron). It counts only when the statement prints it
-# under the same heading, so the tagged changes plus it are every line there; elsewhere "Other" is a non-cash item.
-OPERATING_CAPITAL_RESIDUAL: dict[str, int] = _CATALOG["operating_capital_residual"]
-TAGS["operating_capital_residual"] = list(OPERATING_CAPITAL_RESIDUAL)
-OPERATING_CAPITAL_EFFECTS = {**OPERATING_CAPITAL_COMPONENTS, **OPERATING_CAPITAL_RESIDUAL}
+# The cash effect of each operating-capital line of a cash flow statement: -1 for more of an asset, 1 for more of a debt.
+# An "Other" line (Micron) counts only under the heading of those changes. Elsewhere it is a non-cash item. A lease or
+# contract cost printed above them is in operating profit already, so it offsets the payment printed among them.
+_CAPITAL: dict[str, dict[str, int]] = _CATALOG["operating_capital"]
+TAGS.update({metric: list(effects) for metric, effects in _CAPITAL.items()})
+OPERATING_CAPITAL_EFFECTS = {tag: effect for effects in _CAPITAL.values() for tag, effect in effects.items()}
 CHANGE_EXTENSION = re.compile(r"(?!(?:us-gaap|ifrs-full|dei):)[\w.-]+:IncreaseDecreaseIn[A-Z]\w*")
 TAGS["cash_taxes_paid"] = ["IncomeTaxesPaid"]
 

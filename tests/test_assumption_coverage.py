@@ -297,7 +297,7 @@ def test_reinvestment_counts_asset_increases_less_liability_increases():
     # Receivables fell 20 and payables rose 15, both releasing cash; inventories absorbed 30.
     assert [row["value"] for row in observed] == [80 - 50 - 20 + 30 - 15] * 3
     assert "IncreaseDecreaseInInventories-2025" in observed[-1]["inputs"]
-    assert "increases in operating assets less increases in operating liabilities" in observed[-1]["formula"]
+    assert "increases in operating assets less those in liabilities" in observed[-1]["formula"]
     assert [row["value"] for row in _reinvestment(CHANGES, derived=True)] == [row["value"] for row in observed]
 
 

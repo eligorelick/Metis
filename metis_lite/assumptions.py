@@ -13,7 +13,7 @@ YEARS = 10  # forecast years
 # Koller, Goedhart and Wessels, Valuation: growth above 20% typically fades rapidly.
 REVENUE_GROWTH_CAP = 20.0
 FEDERAL_TAX_RATE = 21.0  # The U.S. corporate rate, 26 U.S.C. 11(b). It tests a value and never sets one.
-POLICY_VERSION = "m6"
+POLICY_VERSION = "m7"
 REINVESTMENT = "reinvestment_per_added_sales"
 LONG_RUN = "long_run_reinvestment_per_added_sales"
 # Every driver of each method, in model order. Each comes from the company's filings or dated market evidence.

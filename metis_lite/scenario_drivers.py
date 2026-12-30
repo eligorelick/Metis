@@ -184,7 +184,7 @@ def _capital_change(flow: dict[str, list[Row]], start: str) -> tuple[float, list
     rows = [r for r in filed if _compatible({"": [r]}, "") and period_start(r) == start and _capital_effect(r)]
     if filed and not len(rows) == len(filed) == filed[0].get("components"):  # one unusable line voids the set
         rows = []
-    formula = "filed increases in operating assets less increases in operating liabilities"
+    formula = "filed increases in operating assets less those in liabilities and the lease and contract costs already in profit"
     return -sum(map(_capital_effect, rows)), rows, formula
 
 
