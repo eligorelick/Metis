@@ -458,8 +458,8 @@ def _presentation_claims(
     claims = {}
     if parent_only and not any(_ZERO_TAGS[_MINORITY].search(tag) for tag in tags):
         claims[_MINORITY] = presentation_zero
-    elif named := next((f for f in operands if _OTHER_OWNERS.match(f.row)), None):
-        claims[_MINORITY] = named  # filed under a tag of the company's own
+    elif len(named := [f for f in operands if _OTHER_OWNERS.match(f.row)]) == 1 and not named[0].us_gaap:
+        claims[_MINORITY] = named[0]  # filed under a tag of the company's own
     preferred_disclosed = any(_ZERO_TAGS["preferred"].search(tag) for tag in preferred_tags)
     if not preferred_disclosed and not _ZERO_LINES["preferred"].search(labels):
         claims["preferred"] = presentation_zero

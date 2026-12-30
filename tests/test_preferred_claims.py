@@ -131,6 +131,16 @@ def test_other_owners_are_read_from_a_line_with_a_company_tag():
     assert _filing_groups(raw, 1, "USD", DATE, "")[DATE]["minority_interest"][0].value == 5e6
 
 
+def test_a_small_redeemable_line_does_not_stand_in_for_all_other_owners():
+    """General Motors prints stock awards of its Cruise unit above equity, and its other owners' $3.9 billion below."""
+    awards = "<tr><td>Noncontrolling interest - Cruise stock awards</td><td>{fact}</td></tr>"
+    raw = _statement(surplus="MinorityInterest", before_equity=awards)
+    raw = raw.replace(b"Other equity", b"Noncontrolling interests")
+    raw = raw.replace(b"TemporaryEquityCarryingAmountAttributableToParent", b"RedeemableNoncontrollingInterestEquityCarryingAmount")  # fmt: skip
+    at = _filing_groups(raw, 1, "USD", DATE, "")[DATE]
+    assert "redeemable_minority" in at and "minority_interest" not in at
+
+
 @pytest.mark.parametrize(
     ("label", "tag"),
     [
