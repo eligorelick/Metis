@@ -173,6 +173,8 @@ def _prepare_filings(ticker: str, run_dir: Path, cache: Path, today: str, log: A
             company.update(structured=rows > 0, statement_method=structured.METHOD)
             _write(run_dir / "company.json", company)
         except Exception as exc:  # the report can be made without it, and a resumed run tries again
+            if company.get("structured") and isinstance(exc, (OSError, sec.SecRefused)):  # its paid answers rest on it
+                raise RuntimeError(REPORT_LABELS["filed_figures_unread"]) from exc
             log(f"  The structured data could not be read ({type(exc).__name__}); the run goes on without it.")
     return company
 

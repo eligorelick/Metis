@@ -290,6 +290,16 @@ def test_subtotals_are_not_counted_twice():
     assert values(read(lines)) == {"2025": 250, "2024": 210}
 
 
+def test_interest_known_only_by_the_name_of_its_total_gives_no_figure():
+    """A rental company can print its interest by use, so only the total says that the lines are interest."""
+    parts = [("Vehicle", "x:Vehicle", 20, 18), ("Non-vehicle", "x:Other", 10, 7)]
+    total = ("Interest expense, net", "InterestExpenseOperating", 30, 25)
+    assert read([SALES, *COSTS, *parts, total, BELOW[1], before_tax(235, 197)]) == {"printed": False, "rows": []}
+    named = [("Interest on vehicle debt", *parts[0][1:]), ("Total interest expense", *parts[0][1:])]
+    statement = read([SALES, *COSTS, *named, BELOW[1], before_tax(245, 204)])
+    assert values(statement) == {"2025": 250, "2024": 210}  # a line of its own carries the name
+
+
 def test_interest_printed_twice_as_a_cost_marks_a_lending_business():
     funding = ("Interest expense of financial products", "x:Funding", 40, 35)
     assert read([SALES, *COSTS, funding, *BELOW, before_tax(195, 162)]) == {"printed": False, "rows": []}

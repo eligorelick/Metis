@@ -273,6 +273,7 @@
     "finished": "The published report is unchanged. Use a new directory for a fresh report.",
     "unfinished": "Run the report again to work out its values and grades by the current rules."
   },
+  "filed_figures_unread": "The company's filed figures could not be read again, because the SEC did not answer or a file is in use. Nothing paid for is lost. Run the report again to resume.",
   "stop_messages": [
     "Research agents failed:",
     "Some claims were not checked.",

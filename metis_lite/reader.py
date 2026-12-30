@@ -97,8 +97,8 @@ def _load(run: Path, company: Row) -> tuple[Row, dict[str, Row], Row, list[Row]]
 
 
 def start_over(run: Path) -> None:
-    """Drop the filed rows, and the reading plan and decisions that rest on them, before the filings are read again."""
-    for name in (xbrl_facts.ROWS_FILE, QUESTIONS, DECISIONS):
+    """Drop the reading plan and decisions, then the filed rows they rest on, before the filings are read again."""
+    for name in (QUESTIONS, DECISIONS, xbrl_facts.ROWS_FILE):  # a plan without its rows could never be resumed
         (run / name).unlink(missing_ok=True)
 
 

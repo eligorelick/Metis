@@ -85,7 +85,8 @@ def _below(lines: list[Line], tags: list[set[str]], tax: int) -> dict[Period, li
     periods = [period for period in pretax[1] if period in lines[total][1]]
     unit = min(10.0 ** (f["exponent"] - len(f["printed"].partition(".")[2])) for _, row in lines[total:tax] for f in row.values())  # fmt: skip
     sales = _amounts(lines[total], periods)
-    costs = _cost_lines(lines[total + 1 : lines.index(pretax)], sales, periods, unit)
+    middle = lines[total + 1 : lines.index(pretax)]
+    costs = _cost_lines(middle, sales, periods, unit)
     values = [_amounts(line, periods) for line in costs]
     profit = _amounts(pretax, periods)
     gap = [after - sale + sum(column) for after, sale, *column in zip(profit, sales, *values, strict=True)]
@@ -101,6 +102,9 @@ def _below(lines: list[Line], tags: list[set[str]], tax: int) -> dict[Period, li
               if not _near(values[i], [0.0] * len(periods), unit)]  # fmt: skip
     if sum(sign < 0 and bool(_INTEREST.search(line[0])) for line, sign in signed) > 1:
         return {}  # interest printed twice as a cost: lending is part of the business
+    named = [line for line in middle if _INTEREST.search(line[0]) and "before" not in line[0].lower()]
+    if named and not any(line in costs for line in named):
+        return {}  # only a subtotal is called interest, so the lines that hold it are not known
     below = [(line, 1) for line in lines[:total] if _NON_OPERATING.search(line[0])]  # inside total revenue
     below += [(line, sign) for line, sign in signed if _INTEREST.search(line[0]) or _NON_OPERATING.search(line[0])]
     below += [(line, 0) for line in lines[:total] if below and _INTEREST.search(line[0]) and (line, 1) not in below]

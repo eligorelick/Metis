@@ -393,9 +393,32 @@ def test_an_unfinished_report_of_an_earlier_version_keeps_no_answers_about_the_e
 
     monkeypatch.setattr(structured, "download", refused)
     pipeline._write(run / "company.json", company)
-    pipeline._prepare_filings("EXM", run, run / "cache", "2026-11-18", lambda _: None)
+    with pytest.raises(RuntimeError, match="Run the report again to resume"):  # it had the figures before
+        pipeline._prepare_filings("EXM", run, run / "cache", "2026-11-18", lambda _: None)
     assert industries == ["3711"]  # a lender is known by its industry
     assert not (run / xbrl_facts.ROWS_FILE).exists()  # rows read by the earlier version are not graded by this one
+    assert [path.name for path in (run / ".paired-reader").iterdir()] == keys[:1]
+    assert "statement_method" not in json.loads((run / "company.json").read_bytes())  # so the next try reads them
+    pipeline._write(run / "company.json", {**company, "structured": False})
+    pipeline._prepare_filings("EXM", run, run / "cache", "2026-11-18", lambda _: None)  # it never had them
+
+
+def test_a_plan_file_held_by_another_program_does_not_strand_the_report(run, monkeypatch):
+    """A plan without the rows it rests on can never be resumed, so the rows go last."""
+    from metis_lite import reader
+
+    plan, unlink = run / reader.QUESTIONS, Path.unlink
+    plan.write_text("{}", encoding="utf-8")
+
+    def held(path, *args, **kwargs):
+        if path == plan:
+            raise PermissionError("The file is open in another program.")
+        return unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", held)
+    with pytest.raises(PermissionError):
+        reader.start_over(run)
+    assert plan.exists() and (run / xbrl_facts.ROWS_FILE).exists()
 
 
 def test_empty_structured_refresh_removes_the_stale_source_reference(run, monkeypatch):
