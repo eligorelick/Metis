@@ -13,7 +13,7 @@ from functools import cache
 from itertools import pairwise
 from typing import Any, cast
 
-from . import captive_finance
+from . import captive_finance, operating_profit
 from . import scenario_drivers as drivers
 from .assumptions import DRIVERS, LONG_RUN, POLICY_VERSION, REINVESTMENT, SCENARIOS, parameter
 from .figures import Calc, Row, book_equity, fmt, rounded, trailing_parts
@@ -166,6 +166,11 @@ def _start_general(figures: list[Row], end: str, fiscal: str) -> Row | None:
     revenue, income = (
         sum(row["value"] * sign for row, sign in zip(parts, (1, 1, -1), strict=False)) for parts in (sales, profits)
     )
+    other = sum(operating_profit.unexplained(row) * sign for row, sign in zip(profits, (1, 1, -1), strict=False))
+    if abs(other) > abs(income) / 10:
+        raise ValueError(
+            NOTES["other_line"].format(period=period, end=end, share=100 * abs(other / income) if income else 100)
+        )
     return dict(period=f"the {period} from {start} to {end}", start=start, end=end, revenue=revenue,
                 margin=income / revenue, inputs=[r["id"] for r in [*sales, *profits]], **basis) if revenue > 0 else None  # fmt: skip
 

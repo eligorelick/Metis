@@ -13,7 +13,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Any
 
-from . import captive_finance, meaning, sec, share_reconciliation, storage, xbrl_facts
+from . import captive_finance, meaning, operating_profit, sec, share_reconciliation, storage, xbrl_facts
 from .figures import Row
 from .filing_types import FILING_CONCEPTS, FilingSource
 from .reference_data import FILING_REFERENCE
@@ -177,26 +177,26 @@ def include_filed_statements(
     *,
     scorecard_rows: list[dict[str, Any]] | None = None,
     source: FilingSource | None = None,
+    sic: str = "",
 ) -> str:
     """Merge filing statement rows into company facts and return the reporting currency."""
     records = [source] if source is not None else [s for s in sec._read_index(run) if not s.get("rival")]
     sources = {s["url"]: s for s in dated_sources(records, as_of, exclude or ())}
     raw.update(xbrl_facts.statement_policy(sources.values(), str(cik)))
     currency = ""
-    segment_operating: set[tuple[str, str, str, float]] = set()
-    consolidated_operating: set[tuple[str, str, str, float]] = set()
     concepts = {tag if ":" in tag else "us-gaap:" + tag for tag in xbrl_facts.statement_concepts()}
     eligible = sorted((s for s in sources.values() if xbrl_facts.statement_source(raw, s)), key=lambda s: s["filed"])
     for src, filing in cached_filings(run, cache, cik, eligible):
         rows = filing.facts
-        company, segments = (
-            {(r["unit"], r["period_start"], r["period_end"], r["signed"]) for r in rows
-             if r["definition"] == "us-gaap:OperatingIncomeLoss" and r["dimensions"] == scope}
-            for scope in ({}, {"srt:ConsolidationItemsAxis": "us-gaap:OperatingSegmentsMember"})
-        )  # fmt: skip
-        if company or segments:  # the latest filing decides, as an earlier one may tag a segment total as the company's
-            segment_operating = (segment_operating | segments) - company
-            consolidated_operating = company
+        lender = "6000" <= sic <= "6799" or bool(captive_finance.segment_scope(rows, src.get("period", "")))
+        statement = operating_profit.read(filing, lender) or {"rows": []}
+        tagged = [r["dimensions"] for r in rows if r["definition"] == "us-gaap:OperatingIncomeLoss"]
+        if src["form"].removesuffix("/A") == "10-K" and ("printed" in statement or tagged):
+            raw["operating_profit_printed"] = statement.get("printed", {} in tagged)
+        worked_out = raw["facts"].setdefault("us-gaap", {}).setdefault(xbrl_facts.DERIVED, {"units": {}})["units"]
+        for row in statement["rows"]:
+            filed = dict(accn=src["accession"], filed=src["filed"], form=src["form"])
+            worked_out.setdefault(row["unit"], []).append(row | filed)
         text = html_to_text(filing.raw.decode("utf8", errors="replace"))
         if scorecard_rows is not None:
             scorecard_rows.extend(scorecard_disclosures(src, text, cik, facts=rows))
@@ -205,7 +205,7 @@ def include_filed_statements(
         listings = share_reconciliation.common_listings(filing.root)
         shares = _share_contexts(rows, text, src.get("period", ""), listings)
         consolidated = (r for r in rows if not r["dimensions"] and r["definition"] not in SHARE_COUNTS)
-        for r in chain(consolidated, shares, segment_totals(rows, concepts)):
+        for r in chain(consolidated, shares):
             if r.get("cash_label") and xbrl_facts.CHANGE_EXTENSION.fullmatch(r["definition"]):
                 raw.setdefault("change_extensions", {})[r["definition"]] = (
                     "operating_capital_change",
@@ -221,60 +221,20 @@ def include_filed_statements(
             units.setdefault(r["unit"], []).append(dict(
                 start=r["period_start"], end=r["period_end"], val=r["signed"], common_listings=listings if is_share else [],
                 accn=src["accession"], filed=src["filed"], form=src["form"],
-                **{k: r[k] for k in (*INLINE_FIELDS, "cash_flow", "cash_label", "segment_assets") if k in r},
+                **{k: r[k] for k in (*INLINE_FIELDS, "cash_flow", "cash_label") if k in r},
                 **{k: r.get(k, default) for k, default in FILING_REFERENCE["share_fields"].items()},
             ))  # fmt: skip
-    _filter_operating_scope(raw, segment_operating, consolidated_operating)
+    if raw.get("operating_profit_printed") is False:  # a value under this tag is then a total of the segments
+        raw["facts"]["us-gaap"].pop("OperatingIncomeLoss", None)
     _recheck_vintages(raw, cache, cik, as_of, sources)
     return currency
-
-
-def segment_totals(rows: list[dict[str, Any]], concepts: set[str]) -> list[dict[str, Any]]:
-    """A balance the filing gives only by segment, such as Berkshire's cash for "Insurance and Other" and for
-    "Railroad, Utilities and Energy", summed into one company total. Kept only when the same segments' total assets
-    add up to the filed consolidated total assets on that date, so together the segments are the whole company,
-    and every segment files the balance once."""
-    instant = [r for r in rows if not r["period_start"] and r["definition"] in concepts | {"us-gaap:Assets"}]
-    consolidated = {(r["definition"], r["period_end"], r["unit"]) for r in instant if not r["dimensions"]}
-    totals: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-    by: dict[tuple[str, str, str, str], dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
-    for r in instant:
-        if r["definition"] == "us-gaap:Assets" and not r["dimensions"]:
-            totals[r["period_end"], r["unit"]].append(r)
-        elif len(r["dimensions"]) == 1:
-            [(axis, member)] = r["dimensions"].items()
-            if not axis.endswith(("ClassOfStockAxis", "EquityComponentsAxis")):
-                by[r["definition"], r["period_end"], r["unit"], axis][member].append(r)
-    found: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
-    for (definition, end, unit, axis), members in by.items():
-        balances = totals[end, unit]
-        assets = by.get(("us-gaap:Assets", end, unit, axis), {})
-        if definition == "us-gaap:Assets" or (definition, end, unit) in consolidated or len(members) < 2:
-            continue
-        if set(assets) != set(members) or any(
-            len({f["signed"] for f in group}) != 1 for group in (balances, *assets.values(), *members.values())
-        ):
-            continue
-        parts = [assets[m][0] for m in sorted(members)] + [balances[0]]
-        if not xbrl_facts.assets_reconcile(parts):
-            continue
-        facts = [members[m][0] for m in sorted(members)]
-        precision = [int(d) for f in facts if share_reconciliation.DECIMALS.fullmatch(str(d := f.get("decimals", "")))]
-        found[definition, end, unit].append({**facts[0], "dimensions": {}, "column": "", "printed": "",
-                    "signed": sum(f["signed"] for f in facts),
-                    "decimals": str(min(precision)) if len(precision) == len(facts) else "",  # unknown, never exact
-                    "segment_components": facts, "segment_assets": parts})  # fmt: skip
-    # two breakdowns that both make up the company must give the same total, or neither is used
-    return [sums[0] for sums in found.values()
-            if all(abs(r["signed"] - sums[0]["signed"]) <= sum(map(share_reconciliation.rounding,
-                   (*r["segment_components"], *sums[0]["segment_components"]))) for r in sums)]  # fmt: skip
 
 
 def _recheck_vintages(raw: dict[str, Any], cache: Path, cik: int, as_of: str, sources: dict[str, FilingSource]) -> None:
     """Reopen cached statements when the same period and concept differ by an exact reporting scale."""
     requests: dict[str, dict[tuple[Any, ...], tuple[list[dict[str, Any]], set[float]]]] = defaultdict(dict)
     floor = (date.fromisoformat(as_of) - timedelta(days=366 * (xbrl_facts.YEARS_KEPT + 1))).isoformat()
-    qualifiers = ("security_class", "dimensions", "share_components", "segment_components")
+    qualifiers = ("security_class", "dimensions", "share_components")
     for tag in {tag for tags in xbrl_facts.TAGS.values() for tag in tags}:
         ns, _, name = tag.rpartition(":")
         for unit, values in xbrl_facts.fact_units(raw, tag).items():
@@ -341,24 +301,6 @@ def _recheck_vintages(raw: dict[str, Any], cache: Path, cik: int, as_of: str, so
                     scale_evidence=f"{f['printed']} under '{header}' in {f['document']} (inline scale {f['exponent']})",
                 )
                 r.pop("scale_vintage_review", None)
-
-
-def _filter_operating_scope(
-    raw: dict[str, Any],
-    segment_operating: set[tuple[str, str, str, float]],
-    consolidated_operating: set[tuple[str, str, str, float]],
-) -> None:
-    """Reject feed observations contradicted by the filing's dimensional scope."""
-    operating = xbrl_facts.fact_units(raw, "OperatingIncomeLoss")
-    for unit, candidates in operating.items():
-        # A feed value proved only for a segment cannot establish consolidated operating income.
-        kept = [r for r in candidates if (unit, r.get("start", ""), r["end"], r["val"]) not in segment_operating]
-        # A flattened segment series needs consolidated evidence before any of its older numbers are used.
-        if not consolidated_operating and len(kept) != len(candidates):
-            for key in operating:
-                operating[key] = []
-            break
-        operating[unit] = kept
 
 
 FILED_DATE = r"(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}"

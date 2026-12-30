@@ -7,7 +7,7 @@ from contextlib import suppress
 from itertools import pairwise
 from math import prod
 
-from . import captive_finance, figures, input_confidence, scorecard_inputs
+from . import captive_finance, figures, input_confidence, operating_profit, scorecard_inputs
 from .figures import Row, cik
 from .filing_inputs import COVER_SHARES
 from .financial_history import BRIDGE_BALANCES, dated_balance, primary_revenue, revenue_pair
@@ -79,6 +79,7 @@ class Facts:
         self.negatives: list[str] = []
         self.alternate_label = ""
         self.valuation: Row = {}
+        self.unexplained = 0.0  # what lines called only "other" would add to a worked-out operating margin
         self.bought_forecast = False  # whether purchases may have added sales growth that the forecast uses
         self.other_method = ""  # why margins, cash flow and leverage cannot be graded for this type of company
         self.balance_estimated = False
@@ -535,6 +536,7 @@ def _operating_profitability(facts: Facts) -> float:
     for pair in zip(operating, revenue, strict=True):
         _match_flows([*pair])
     value = _ratio(sum(r["value"] for r in operating), sum(r["value"] for r in revenue))
+    facts.unexplained = _ratio(sum(map(operating_profit.unexplained, operating)), sum(r["value"] for r in revenue))
     last = _ratio(operating[-1]["value"], revenue[-1]["value"])
     facts.notes.append(NOTES["latest_margin"].format(end=ends[-1], margin=last))
     facts.alternate_label = f"Operating margin (fiscal years ended {', '.join(ends)})"

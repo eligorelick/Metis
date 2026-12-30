@@ -835,7 +835,7 @@ def test_pipeline_start_carries_evidence_from_custom_run_to_default_sibling(tmp_
 
     def stage(run, day, annual_date, adverse):
         (run / "sources").mkdir(parents=True)
-        company = {**COMPANY, "as_of": day, "name": "Fixture", "history": True, "structured": True}
+        company = {**COMPANY, "as_of": day, "name": "Fixture", "history": True, "statement_method": structured.METHOD}
         verify.write_json(run / "company.json", company)
         sources = {
             f"_item-{key}.txt": source(f"_item-{key}.txt", "Annual filing.", annual_date) for key in (8, 9, "9A")

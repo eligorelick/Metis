@@ -630,6 +630,8 @@ def trailing_parts(figs: list[Row], metric: str) -> list[Row]:
     last, current, prior = parts
     if len({_scope(p) for p in parts}) != 1:
         return []
+    if (last.get("derivation") or {}).get("figures") and metric != "revenue" and not trailing_parts(figs, "revenue"):
+        return []  # a worked-out amount cannot show that its earlier months were restated, but sales can
     filed = _filed(last)
     if _filed(prior) > filed and any(  # restated after the fiscal year was filed: the parts mix two bases
         v["filed"] <= filed and v["value"] != prior["value"] for v in prior.get("superseded_values", [])

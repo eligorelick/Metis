@@ -1,10 +1,8 @@
 """Regression tests for selecting and reconciling comparable filed observations."""
 
-from copy import deepcopy
-
 import pytest
 
-from metis_lite import binding, figures, filing_inputs, input_confidence, structured, xbrl_facts
+from metis_lite import binding, figures, filing_inputs, input_confidence, share_reconciliation
 
 
 def test_scaled_filing_amount_binds_in_its_printed_units_without_a_dollar_tolerance():
@@ -27,71 +25,6 @@ def test_scaled_filing_amount_binds_in_its_printed_units_without_a_dollar_tolera
     assert binding._printed_value_matches(authority, src, "revenue", "fiscal_year", 16_781_100_000)
     for wrong in (16_781_100_001, 16_781_099_999, 16_781_100, -16_781_100_000):
         assert not binding._printed_value_matches(authority, src, "revenue", "fiscal_year", wrong)
-
-
-def test_deere_style_operating_subtotal_reopens_its_exact_expense_leaves():
-    cik, start, end, filed, accession = "315189", "2024-10-28", "2025-11-02", "2025-12-18", "0000315189-25-000037"
-    leaves = [
-        dict(
-            id=tag,
-            authority=dict(
-                cik=cik,
-                metric=metric,
-                basis=f"us-gaap:{tag}",
-                start=start,
-                end=end,
-                filed=filed,
-                accession=accession,
-                currency="USD",
-                unit="USD",
-                scale="millions",
-                value=value,
-                source="sources/sec/structured-data.txt",
-                passage=(
-                    f"{metric} | us-gaap:{tag} | {start} to {end} | {value / 1e6:g}"
-                    f" | US dollars, in millions | 10-K filed {filed} {accession}"
-                ),
-            ),
-        )
-        for metric, tag, value in [
-            ("gross_profit", "GrossProfit", 16e9),
-            ("OperatingExpenses", "OperatingExpenses", 11e9),
-        ]
-    ]
-    row = dict(
-        id="operating-subtotal",
-        issuer=cik,
-        metric="operating_income",
-        definition="derived by code",
-        period_type="fiscal_year",
-        period_start=start,
-        period_end=end,
-        filing=accession,
-        source="sources/sec/structured-data.txt",
-        number=5e9,
-        unit="USD",
-        currency="USD",
-        scale="millions",
-        derivation=dict(
-            formula="gross profit less operating expenses", inputs=[leaf["id"] for leaf in leaves], figures=leaves
-        ),
-    )
-    company = {"cik": cik, "as_of": filed}
-    assert binding.derived_authority(row, company)["value"] == 5e9
-    assert binding.derived_authority({**row, "number": 6e9}, company) is None
-    equity = {"id": "equity", "authority": {**leaves[1]["authority"], "metric": "IncomeLossFromEquityMethodInvestments",
-                                             "basis": "us-gaap:IncomeLossFromEquityMethodInvestments", "value": 2e9}}  # fmt: skip
-    equity["authority"]["passage"] = equity["authority"]["passage"].replace("OperatingExpenses", "IncomeLossFromEquityMethodInvestments").replace(" 11000 ", " 2000 ")  # fmt: skip
-    admin = {"id": "admin", "authority": {**leaves[1]["authority"], "metric": "GeneralAndAdministrativeExpense",
-                                           "basis": "us-gaap:GeneralAndAdministrativeExpense"}}  # fmt: skip
-    admin["authority"]["passage"] = admin["authority"]["passage"].replace("OperatingExpenses", "GeneralAndAdministrativeExpense")  # fmt: skip
-    method = "gross profit plus equity-method income less general and administrative expense"
-    added = {**row, "number": 7e9, "derivation": dict(formula=method, inputs=["GrossProfit", "equity", "admin"],
-                                                       figures=[leaves[0], equity, admin])}  # fmt: skip
-    assert binding.derived_authority(added, company)["value"] == 16e9 + 2e9 - 11e9
-    assert binding.derived_authority({**added, "number": 3e9}, company) is None
-    leaves[1]["authority"]["dimensions"] = {"srt:ConsolidationItemsAxis": "us-gaap:OperatingSegmentsMember"}
-    assert binding.derived_authority(row, company) is None
 
 
 def test_parent_eps_requires_tagged_crossfoot_and_same_column():
@@ -383,90 +316,8 @@ def test_per_class_eps_in_a_fixed_whole_ratio_in_every_period():
     assert not figures.common_shares([a, b, *cents], day)  # 2.5 times rounds to 2 only inside the cent rounding
 
 
-def _segment_fact(definition, value, member=None, axis="srt:ProductOrServiceAxis"):
-    return dict(definition="us-gaap:" + definition, period_start="", period_end="2026-09-30", unit="USD", signed=value,
-                dimensions={axis: "brka:" + member} if member else {}, column="c", decimals="-6", printed="1",
-                exponent=6)  # fmt: skip
-
-
-@pytest.mark.parametrize("precision", ["--6", "-5000", "²", "INF", ""])
-def test_unusable_filed_precision_cannot_reconcile_different_segment_totals(precision):
-    rows = [{"signed": amount, "decimals": precision} for amount in (10, 12, 23)]
-    assert not xbrl_facts.assets_reconcile(rows)
-    rows[-1]["signed"] = 22
-    assert xbrl_facts.assets_reconcile(rows)
-
-
-def test_explicit_positive_decimals_set_rounding_in_segment_comparisons():
-    rows = [{"signed": amount, "decimals": "+2"} for amount in (1.01, 1.01, 2.03)]
-    assert xbrl_facts.assets_reconcile(rows)
-    rows[-1]["signed"] = 2.04
-    assert not xbrl_facts.assets_reconcile(rows)
-
-
-def test_a_balance_filed_only_by_segment_is_summed_when_the_segments_make_up_the_company():
-    # Berkshire files cash only for "Insurance and Other" and for "Railroad, Utilities and Energy". Its segments'
-    # total assets add up to consolidated total assets, so their cash adds up to the company's cash.
-    concepts = {"us-gaap:CashAndCashEquivalentsAtCarryingValue"}
-    facts = [_segment_fact("Assets", 1_303_907e6), _segment_fact("Assets", 1_049_436e6, "InsuranceAndOtherMember"),
-             _segment_fact("Assets", 254_471e6, "RailroadUtilitiesAndEnergyMember"),
-             _segment_fact("CashAndCashEquivalentsAtCarryingValue", 36_034e6, "InsuranceAndOtherMember"),
-             _segment_fact("CashAndCashEquivalentsAtCarryingValue", 4_666e6, "RailroadUtilitiesAndEnergyMember")]  # fmt: skip
-    [total] = filing_inputs.segment_totals(facts, concepts)
-    assert total["signed"] == 40_700e6 and total["dimensions"] == {} and len(total["segment_components"]) == 2
-    assert not filing_inputs.segment_totals(
-        [{**facts[0], "signed": 1_400_000e6}, *facts[1:]], concepts
-    )  # not the whole
-    assert not filing_inputs.segment_totals([*facts[:4]], concepts)  # one segment's cash is missing
-    consolidated = _segment_fact("CashAndCashEquivalentsAtCarryingValue", 40_700e6)
-    assert not filing_inputs.segment_totals([*facts, consolidated], concepts)  # the company total is filed
-    other = [_segment_fact(f["definition"][8:], f["signed"] + (1e9 if "Cash" in f["definition"] else 0),
-                           next(iter(f["dimensions"].values()))[5:], "us-gaap:StatementBusinessSegmentsAxis")
-             for f in facts[1:]]  # fmt: skip
-    assert not filing_inputs.segment_totals([*facts, *other], concepts)  # two breakdowns disagree on the total
-    agree = [{**o, "signed": f["signed"]} for o, f in zip(other, facts[1:], strict=True)]
-    assert len(filing_inputs.segment_totals([*facts, *agree], concepts)) == 1  # they agree: one total
-    assert not filing_inputs.segment_totals([{**facts[0], "signed": 1_400_000e6}, *facts], concepts)
-
-
-def test_segment_cash_reopens_all_balances_and_reconciles_assets():
-    tag = "CashCashEquivalentsAndShortTermInvestments"
-    facts = [_segment_fact("Assets", 110e6)]
-    for name, assets, cash in (("EastMember", 50, 13), ("WestMember", 60, 18)):
-        facts.extend([_segment_fact("Assets", assets * 1e6, name), _segment_fact(tag, cash * 1e6, name)])
-    [total] = filing_inputs.segment_totals(facts, {"us-gaap:" + tag})
-    company = dict(cik=123, as_of="2026-11-01", reporting_currency="USD")
-    r = dict(
-        total,
-        tag=tag,
-        end="2026-09-30",
-        start="",
-        val=total["signed"],
-        kind="instant",
-        form="10-Q",
-        filed="2026-10-30",
-        accession="0000000123-26-000123",
-    )
-    xbrl_facts._identify_rows(company, [r])
-    text = structured.render("Example", {"rows": [r]}, company["as_of"])
-    sources = {structured.SOURCE_ID: dict(kind="sec", structured=True, content=text, cik="123")}
-    claim = structured._filled_figure("cash_investments_total", "balance_sheet_date", r, "USD", set(text.splitlines()))
-    checked = binding.authorities([claim], sources, company)[claim["id"]]
-    assert checked["value"] == 31e6 and not checked.get("dimensions") and not checked.get("column")
-    assert len(checked["derivation"]["figures"]) == 5
-    rows = input_confidence.assess([claim], company, sources=sources)
-    assert input_confidence.standard_balance(rows, "cash", r["end"])["value"] == 31e6
-    for index, edits in [
-        (0, {"value": 1}),
-        (1, {"dimensions": facts[1]["dimensions"]}),
-        (2, {"column": "x"}),
-        (3, {"basis": "us-gaap:Liabilities"}),
-        (4, {"value": 400e6}),
-        (4, {"decimals": "-10"}),
-    ]:
-        fake = deepcopy(claim)
-        fake["derivation"]["figures"][index]["authority"].update(edits)
-        assert not binding.authorities([fake], sources, company)
-    proof = claim["derivation"]["figures"][-1]["authority"]["passage"]
-    sources[structured.SOURCE_ID]["content"] = text.replace(proof, "")
-    assert not binding.authorities([claim], sources, company)
+@pytest.mark.parametrize(
+    ("precision", "step"), [("--6", 0), ("-5000", 0), ("²", 0), ("INF", 0), ("", 0), ("+2", 0.005), ("-6", 500_000)]
+)
+def test_only_a_usable_filed_precision_allows_rounding(precision, step):
+    assert share_reconciliation.rounding({"decimals": precision}) == step

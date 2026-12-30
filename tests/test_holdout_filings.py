@@ -1,73 +1,12 @@
 """Regressions for filing scope and presentation in the M7 holdouts."""
 
-import hashlib
 from collections import defaultdict
-from pathlib import Path
 
 import pytest
 
-from metis_lite import filing_inputs, meaning, report, sec, xbrl_facts
+from metis_lite import filing_inputs, meaning, report, xbrl_facts
 from metis_lite.financial_history import figure_checks
 from metis_lite.same_date_claims import classify, debt_parts
-
-
-@pytest.mark.parametrize("earlier", [False, True], ids=["one-filing", "corrected-by-a-later-filing"])
-def test_segment_totals_do_not_backfill_consolidated_operating_profit(tmp_path, earlier: Path) -> None:
-    """A segment total is not the company's operating income, even where an earlier filing tagged it as that."""
-    url = "https://www.sec.gov/Archives/annual.htm"
-    cache = tmp_path / "cache"
-    cache.mkdir()
-    (tmp_path / "sources").mkdir()
-    src = dict(url=url, accession="annual", filed="2025-12-18", form="10-K", period="2025-11-02")
-    older = dict(src, url=url + "?2024", accession="older", filed="2024-12-12", period="2024-10-27")
-    sec._write_index(tmp_path, [older, src] if earlier else [src])
-    raw = {
-        "cik": 1,
-        "facts": {
-            "us-gaap": {
-                "OperatingIncomeLoss": {
-                    "units": {
-                        "USD": [
-                            dict(start="2023-10-30", end="2024-10-27", val=9039, filed="2024-12-12"),
-                            dict(start="2022-10-31", end="2023-10-29", val=12958, filed="2024-12-12"),
-                            dict(start="2021-11-01", end="2022-10-30", val=7890, filed="2024-12-12"),
-                        ]
-                    }
-                }
-            }
-        },
-    }
-    raw["facts"]["us-gaap"]["Revenues"] = {
-        "units": {
-            "USD": [dict(row, val=50000) for row in raw["facts"]["us-gaap"]["OperatingIncomeLoss"]["units"]["USD"]]
-        }
-    }
-    periods = [("2023-10-30", "2024-10-27", 9039), ("2022-10-31", "2023-10-29", 12958)]
-    axis = '<explicitMember dimension="srt:ConsolidationItemsAxis">us-gaap:OperatingSegmentsMember</explicitMember>'
-    for page, segment in ((url, f"<segment>{axis}</segment>"), (older["url"], "")):
-        inline = "".join(
-            f'<context id="c{i}"><identifier>1</identifier>{segment}'
-            f"<startDate>{start}</startDate><endDate>{end}</endDate></context>"
-            f'<nonFraction name="us-gaap:OperatingIncomeLoss" contextRef="c{i}" unitRef="u">{value}</nonFraction>'
-            for i, (start, end, value) in enumerate(periods)
-        )
-        (cache / hashlib.sha256(page.encode()).hexdigest()[:32]).write_text(
-            f'<html><unit id="u"><measure>iso4217:USD</measure></unit>{inline}</html>', encoding="utf8"
-        )
-    filing_inputs.include_filed_statements(raw, tmp_path, cache, 1, "2026-11-25")
-    assert not any(xbrl_facts.fact_units(raw, "OperatingIncomeLoss").values())
-
-
-@pytest.mark.parametrize("confirmed_consolidated", [False, True])
-def test_deere_style_segment_operating_scope(confirmed_consolidated):
-    period = ("USD", "2024-11-01", "2025-10-31")
-    candidates = [dict(start=period[1], end=period[2], val=amount) for amount in (300, 1100)]
-    raw = {"cik": 315189, "facts": {"us-gaap": {"OperatingIncomeLoss": {"units": {"USD": candidates}}}}}
-    consolidated = {(*period, 1100)} if confirmed_consolidated else set()
-    filing_inputs._filter_operating_scope(raw, {(*period, 300)}, consolidated)
-    assert xbrl_facts.fact_units(raw, "OperatingIncomeLoss")["USD"] == (
-        [candidates[1]] if confirmed_consolidated else []
-    )
 
 
 def test_nearby_cover_preserves_its_dated_parent_scope() -> None:

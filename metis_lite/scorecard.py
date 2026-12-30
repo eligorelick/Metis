@@ -44,7 +44,7 @@ from .scorecard_types import (
 
 FILENAME = "scorecard.json"
 HISTORY_FILENAME = ".scorecard-evidence.sqlite3"
-VERSION = "1.2"
+VERSION = "1.3"
 FINANCIAL_WEIGHTS = (15, 15, 15, 15, 10)
 BANDS = ((80, "A"), (65, "B"), (50, "C"), (35, "D"), (0, "F"))
 POINTS = (0, 25, 50, 75, 100)
@@ -112,6 +112,15 @@ def _refuse_bought_growth(
         raise Unavailable(purchases + " " + NOTES["purchases_refused"].format(low=low, letter=letter))
     if share:
         facts.notes.append(purchases + " " + NOTES["purchases_kept"])
+
+
+def _refuse_unexplained_margin(facts: Facts, value: float, knots: tuple[float, ...]) -> None:
+    """Refuse a letter that would be lower if the lines called only "other" were operating costs."""
+    letter, low = (_band(interpolate(margin, knots)) for margin in (value, value + facts.unexplained))
+    if low > letter:
+        raise Unavailable(NOTES["other_refused"].format(value, value + facts.unexplained, letter, low))
+    if facts.unexplained:
+        facts.notes.append(NOTES["other_kept"].format(value + facts.unexplained))
 
 
 VALUATION_RULE: str = SCORECARD_RUBRIC["valuation_rule"]
@@ -344,6 +353,7 @@ def _financial_factor(
         value, cap = _measure(key, bank, facts, features)
         if not bank and key == "profitability":
             knots = margin_scale(facts, knots)
+            _refuse_unexplained_margin(facts, value, knots)
         if facts.alternate_label:
             label = facts.alternate_label
         elif key in ("growth", "share_count_change") and any("transition period" in note for note in facts.notes):
