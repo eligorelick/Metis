@@ -134,12 +134,10 @@ def read(filing: meaning.InlineFiling) -> list[dict[str, Any]]:
             if period in read_periods or not (proven := _adds_up(lines, printed[end][1][period]["signed"])):
                 continue
             read_periods.add(period)
-            heading = next(
-                (i for i in range(proven[0][0], end) if not printed[i][1] and _HEADING.search(printed[i][0])), None
-            )
+            headings = [i for i in range(proven[0][0], end) if not printed[i][1] and _HEADING.search(printed[i][0])]
             for metric, sign, used in (
                 (DEPRECIATION, 1, _depreciation(proven)),
-                (CAPITAL, -1, _capital(proven, heading)),
+                (CAPITAL, -1, _capital(proven, min(headings, default=None))),
             ):
                 if used:
                     rows.append(dict(
