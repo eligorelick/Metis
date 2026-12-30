@@ -5,9 +5,6 @@
   color-scheme: light;
   --paper: #fff; --surface: #f6f6f6; --ink: #111; --muted: #505050;
   --line: #d0d0d0; --border: #747474; --accent: #1745ad; --wash: #edf2ff; --stop: #873526;
-  --bg: var(--paper); --soft: var(--surface); --mark-ink: var(--ink); --rule: var(--border);
-  --bronze: var(--accent); --mark: var(--wash); --neg: var(--stop);
-  --warn-bg: var(--surface); --warn-line: var(--border); --warn: var(--ink);
 }
 @media screen {
   :root[data-theme="dark"] {

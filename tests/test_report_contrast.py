@@ -25,18 +25,18 @@ def test_report_text_contrast(browser, theme, media):
         palette = page.evaluate("""() => {
             const sample = document.createElement("span");
             document.body.append(sample);
-            return Object.fromEntries(["bg","surface","ink","muted","accent","neg","border"].map(name => {
+            return Object.fromEntries(["paper","surface","ink","muted","accent","stop","border"].map(name => {
                 sample.style.color = "var(--" + name + ")";
                 return [name, getComputedStyle(sample).color];
             }));
         }""")
         assert page.locator("a").evaluate("(el) => getComputedStyle(el).color") == palette["accent"]
         if media == "print" or theme == "dark":
-            assert palette["bg"] == ("rgb(255, 255, 255)" if media == "print" else "rgb(0, 0, 0)")
-        for background in ("bg", "surface"):
+            assert palette["paper"] == ("rgb(255, 255, 255)" if media == "print" else "rgb(0, 0, 0)")
+        for background in ("paper", "surface"):
             low, high = sorted(map(_luminance, (palette[background], palette["border"])))
             assert (high + 0.05) / (low + 0.05) >= 3, (theme, media, background, "control border")
-            for text in ("ink", "muted", "accent", "neg"):
+            for text in ("ink", "muted", "accent", "stop"):
                 low, high = sorted(map(_luminance, (palette[background], palette[text])))
                 assert (high + 0.05) / (low + 0.05) >= 4.5, (theme, media, background, text)
     finally:

@@ -110,8 +110,6 @@ def prepare(run: Path, company: Row, _first: list[Row], cache: Path, policy: Row
         raise ValueError("The saved filing reader policy differs from the pinned report settings.")
     if (run / QUESTIONS).exists():
         return
-    if (run / "paired-reader-requests.json").exists():
-        raise ValueError("The saved report uses the previous filing reader protocol.")
     inventory_dir = run / reader_inventory.DIRECTORY
     if not inventory_dir.exists():
         now = dt.datetime.now().astimezone()

@@ -295,6 +295,23 @@ def test_a_payment_already_charged_to_profit_is_no_new_capital(tmp_path, tag):
         assert -sum(effects) == expected
 
 
+@pytest.mark.parametrize(("label", "offset"), [("Lease payments", 0), ("Impairment of leases", 480e6)])
+def test_a_lease_payment_printed_beside_its_cost_leaves_nothing_to_offset(tmp_path, label, offset):
+    """Yellow and Goodyear print the payment above the changes, so no change holds it."""
+    lines = (cash_cell("Lease amortization expense", "OperatingLeaseCost", 480)
+             + cash_cell(label, "x:OperatingAndFinanceLeasePayments", 495, outflow=True))  # fmt: skip
+    changes = cash_cell("Inventories", "IncreaseDecreaseInInventories", 530, outflow=True)
+    notes = cash_cell("Total lease payments", "LesseeOperatingLeaseLiabilityPaymentsDue", 900)
+    items, sources = cash_statement(tmp_path, lines, changes=changes, notes=notes)
+    rows = [r for r in items if r["metric"] == "operating_capital_change"]
+    bound = binding.authorities(rows, sources, {"cik": 1, "as_of": "2026-03-01"})
+    effects = [scenario_drivers._capital_effect({**r, "value": bound[r["id"]]["value"]}) for r in rows]
+    assert -sum(effects) == 530e6 - offset
+    told = [r["text"].partition(" for the fiscal year")[0] for r in rows]
+    assert told == ["Increase in a filed operating asset or liability",
+                    "Lease or sales commission cost already charged to operating profit"][: len(rows)]  # fmt: skip
+
+
 @pytest.mark.parametrize("case", ["standard-wrong-sign", "unknown", "note-only", "missing-tag"])
 def test_an_extension_cannot_fill_an_unverified_cash_flow_line(tmp_path, case):
     first = cash_cell("Receivables", "IncreaseDecreaseInAccountsReceivable", 749, outflow=True)
