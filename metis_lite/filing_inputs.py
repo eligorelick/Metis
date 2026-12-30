@@ -179,11 +179,14 @@ def include_filed_statements(
     records = [source] if source is not None else [s for s in sec._read_index(run) if not s.get("rival")]
     sources = {s["url"]: s for s in dated_sources(records, as_of, exclude or ())}
     raw.update(xbrl_facts.statement_policy(sources.values(), str(cik)))
-    currency = ""
+    currency, misnamed = "", set[str]()
     concepts = {tag if ":" in tag else "us-gaap:" + tag for tag in xbrl_facts.statement_concepts()}
     eligible = sorted((s for s in sources.values() if xbrl_facts.statement_source(raw, s)), key=lambda s: s["filed"])
     for src, filing in cached_filings(run, cache, cik, eligible):
         rows = filing.facts
+        for metric, words in FILING_REFERENCE["misnamed_lines"].items():  # the line's words contradict its tag
+            if any(re.match(words, f"{r['definition']} {r.get('caption', '')}") for r in rows if not r["dimensions"]):
+                misnamed.update(xbrl_facts.TAGS[metric])
         lender = "6000" <= sic <= "6799" or bool(captive_finance.segment_scope(rows, src.get("period", "")))
         statement = operating_profit.read(filing, lender) or {"rows": []}
         tagged = [r["dimensions"] for r in rows if r["definition"] == "us-gaap:OperatingIncomeLoss"]
@@ -213,7 +216,9 @@ def include_filed_statements(
                 **{k: r.get(k, default) for k, default in FILING_REFERENCE["share_fields"].items()},
             ))  # fmt: skip
     if raw.get("operating_profit_printed") is False:  # a value under this tag is then a total of the segments
-        raw["facts"]["us-gaap"].pop("OperatingIncomeLoss", None)
+        misnamed.add("OperatingIncomeLoss")
+    for tag in misnamed:
+        raw["facts"]["us-gaap"].pop(tag, None)
     _recheck_vintages(raw, cache, cik, as_of, sources)
     return currency
 

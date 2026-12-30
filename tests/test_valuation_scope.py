@@ -514,15 +514,15 @@ def test_new_capital_counts_every_growth_year_whatever_its_tax_or_profit():
     assert "ended 2023-12-31, 2024-12-31 and 2025-12-31" in capital["reason"]
 
 
-@pytest.mark.parametrize(("owed", "expected"), [(70, 60), (0, 50)])
-def test_assets_bought_through_finance_leases_count_as_capital(owed, expected):
+@pytest.mark.parametrize("balance", [True, False])
+def test_assets_bought_through_finance_leases_count_as_capital(balance):
     # Microsoft added $24.6 billion of assets this way in fiscal 2026. The forecast deducts the debt and the wear on
-    # them. H&R Block puts the tag on operating leases and owes no finance lease, so its amounts do not count.
+    # them. They count without a separate lease balance too, which can be part of the borrowings or paid off by then.
     years = [(f"{y}-01-01", f"{y}-12-31", filed_year(900 + 100 * i, 50) | dict(finance_lease_additions=10))
              for i, y in enumerate(range(2022, 2026), 1)]  # fmt: skip
-    debt = fig("finance_lease_total", "2025-12-31", owed, "balance_sheet_date")
-    capital = drivers_from(years, "2025-12-31", debt)["reinvestment_per_added_sales"]
-    assert capital["base"] == pytest.approx(expected)
+    debt = [fig("finance_lease_total", "2025-12-31", 70, "balance_sheet_date")] * balance
+    capital = drivers_from(years, "2025-12-31", *debt)["reinvestment_per_added_sales"]
+    assert capital["base"] == pytest.approx(60)
 
 
 def test_working_capital_beyond_the_added_sales_is_not_capital_those_sales_need():

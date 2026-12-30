@@ -102,6 +102,7 @@ def _filing_facts(root: ET.Element, namespaces: dict[str, str]) -> list[Fact]:
             line = " ".join(" ".join(cell.itertext()).strip() for cell in tr).strip()
             for fact in cells[tr]:
                 extra = details.setdefault(fact, {})
+                extra["caption"] = heading
                 name = fact.get("name")
                 if declaration and not tr.findall(".//{*}table"):
                     extra["table_scale"] = declaration

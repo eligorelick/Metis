@@ -105,7 +105,7 @@ def _depreciation(lines: list[Line]) -> list[Line]:
     if len(found) == 1 and not found[0][2]["dimensions"]:
         _, label, fact = found[0]
         only_depreciation = fact["definition"] == "us-gaap:Depreciation" and "amorti" not in label.lower()
-        if only_depreciation or fact["definition"] == _FIRST_CHOICE:
+        if only_depreciation or "excluding amortization" in label.lower() or fact["definition"] == _FIRST_CHOICE:
             return []  # the filed row is used; amortization in a note is checked where that row is read
     return found
 

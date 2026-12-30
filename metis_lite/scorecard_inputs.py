@@ -93,15 +93,10 @@ def spending_groups(rows: list[Row]) -> list[list[Row]]:
 
 def with_spending_totals(figures: list[Row]) -> list[Row]:
     """Give history and reinvestment the same spending lines, preserving every contributing figure ID."""
-    out = []
+    out = [row for row in figures if row["metric"] != "capital_expenditures"]
     periods: dict[tuple[str, str], list[Row]] = {}
-    owed = {row["metric"] for row in figures if row["metric"].startswith("finance_lease_") and row["value"]}
-    if owed == {"finance_lease_additions"}:  # no such lease is owed, so the tag was put on operating leases
-        figures = [row for row in figures if row["metric"] not in owed]
     for row in figures:
-        if row["metric"] != "capital_expenditures":
-            out.append(row)
-        else:
+        if row["metric"] == "capital_expenditures":
             periods.setdefault((row["period_type"], row["period_end"]), []).append(row)
     for rows in periods.values():
         groups = spending_groups(rows) if len(rows) > 1 else [rows]

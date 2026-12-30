@@ -128,6 +128,38 @@ def test_part_of_depreciation_filed_elsewhere_does_not_replace_the_statement_lin
     assert amounts(items, sources, DEPRECIATION) == [2097]
 
 
+@pytest.mark.parametrize(
+    ("tag", "other"),
+    [
+        ("DepreciationDepletionAndAmortization", "DepreciationAndAmortization"),
+        ("DepreciationAndAmortization", "DepreciationAmortizationAndAccretionNet"),
+    ],
+)
+@pytest.mark.parametrize(("beside", "expected"), [(607, [4121]), (0, [])])
+def test_a_line_that_leaves_amortization_out_needs_the_amortization_line(tmp_path, tag, other, beside, expected):
+    """A smaller amount in a note does not stand in for the whole either."""
+    lines = [("Depreciation and amortization, excluding amortization of intangible assets", tag, 3514)]
+    lines += [("Intangible asset amortization", "AmortizationOfIntangibleAssets", beside)] * bool(beside)
+    note = cash_cell("Expense in operating costs", other, 3273)
+    items, sources = cash_statement(tmp_path, lines, CHANGES, notes=note)
+    assert amounts(items, sources, DEPRECIATION) == expected
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("Right-of-use assets obtained in exchange for new lease liabilities", [318]),
+        ("Finance lease assets obtained, apart from operating leases", [318]),
+        # H&R Block puts the finance lease tag on this line and owes no finance lease.
+        ("New operating right of use assets and related lease liabilities", []),
+    ],
+)
+def test_a_finance_lease_tag_on_operating_leases_is_not_used(tmp_path, label, expected):
+    note = cash_cell(label, "RightOfUseAssetObtainedInExchangeForFinanceLeaseLiability", 318)
+    items, sources = cash_statement(tmp_path, PLAIN, CHANGES, notes=note)
+    assert amounts(items, sources, "finance_lease_additions") == expected
+
+
 def test_amortization_in_a_note_leaves_depreciation_alone_incomplete(tmp_path):
     note = cash_cell("Amortization expense", "AmortizationOfIntangibleAssets", 110)
     items, sources = cash_statement(tmp_path, [("Depreciation", "Depreciation", 1237)], CHANGES, notes=note)
