@@ -167,6 +167,7 @@
     "industrial_debt": "Uses external industrial debt and industrial cash and liquid investments. Assets equal consolidated assets less gross captive-finance assets. All net consolidation adjustments are assigned to industrial assets.",
     "financing_included": "Free cash flow includes the company's financing business. Equipment bought to lease to customers can count as capital spending, which lowers it.",
     "bank_payout": "Consult the separate binding CET1 requirement and buffer before interpreting payout capacity.",
+    "one_matter": "One matter decides this letter. Without it the letter would be {other} instead of {letter}: {finding}",
     "other_refused": "The income statement prints no operating profit. Worked out from its lines, the margin is {0:.1f}%. That leaves out lines called only \"other\", which can hold operating costs. Counting them it is {1:.1f}%, and the letter would be {3} instead of {2}, so a rule withholds the grade.",
     "other_kept": "Lines called only \"other\" are left out of operating profit. Counting them, the margin would be {0:.1f}%, which does not lower this letter.",
     "latest_margin": "The operating margin of the year ended {end} alone was {margin:.1f}%.",

@@ -384,10 +384,9 @@ def _filled_figure(
     return it
 
 
-def _peer_rows(
-    run: Path, cache: Path, cik: int, filing: FilingSource, bank: bool, sic: str = ""
-) -> tuple[list[Row], FilingSource]:
+def _peer_rows(run: Path, cache: Path, peer: Row, filing: FilingSource, bank: bool) -> tuple[list[Row], FilingSource]:
     """Select comparable annual facts from this accession using the subject's filing reader."""
+    cik, sic = int(figures.cik(peer["cik"])), str(peer.get("sic", ""))
     cached = cache_path(cache, COMPANY_FACTS.format(cik))
     raw: Row = {"cik": cik, "facts": {}}
     try:
@@ -418,11 +417,11 @@ def _peer_rows(
     text = "\n".join([xbrl.HEADER, *sorted(passages)]) + "\n"
     if selected:
         storage.write_evidence(run / source, text)
-    figures = []
+    read = []
     for metric, kind, row in selected:
         item = _filled_figure(metric, kind, row, data["currency"], passages, source)
-        figures.append({**item, "company": filing["rival"], "id": f"{filing['rival']}.{item['id']}"})
-    return figures, {
+        read.append({**item, "company": filing["rival"], "id": f"{filing['rival']}.{item['id']}"})
+    return read, {
         **filing,
         "id": source,
         "chars": len(text),
@@ -456,8 +455,7 @@ def peer_figures(run: Path, cache: Path, company: Row, rivals: Iterable[Row]) ->
         }
         # A peer observation must originate in its independently identified annual accession and currency.
         if len(filings) == 1:
-            [filing] = filings.values()
-            rows, source = _peer_rows(run, cache, int(cik), filing, bank_method(company), str(report.get("sic") or ""))
+            rows, source = _peer_rows(run, cache, report, next(iter(filings.values())), bank_method(company))
             observations.extend(rows)
             if rows:
                 updated.append(source)

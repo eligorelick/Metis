@@ -59,6 +59,10 @@ The years of cash left use the average outflow of the last three fiscal years. T
 
 The check for other people's money reads the names of the filed liabilities. A fee business that names such money in words Métis does not know is graded like other companies, and one that prints no total for its liabilities stays ungraded.
 
+Métis works out operating profit when a company's income statement prints none. The result can differ from the company's own “adjusted” or segment profit, because one-off charges stay in and income from partly owned companies stays out. It stays blank when the statement does not add up line by line, when Métis cannot read the statement, or when an unexplained gain is large. A line called only “other” can hide operating costs, so it can cost a company its profitability letter or its values.
+
+A balance that a company files only by business segment is not added up. Berkshire Hathaway's and PACCAR's cash are examples, so the report lists that figure as missing.
+
 Outside general merchandise and food stores, profitability is graded on one scale. Other businesses with thin margins, such as distributors, drugstores and car makers, score low on it even when they are well run for their industry, and businesses that need little capital score high. The cash generation grade uses one scale across industries. The scorecard has no separate grade for return on the capital used to run the business.
 
 ## What the forecasts can miss

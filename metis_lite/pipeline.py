@@ -165,16 +165,10 @@ def _prepare_filings(ticker: str, run_dir: Path, cache: Path, today: str, log: A
     if company.get("statement_method") != structured.METHOD:  # new, or an unfinished run started by an earlier version
         log("Step 1c: the financial data the company filed with the SEC in structured form")
         try:
-            rows = structured.download(
-                company["cik"],
-                company["name"],
-                company["as_of"],
-                run_dir,
-                cache / "sec",
-                log,
-                exclude=set(company.get("excluded_accessions", ())),
-                sic=str(company.get("sic", "")),
-            )
+            issuer = company["cik"], company["name"], company["as_of"]
+            excluded = set(company.get("excluded_accessions", ()))
+            sic = str(company.get("sic", ""))
+            rows = structured.download(*issuer, run_dir, cache / "sec", log, exclude=excluded, sic=sic)
             company.update(structured=rows > 0, statement_method=structured.METHOD)
             _write(run_dir / "company.json", company)
         except Exception as exc:  # the report can be made without it, and a resumed run tries again

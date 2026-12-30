@@ -410,23 +410,50 @@ def _financial_factor(
 FAMILY_TOO_FEW = "Fewer than two of its three evidence areas could be graded."
 
 
+def _family_grade(family: str, slots: Sequence[QualitativeSlot]) -> Grade:
+    """Grade a family on two of its three areas. One adverse area is enough for leadership, as a control failure is."""
+    adverse = family == "leadership" and any(s["score"] == 0 for s in slots)
+    grade = _summary(slots, allowed=adverse or sum(s["score"] is not None for s in slots) >= 2)
+    if grade["status"] != "graded":
+        grade["score"] = None
+    return grade
+
+
+def _same_matter(one: Row, other: Row) -> bool:
+    """Compare the events, and the quotes too, because two reports can give one event different names."""
+    short, long = sorted((" ".join(f["passage"].split()) for f in (one, other)), key=len)
+    return short in long or one.get("event", one["id"]) == other.get("event", other["id"])
+
+
+def _deciding_matters(slots: list[QualitativeSlot], letter: str | None) -> list[str]:
+    """Name each single matter without which the same evidence gives leadership another letter."""
+    notes: dict[str, Row] = {}
+    for one in (f for s in slots for f in s["adverse"]):
+        others = [slot.copy() for slot in slots]
+        for slot in others:
+            found = [*slot["findings"], *slot["adverse"]]
+            if len(left := [f for f in found if not _same_matter(f, one)]) < len(found):
+                gaps = " ".join([*slot["unresolved_hits"], *slot["inventory_gaps"]])
+                slot["score"] = scorecard_evidence.assess(left, [], gaps)["score"]
+        other = _family_grade("leadership", others)["letter"]
+        if other and other != letter and not any(_same_matter(one, f) for f in notes.values()):
+            notes[NOTES["one_matter"].format(other=other, letter=letter, finding=one["reason"])] = one
+    return list(notes)
+
+
 def _qualitative_families(qual: dict[str, QualitativeSlot]) -> list[QualitativeFamily]:
     factors: list[QualitativeFamily] = []
     for family in ("moat", "leadership"):
         slots = [qual[s] for s, f in scorecard_evidence.SLOTS.items() if f == family]
-        # A family is graded on two of its three areas. One adverse area is enough for leadership, as a control failure is.
-        adverse = family == "leadership" and any(s["score"] == 0 for s in slots)
-        enough = adverse or sum(s["score"] is not None for s in slots) >= 2
-        grade = _summary(slots, allowed=enough)
-        if not enough:
-            grade["score"] = None
+        grade = _family_grade(family, slots)
         factors.append(QualitativeFamily(
             id=family, label="Leadership and governance" if family == "leadership" else "Moat",
             weight=15, score=grade["score"], grade=grade, slots=slots,
-            reason="Three five-point evidence slots." if enough else FAMILY_TOO_FEW,
+            reason="Three five-point evidence slots." if grade["letter"] else FAMILY_TOO_FEW,
             positive=[f["reason"] for s in slots for f in s["findings"] if f["stance"] == "favorable"],
             negative=[f["reason"] for s in slots for f in s["adverse"]],
             unavailable=[s["reason"] for s in slots if s["score"] is None],
+            notes=_deciding_matters(slots, grade["letter"]) if family == "leadership" else [],
         ))  # fmt: skip
     return factors
 
