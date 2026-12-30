@@ -17,6 +17,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import defaultdict
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -216,6 +217,7 @@ def fetch_page(url: str, run_dir: Path, cache_dir: Path) -> dict[str, Any]:
         return _unopened(meta_path, url, "PDF documents are not supported; find an HTML page instead.")
     body = raw.decode("utf-8", errors="replace")
     text = html_to_text(body) if "<" in body[:2000] else body
+    text = insider_sales(text, page_title(body)) + text if is_sec else text
     if len(text.strip()) < 200:
         return _unopened(meta_path, url, "The page had almost no readable text (it may need a browser).")
     rel = f"sources/web/{sid}.txt"
@@ -229,6 +231,20 @@ def fetch_page(url: str, run_dir: Path, cache_dir: Path) -> dict[str, Any]:
     }  # fmt: skip
     write(meta_path, meta, indent=1)
     return {**meta, "text": text}
+
+
+SALE_ROW = re.compile(  # with or without a deemed execution date
+    r"^D \| (\d{4}-\S+) \| (?:[\d-]+ \| )?([^|\n]+) \| [45] \| S-Sale \| [^|\n]* \| ([\d.]+) \|.*\| ([^|\n]+)$", re.M
+)
+
+
+def insider_sales(text: str, title: str) -> str:
+    """Add up the sales on an SEC ownership page, which can split one day's sale into many rows."""
+    sales: dict[tuple[str, str], dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    for day, name, shares, security in SALE_ROW.findall(text):
+        sales[f"{name}, {security}", day[:4]][day] += float(shares)
+    line = SOURCE_REFERENCE["insider_sales"].format
+    return "".join(line(title, sum(d.values()), min(d), max(d), who) for (who, _), d in sales.items())
 
 
 MCP_SERVER = "metis"

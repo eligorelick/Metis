@@ -30,8 +30,17 @@ class BusinessGrade(Grade):
     reason: str
 
 
-class FinancialMeasure(WeightedScore):
-    """A measured or withheld financial factor with its supporting inputs."""
+class Rationale(TypedDict):
+    """The reason for a result, with its notes for and against."""
+
+    reason: str
+    positive: list[str]
+    negative: list[str]
+    unavailable: list[str]
+
+
+class FinancialFactor(WeightedScore, Rationale):
+    """A measured or withheld financial factor with its supporting inputs and standalone grade."""
 
     id: str
     label: str
@@ -39,19 +48,10 @@ class FinancialMeasure(WeightedScore):
     value: float | None
     score_cap: float | None
     knots: list[tuple[float, int]]
-    reason: str
     notes: list[str]
-    positive: list[str]
-    negative: list[str]
-    unavailable: list[str]
     inputs: list[dict[str, Any]]
     evidence: list[dict[str, Any]]
     calculation_ids: list[str]
-
-
-class FinancialFactor(FinancialMeasure):
-    """A financial measure with its standalone grade."""
-
     grade: Grade
 
 
@@ -66,7 +66,6 @@ class QualitativeSlot(WeightedScore):
     searches: list[dict[str, Any]]
     candidates: list[dict[str, Any]]
     candidate_dispositions: dict[str, list[str]]
-    event_groups: dict[str, list[str]]
     inventory_history: dict[str, str]
     inventory_gaps: list[str]
     unresolved_hits: list[str]
@@ -78,25 +77,19 @@ class QualitativeSlot(WeightedScore):
     checked_adverse: list[dict[str, Any]]
 
 
-class QualitativeFamily(TypedDict):
+class QualitativeFamily(WeightedScore, Rationale):
     """A moat or leadership grade assembled from its evidence slots."""
 
     id: str
     label: str
-    weight: int
-    score: float | None
     grade: Grade
     slots: list[QualitativeSlot]
-    reason: str
-    positive: list[str]
-    negative: list[str]
-    unavailable: list[str]
 
 
 Factor = FinancialFactor | QualitativeFamily
 
 
-class MarketMeasure(TypedDict):
+class MarketMeasure(Rationale):
     """A valuation or technical measure with price provenance."""
 
     score: float | None
@@ -104,14 +97,9 @@ class MarketMeasure(TypedDict):
     value: float | None
     letter: str | None
     coverage: int
-    reason: str
     knots: list[tuple[float, int]]
     inputs: list[dict[str, Any]]
     price_date: str | None
-    market_basis: str | None
-    positive: list[str]
-    negative: list[str]
-    unavailable: list[str]
     formula: NotRequired[str]
     source_url: NotRequired[str | None]
     instrument: NotRequired[str | None]

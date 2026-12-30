@@ -19,6 +19,7 @@
     "companiesmarketcap.com"
   ],
   "second_hand_refusal": "This site repackages share-price data, stock opinion or press releases and is not used as a source. Find the original: the company's filing, the official body, or the publisher that reported the fact.",
+  "insider_sales": "{}: {:,.10g} shares, added up by Métis from the S-Sale rows on this page dated {} to {}: {}\n",
   "page_header": "source id: {id}\nurl: {url}\ntitle: {title}\npublication date the page gives: {day} (the checker sees only this date; name no other date unless the passage states it)\n",
   "contact_characters": "The SEC contact is sent as a web header, so write it in Latin letters, such as Lukasz rather than \u0141ukasz.",
   "publication_date_patterns": [

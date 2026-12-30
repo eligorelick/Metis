@@ -448,7 +448,6 @@ def test_deficit_floors_cases_sensitivity_and_market_comparison():
     record = parameter(REINVESTMENT, (0.0,) * 3, "company", "The filed record", DATE, [])
     result = dict(
         assumptions={REINVESTMENT: record},
-        assumption_coverage={"fields": 0, "counts": {}},
         problems=[],
         valuation_date=DATE,
         knowledge_cutoff=DATE,

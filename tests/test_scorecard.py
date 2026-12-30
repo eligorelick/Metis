@@ -714,7 +714,7 @@ def test_saved_adverse_evidence_crosses_report_directories(tmp_path, monkeypatch
 
     repeat = {**filings[sid], "filed": "2027-02-10", "accession": "repeat"}
     repeated = save("repeat", later, {**annual, sid: repeat}, [{**claims[0], "id": "repeat"}])
-    assert len(controls(repeated)["event_groups"]) == 1
+    assert len({f["event"] for f in controls(repeated)["retained_findings"]}) == 1
     assert repeated["business"]["score"] == aged["business"]["score"]
     assert {f["accession"] for f in controls(repeated)["adverse"]} == {"update", "repeat"}
 
@@ -2643,7 +2643,7 @@ def test_checklist_requires_exact_checked_candidate_with_trigger_and_deduplicate
     }
     check_findings(sources, [claim])
     result = qualitative(COMPANY, sources, [claim], {})["controls_audit"]
-    assert result["score"] == 0 and result["event_groups"] == {event: ["1"]}
+    assert result["score"] == 0 and [(f["event"], f["id"]) for f in result["retained_findings"]] == [(event, "1")]
     for changed, score in (
         ({**claim, "score_candidate": "wrong"}, 0),
         ({**claim, "passage": "Last year we identified"}, 0),

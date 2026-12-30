@@ -169,7 +169,7 @@ def test_the_report_gives_the_true_reason_and_warns_of_high_values_only_for_file
     assert "missing" not in said and "a rule withholds the growth grade" in said
     letter = {"status": "graded", "bought_growth": bought}
     run = {"company": {"as_of": "2026-12-02"}, "scorecard": {**card, "market": {"valuation": letter}}}
-    run["valuation"] = {"schema_version": "m5", "scenarios": {"base": {}}, "method": "discounted cash flow to the firm"}
+    run["valuation"] = {"schema_version": "m6", "scenarios": {"base": {}}, "method": "discounted cash flow to the firm"}
     assert (REPORT_LABELS["bought_growth"] in report._report_limits(run)) == bought
 
 

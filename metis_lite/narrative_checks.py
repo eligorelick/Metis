@@ -60,6 +60,7 @@ def evidence(claims: list[Row], calcs: list[Row], sources: SourceIndex | None = 
             issuer = claim.get("company") or known.get("name") or f"CIK {facts[cid]['cik']}"
             item.update(atom=facts[cid], issuer=issuers.get(issuer, issuer))
         given = {"web": ("published", "updated"), "sec": ("filed",)}.get(source.get("kind", ""), ())
+        item["sites"] = re.findall(r"[\w-]*(?:[a-z]{2}\d|\d[a-z]{2})[\w-]*", source.get("host", ""))  # such as ny1
         # The days that a page or a filing gives as its own may be named with the claim.
         item["publication_dates"] = days = [day for key in given if (day := _iso_day(source.get(key)))]
         day = max(days, default="")
@@ -372,6 +373,8 @@ def _check_bound_numbers(remaining: str, evidence: list[Row]) -> str:
     unit = rf"(?![\w%]|[.,]\d|\s+(?:{'|'.join(SCALE_WORDS)}|shares?|per share)\b)"
     signed = r"(?<![\w.$\u20ac\u00a3\u2212\u2013-])"
     for item in evidence:
+        for site in item.get("sites", ()):
+            rest = re.sub(rf"\b{re.escape(site)}\b", " ", rest, flags=re.I)
         for display in _displays(item):
             value = re.escape(display.lstrip("-").removesuffix(" per share"))
             per_share = "(?: per share)?" if display.endswith(" per share") else ""

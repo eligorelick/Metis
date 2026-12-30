@@ -242,6 +242,7 @@
   },
   "primary_figure_source": "Primary-issuer figures require a filed observation or verified filing-reader answer.",
   "closed_program": "The program was closed while this report was being made. Press Resume to carry on.",
+  "spending_without_return": "At this company's record, new investment would earn less than it costs, so faster growth lowers value. The few years used cannot show whether that spending pays off later, so Métis gives no value.",
   "m4_notes": {
     "unmeasured": "has an effect on the base value per share that cannot be measured",
     "carrying_basis": "Cash and securities outside operations add to enterprise value. Borrowings and senior equity claims reduce it. Operating leases remain in operating profit.",
@@ -501,6 +502,7 @@
     "The filing treats shares held by consolidated entities as treasury stock",
     "Métis could not work out from the filings how many common shares to count ",
     "At this company's record, faster growth lowers value",
+    "At this company's record, new investment would earn less than it costs",
     "Values per share use the common share count at ",
     "This kind of company funds itself by issuing shares",
     "The balance sheet shows ",

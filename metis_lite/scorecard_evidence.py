@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Container, Iterable, Iterator, Mapping, Sequence
 from datetime import date
 from pathlib import Path
 from typing import Any, cast
@@ -509,7 +509,6 @@ def _classify_claims(
                 "check_reason": claim.get("check_reason"),
                 "verdict_digest": claim.get("scorecard_verdict"),
                 "checked_adverse": stance == "adverse" and verified and (not candidate_id or checked),
-                "checked_disposition": checked,
                 "resolution_target": ended,
                 **({"official": True} if official and target else {}),
                 **{key: binding[key] for key in ("also", "through") if binding.get(key)},
@@ -572,18 +571,12 @@ def _assess_slot(
     elif unresolved:
         incomplete = "One or more adverse checklist candidates remain unclassified."
     result = assess(current, prior, incomplete, resolved, carried=carried, balance=SLOTS[slot] == "moat")
-    event_groups: dict[str, list[str]] = {}
-    for f in result["retained_findings"]:
-        group = event_groups.setdefault(f["event"], [])
-        if f["id"] not in group:
-            group.append(f["id"])
     output = {
         "id": slot,
         **result,
         "weight": 5,
         "anchors": ANCHORS,
         **state,
-        "event_groups": event_groups,
         "inventory_history": checked | old_sources,
         "inventory_gaps": gaps,
         "unresolved_hits": unresolved,
@@ -595,6 +588,16 @@ def _assess_slot(
         "checked_adverse": [f for f in findings.values() if f["checked_adverse"]],
     }
     return cast(QualitativeSlot, output)
+
+
+def last_told(findings: list[Row], ended: Container[str]) -> list[Row]:
+    """Keep the latest finding, by its filing and then by the last year it names, with those still in force first."""
+
+    def told(row: Row) -> tuple[bool, str, str]:
+        years = re.findall(r"\b(?:19|20)\d\d\b", f"{row['reason']} {row['passage']}")
+        return row["id"] not in ended, row["filed"], max((y for y in years if y <= row["filed"]), default="")
+
+    return sorted(findings, key=told)[-1:]
 
 
 def qualitative(

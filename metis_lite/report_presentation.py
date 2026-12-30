@@ -361,11 +361,13 @@ def explain(score: CalculatedScorecard, company: Row, sources: dict[str, Row], e
     factors: list[Mapping[str, Any]] = list(score["factors"])
     measured = [f for f in factors if f.get("score") is not None]
     economic = ""
-    findings: list[Row] = []
-    for f in factors:  # only findings that count in the grade stand beside it
-        for s in (s for s in f.get("slots", []) if s["score"] is not None and f["score"] is not None):
-            findings.extend(s["adverse"] or [x for x in s["findings"] if x["stance"] in ("favorable", "mixed")])
-    head = sorted(_distinct(findings), key=lambda f: f["stance"] != "adverse")[:2]
+    head: list[Row] = []
+    slots = [s for f in factors for s in f.get("slots", []) if s["score"] is not None and f["score"] is not None]
+    for s in slots:  # the latest finding of each area that counts, and an order still in force before one that ended
+        ends = {x["reported_end"]["id"]: {**x, "stance": _LABELS["reported_end"]} for x in s.get("reported_ends", [])}
+        found = s["adverse"] or [x for x in s["findings"] if x["stance"] in ("favorable", "mixed")]
+        head += [ends.get(x["id"], x) for x in scorecard_evidence.last_told(found, ends)]
+    head = sorted(_distinct(head), key=lambda f: f["stance"] != "adverse")[:2]
     if len({f["score"] for f in measured}) > 1:  # one factor, or a tie, has no strongest
         best, weakest = max(measured, key=lambda f: f["score"]), min(measured, key=lambda f: f["score"])
         strongest = factor_name(cast(Factor, best)).lower()
@@ -374,7 +376,7 @@ def explain(score: CalculatedScorecard, company: Row, sources: dict[str, Row], e
         text += f" {factor_name(cast(Factor, weakest))} was the weakest."
         text += f" {plain_measure(weakest)}." if observation(weakest) else ""
         economic = f"<p>{esc(text)}</p>"
-        listed = {f["reason"] for f in head}  # a finding listed below is not repeated as a note
+        listed = {x["reason"] for x in [*head, *(x for s in slots for x in s["adverse"])]}  # not repeated as a note
         notes = ((v, f) for f, key in ((best, "positive"), (weakest, "negative")) for v in f[key] if v not in listed)
         if context := next(((v, "slots" in f) for v, f in notes if "points before weighting" not in v), None):
             economic += f"<p>{label('AI judgment') if context[1] else ''}{esc(readable_text(context[0]))}</p>"

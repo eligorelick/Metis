@@ -71,7 +71,7 @@ def test_a_tax_rate_below_the_federal_rate_is_tested_at_the_federal_rate(tax, sh
 @pytest.mark.parametrize("bought", [True, False])
 @pytest.mark.parametrize("graded", [True, False])
 def test_a_forecast_of_bought_growth_says_so_beside_visible_values(bought, graded):
-    valuation = dict(schema_version="m5", scenarios={"base": {}}, method="discounted cash flow to the firm")
+    valuation = dict(schema_version="m6", scenarios={"base": {}}, method="discounted cash flow to the firm")
     letter = dict(status="graded" if graded else "unavailable", bought_growth=bought)
     run = dict(company=dict(as_of="2026-12-02"), valuation=valuation,
                scorecard=dict(status="calculated", factors=[], market=dict(valuation=letter)))  # fmt: skip
@@ -80,7 +80,7 @@ def test_a_forecast_of_bought_growth_says_so_beside_visible_values(bought, grade
 
 @pytest.mark.parametrize(("lowest", "graded"), [(-6.0, True), (-6.0, False), (2.0, True)])
 def test_a_forecast_of_falling_sales_says_that_sold_businesses_count(lowest, graded):
-    valuation = dict(schema_version="m5", scenarios={"base": {}}, method="discounted cash flow to the firm",
+    valuation = dict(schema_version="m6", scenarios={"base": {}}, method="discounted cash flow to the firm",
                      assumptions=dict(revenue_growth=dict(lower=lowest)))  # fmt: skip
     run = dict(company=dict(as_of="2026-12-02"), valuation=valuation,
                scorecard=dict(status="calculated", factors=[], market=dict(valuation=dict(status="graded" if graded else "unavailable"))))  # fmt: skip
@@ -93,7 +93,7 @@ def test_a_forecast_of_falling_sales_says_that_sold_businesses_count(lowest, gra
      ("residual income on opening common equity", "graded", False)],
 )  # fmt: skip
 def test_the_limits_give_the_measured_record_of_the_cases_beside_visible_values(method, letter, shown):
-    run = dict(company=dict(as_of="2026-12-02"), valuation=dict(schema_version="m5", scenarios={"base": {}}, method=method),
+    run = dict(company=dict(as_of="2026-12-02"), valuation=dict(schema_version="m6", scenarios={"base": {}}, method=method),
                scorecard=dict(status="calculated", factors=[], market=dict(valuation=dict(status=letter))))  # fmt: skip
     record = [line for line in report._report_limits(run) if "44%, 40% and 37%" in line]
     assert bool(record) == shown and all("not the value per share" in line for line in record)
@@ -122,7 +122,7 @@ def test_every_reason_the_code_gives_for_a_blank_grade_reaches_the_reader():
     """A rule that withholds a grade must not be reported as missing information."""
     generic = report_presentation._plain_reason(["No reader wording exists for this."], grade=False)
     limits = report_presentation._LABELS["method_limits"].values()
-    reasons = [scenario_model.OUT_OF_ORDER, *limits]
+    reasons = [scenario_model.OUT_OF_ORDER, scenario_model.UNPAID_SPENDING, *limits]
     for module in Path(scorecard.__file__).parent.glob("*.py"):
         for node in ast.walk(ast.parse(module.read_text(encoding="utf-8"))):
             named = isinstance(node, ast.Call) and getattr(node.func, "id", "") in ("Unavailable", "MarketError")

@@ -65,6 +65,40 @@ def test_what_else_was_checked_about_the_same_event_stands_beside_the_finding(la
         assert not any("developments" in f for f in judged(sources, claims)[1]["adverse"])
 
 
+def test_the_grade_summary_does_not_present_an_overturned_order_as_standing():
+    sources, claims = evidence()
+    result, slot = judged(sources, claims)
+    alone = report_presentation.explain(result, COMPANY, sources, {})
+    assert "Reported ended" in alone and "The OCC terminated its 2024" in alone and "remains subject" not in alone
+    # Of the orders still in force, the latest word stands for the area: a court's cut and not the first amount.
+    [ended] = slot["adverse"]
+    fine = {
+        **ended,
+        "id": "fine",
+        "reason": "In 2021 a regulator fined it $9 million.",
+        "passage": "A fine of $9 million.",
+    }
+    cut = {
+        **fine,
+        "id": "cut",
+        "reason": "In 2025 a court cut the fine to $7 million.",
+        "passage": "It was cut to $7 million.",
+    }
+    old = {
+        **fine,
+        "id": "old",
+        "reason": "It paid a fine.",
+        "passage": "It paid a fine in 2020.",
+        "filed": "2020-02-01",
+    }
+    for listed in ([ended, fine, cut, old], [cut, old, fine, ended]):  # one filing can state both
+        slot["adverse"] = slot["findings"] = listed
+        factors(result)["leadership"]["negative"] = [f["reason"] for f in listed]
+        page = report_presentation.explain(result, COMPANY, sources, {})
+        assert "cut the fine to $7 million" in page
+        assert not any(words in page for words in ("remains subject", "fined it $9 million", "It paid a fine", "OCC"))
+
+
 def test_the_regulators_own_document_confirms_the_end():
     sources, claims = evidence(host="www.occ.gov")
     _, slot = judged(sources, claims)

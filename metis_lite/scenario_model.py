@@ -15,7 +15,7 @@ from typing import Any, cast
 
 from . import captive_finance
 from . import scenario_drivers as drivers
-from .assumptions import DRIVERS, LONG_RUN, POLICY_VERSION, REINVESTMENT, SCENARIOS, coverage, parameter
+from .assumptions import DRIVERS, LONG_RUN, POLICY_VERSION, REINVESTMENT, SCENARIOS, parameter
 from .figures import Calc, Row, book_equity, fmt, rounded, trailing_parts
 from .financial_history import BRIDGE_BALANCES, dated_balance
 from .input_confidence import (
@@ -36,6 +36,7 @@ from .valuation import CASE_NAMES, bank_rows, dcf_rows, fiscal_anchor, present_v
 NOTES: dict[str, str] = REPORT_LABELS["m4_notes"]
 RATES = {True: ("cost_of_equity", "long_term_growth"), False: ("discount_rate", "terminal_growth")}  # by bank
 OUT_OF_ORDER = "At this company's record, faster growth lowers value, so the three cases do not form a range."
+UNPAID_SPENDING: str = REPORT_LABELS["spending_without_return"]
 
 
 @dataclass
@@ -423,7 +424,7 @@ def build(basis: ModelBasis, company: Row, rate: Row | None) -> ScenarioResult:
         method="residual income on opening common equity" if bank else "discounted cash flow to the firm",
         report_date=company["as_of"],
         assumptions=assumptions,
-        assumption_coverage=coverage(assumptions), history=observations, problems=[*header["problems"], *missing],
+        history=observations, problems=[*header["problems"], *missing],
         scenarios={}, calcs=[], market_status="unavailable",
     ))  # fmt: skip
     model = basis.opening
@@ -433,7 +434,6 @@ def build(basis: ModelBasis, company: Row, rate: Row | None) -> ScenarioResult:
     if bank and (last := observations.get("return_on_equity", [])[-1:]):  # a bank starts from its latest return
         assumptions["starting_roe"] = parameter("starting_roe", (last[0]["value"],) * 3, "company",
                                                 "Latest comparable observation: " + last[0]["formula"], company["as_of"], last)  # fmt: skip
-        result["assumption_coverage"] = coverage(assumptions)
 
     resolved: dict[str, ScenarioOutcome] = {}
     for case in SCENARIOS:
@@ -445,6 +445,11 @@ def build(basis: ModelBasis, company: Row, rate: Row | None) -> ScenarioResult:
     values = [outcome["per_share"] for outcome in resolved.values()]
     if "base" not in resolved:  # the price is compared with the base case, so without it there is no valuation
         result["problems"].append(result["case_problems"].pop("base"))
+        return result
+    base, rows = resolved["base"]["drivers"], resolved["base"]["rows"]
+    # New capital above this level never earns its cost, if the case invests at all.
+    if base.get(REINVESTMENT, 0) > base.get(LONG_RUN, 0) and any(row["reinvestment"] > 0 for row in rows):
+        result["problems"].append(UNPAID_SPENDING)
     elif values != sorted(values):  # the letter reads the cases as a range, so they must run from bear to bull
         result["problems"].append(OUT_OF_ORDER)
     else:

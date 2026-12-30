@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Sequence
 from typing import Literal
 
-from .scenario_records import AssumptionCoverage, CaseAssumption, DriverEvidence, ScenarioAssumption
+from .scenario_records import CaseAssumption, DriverEvidence, ScenarioAssumption
 
 SCENARIOS: tuple[Literal["lower"], Literal["base"], Literal["upper"]] = ("lower", "base", "upper")
 YEARS = 10  # forecast years
@@ -14,7 +13,7 @@ YEARS = 10  # forecast years
 # Koller, Goedhart and Wessels, Valuation: growth above 20% typically fades rapidly.
 REVENUE_GROWTH_CAP = 20.0
 FEDERAL_TAX_RATE = 21.0  # The U.S. corporate rate, 26 U.S.C. 11(b). It tests a value and never sets one.
-POLICY_VERSION = "m5"
+POLICY_VERSION = "m6"
 REINVESTMENT = "reinvestment_per_added_sales"
 LONG_RUN = "long_run_reinvestment_per_added_sales"
 # Every driver of each method, in model order. Each comes from the company's filings or dated market evidence.
@@ -42,9 +41,3 @@ def parameter(
     }  # fmt: skip
     return ScenarioAssumption(name=name, lower=lower, base=base, upper=upper, cases=cases,
                               evidence=inputs, reason=formula, observations=observations)  # fmt: skip
-
-
-def coverage(assumptions: dict[str, ScenarioAssumption]) -> AssumptionCoverage:
-    """Count the case values of the supplied assumptions by source type."""
-    counts = Counter(spec["source_type"] for entry in assumptions.values() for spec in entry["cases"].values())
-    return AssumptionCoverage(fields=counts.total(), counts=dict(counts))

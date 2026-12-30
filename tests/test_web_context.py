@@ -2,12 +2,13 @@
 
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
 from test_claim_bookkeeping import COMPANY, page
 from test_pipeline import make_run
 
-from metis_lite import agents, narrative_checks, report, research, verify, writer
+from metis_lite import agents, narrative_checks, report, research, verify, web, writer
 from metis_lite.text import html_to_text
 
 LINE = "Synergy Research Group measured spending on cloud services in the third quarter."
@@ -199,3 +200,34 @@ def test_a_page_of_unclosed_tags_is_read_at_once():
     page = html_to_text("<p>Sales rose.</p> 3 < 5" + "<time " * 200_000)
     assert page.split() == ["Sales", "rose.", "3", "<", "5"]
     assert time.monotonic() - started < 10
+
+
+def test_split_insider_sales_are_added_up_for_each_seller_and_year(tmp_path, monkeypatch):
+    # AMZN, 2026-12-29: the chief executive's 20,000 shares of one day fill nine lines, and only single lines were found.
+    rows = [("2026-11-23", "Doe Jane | 4 | S-Sale", "220.0000"), ("2026-11-23", "Doe Jane | 4 | S-Sale", "19780.0000"),
+            ("2026-05-04 | 2026-05-01", "Doe Jane | 4 | S-Sale", "31352.0000"),  # with a deemed execution date
+            ("2025-05-04", "Doe Jane | 5 | S-Sale", "10.5000"), ("2026-08-21", "Roe Sam | 4 | S-Sale", "6172.0000"),
+            ("2026-05-04", "Doe Jane | 4 | F-InKind", "888.0000"), ("2026-05-04", "Doe Jane | 4/A | S-Sale", "999.0000")]  # fmt: skip
+    lines = [
+        f"D | {day} | {who} | --D | {shares} | 100.0000 | 1 | 0001 | Common Stock".split(" | ")
+        for day, who, shares in rows
+    ]
+    table = "".join("<tr>" + "".join(f"<td>{cell}</td>" for cell in line) + "</tr>" for line in lines)
+    page = f"<html><title>Ownership Information</title><table>{table}</table></html>"
+    monkeypatch.setattr(web, "public_host", lambda _: True)
+    monkeypatch.setattr(web, "SecClient", lambda *_, **__: SimpleNamespace(get=lambda _: page.encode()))
+    address = "https://www.sec.gov/cgi-bin/own-disp?action=getissuer&CIK=1"
+    text = web.fetch_page(address, tmp_path, tmp_path)["text"]
+    # The dates say what the page covers, which can be less than the year, and Métis stands beside its own sum.
+    assert text.splitlines()[:3] == [
+        "Ownership Information: 51,352 shares, added up by Métis from the S-Sale rows on this page dated "
+        "2026-05-04 to 2026-11-23: Doe Jane, Common Stock",
+        "Ownership Information: 10.5 shares, added up by Métis from the S-Sale rows on this page dated "
+        "2025-05-04 to 2025-05-04: Doe Jane, Common Stock",
+        "Ownership Information: 6,172 shares, added up by Métis from the S-Sale rows on this page dated "
+        "2026-08-21 to 2026-08-21: Roe Sam, Common Stock",
+    ]
+    [saved] = (tmp_path / "sources/web").glob("*.txt")
+    assert saved.read_text(encoding="utf-8") == text
+    page = "<p>" + "Forms and rules. " * 20 + "</p>"
+    assert "added up" not in web.fetch_page("https://www.sec.gov/about/page.htm", tmp_path, tmp_path)["text"]
