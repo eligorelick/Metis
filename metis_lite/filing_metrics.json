@@ -74,7 +74,7 @@
     "ffo": "Funds from operations (FFO) available to common shareholders",
     "normalized_ffo": "Normalized FFO available to common shareholders",
     "cash_taxes_paid": "Cash income taxes paid (filed paid tag)",
-    "operating_capital_change": "Increase in a filed operating asset or liability",
+    "operating_capital_change": "Cash flow line used to work out the change in operating capital",
     "operating_capital_cost": "Lease or sales commission cost already charged to operating profit",
     "operating_capital_residual": "Other change printed with the operating assets and liabilities"
   }

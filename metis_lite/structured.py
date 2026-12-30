@@ -210,7 +210,7 @@ def _printed_direction(row: Row, blocks: list[_Block], cash: float) -> int:
 
 # A lease payment printed above the changes: only amount rows stand between it and their heading, unlike in a note.
 _PAID_ABOVE = re.compile(r"^[^|\n]*\blease payments?\b[^|\n]*\|.*\n(?:[^|\n]*\|.*\n|[^\w|\n]*\n)*"
-                         r"[^|\n]*\bchanges? in\b[^|\n]*$", re.I | re.M)  # fmt: skip
+                         r"[^|\n.]*\bchanges? in\b[^|\n.]*$", re.I | re.M)  # fmt: skip
 RESIDUAL_SHARE = 0.25  # an "Other" line larger than this share of the tagged changes is not a residual
 
 
@@ -246,8 +246,8 @@ def _operating_capital_rows(run_dir: Path, rows: _Rows, periods: list[tuple[str,
             if not any(sorted([*effects, extra]) == _changes(block, cash["val"], labels) for block in blocks):
                 continue
             group += other
-        if not _PAID_ABOVE.search(text):  # otherwise no change holds the payment
-            group += rows.changes("operating_capital_cost", cash)
+        paid = _PAID_ABOVE.search(text)  # then no change holds the lease payment
+        group += [r for r in rows.changes("operating_capital_cost", cash) if not (paid and "Lease" in r["tag"])]
         selected.extend((metric, kind, {**f, "components": len(group)}) for f in group)
     return selected
 
@@ -374,8 +374,7 @@ def _filled_figure(
         it["derivation"] = {"formula": row["formula"], "inputs": [leaf["id"] for leaf in inputs], "figures": inputs}
     optional = ("decimals", "share_classes", "common_listings", "consolidated_treasury", "components", "direction")
     cast(Row, it).update({key: row[key] for key in optional if row.get(key)})
-    named = next((name for name, tags in xbrl.OPERATING_CAPITAL.items() if row["tag"] in tags), metric)
-    what = METRICS[named] + (f", worked out by code as {row['formula']} (the income statement prints no "
+    what = METRICS[metric] + (f", worked out by code as {row['formula']} (the income statement prints no "
                               "operating income line)," if row["tag"] == xbrl.DERIVED else "")  # fmt: skip
     when = {"fiscal_year": "the fiscal year ended", "year_to_date": f"the period from {row['start']} to",
             "quarter": "the quarter (three months) ended", "balance_sheet_date": "the balance sheet date"}[period_type]  # fmt: skip

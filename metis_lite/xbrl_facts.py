@@ -35,9 +35,9 @@ TAGS: dict[str, list[str]] = _CATALOG["tags"]
 # The cash effect of each operating-capital line of a cash flow statement: -1 for more of an asset, 1 for more of a debt.
 # An "Other" line (Micron) counts only under the heading of those changes. Elsewhere it is a non-cash item. A lease or
 # contract cost printed above them is in operating profit already, so it offsets the payment printed among them.
-OPERATING_CAPITAL: dict[str, dict[str, int]] = _CATALOG["operating_capital"]
-TAGS.update({metric: list(effects) for metric, effects in OPERATING_CAPITAL.items()})
-OPERATING_CAPITAL_EFFECTS = {tag: effect for effects in OPERATING_CAPITAL.values() for tag, effect in effects.items()}
+_CAPITAL: dict[str, dict[str, int]] = _CATALOG["operating_capital"]
+TAGS.update({metric: list(effects) for metric, effects in _CAPITAL.items()})
+OPERATING_CAPITAL_EFFECTS = {tag: effect for effects in _CAPITAL.values() for tag, effect in effects.items()}
 CHANGE_EXTENSION = re.compile(r"(?!(?:us-gaap|ifrs-full|dei):)[\w.-]+:IncreaseDecreaseIn[A-Z]\w*")
 TAGS["cash_taxes_paid"] = ["IncomeTaxesPaid"]
 
