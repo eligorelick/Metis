@@ -461,6 +461,8 @@ def _presentation_claims(
     if not liabilities:
         return claims
     roles = [(f, classify(f.row.partition(" | ")[0], f.tag, "noncurrent")) for f in liabilities]
+    if "maturity" in (read := {role for _, role in roles}) and "noncurrent" not in read:
+        claims["noncurrent"] = presentation_zero  # every line was read, so all the long-term debt is due within a year
     lease_tags = {f.tag for f, role in roles if "lease liability" in f.row.lower() and not role}
     tagged = [f for f in index.values() if f.date == end and _borrowing_tag(f.tag) and f.tag not in lease_tags
               and not any("LettersOfCredit" in member for _, member in f.dimensions)]  # fmt: skip

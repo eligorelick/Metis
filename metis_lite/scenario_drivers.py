@@ -394,8 +394,8 @@ def _long_run_growth(selected: dict[str, ScenarioAssumption], bank: bool, treasu
 
 
 def competitive_capital(margin: float, tax: float, rate: float) -> float:
-    """Return capital per added sales, in percent, when its after-tax return equals the cost of capital."""
-    return margin * (100 - tax) / rate
+    """Return capital per added sales, in percent, when its after-tax return equals the cost of capital. A loss earns none."""
+    return max(0.0, margin * (100 - tax) / rate)
 
 
 def _reinvestment(selected: dict[str, ScenarioAssumption], history: History, as_of: str) -> None:

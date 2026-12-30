@@ -175,6 +175,26 @@ def test_a_line_with_an_amount_only_in_an_older_column_does_not_hide_anything(cu
     assert bool(_filing_groups(raw, 1, "USD", DATE, "")[DATE].get("preferred")) is read
 
 
+@pytest.mark.parametrize(
+    ("other", "borrowed"),
+    [
+        (("Accounts payable", "AccountsPayableCurrent", 10), 20),
+        (("Notes payable to banks", "NotesPayable", 10), 30),
+        (("Accounts payable", "AccountsPayableCurrent", 5), None),  # a line of the liabilities was not read
+    ],
+)
+def test_debt_that_is_all_due_within_a_year_is_read_without_a_long_term_line(other, borrowed):
+    """Rite Aid moved all its debt into current maturities in 2023 and left the long-term line blank."""
+    lines = [
+        ("Current maturities of long-term debt", "LongTermDebtCurrent", 20),
+        other,
+        ("Total liabilities", "Liabilities", 30),
+    ]
+    source = dict(id="sources/sec/balance.txt", period=DATE, filed="2026-02-01", accession="0000000001-26-000001")
+    found = {r["metric"]: r for r in _statement_claims(_statement(liabilities=lines), source, 1, "USD", False, "")}
+    assert found.get("statement_debt", {}).get("number") == (borrowed and borrowed * 1e6)
+
+
 def test_dimensioned_payables_do_not_block_equity_or_masquerade_as_debt():
     lines = [
         ("Accounts payable to related parties", "AccountsPayableCurrent", 20, "segment"),

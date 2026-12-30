@@ -6,6 +6,8 @@
 
 - Companies whose income statement prints no operating profit, such as Pfizer, Eli Lilly and Nucor, now get one, worked out line by line from the statement. Their profitability, business and valuation letters no longer stay blank for that reason. Lines that can hold operating costs, such as one called only “other”, can still withhold them, and the report says so.
 - Working capital and depreciation are read from the lines of the filed cash flow statement, once those lines add up to its printed total. More companies get a value per share, such as Microsoft, McDonald's, Procter & Gamble, PayPal and Nucor. Lease and commission costs that a company files under a data tag of its own now offset the payments, as at Kroger and Salesforce.
+- The value per share is withheld when the bull value would be more than five times the base value. Chevron's cases ran from $36 to $865 a share after one spring of high oil prices.
+- Debt that a company reclassified as due within a year, as Rite Aid did before its bankruptcy, is read in full.
 - Profit before tax is read from its printed line when the company gives that line an unusual data tag.
 - Preferred shares that are only authorized, with none issued, no longer leave the balance sheet unconfirmed. Neither does a line with an amount only for an older date, or redeemable owners' equity that was last filed as zero.
 - Segment profit no longer stands in for a company's operating profit. Disney's profitability had been graded on it, a B at 18.4% of sales instead of a C at 12.6%.

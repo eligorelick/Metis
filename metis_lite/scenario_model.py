@@ -37,6 +37,7 @@ NOTES: dict[str, str] = REPORT_LABELS["m4_notes"]
 RATES = {True: ("cost_of_equity", "long_term_growth"), False: ("discount_rate", "terminal_growth")}  # by bank
 OUT_OF_ORDER = "At this company's record, faster growth lowers value, so the three cases do not form a range."
 UNPAID_SPENDING: str = REPORT_LABELS["spending_without_return"]
+WIDEST = 5  # a bull value above this many base values leaves the base value resting on one weak year
 
 
 @dataclass
@@ -457,6 +458,8 @@ def build(basis: ModelBasis, company: Row, rate: Row | None) -> ScenarioResult:
         result["problems"].append(UNPAID_SPENDING)
     elif values != sorted(values):  # the letter reads the cases as a range, so they must run from bear to bull
         result["problems"].append(OUT_OF_ORDER)
+    elif values[-1] > WIDEST * (middle := resolved["base"]["per_share"]) > 0:
+        result["problems"].append(NOTES["wide_cases"].format(times=values[-1] / middle))
     else:
         _publish_cases(result, model, resolved, rate)
     return result
