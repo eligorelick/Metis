@@ -151,18 +151,15 @@ def test_key_figures_cover_five_years_and_the_latest_interim_periods():
                 "value": value, "unit": "USD"}  # fmt: skip
 
     years = [fig(f"fy{y}", "fiscal_year", f"{y}-12-31") for y in range(2019, 2026)]
-    # AMZN: six working-capital components share each period, so one cell would show only the first.
-    parts = [fig(f"wc{i}", "fiscal_year", "2025-12-31", "operating_capital_change", i * 1e9) for i in (8, 3)]
     interim = [fig("q25", "quarter", "2025-09-30", start="2025-07-01"),
                fig("q26", "quarter", "2026-09-30", start="2026-07-01"),
                fig("ytd25", "year_to_date", "2025-09-30", start="2025-01-01"),
                fig("ytd26", "year_to_date", "2026-09-30", start="2026-01-01")]  # fmt: skip
     # AMZN: the 2026-09-30 balance sheet is filed, its 2025-09-30 comparative is not.
     cash = fig("cash26", "balance_sheet_date", "2026-09-30", "cash_and_equivalents", 55.78e9)
-    table = report.figures_table(years + parts + interim + [cash], [])
+    table = report.figures_table(years + interim + [cash], [])
     assert "fy2019" not in table and "fy2020" not in table
     assert all(f'data-c="fy{y}"' in table for y in range(2021, 2026))
-    assert "wc8" not in table and "Cash flow line used to work out" not in table
     annual, latest = table.split("Latest quarter and year to date")
     assert "cash26" not in annual
     heads = re.findall(r"<th class='n'>([^<]+)</th>", latest)

@@ -8,9 +8,10 @@ from typing import Any
 
 import pytest
 
-from metis_lite import binding, scenario_drivers, structured, verify, xbrl_facts
+from metis_lite import binding, structured, verify, xbrl_facts
 from metis_lite.figures import SCALES
 from metis_lite.text import parse_number, passage_found
+from tests.test_cash_flow import cash_cell, cash_statement
 
 
 @pytest.fixture(autouse=True)
@@ -42,86 +43,6 @@ def facts(tags: dict[str, list[dict[str, Any]]], unit: str = "USD") -> dict[str,
 M = 1_000_000
 
 
-def cash_statement(tmp_path, lines, *, notes="", changes="", investing="", year=2025):
-    """Run a saved inline annual statement through extraction, filing validation and citation binding."""
-    end = f"{year}-12-31"
-    accession = "0000000001-26-000001"
-    source = dict(
-        id="sources/sec/annual.txt",
-        kind="sec",
-        form="10-K",
-        accession=accession,
-        url="https://www.sec.gov/Archives/edgar/data/1/000000000126000001/annual.htm",
-        period=end,
-        filed="2026-02-12",
-    )
-    contexts = "".join(
-        f'<context id="y{n}"><identifier>1</identifier><startDate>{n}-01-01</startDate>'
-        f"<endDate>{n}-12-31</endDate></context>"
-        for n in (year, year - 1)
-    )
-    xml = f"""<html>{contexts}<unit id="usd"><measure>USD</measure></unit>
-    {cash_cell("Sales", "Revenues", 15629)}
-    <table>{lines}
-    <tr><td>Changes in assets and liabilities:</td></tr>{changes}
-    {cash_cell("Net cash provided by operating activities", "NetCashProvidedByUsedInOperatingActivities", 2695)}
-    {investing}
-    {cash_cell("Net cash used in investing activities", "NetCashProvidedByUsedInInvestingActivities", 1243)}
-    </table><table>{notes}</table></html>"""
-    (tmp_path / "sources/sec").mkdir(parents=True)
-    (tmp_path / "sources/sec_index.json").write_text(json.dumps([source]), encoding="utf-8")
-    from metis_lite.text import html_to_text
-
-    (tmp_path / source["id"]).write_text(html_to_text(xml), encoding="utf-8")
-    structured.cache_path(tmp_path, source["url"]).write_text(xml, encoding="utf-8")
-    structured.cache_path(tmp_path, structured.COMPANY_FACTS.format(1)).write_text('{"cik": 1, "facts": {}}')
-    assert structured.download(1, "Example", "2026-03-01", tmp_path, tmp_path)
-    items = []
-    structured.apply(tmp_path, items, False)
-    return items, verify.load_sources(tmp_path)
-
-
-def cash_cell(label, tag, value, year=2025, *, outflow=False):
-    tag = tag if ":" in tag else f"us-gaap:{tag}"
-    sign = 'sign="-"' if value < 0 else ""
-    fact = f'<nonFraction name="{tag}" contextRef="y{year}" unitRef="usd" scale="6" decimals="-6" {sign}>{abs(value)}</nonFraction>'
-    return f"<tr><td>{label}</td><td>{'(' + fact + ')' if outflow else fact}</td></tr>"
-
-
-@pytest.mark.parametrize("case", ["split", "reported", "other-year", "note-only", "ambiguous", "zero-conflict", "zero"])
-def test_depreciation_and_amortization_require_one_cash_flow_column(tmp_path, case):
-    depreciation = cash_cell("Depreciation", "Depreciation", 1237)
-    amortization = cash_cell(
-        "Amortization",
-        "AmortizationOfIntangibleAssets",
-        0 if case == "zero" else 110,
-        2024 if case == "other-year" else 2025,
-    )
-    lines = depreciation + ("" if case == "note-only" else amortization)
-    if case == "reported":
-        lines += cash_cell("Depreciation and amortization", "DepreciationAndAmortization", 1350)
-    if case in ("ambiguous", "zero-conflict"):
-        lines += cash_cell("Other amortization", "AmortizationOfIntangibleAssets", 30 if case == "ambiguous" else 0)
-    items, sources = cash_statement(tmp_path, lines, notes=amortization if case == "note-only" else "")
-    company = {"cik": 1, "as_of": "2026-03-01"}
-    amounts = [f for f in items if f["metric"] == "depreciation_amortization"]
-    valid = binding.authorities(amounts, sources, company)
-    expected = {"split": [1347e6], "reported": [1350e6], "other-year": [1237e6], "zero": [1237e6]}
-    assert [a["value"] for a in valid.values()] == expected.get(case, [])
-    if case == "split":
-        [total] = amounts
-        leaves = total["derivation"]["figures"]
-        assert [leaf["authority"]["value"] for leaf in leaves] == [1237e6, 110e6]
-        assert not binding.authorities([{**total, "number": 1350e6}], sources, company)
-        for leaf in leaves:
-            leaf["authority"]["column"] = "other"
-        assert not binding.authorities(amounts, sources, company)
-        for leaf in leaves:
-            leaf["authority"]["column"] = "y2025"
-        leaves[1]["authority"]["accession"] = "0000000001-25-000002"
-        assert not binding.authorities(amounts, sources, company)
-
-
 @pytest.mark.parametrize(
     "caption,amount,expected",
     [
@@ -136,7 +57,7 @@ def test_explicit_total_in_a_separate_filed_table_takes_precedence_once(tmp_path
     purchases = cash_cell("Equipment", "PaymentsToAcquirePropertyPlantAndEquipment", 198)
     licenses = cash_cell("Investments in licenses", "PaymentsToAcquireIntangibleAssets", 22)
     total = cash_cell(caption, "PaymentsToAcquireProductiveAssets", amount)
-    items, _ = cash_statement(tmp_path, "", investing=purchases + licenses, notes=purchases + licenses + total)
+    items, _ = cash_statement(tmp_path, [], investing=purchases + licenses, notes=purchases + licenses + total)
     company = dict(cik=1, reporting_currency="USD", as_of="2026-03-01")
     same_date_claims.apply_report(tmp_path, tmp_path, company, items)
     sources = verify.load_sources(tmp_path)
@@ -144,193 +65,6 @@ def test_explicit_total_in_a_separate_filed_table_takes_precedence_once(tmp_path
     bound = binding.authorities(items, sources, company)
     assert rows and all(r["id"] in bound for r in rows)
     assert [r["value"] for r in scorecard_inputs.with_spending_totals(rows)] == expected
-
-
-@pytest.mark.parametrize(
-    "case,expected",
-    [
-        ("separate", [4121e6]),
-        ("already-included", [3514e6]),
-        ("unverified", []),
-        ("different-period", []),
-        ("incomplete", []),
-    ],
-)
-def test_amortization_requires_a_filed_exclusion_to_add_it_to_a_combined_line(tmp_path, case, expected):
-    caption = "Depreciation and amortization"
-    if case != "already-included":
-        caption += ", excluding amortization of intangible assets"
-    expense = cash_cell(caption, "DepreciationDepletionAndAmortization", 3514)
-    amortization = cash_cell(
-        "Intangible asset amortization",
-        "AmortizationOfIntangibleAssets",
-        607,
-        2024 if case == "different-period" else 2025,
-    )
-    note = cash_cell("Expense in operating costs", "DepreciationAndAmortization", 3273)
-    if case == "unverified":
-        note += amortization
-    elif case != "incomplete":
-        expense += amortization
-    items, sources = cash_statement(tmp_path, expense, notes=note)
-    amounts = [f for f in items if f["metric"] == "depreciation_amortization"]
-    valid = binding.authorities(amounts, sources, {"cik": 1, "as_of": "2026-03-01"})
-    assert [r["value"] for r in valid.values()] == expected
-    if case == "separate":
-        leaf = amounts[0]["derivation"]["figures"][0]["authority"]
-        assert caption.lower() in leaf["passage"].lower()
-        leaf["passage"] = leaf["passage"].replace(", excluding amortization of intangible assets", "")
-        assert not binding.authorities(amounts, sources, {"cik": 1, "as_of": "2026-03-01"})
-
-
-def test_old_depreciation_alone_cannot_supersede_a_newer_two_line_total():
-    new = dict(year(2024, 90), accn="0000000001-26-000001", cash_flow=1, column="c")
-    old = dict(year(2024, 85, filed="2025-02-06"), accn="0000000001-25-000001")
-    data = {
-        "cik": 1,
-        "facts": {
-            "us-gaap": facts(
-                {
-                    "Revenues": [dict(new, val=900)],
-                    "Depreciation": [old, new],
-                    "AmortizationOfIntangibleAssets": [dict(new, val=20)],
-                }
-            )
-        },
-    }
-    rows = structured._Rows(xbrl_facts.extract(data, "2026-03-01"))
-    tags = [*xbrl_facts.TAGS["depreciation_amortization"], xbrl_facts.DA_SUM]
-    total = rows.one(tags, "fiscal_year", "2024-12-31")
-    assert total["val"] == 110
-    assert total["row_id"] not in {r["row_id"] for r in total["derivation_rows"]}
-
-
-def test_custom_working_capital_tags_require_identified_cash_flow_rows():
-    common = dict(kind="fiscal_year", start="2025-01-01", end="2025-12-31", days=364, accession="a", unit="USD")
-    custom = dict(common, tag="example:IncreaseDecreaseInAdvances", val=3)
-    assert not structured._Rows({"rows": [custom]}).changes("operating_capital_change", common)
-    printed = [("advances", [5]), ("other", [5]), ("cash from operating activities", [20])]
-    assert not structured._changes(printed, 20, [("advances", 5), ("advances", 5)])
-
-
-@pytest.mark.parametrize("ending", ["operations", "operating activities"])
-def test_working_capital_stops_before_continuing_and_discontinued_cash_subtotals(ending):
-    statement = [
-        ("receivables", [-153, 67]),
-        ("accounts payable", [-4, -8]),
-        (f"net cash provided by continuing {ending}", [2009, 2414]),
-        (f"net cash used in discontinued {ending}", [-50, 0]),
-        ("net cash provided by operating activities", [1959, 2414]),
-    ]
-    changes = structured._changes(statement, 1959 * M, [("receivables", -153 * M)])
-    assert changes == [-153 * M, -4 * M]
-    assert structured._changes(statement, 2414 * M) == [-8 * M, 67 * M]
-    statement.insert(2, ("unidentified change", [37, 26]))
-    assert 37 * M in structured._changes(statement, 1959 * M)
-
-
-@pytest.mark.parametrize("where", ["above", "other-label"])
-def test_a_residual_must_be_the_printed_other_row_in_the_changes_section(tmp_path, where):
-    residual = "OtherOperatingActivitiesCashFlowStatement"
-    prior = cash_cell("Other", residual, 4) if where == "above" else ""
-    lines = cash_cell("Receivables", "IncreaseDecreaseInAccountsReceivable", 749, outflow=True)
-    lines += cash_cell("Other" if prior else "Lease recovery", "example:Unknown" if prior else residual, 4)
-    items, _ = cash_statement(tmp_path, prior, changes=lines)
-    assert not any(r["metric"] == "operating_capital_change" for r in items)
-
-
-@pytest.mark.parametrize(
-    "basis", ["example:IncreaseDecreaseInRefundLiability", "other:IncreaseDecreaseInDepositsAndIncentives"]
-)
-@pytest.mark.parametrize("sign", [1, -1])
-def test_statement_changes_match_the_printed_effect_and_exclude_note_disclosures(tmp_path, basis, sign):
-    changes = (
-        cash_cell("Receivables", "IncreaseDecreaseInAccountsReceivable", 749, outflow=True)
-        + cash_cell("Customer liabilities", basis, 268 * sign, outflow=sign < 0)
-        + cash_cell("Accounts payable", "IncreaseDecreaseInAccountsPayable", 584)
-    )
-    note = cash_cell("Contract liability", "IncreaseDecreaseInContractWithCustomerLiability", 142)
-    items, sources = cash_statement(tmp_path, "", changes=changes, notes=note)
-    rows = [r for r in items if r["metric"] == "operating_capital_change"]
-    bound = binding.authorities(rows, sources, {"cik": 1, "as_of": "2026-03-01"})
-    assert len(rows) == len(bound) == 3
-    assert {r["components"] for r in rows} == {3}
-    assert basis in {a["basis"] for a in bound.values()}
-    assert sum(scenario_drivers._capital_effect({"authority": a, "value": a["value"]}) for a in bound.values()) == (
-        103e6 if sign > 0 else -433e6
-    )
-
-
-def test_a_companys_own_line_takes_the_direction_its_statement_prints(tmp_path):
-    # Kroger's own prepaid tag files an increase of 166 that the statement prints as (166), a use of cash, while its
-    # own liability line of 20 is printed as 20, a source. Net capital used is 166 - 20 + 30 = 176.
-    changes = (
-        cash_cell("Prepaid and other current assets", "example:IncreaseDecreaseInPrepaidAssets", 166, outflow=True)
-        + cash_cell("Accrued incentives", "example:IncreaseDecreaseInAccruedIncentives", 20)
-        + cash_cell("Inventories", "IncreaseDecreaseInInventories", 30, outflow=True)
-    )
-    items, sources = cash_statement(tmp_path, "", changes=changes)
-    rows = [r for r in items if r["metric"] == "operating_capital_change"]
-    bound = binding.authorities(rows, sources, {"cik": 1, "as_of": "2026-03-01"})
-    assert len(bound) == 3
-    effects = [scenario_drivers._capital_effect({**r, "value": bound[r["id"]]["value"]}) for r in rows]
-    assert -sum(effects) == 176e6
-
-
-@pytest.mark.parametrize(
-    "tag", ["OperatingLeaseRightOfUseAssetAmortizationExpense", "CapitalizedContractCostAmortization"]
-)
-def test_a_payment_already_charged_to_profit_is_no_new_capital(tmp_path, tag):
-    """Operating profit already bears the year's lease or commission cost, so only a payment above it is new capital."""
-    changes = (cash_cell("Lease and contract payments", "IncreaseDecreaseInOtherOperatingAssets", 500, outflow=True)
-               + cash_cell("Inventories", "IncreaseDecreaseInInventories", 30, outflow=True))  # fmt: skip
-    cost = cash_cell("Cost already charged", tag, 480)
-    for folder, lines, notes, expected in (("statement", cost, "", 50e6), ("note", "", cost, 530e6)):
-        (tmp_path / folder).mkdir()
-        items, sources = cash_statement(tmp_path / folder, lines, changes=changes, notes=notes)
-        rows = [r for r in items if r["metric"] == "operating_capital_change"]
-        bound = binding.authorities(rows, sources, {"cik": 1, "as_of": "2026-03-01"})
-        assert len(bound) == len(rows) == rows[0]["components"]
-        effects = [scenario_drivers._capital_effect({**r, "value": bound[r["id"]]["value"]}) for r in rows]
-        assert -sum(effects) == expected
-
-
-@pytest.mark.parametrize(
-    ("beside", "tag", "note", "offset"),
-    [
-        ("Lease payments", "OperatingLeaseCost", "", 0),
-        ("Lease payments", "CapitalizedContractCostAmortization", "", 480e6),  # a commission is paid elsewhere
-        ("Impairment of leases", "OperatingLeaseCost", "", 480e6),
-        ("Impairment of leases", "OperatingLeaseCost", "(1) Lease payments that follow a change in an index.", 480e6),
-        ("Impairment of leases", "OperatingLeaseCost", "Item 9. Changes in and disagreements with accountants", 480e6),
-    ],
-)
-def test_a_lease_payment_printed_beside_its_cost_leaves_nothing_to_offset(tmp_path, beside, tag, note, offset):
-    """Yellow and Goodyear print the payment above the changes, so no change holds it. A note says nothing of that."""
-    lines = (cash_cell("Cost already charged", tag, 480)
-             + cash_cell(beside, "x:OperatingAndFinanceLeasePayments", 495, outflow=True))  # fmt: skip
-    changes = cash_cell("Inventories", "IncreaseDecreaseInInventories", 530, outflow=True)
-    notes = cash_cell("Total lease payments", "LesseeOperatingLeaseLiabilityPaymentsDue", 900)
-    items, sources = cash_statement(tmp_path, lines, changes=changes, notes=notes + f"<tr><td>{note}</td></tr>")
-    rows = [r for r in items if r["metric"] == "operating_capital_change"]
-    bound = binding.authorities(rows, sources, {"cik": 1, "as_of": "2026-03-01"})
-    effects = [scenario_drivers._capital_effect({**r, "value": bound[r["id"]]["value"]}) for r in rows]
-    assert -sum(effects) == 530e6 - offset
-    label = "Cash flow line used to work out the change in operating capital"  # true of a change and of a cost
-    assert {r["text"].partition(" for the fiscal year")[0] for r in rows} == {label}
-    told = [binding.figure_phrase({**bound[r["id"]], "period_type": r["period_type"]}, "Example") for r in rows]
-    assert {text.partition(" for fiscal year")[0] for text in told} == {f"Example {label}"}
-
-
-@pytest.mark.parametrize("case", ["standard-wrong-sign", "unknown", "note-only", "missing-tag"])
-def test_an_extension_cannot_fill_an_unverified_cash_flow_line(tmp_path, case):
-    first = cash_cell("Receivables", "IncreaseDecreaseInAccountsReceivable", 749, outflow=True)
-    tags = {"unknown": "example:DisposalProceeds", "standard-wrong-sign": "IncreaseDecreaseInAccountsPayable"}
-    tag = tags.get(case, "example:IncreaseDecreaseInAdvances")
-    extra = cash_cell("Advances", tag, 268, outflow=case == "standard-wrong-sign")
-    changes = first + ("<tr><td>Advances</td><td>268</td></tr>" if case in {"note-only", "missing-tag"} else extra)
-    items, _ = cash_statement(tmp_path, "", changes=changes, notes=extra if case == "note-only" else "")
-    assert not any(r["metric"] == "operating_capital_change" for r in items)
 
 
 @pytest.mark.parametrize("statement,proxy", [("10-K", "DEFR14A"), ("10-Q/A", "DEF 14A")])

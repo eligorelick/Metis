@@ -80,11 +80,11 @@ def common_listings(body: bytes | ET.Element) -> list[CommonListing]:
 def listing_match(symbol: str, classes: set[str], listings: list[CommonListing]) -> bool:
     """Match a filed common ticker to the denominator's proven economic classes."""
     matching = listed_classes(symbol, listings)
-    return (
-        len(matching) == 1
-        and matching <= (classes or {"common"})
-        and (bool(classes - {"common"}) or len({entry["symbol"] for entry in listings}) == 1)
-    )
+    if not classes - {
+        "common"
+    }:  # one count for all common stock is the count of the one stock listed, whatever its name
+        return len(matching) == len({entry["symbol"] for entry in listings}) == 1
+    return len(matching) == 1 and matching <= classes
 
 
 def listed_classes(symbol: str, listings: list[CommonListing]) -> set[str]:

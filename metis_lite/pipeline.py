@@ -223,7 +223,8 @@ def _check_research(run_dir: Path, company: Row, score_history: Row, log: Any, r
 def _uses_earlier_method(run_dir: Path, *, resume: bool = False) -> bool:
     """Refuse values or grades worked out by earlier rules. Resuming an unfinished report works them out again."""
     current = dict(valuation=("schema_version", scenario_parameters.POLICY_VERSION),
-                   scorecard=("rubric_version", scorecard.VERSION))  # fmt: skip
+                   scorecard=("rubric_version", scorecard.VERSION),
+                   company=("statement_method", structured.METHOD))  # fmt: skip
     earlier = [REPORT_LABELS["earlier_method"][name] for name, (field, version) in current.items()
                if _read(run_dir / f"{name}.json", {}).get(field) not in (None, version)]  # fmt: skip
     finished = bool(earlier) and publication(run_dir)[1] is not None

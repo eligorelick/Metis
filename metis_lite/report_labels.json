@@ -249,6 +249,7 @@
     "date_gap": "The forecast starts with the full fiscal year after {opened}, with net cash of that date, because comparable interim sales and operating profit were unavailable. The time from then to {measured}",
     "calendar": "Projected fiscal year ends use the month and day of the last filed fiscal close, {close}.",
     "other_line": "The income statement prints no operating profit, and lines that can hold operating costs equal {share:.0f}% of the profit worked out for the {period} to {end}. Such lines are those called only \"other\" and the interest a lending business pays, so a rule withholds the values.",
+    "wide_cases": "The bull value would be more than five times the base value. Cases that far apart do not show what a share is worth, so Métis gives no value.",
     "unaligned": "Aligned operating profit and sales are unavailable for the fiscal year ended {end}.",
     "finance_arm": "The company has a large finance arm at {end}. This model cannot value its lending and debt apart from the rest.",
     "restricted_shares": "{restriction}. No filed economic common share count for the valuation was established at {anchor}.",
@@ -270,6 +271,7 @@
   "earlier_method": {
     "valuation": "This report uses an earlier valuation method. ",
     "scorecard": "This report uses earlier grading rules. ",
+    "company": "This report read the company's filed figures by earlier rules. ",
     "finished": "The published report is unchanged. Use a new directory for a fresh report.",
     "unfinished": "Run the report again to work out its values and grades by the current rules."
   },
@@ -504,6 +506,7 @@
     "The filing treats shares held by consolidated entities as treasury stock",
     "Métis could not work out from the filings how many common shares to count ",
     "At this company's record, faster growth lowers value",
+    "The bull value would be more than five times ",
     "At this company's record, new investment would earn less than it costs",
     "Values per share use the common share count at ",
     "This kind of company funds itself by issuing shares",
@@ -701,10 +704,10 @@
   "driver_requirements": {
     "revenue_growth": "two consecutive years of comparable filed revenue",
     "operating_margin": "a year of filed operating profit and revenue for the same period",
-    "tax_rate": "a year of filed income tax, paid or expensed, on positive pretax income among the latest three",
+    "tax_rate": "a year among the latest three with positive pretax income and filed income tax, paid or expensed, of no more than 40% of it",
     "reinvestment_per_added_sales": "a year of filed capital spending, depreciation and working-capital changes, and comparable revenue growth for the same year",
-    "discount_rate": "a dated Treasury yield, the share's beta and a comparable closing price",
-    "cost_of_equity": "a dated Treasury yield, the share's beta and a comparable closing price",
+    "discount_rate": "a dated Treasury yield, a comparable closing price and the share's beta, which takes at least two years of weekly prices",
+    "cost_of_equity": "a dated Treasury yield, a comparable closing price and the share's beta, which takes at least two years of weekly prices",
     "terminal_growth": "a dated Treasury yield and the company's revenue growth",
     "long_term_growth": "a dated Treasury yield",
     "return_on_equity": "a year of common earnings and reconciled opening common equity",

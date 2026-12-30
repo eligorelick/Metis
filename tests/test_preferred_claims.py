@@ -115,6 +115,15 @@ def test_employee_trust_is_contra_equity_but_other_equity_can_include_minorities
     assert "minority_interest" not in other
 
 
+def test_common_stock_printed_by_class_belongs_to_the_equity_that_adds_up():
+    """Globus Medical prints class A and class B stock, and no preferred stock line above them."""
+    classes = _statement().replace(b"UnitAxis", b"ClassAxis")
+    line = classes.partition(b"<tr><td>Common stock</td>")[2].partition(b"</tr>")[0]
+    raw = classes.replace(line, line.replace(b'contextRef="parent"', b'contextRef="segment"'))
+    assert raw != classes
+    assert _filing_groups(raw, 1, "USD", DATE, "")[DATE]["preferred"][0].value == 0
+
+
 @pytest.mark.parametrize(
     ("label", "tag"),
     [
@@ -142,6 +151,66 @@ def test_hidden_convertible_preferred_fact_blocks_an_absence_claim():
     tag = "ConvertiblePreferredStockNonredeemableOrRedeemableIssuerOptionValue"
     raw = _statement(extra=f'<ix:nonFraction contextRef="parent" name="us-gaap:{tag}" unitRef="USD">3</ix:nonFraction>')
     assert not _filing_groups(raw, 1, "USD", DATE, "")[DATE].get("preferred")
+
+
+@pytest.mark.parametrize(
+    ("tag", "amount", "none_outstanding"),
+    [
+        ("us-gaap:PreferredStockSharesAuthorized", 5, True),
+        ("us-gaap:PreferredStockParOrStatedValuePerShare", 1, True),
+        ("us-gaap:PreferredStockSharesIssued", 0, True),
+        ("us-gaap:PreferredStockSharesIssued", 5, False),
+        ("us-gaap:PreferredStockLiquidationPreferenceValue", 5, False),
+        ("abc:SpinOffPreferredStockNumberOfSharesIssued", 5, False),
+    ],
+)
+def test_preferred_shares_that_are_only_authorized_are_not_outstanding(tag, amount, none_outstanding):
+    raw = _statement(
+        extra=f'<ix:nonFraction contextRef="parent" name="{tag}" unitRef="shares">{amount}</ix:nonFraction>'
+    )
+    assert bool(_filing_groups(raw, 1, "USD", DATE, "")[DATE].get("preferred")) is none_outstanding
+
+
+@pytest.mark.parametrize(("current", "read"), [("—", True), ("4", False)])
+def test_a_line_with_an_amount_only_in_an_older_column_does_not_hide_anything(current, read):
+    """Kohl's prints its credit line because it borrowed a year earlier; an untagged amount for this date still counts."""
+    older = '<ix:nonFraction contextRef="older" name="us-gaap:LineOfCredit" unitRef="USD" scale="6">45</ix:nonFraction>'
+    line = f"<tr><td>Borrowings under credit facility</td><td>{current}</td><td>{older}</td></tr>"
+    context = (
+        '<context id="older"><entity><identifier>1</identifier></entity>'
+        "<period><instant>2024-12-31</instant></period></context>"
+    )
+    raw = _statement(extra=context, before_equity=line)
+    assert bool(_filing_groups(raw, 1, "USD", DATE, "")[DATE].get("preferred")) is read
+
+
+_EMPTY = "Long-term debt, less current maturities</td><td>—"
+
+
+@pytest.mark.parametrize(
+    ("maturity", "other", "empty", "borrowed"),
+    [
+        ("Current maturities of long-term debt", ("Accounts payable", "AccountsPayableCurrent", 10), _EMPTY, 20),
+        ("Current maturities of long-term debt", ("Accrued salaries", "x:AccruedSalariesCurrent", 10), _EMPTY, 20),
+        ("Current maturities of long-term debt", ("Notes payable to banks", "NotesPayable", 10), _EMPTY, 30),
+        # A line of the liabilities was not read, or can hold the rest of the debt.
+        ("Current maturities of long-term debt", ("Accounts payable", "AccountsPayableCurrent", 5), _EMPTY, None),
+        ("Current maturities of long-term debt", ("Secured obligations", "x:SecuredObligations", 10), _EMPTY, None),
+        ("Current maturities of long-term debt", ("Mortgages payable", "x:MortgagesPayableNonCurrent", 10), _EMPTY, None),
+        ("Current maturities of long-term debt", ("Liabilities subject to compromise", "LiabilitiesSubjectToCompromise", 10), _EMPTY, None),
+        # No line for all long-term debt is empty.
+        ("Current portion of long-term debt – net", ("Other liabilities", "OtherLiabilitiesNoncurrent", 10), "Other", None),
+        ("Current maturities of long-term debt", ("Other liabilities", "OtherLiabilitiesNoncurrent", 10), "Notes receivable, net of current portion</td><td>—", None),
+        ("Current maturities of long-term debt", ("Other liabilities", "OtherLiabilitiesNoncurrent", 10), "Long-term debt - related party</td><td>—", None),
+    ],
+)  # fmt: skip
+def test_debt_that_is_all_due_within_a_year_needs_an_empty_long_term_line(maturity, other, empty, borrowed):
+    """Rite Aid moved all its debt into current maturities in 2023 and printed a dash for long-term debt."""
+    lines = [(maturity, "LongTermDebtCurrent", 20), other, ("Total liabilities", "Liabilities", 30)]
+    source = dict(id="sources/sec/balance.txt", period=DATE, filed="2026-02-01", accession="0000000001-26-000001")
+    raw = _statement(liabilities=lines, before_equity=f"<tr><td>{empty}</td></tr>").replace(b"us-gaap:x:", b"x:")
+    found = {r["metric"]: r for r in _statement_claims(raw, source, 1, "USD", False, "")}
+    assert found.get("statement_debt", {}).get("number") == (borrowed and borrowed * 1e6)
 
 
 def test_dimensioned_payables_do_not_block_equity_or_masquerade_as_debt():

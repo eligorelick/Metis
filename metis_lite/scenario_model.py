@@ -37,6 +37,7 @@ NOTES: dict[str, str] = REPORT_LABELS["m4_notes"]
 RATES = {True: ("cost_of_equity", "long_term_growth"), False: ("discount_rate", "terminal_growth")}  # by bank
 OUT_OF_ORDER = "At this company's record, faster growth lowers value, so the three cases do not form a range."
 UNPAID_SPENDING: str = REPORT_LABELS["spending_without_return"]
+WIDEST = 5  # the most base values that a bull value can be worth
 
 
 @dataclass
@@ -88,11 +89,11 @@ def _bridge(figures: list[Row], end: str, sources: Row | None = None) -> Row:
         claim = dated_balance(figures, metric, name, end, sources)
         state = claim["state"]
         if state == "unresolved":
-            if metric in {
-                "redeemable_minority",
-                "statement_marketable_equity",
-                "statement_marketable_debt",
-            } and not any(f["metric"] == metric and (f["value"] or f.get("confidence_blocker")) for f in figures):
+            filed = [f for f in figures if f["metric"] == metric]
+            last = max((f["period_end"] for f in filed if f["period_end"] <= end), default="")
+            open_rows = [f for f in filed if f["period_end"] >= last and (f["value"] or f.get("confidence_blocker"))]
+            optional = {"redeemable_minority", "statement_marketable_equity", "statement_marketable_debt"}
+            if metric in optional and not open_rows:  # never filed, or last filed as zero
                 assumptions.append(name)
                 continue
             problems.append(f"Filed {name} could not be established at {end}.")
@@ -457,6 +458,8 @@ def build(basis: ModelBasis, company: Row, rate: Row | None) -> ScenarioResult:
         result["problems"].append(UNPAID_SPENDING)
     elif values != sorted(values):  # the letter reads the cases as a range, so they must run from bear to bull
         result["problems"].append(OUT_OF_ORDER)
+    elif values[-1] > WIDEST * resolved["base"]["per_share"]:
+        result["problems"].append(NOTES["wide_cases"])
     else:
         _publish_cases(result, model, resolved, rate)
     return result

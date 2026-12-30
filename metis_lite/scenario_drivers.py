@@ -18,7 +18,6 @@ from .financial_history import primary_revenue, revenue_pair
 from .input_confidence import CONFLICT, GROUPS, revenue_comparative
 from .reference_data import REPORT_LABELS
 from .scenario_records import DriverEvidence, DriverObservation, ScenarioAssumption
-from .xbrl_facts import capital_direction
 
 History = dict[str, list[DriverObservation]]
 SHOWN_CONFLICTS = {*GROUPS["shares"], "long_term_investments"}  # the model says when these filed amounts disagree
@@ -146,11 +145,6 @@ def _compatible(flow: dict[str, list[Row]], *metrics: str) -> list[Row]:
     return selected if len(starts) == 1 else []
 
 
-def _capital_effect(row: Row) -> float:
-    """Return the cash effect of a filed operating-capital increase, or zero for a concept outside the catalog."""
-    return row.get("direction", capital_direction((row.get("authority") or {}).get("basis", ""))) * row["value"]
-
-
 def _add(out: History, end: str, name: str, value: float, rows: list[Row], formula: str) -> None:
     if math.isfinite(value):
         out.setdefault(name, []).append(_observation(value, rows, formula, end))
@@ -175,33 +169,25 @@ def _tax_rates(flow: dict[str, list[Row]], metric: str, end: str, out: History) 
             )
 
 
-def _capital_change(flow: dict[str, list[Row]], start: str) -> tuple[float, list[Row], str]:
-    """Return a period's increase in operating capital with its filed rows, or no rows when one is missing."""
-    if "working_capital_investment" in flow:
-        rows = [row for row in _compatible(flow, "working_capital_investment") if period_start(row) == start]
-        return sum(row["value"] for row in rows), rows, "filed noncash operating capital investment"
-    filed = flow.get("operating_capital_change", [])  # an asset increase uses cash, a liability increase supplies it
-    rows = [r for r in filed if _compatible({"": [r]}, "") and period_start(r) == start and _capital_effect(r)]
-    if filed and not len(rows) == len(filed) == filed[0].get("components"):  # one unusable line voids the set
-        rows = []
-    formula = "filed increases in operating assets less those in liabilities and the lease and contract costs already in profit"
-    return -sum(map(_capital_effect, rows)), rows, formula
-
-
 def _new_capital(
     flow: dict[str, list[Row]], end: str, added: float | None, change: float | None = None
 ) -> list[DriverObservation]:
     """Return a period's net new capital in dollars, which needs neither a profit nor a usable tax rate."""
-    spending = _compatible(flow, "revenue", "capital_expenditures", "depreciation_amortization")[1:]
-    filed, changes, formula = _capital_change(flow, period_start(spending[0])) if spending else (0.0, [], "")
-    if not changes:
+    metrics = "revenue", "capital_expenditures", "depreciation_amortization", "working_capital_investment"
+    if not (rows := _compatible(flow, *metrics)[1:]):
         return []
+    spending, depreciation, filed = (row["value"] for row in rows)
+    # The forecast deducts the debt of these leases, and depreciation covers the assets, so the assets count as bought.
+    leased = _compatible(flow, "revenue", "finance_lease_additions")[1:]
+    bought = abs(spending) + sum(abs(row["value"]) for row in leased)
     # Capital released in one year is no recurring source of cash, so it counts as none.
     build = filed if change is None else change
     if added and added > 0:  # added sales can't need more: the rest is another payment, such as a tax deposit
         build = min(build, added)
-    net = max(abs(spending[0]["value"]) - abs(spending[1]["value"]) + build, 0.0)
-    return [_observation(net, [*spending, *changes], f"cash capex - depreciation + {formula}, not below zero", end)]
+    net = max(bought - abs(depreciation) + build, 0.0)
+    formula = "cash capex" + " + assets obtained through finance leases" * bool(leased)
+    formula += " - depreciation + increase in operating capital, not below zero"
+    return [_observation(net, [*rows, *leased], formula, end)]
 
 
 def since_fiscal_year(parts: list[Row], figures: list[Row]) -> History:
@@ -214,11 +200,12 @@ def since_fiscal_year(parts: list[Row], figures: list[Row]) -> History:
     rows, end = scorecard_inputs.with_spending_totals(figures), parts[1]["period_end"]
     years, months = scorecard_inputs.period_metrics(rows), scorecard_inputs.period_metrics(rows, "year_to_date")
     flows = [group.get(r["period_end"], {}) for group, r in zip((years, months, months), parts, strict=True)]
-    changes = [_capital_change(flow, r["period_start"]) for flow, r in zip(flows, parts, strict=True)]
-    if not all(filed for _, filed, _ in changes) or len({formula for *_, formula in changes}) != 1:
+    changes = [_compatible(flow, "working_capital_investment") for flow in flows]
+    if any(not rows or period_start(rows[0]) != r["period_start"] for rows, r in zip(changes, parts, strict=True)):
         return {}
+    annual, current, prior = (rows[0]["value"] for rows in changes)
     # Working capital is seasonal, so these months take their share of the change over the whole trailing year.
-    change = (changes[0][0] + changes[1][0] - changes[2][0]) * days[0] / 365
+    change = (annual + current - prior) * days[0] / 365
     rate = 100 * (parts[1]["value"] / parts[2]["value"] - 1)
     growth = _observation(
         rate, parts[1:], "revenue divided by revenue of the same months a year earlier minus one", end
@@ -411,8 +398,8 @@ def _long_run_growth(selected: dict[str, ScenarioAssumption], bank: bool, treasu
 
 
 def competitive_capital(margin: float, tax: float, rate: float) -> float:
-    """Return capital per added sales, in percent, when its after-tax return equals the cost of capital."""
-    return margin * (100 - tax) / rate
+    """Return capital per added sales, in percent, when its after-tax return equals the cost of capital. A loss earns none."""
+    return max(0.0, margin * (100 - tax) / rate)
 
 
 def _reinvestment(selected: dict[str, ScenarioAssumption], history: History, as_of: str) -> None:

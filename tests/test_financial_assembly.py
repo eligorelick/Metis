@@ -226,6 +226,16 @@ def test_valuation_prefers_filed_cover_classes_and_falls_back_to_diluted_shares(
     assert fallback["value"] == 111 and fallback["confidence"] == "Estimated"
 
 
+def test_a_share_class_that_ended_years_ago_does_not_block_the_count():
+    """GoDaddy had class B shares until 2024. Its later filings count one class."""
+    old = [_class_row("A", 98, day="2024-02-23"), _class_row("B", 2, day="2024-02-23")]
+    now = _class_row("", 90, ("common",))
+    now["authority"].update(basis="dei:EntityCommonStockSharesOutstanding", accession="0000000123-26-000002")
+    assert input_confidence.valuation_share_counts([*old, now], "2026-10-03", ticker="S-A")["value"] == 90
+    recent = [_class_row(name, count, day="2026-02-23") for name, count in (("A", 98), ("B", 2))]
+    assert input_confidence.valuation_share_counts([*recent, now], "2026-10-03", ticker="S-A") is None
+
+
 def _berkshire(day="2025-12-31", a=515_835, b=1_383_582_639, equivalent=1_438_223, accession="0001193125-26-083899"):
     rows = [_class_row(name, count, ("A", "B", "brka:EquivalentClassAMember"), day)
             for name, count in (("A", a), ("B", b), ("brka:EquivalentClassAMember", equivalent)) if count]  # fmt: skip

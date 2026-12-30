@@ -15,9 +15,9 @@ from typing import Any
 
 from . import filing_inputs, meaning, scorecard_inputs, sec, share_reconciliation, xbrl_facts
 from .figures import METRICS, SCALES, Row
-from .filing_inputs import cell_text as _text
 from .filing_types import FILING_CONCEPTS, DatedFact, FilingSource, filed_figure, row_authority
 from .meaning import InlineFiling
+from .meaning import cell_text as _text
 from .reference_data import FILING_REFERENCE, bank_method
 from .same_date_claims import _claim, _row_text
 
@@ -347,7 +347,10 @@ def primary_observations(
                     investing = caption.rstrip(":") == "total capital expenditures"
                 elif tag == "PaymentsForCapitalImprovements":
                     # The tag alone can describe a narrower purchase such as leasehold improvements.
-                    if caption.rstrip(":") != "capital expenditures" or basis != "us-gaap:" + tag:
+                    whole = re.search(
+                        r"^(?:capital expenditures:?$|(?!improvements\b).*\bproperty\b.*\bequipment\b)", caption
+                    )
+                    if not whole or basis != "us-gaap:" + tag:
                         continue
                 elif (
                     investing

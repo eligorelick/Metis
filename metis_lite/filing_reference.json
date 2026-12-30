@@ -1,4 +1,8 @@
 {
+  "misnamed_lines": {
+    "depreciation_amortization": "us-gaap:Depreciation\\w+ .*\\bexcluding amortization\\b",
+    "finance_lease_additions": "us-gaap:RightOfUse\\w+FinanceLeaseLiability (?!.*\\bfinanc).*\\boperating\\b"
+  },
   "share_fields": {"security_class": "", "share_classes": [], "consolidated_treasury": "", "share_components": []},
   "bank_sics": [
     "6021",

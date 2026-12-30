@@ -35,6 +35,20 @@ def test_ifrs_uses_declared_currency_and_preserves_eps() -> None:
     assert not pipeline.offered_method_limit({"sic": "6021", "annual_form": "10-K"})
 
 
+def test_a_currency_that_covers_only_the_latest_year_of_a_filing_is_a_translation() -> None:
+    """JD.com files three years in yuan and translates the latest one into US dollars."""
+
+    def year(end: int, filed: int, val: int) -> dict[str, object]:
+        return dict(start=f"{end}-01-01", end=f"{end}-12-31", filed=f"{filed}-04-16", form="20-F", val=val)
+
+    units = {
+        "CNY": [year(2023, 2025, 90), year(2024, 2025, 100), year(2024, 2026, 100), year(2025, 2026, 120)],
+        "USD": [year(2024, 2025, 14), year(2025, 2026, 17)],
+    }
+    data = xbrl_facts.extract({"cik": 1, "facts": {"us-gaap": {"Revenues": {"units": units}}}}, "2026-12-30")
+    assert data["currency"] == "CNY" and [r["val"] for r in data["rows"]] == [90, 100, 120]
+
+
 def test_a_combined_foreign_spending_line_is_read_as_capital_spending() -> None:
     tag = (
         "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets"

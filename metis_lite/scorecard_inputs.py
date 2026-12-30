@@ -93,12 +93,10 @@ def spending_groups(rows: list[Row]) -> list[list[Row]]:
 
 def with_spending_totals(figures: list[Row]) -> list[Row]:
     """Give history and reinvestment the same spending lines, preserving every contributing figure ID."""
-    out = []
+    out = [row for row in figures if row["metric"] != "capital_expenditures"]
     periods: dict[tuple[str, str], list[Row]] = {}
     for row in figures:
-        if row["metric"] != "capital_expenditures":
-            out.append(row)
-        else:
+        if row["metric"] == "capital_expenditures":
             periods.setdefault((row["period_type"], row["period_end"]), []).append(row)
     for rows in periods.values():
         groups = spending_groups(rows) if len(rows) > 1 else [rows]

@@ -151,6 +151,11 @@ def test_layout_refuses_a_research_only_run_whose_saved_grades_have_another_shap
     (run / "scorecard.json").write_text(json.dumps({"status": "calculated", "rubric_version": "1.1"}), encoding="utf-8")
     with pytest.raises(RuntimeError, match="earlier grading rules"):
         pipeline._uses_earlier_method(run)
+    # Its figures can no longer be traced once the way of reading them has changed.
+    (run / "scorecard.json").write_text(json.dumps({"rubric_version": pipeline.scorecard.VERSION}), encoding="utf-8")
+    (run / "company.json").write_text(json.dumps({"ticker": "EXM", "statement_method": "3"}), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="read the company's filed figures by earlier rules"):
+        pipeline._uses_earlier_method(run)
 
 
 def test_context_for_table_row_gives_headings() -> None:

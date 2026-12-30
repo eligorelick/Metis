@@ -342,6 +342,11 @@ def test_cases_out_of_bear_to_bull_order_leave_the_valuation_unavailable(monkeyp
         ((7.0, 8.0, 9.0), (6.0, 10.0, 14.0), 0.85, ""),
         ((-4.0, -2.0, 3.0), (7.0, 10.0, 14.0), 1.10, ""),  # sales shrink in the base case, so nothing is invested
         ((1.0, 8.0, 25.0), (1.0, 1.0, -40.0), 0.0, "OUT_OF_ORDER"),  # losses on faster growth, and no new capital
+        # Chevron, 2026-12-24: one spring of high oil prices and no net new capital gave $36, $99 and $865 a share.
+        ((-7.0, 1.0, 20.0), (5.0, 6.0, 14.0), 0.0, "wide_cases"),
+        ((-7.0, 1.0, 8.0), (5.0, 6.0, 14.0), 0.0, ""),
+        # Air Products, 2026-12-30: two years of write-offs gave a base value of $0 beside a bull value of $331.
+        ((-7.0, 1.0, 8.0), (-3.0, 0.1, 14.0), 0.0, "wide_cases"),
     ],
 )
 def test_a_spending_boom_that_would_never_pay_off_leaves_the_valuation_unavailable(
@@ -360,9 +365,27 @@ def test_a_spending_boom_that_would_never_pay_off_leaves_the_valuation_unavailab
     opening = opening_model(ends, 1242.0, margins[-1] / 100)
     if reason == "OUT_OF_ORDER":
         opening.opening.bridge["value"] = 5000.0
+    elif margins[0] < 0:
+        opening.opening.bridge["value"] = -200.0
     result = scenario_model.build(opening, {"ticker": "EX", "as_of": ends[-1]}, rate)
-    assert result["problems"] == ([getattr(scenario_model, reason)] if reason else [])
+    stated = scenario_model.NOTES.get(reason) or getattr(scenario_model, reason, "")
+    assert result["problems"] == ([stated] if reason else [])
     assert bool(result["scenarios"]) == (not reason)
+
+
+def test_a_company_that_only_lost_money_is_told_so(monkeypatch):
+    """Cleveland-Cliffs lost money on falling sales. Its blank blamed the reinvestment, a figure nobody had filed."""
+    ends = ("2023-12-31", "2024-12-31", "2025-12-31")
+    history = {
+        "revenue_growth": [year(g, end, 10 * g) for g, end in zip((-13.0, -4.0, -3.0), ends, strict=True)],
+        "operating_margin": [year(m, end) for m, end in zip((-8.5, -4.0, -1.4), ends, strict=True)],
+        "tax_rate": [year(21.0, end) for end in ends],
+        "new_capital": [year(5.0, end) for end in ends],
+    }
+    monkeypatch.setattr(scenario_model.drivers, "observations", lambda *args: history)
+    rate = dict(RATE, base=9.0, risk_free=dict(rate=4.5, date="2025-12-30"))
+    result = scenario_model.build(opening_model(ends, 1242.0, -0.014), {"ticker": "EX", "as_of": ends[-1]}, rate)
+    assert result["problems"][0].startswith("Base case unavailable. The case operating margin is -4.00%.")
 
 
 def test_each_case_states_what_every_changed_input_alone_does_to_the_base_value(monkeypatch, tmp_path):

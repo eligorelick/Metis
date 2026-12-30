@@ -10,6 +10,7 @@ from .filing_types import FILING_CONCEPTS
 
 BASE = "income before income taxes"
 LENDS = ", with interest also earned as sales"  # ends the formula when interest paid can be an operating cost
+PRINTED_PRETAX = "the line printed before income taxes, which the filing tags as something else"
 GAIN_LIMIT = 0.02  # a gain above this share of sales, not known to be non-operating, leaves operating profit unsettled
 _SPLIT_LINES = {"srt:ProductOrServiceAxis"}  # goods and services printed as separate lines of one statement
 _WORDS = ("interest", "non_operating", "total", "catch_all", "operating_profit", "before_tax")
@@ -49,7 +50,7 @@ def _statements(filing: meaning.InlineFiling) -> Iterator[tuple[list[Line], list
             for f in meaning.row_facts(tr, facts):
                 amounts.setdefault((f["period_start"], f["period_end"]), f)
             if amounts:
-                words = (" ".join("".join(cell.itertext()).split()).replace("|", "/") for cell in tr)
+                words = (meaning.cell_text(cell).replace("|", "/") for cell in tr)
                 lines.append((next(filter(None, words), ""), amounts))
         tags = [{f["definition"] for f in amounts.values() if not f["dimensions"]} for _, amounts in lines]
         tax = next((i for i, row in enumerate(tags) if any("IncomeTaxExpenseBenefit" in tag for tag in row)), 0)
@@ -83,7 +84,7 @@ def _below(lines: list[Line], tags: list[set[str]], tax: int) -> dict[Period, li
     total = max(sold, key=lambda i: (max(f["signed"] for f in lines[i][1].values()), i))
     pretax = before_tax[-1]
     periods = [period for period in pretax[1] if period in lines[total][1]]
-    unit = min(10.0 ** (f["exponent"] - len(f["printed"].partition(".")[2])) for _, row in lines[total:tax] for f in row.values())  # fmt: skip
+    unit = min(meaning.last_digit(f) for _, row in lines[total:tax] for f in row.values())
     sales = _amounts(lines[total], periods)
     middle = lines[total + 1 : lines.index(pretax)]
     costs = _cost_lines(middle, sales, periods, unit)
@@ -133,9 +134,31 @@ def read(filing: meaning.InlineFiling, lender: bool = False) -> dict[str, Any] |
             value = facts[0]["signed"] - sum(f["sign"] * f["signed"] for f in facts[1:])
             formula = BASE + "".join(f" {'less' if f['sign'] > 0 else 'plus'} {f['label']}" for f in facts[1:])
             formula += LENDS * (len(facts) < len(below))
-            rows.setdefault((start, end), dict(start=start, end=end, val=value, statement_lines=facts, formula=formula,
-                                               unit=facts[0]["unit"]))  # fmt: skip
+            rows.setdefault((start, end), dict(tag=xbrl_facts.DERIVED, start=start, end=end, val=value,
+                                               statement_lines=facts, formula=formula, unit=facts[0]["unit"]))  # fmt: skip
     return {"printed": False, "rows": [] if lender else list(rows.values())} if found else None
+
+
+def pretax(filing: meaning.InlineFiling) -> list[dict[str, Any]]:
+    """Read profit before tax from its printed line when the company tags that line as something else.
+
+    The line less the tax has to give a profit printed below it, within the rounding of those lines."""
+    rows: dict[Period, dict[str, Any]] = {}
+    statements = list(_statements(filing))
+    if any(row & _PRETAX for _, tags, _ in statements for row in tags):
+        return []
+    for lines, _, tax in statements:
+        printed = [line for line in lines[:tax] if _BEFORE_TAX.search(line[0])]
+        for period, fact in printed[-1][1].items() if printed else ():
+            after = [line[1][period]["signed"] for line in lines[tax:] if period in line[1]]
+            if fact["dimensions"] or period not in lines[tax][1]:
+                continue
+            if not any(_near([fact["signed"] - after[0]], [left], meaning.last_digit(fact)) for left in after[1:]):
+                continue
+            rows.setdefault(period, dict(tag=xbrl_facts.WORKED_OUT["pretax_income"], start=period[0], end=period[1],
+                                         val=fact["signed"], unit=fact["unit"], formula=PRINTED_PRETAX,
+                                         statement_lines=[dict(fact, label=printed[-1][0])]))  # fmt: skip
+    return list(rows.values())
 
 
 def lines_left_out(formula: str, authorities: list[dict[str, Any]]) -> list[tuple[str, float]] | None:

@@ -15,11 +15,12 @@ from typing import TypeVar
 
 from . import figures, filing_inputs, meaning, reader_inventory, scorecard_inputs, xbrl_facts
 from .figures import Row
-from .filing_inputs import cell_text as _text
 from .filing_types import FILING_CONCEPTS, DatedFact, FilingSource, filed_figure, row_authority
 from .meaning import InlineFiling
+from .meaning import cell_text as _text
 from .reference_data import bank_method
 from .structured import _filled_figure
+from .text import parse_number
 
 BASES = FILING_CONCEPTS["bases"]
 _T = TypeVar("_T")
@@ -287,6 +288,7 @@ def _drop_printed_totals(at: Components) -> None:
 
 _PRESENTATION = "BalanceSheetPresentationZero"
 _DISPLAYED_ZERO = "DisplayedPreferredStockZero"
+_EMPTY_LONG_TERM_DEBT = re.compile(r"(?:long-term|non-?current) (?:borrowings|debt)(?:,? (?:excluding|less|net)\b[^|]*)? \| (?:\$ \| )?[-–—](?: \||$)", re.I)  # fmt: skip
 _LEASE_ZERO = "FinanceLeaseTaggingZero"
 _FINANCE_LEASE = re.compile(r"(?!.*(?:Debt|TextBlock|BusinessCombination)).*(?:FinanceLease|CapitalLease)", re.I)
 _OPERATING_LEASE = {"OperatingLeaseLiability", "OperatingLeaseLiabilityCurrent", "OperatingLeaseLiabilityNoncurrent"}
@@ -351,8 +353,9 @@ def _equity_column(
     in_equity = segmented = False
     for tr in table:
         cells = list(tr)[1:]
-        dated = [f for cell in cells for f in meaning.row_facts(cell, index) if f.date == end]
-        facts = [f for f in dated if not f.dimensions or f.tag == "CommonStockValue" and in_equity]
+        read = [list(meaning.row_facts(cell, index)) for cell in cells]
+        dated = [f for found in read for f in found if f.date == end]
+        facts = [f for f in dated if not f.dimensions or f.tag == "CommonStockValue" and "Assets" in at]
         if not facts:
             detail = "Assets" in at and "Liabilities" not in at and not in_equity
             if dated and detail and all(f.us_gaap for f in dated):
@@ -361,7 +364,9 @@ def _equity_column(
                 if all(_borrowing_tag(f.tag) or f.tag.startswith("OtherLiabilities") for f in dated):
                     segmented = True
                     continue
-            if "Assets" in at and filing_inputs.has_statement_amount(tr, table):
+            # Amounts that are all tagged for older columns leave nothing unread for this date.
+            unread = dated or any(not f and parse_number(_text(c)) for c, f in zip(cells, read, strict=True))
+            if "Assets" in at and unread and filing_inputs.has_statement_amount(tr, table):
                 return [], False, []
             continue
         f = replace(facts[0], row=_row_text(tr))
@@ -457,6 +462,11 @@ def _presentation_claims(
     if not liabilities:
         return claims
     roles = [(f, classify(f.row.partition(" | ")[0], f.tag, "noncurrent")) for f in liabilities]
+    known = all(
+        role or f.us_gaap and "Compromise" not in f.tag or re.search(r"(?<!on)Current$", f.tag) for f, role in roles
+    )
+    if known and "noncurrent" not in {role for _, role in roles} and any(_EMPTY_LONG_TERM_DEBT.match(_row_text(tr)) for tr in table):  # fmt: skip
+        claims["noncurrent"] = presentation_zero  # the line for long-term debt prints a dash
     lease_tags = {f.tag for f, role in roles if "lease liability" in f.row.lower() and not role}
     tagged = [f for f in index.values() if f.date == end and _borrowing_tag(f.tag) and f.tag not in lease_tags
               and not any("LettersOfCredit" in member for _, member in f.dimensions)]  # fmt: skip
@@ -521,7 +531,9 @@ def _filing_groups(
                                 replace(asset, value=0, tag=_DISPLAYED_ZERO, row=_row_text(tr))
                             ]
             if saved is not None:
-                preferred_tags = {f["definition"].split(":")[-1] for f in filing.facts if f["period_end"] == end}
+                preferred_tags = {
+                    f["definition"].split(":")[-1] for f in filing.facts if f["period_end"] == end and f["signed"]
+                }
                 presentation = _presentation_claims(table, facts, end, preferred_tags, saved, last_funding)
                 groups[end].update({role: [fact] for role, fact in presentation.items() if role not in groups[end]})
             _supplement_debt(facts, groups)

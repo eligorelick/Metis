@@ -16,6 +16,16 @@ EPS_TAGS = ("NetIncomeLoss", "WeightedAverageNumberOfSharesOutstandingBasic", "E
 _EPS_TAGS = {f"us-gaap:{tag}" for tag in EPS_TAGS}
 
 
+def last_digit(fact: dict[str, Any]) -> float:
+    """Return what one unit of the last printed digit is worth."""
+    return 10.0 ** (fact["exponent"] - len(fact["printed"].partition(".")[2]))
+
+
+def cell_text(element: ET.Element) -> str:
+    """Return the visible filing text of a cell or row with normalized whitespace."""
+    return " ".join("".join(element.itertext()).replace("\u200b", "").split())
+
+
 def table_rows(root: ET.Element) -> Iterator[list[ET.Element]]:
     """Yield direct rows of each inline financial table, including explicit table bodies."""
     for table in root.iterfind(".//{*}table"):
@@ -81,15 +91,9 @@ def _filing_facts(root: ET.Element, namespaces: dict[str, str]) -> list[Fact]:
         eps_table = {"basic per share", "diluted per share"} <= captions or any(
             t.startswith("earnings per share") and "available to common stockholders" in t for t in captions
         )
-        tags = {f.get("name") for group in cells.values() for f in group}
-        cash = "us-gaap:NetCashProvidedByUsedInOperatingActivities"
-        operating = cash in tags and "us-gaap:NetCashProvidedByUsedInInvestingActivities" in tags
-        changes = False
         declaration = None
         previous = ""
         for tr, heading in labels.items():
-            if operating and not cells[tr] and re.search(r"\bchanges? in\b", heading):
-                changes = True
             if "thousand" in heading or "million" in heading or "billion" in heading:
                 match = re.fullmatch(
                     r"\(?in (thousands|millions|billions)(, except per[ -]share (?:data|amounts))?\)?", heading
@@ -98,12 +102,8 @@ def _filing_facts(root: ET.Element, namespaces: dict[str, str]) -> list[Fact]:
             line = " ".join(" ".join(cell.itertext()).strip() for cell in tr).strip()
             for fact in cells[tr]:
                 extra = details.setdefault(fact, {})
+                extra["caption"] = heading
                 name = fact.get("name")
-                if operating:
-                    extra["cash_flow"] = i
-                    split_expense = str(name).startswith("us-gaap:Depreciation") and "excluding" in heading
-                    if heading and name != cash and (changes or split_expense):
-                        extra["cash_label"] = heading
                 if declaration and not tr.findall(".//{*}table"):
                     extra["table_scale"] = declaration
                 if eps_table and name in _EPS_TAGS:
@@ -111,8 +111,6 @@ def _filing_facts(root: ET.Element, namespaces: dict[str, str]) -> list[Fact]:
                 if name in {"us-gaap:CommonStockSharesOutstanding", "us-gaap:CommonStockSharesIssued",
                             "us-gaap:TreasuryStockCommonShares"}:  # fmt: skip
                     extra["row_text"] = (previous + " " if line.lower().startswith("shares issued:") else "") + line
-            if any(f.get("name") == cash for f in cells[tr]):
-                operating = False
             previous = line
     facts = []
     for e in root.iterfind(".//{*}nonFraction"):

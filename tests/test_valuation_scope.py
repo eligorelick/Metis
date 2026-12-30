@@ -485,11 +485,12 @@ def test_a_single_count_at_the_close_is_not_called_missing():
     assert "no two comparable share counts" in note and "or earlier" not in note
 
 
-def drivers_from(years, end):
+def drivers_from(years, end, *others):
     """Forecast drivers from filed years, each a (start, end, metrics) triple, at a 9% rate and a 4.5% Treasury yield."""
     rows = [
         fig(metric, close, amount, start=start) for start, close, flows in years for metric, amount in flows.items()
     ]
+    rows += others
     history = scenario_drivers.observations(scenario_drivers.eligible(rows, COMPANY), end, False, COMPANY)
     rate = dict(name="discount_rate", base=9.0, derived=True, evidence=["calc:k"], reason="market",
                 risk_free=dict(rate=4.5, date=end))  # fmt: skip
@@ -511,6 +512,17 @@ def test_new_capital_counts_every_growth_year_whatever_its_tax_or_profit():
     capital = drivers_from(years, "2025-12-31")["reinvestment_per_added_sales"]
     assert [capital[case] for case in ("lower", "base", "upper")] == pytest.approx([50, 50, 50])
     assert "ended 2023-12-31, 2024-12-31 and 2025-12-31" in capital["reason"]
+
+
+@pytest.mark.parametrize("balance", [True, False])
+def test_assets_bought_through_finance_leases_count_as_capital(balance):
+    # Microsoft added $24.6 billion of assets this way in fiscal 2026. The forecast deducts the debt and the wear on
+    # them. They count without a separate lease balance too, which can be part of the borrowings or paid off by then.
+    years = [(f"{y}-01-01", f"{y}-12-31", filed_year(900 + 100 * i, 50) | dict(finance_lease_additions=10))
+             for i, y in enumerate(range(2022, 2026), 1)]  # fmt: skip
+    debt = [fig("finance_lease_total", "2025-12-31", 70, "balance_sheet_date")] * balance
+    capital = drivers_from(years, "2025-12-31", *debt)["reinvestment_per_added_sales"]
+    assert capital["base"] == pytest.approx(60)
 
 
 def test_working_capital_beyond_the_added_sales_is_not_capital_those_sales_need():

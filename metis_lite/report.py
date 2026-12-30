@@ -124,8 +124,7 @@ HISTORICAL_CALCS = REPORT_LABELS["historical_calcs"]
 
 def figures_table(figs: list[Row], calcs: list[Row], *, ticker: str = "") -> str:
     """Render filing figures and their historical calculations in an annual table and a latest interim table."""
-    # Several filed components share the working-capital metric in one period, so no single cell can show it.
-    figs = [f for f in figs if not f.get("confidence_blocker") and f["metric"] != "operating_capital_change"]
+    figs = [f for f in figs if not f.get("confidence_blocker")]
     years = sorted({f["period_end"] for f in figs if f["period_type"] == "fiscal_year"})[-5:]
     if not years:
         return "<p class='note'>No headline figures passed the checks.</p>"

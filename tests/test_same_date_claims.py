@@ -271,6 +271,26 @@ def test_explicit_zero_debt_is_evidence_for_separately_carried_leases():
 
 
 @pytest.mark.parametrize(
+    ("redeemable", "problem"),
+    [
+        ([("2023-12-31", 9), ("2024-12-31", 0)], False),
+        ([("2023-12-31", 0), ("2024-12-31", 9)], True),
+        ([("2024-12-31", 0), ("2026-03-31", 9)], True),
+        ([], False),
+    ],
+)
+def test_redeemable_owners_last_filed_as_zero_need_no_adjustment(redeemable, problem):
+    """Disney and Chevron bought out their redeemable owners, and later balance sheets no longer print the line."""
+    end = "2025-12-31"
+    rows = [fig(metric, end, 0, stock=True) for metric in ("statement_debt", "preferred_equity", "minority_interest")]
+    rows += [fig("statement_cash", end, 20, stock=True), fig("finance_lease_total", end, 0, stock=True)]
+    rows += [fig("redeemable_minority", day, value, stock=True, filed="2026-11-01") for day, value in redeemable]
+    bridge = _bridge([{**f, "confidence": "Standard", "basis": f["authority"]["basis"]} for f in rows], end)
+    assert (bridge["value"] is None) is problem
+    assert ("redeemable minority equity" in " ".join(bridge["problems"])) is problem
+
+
+@pytest.mark.parametrize(
     ("note", "face_debt", "facts", "expected"),
     [
         pytest.param(

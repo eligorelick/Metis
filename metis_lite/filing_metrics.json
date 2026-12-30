@@ -54,6 +54,7 @@
     "statement_preferred": "Preferred carrying equity from the balance sheet",
     "statement_interest": "Interest expense from the income statement",
     "statement_cash_interest": "Cash paid for interest, net of capitalized interest",
+    "finance_lease_additions": "Assets obtained through finance leases",
     "finance_lease_total": "Finance lease liabilities",
     "operating_lease_total": "Operating lease liabilities",
     "finance_lease_current": "Current finance lease liabilities",
@@ -73,9 +74,6 @@
     "managed_net_interest_income": "Net interest income (managed)",
     "ffo": "Funds from operations (FFO) available to common shareholders",
     "normalized_ffo": "Normalized FFO available to common shareholders",
-    "cash_taxes_paid": "Cash income taxes paid (filed paid tag)",
-    "operating_capital_change": "Cash flow line used to work out the change in operating capital",
-    "operating_capital_cost": "Lease or sales commission cost already charged to operating profit",
-    "operating_capital_residual": "Other change printed with the operating assets and liabilities"
+    "cash_taxes_paid": "Cash income taxes paid (filed paid tag)"
   }
 }

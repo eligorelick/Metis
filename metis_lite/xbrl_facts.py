@@ -8,7 +8,6 @@ import itertools
 import json
 import math
 import re
-from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from functools import cache
@@ -25,20 +24,14 @@ ROWS_FILE = "structured.json"
 CHECKER = "code, from the SEC's structured data"
 HEADER = "Measure | SEC data tag | Period | Value | Unit | Filing"
 DERIVED = "derived by code"
-DA_SUM = "Depreciation and amortization from separate cash flow lines"
 
 # For each metric, the SEC data tags that can hold it, most usual first. A figure is filled from the tag that
 # already matched the agents' figures for that metric, so a filled series stays on the company's own line.
 _CATALOG = json.loads(Path(__file__).with_name("xbrl_tags.json").read_bytes())
 TAGS: dict[str, list[str]] = _CATALOG["tags"]
 
-# The cash effect of each operating-capital line of a cash flow statement: -1 for more of an asset, 1 for more of a debt.
-# An "Other" line (Micron) counts only under the heading of those changes. Elsewhere it is a non-cash item. A lease or
-# contract cost printed above them is in operating profit already, so it offsets the payment printed among them.
-_CAPITAL: dict[str, dict[str, int]] = _CATALOG["operating_capital"]
-TAGS.update({metric: list(effects) for metric, effects in _CAPITAL.items()})
-OPERATING_CAPITAL_EFFECTS = {tag: effect for effects in _CAPITAL.values() for tag, effect in effects.items()}
-CHANGE_EXTENSION = re.compile(r"(?!(?:us-gaap|ifrs-full|dei):)[\w.-]+:IncreaseDecreaseIn[A-Z]\w*")
+# The names under which code files the amounts it works out from the lines of a statement.
+WORKED_OUT: dict[str, str] = _CATALOG["worked_out"]
 TAGS["cash_taxes_paid"] = ["IncomeTaxesPaid"]
 
 ANNUAL_TAX_TAGS = {
@@ -49,11 +42,6 @@ ANNUAL_TAX_TAGS = {
 US_STATEMENTS = {"10-K", "10-KT", "10-Q", "10-QT"}  # a transition report files the stub period
 FOREIGN_ANNUALS = {"20-F", "40-F"}
 FOREIGN_STATEMENTS = FOREIGN_ANNUALS | {"6-K"}
-
-
-def capital_direction(tag: str) -> int:
-    """Return the cash sign for a change. A company's own tag takes its sign from the statement row instead."""
-    return 1 if CHANGE_EXTENSION.fullmatch(tag) else OPERATING_CAPITAL_EFFECTS.get(tag.removeprefix("us-gaap:"), 0)
 
 
 def _annual_form(records: Iterable[Mapping[str, Any]]) -> str:
@@ -129,18 +117,18 @@ def _reporting_basis(raw: dict[str, Any], as_of: str) -> tuple[bool, str]:
         if dated_fact(r, as_of) and 350 <= period_days(r.get("start", ""), r["end"]) <= 380
     ]
 
-    foreign = raw.get("foreign_research")
-    if foreign is None:
-        foreign = _annual_form(r for r, _ in annual) in FOREIGN_ANNUALS
+    foreign = raw.get("foreign_research", _annual_form(r for r, _ in annual) in FOREIGN_ANNUALS)
     policy = {**raw, "foreign_research": foreign}
-    observed = [(r["end"], u) for r, u in annual if statement_source(policy, r)]
-    latest = max((end for end, _ in observed), default="")
-    units = {u for end, u in observed if end == latest}
+    observed = {(r["end"], r["filed"], u) for r, u in annual if statement_source(policy, r)}
+    latest, filed, _ = max(observed, default=("", "", ""))
+    units = {u for end, _, u in observed if end == latest}
+    if len(units) > 1:  # a translation covers only the filing's latest year
+        units = {u for end, day, u in observed if end < latest and day == filed}
     return foreign, units.pop() if len(units) == 1 else ""
 
 
 # Lines read only to check or complete one of the measures above.
-HELPERS: dict[str, str] = _CATALOG["helpers"]
+HELPERS: dict[str, str] = _CATALOG["helpers"] | {tag: METRICS[metric] for metric, tag in WORKED_OUT.items()}
 YEARS_KEPT = 6
 FLOW_PERIODS: dict[str, list[str]] = _CATALOG["flow_periods"]
 BALANCE_METRICS: dict[str, list[str]] = _CATALOG["balance_metrics"]
@@ -226,7 +214,7 @@ def _tag_periods(data: dict[str, Any], tag: str, as_of: str, unit: str) -> Itera
     candidates = [r for r in fact_units(data, tag).get(unit, []) if dated_fact(r, as_of) and statement_source(data, r)]
     inline_dates = {r["end"] for r in candidates if r.get("column")}
     periods: dict[tuple[Any, ...], dict[tuple[Any, ...], dict[str, Any]]] = {}
-    for r in sorted(candidates, key=lambda r: (bool(r.get("column")), "cash_flow" in r)):
+    for r in sorted(candidates, key=lambda r: bool(r.get("column"))):
         start, end, filed = r.get("start", ""), r.get("end", ""), r.get("filed", "")
         if not isinstance(r.get("val"), int | float) or not math.isfinite(r["val"]) or (start and start >= end):
             continue
@@ -269,7 +257,7 @@ def _component_derivation(row: dict[str, Any]) -> None:
     row["derivation_rows"] = leaves
     if shares:
         row["formula"] = share_reconciliation.SUBTRACTIONS[leaves[1]["tag"].split(":")[-1]]
-    what, tag = ("Common shares", "us-gaap:" + row["tag"]) if shares else ("Operating income", DERIVED)
+    what, tag = ("Common shares", "us-gaap:" + row["tag"]) if shares else (HELPERS[row["tag"]], DERIVED)
     row["line"] = _line(f"{what} worked out as {row['formula']}", tag, row, filing)
 
 
@@ -366,7 +354,7 @@ def _repeats(row: dict[str, Any], exact: dict[str, Any]) -> bool:
 def _fact_rows(data: dict[str, Any], as_of: str, currency: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     rows: list[dict[str, Any]] = []
     revisions: list[dict[str, Any]] = []
-    for tag, (metric, _) in (statement_concepts() | data.get("change_extensions", {})).items():
+    for tag, (metric, _) in statement_concepts().items():
         unit = "shares" if tag == "PreferredStockSharesOutstanding" else statement_unit(metric, currency)
         for peers in _tag_periods(data, tag, as_of, unit):
             peers = [r for r in peers if r["accession"]] or peers
@@ -381,49 +369,6 @@ def _fact_rows(data: dict[str, Any], as_of: str, currency: str) -> tuple[list[di
     return rows, revisions
 
 
-def separate_depreciation(tag: str, caption: str) -> bool:
-    """Require an explicit exclusion before treating a combined tag as a separate expense."""
-    return tag == "Depreciation" or (
-        tag in {"DepreciationAndAmortization", "DepreciationDepletionAndAmortization"}
-        and caption == "depreciation and amortization, excluding amortization of intangible assets"
-    )
-
-
-def _depreciation(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Combine two distinct expenses only in the same filed operating cash flow column."""
-    groups: dict[tuple[Any, ...], list[dict[str, Any]]] = defaultdict(list)
-    result = []
-    for row in rows:
-        if row["tag"] in TAGS["depreciation_amortization"] or row["tag"] == "AmortizationOfIntangibleAssets":
-            groups[fact_scope(row)].append(row)
-        else:
-            result.append(row)
-    for group in groups.values():
-        amort = [r for r in group if r["tag"] == "AmortizationOfIntangibleAssets"]
-        parts = [r for r in group if separate_depreciation(r["tag"], r.get("cash_label", ""))]
-        if any(r["tag"] != "Depreciation" for r in parts):
-            result.extend(amort)  # A narrower note cannot replace the split statement total.
-        elif any(r["val"] for r in amort):
-            result.extend(r for r in group if r not in parts)
-        else:
-            result.extend(group)
-            continue
-        if len(parts) != 1 or len(amort) != 1:
-            continue
-        row, other = parts[0], amort[0]
-        keys = ("accession", "filed", "cash_flow", "column")
-        if not row.get("column") or "cash_flow" not in row or any(row[k] != other.get(k) for k in keys):
-            continue
-        if row["val"] < 0 or other["val"] < 0:
-            continue
-        total = dict(row, tag=DA_SUM, val=row["val"] + other["val"], row_id=row["row_id"] + ".total",
-                     derivation_rows=[row, other], formula=DA_SUM, decimals="", printed="")  # fmt: skip
-        total["value"], total["scale"] = value_text(total["val"], row["unit"])
-        total["line"] = _line(DA_SUM, DERIVED, total, f"{row['form']} filed {row['filed']} {row['accession']}")
-        result.append(total)
-    return result
-
-
 def _identify_rows(data: dict[str, Any], rows: list[dict[str, Any]]) -> None:
     for r in rows:
         r["issuer"] = str(data.get("cik", data.get("entityName", "")))
@@ -432,7 +377,7 @@ def _identify_rows(data: dict[str, Any], rows: list[dict[str, Any]]) -> None:
         r["row_id"] = "sec_data.fact_" + hashlib.sha256(repr(identity).encode()).hexdigest()[:20]
         r["value"], r["scale"] = value_text(r["val"], r["unit"])
         r["line"] = _line(
-            r.get("cash_label") or statement_concepts()[r["tag"]][1],
+            statement_concepts()[r["tag"]][1],
             r["tag"] if ":" in r["tag"] else "us-gaap:" + r["tag"],
             r,
             f"{r['form']} filed {r['filed']}"
@@ -486,7 +431,9 @@ def extract(data: dict[str, Any], as_of: str, currency: str = "") -> dict[str, A
     floor = (dt.date.fromisoformat(fy_ends[-1]) - dt.timedelta(days=400)).isoformat()
     rows = [r for r in rows if r["end"] > floor or (r["end"] in fy_ends and r["kind"] != "part_year")]
     _identify_rows(data, [*rows, *revisions])
-    rows = _depreciation(rows)
+    # Depreciation alone leaves out the amortization that the same filings report.
+    amortized = {fact_scope(r) for r in rows if r["tag"] == "AmortizationOfIntangibleAssets" and r["val"]}
+    rows = [r for r in rows if r["tag"] != "Depreciation" or fact_scope(r) not in amortized]
     retained = {(r["tag"], fact_scope(r)) for r in rows}
     revisions = [r for r in revisions if (r["tag"], fact_scope(r)) in retained]
     _append_zero_preferred_equity(rows, currency)
