@@ -4,6 +4,11 @@
 
 ### Changes
 
+- Companies whose income statement prints no operating profit, such as Pfizer, Eli Lilly and Nucor, now get one, worked out line by line from the statement. Their profitability, business and valuation letters no longer stay blank for that reason. Lines that can hold operating costs, such as one called only “other”, can still withhold them, and the report says so.
+- Segment profit no longer stands in for a company's operating profit. Disney's profitability had been graded on it, a B at 18.4% of sales instead of a C at 12.6%.
+- When one matter decides the leadership letter, the report names it and gives the letter without it.
+- A rival's operating margin is left out of the table when it rests on lines that can hold operating costs.
+- A report left unfinished on an earlier version reads the company's filed figures again under the current rules. It keeps the filing readers' answers that still apply.
 - The value per share is withheld when the base case would have new investment earn less than it costs for ten years, as in a building boom. The few years used cannot show whether such spending pays off. Before, Amazon's report showed values of $0, $40 and $72 beside a price of $274.
 - The findings beside the business letter are the latest one of each evidence area. An order still in force comes before one that a court or regulator ended, and an ended one says so.
 - Sales by insiders that the SEC's ownership pages split into many rows are added up for each person and year, with the dates of the first and last sale, before the research reads them.
@@ -26,7 +31,7 @@
 - Insurers, real estate investment trusts and chip makers get their own research questions: underwriting, reserves and capital; leases, occupancy and funds from operations; process technology, capacity and the industry cycle.
 - Research agents are asked for one fact per claim, with every part of the statement in its own passage. Compound claims made the first check drop two thirds or more of the claims and cost a repair round.
 - Share classes with a fixed conversion ratio, such as Berkshire's Class A at 1,500 Class B, are counted together in the listed class's shares. The ratio must come from the company's own filed share count in class equivalents, reconciled on every date it is filed, or from per-class diluted EPS that keeps one whole-number ratio in every period. Per-share values and the share count were withheld for these companies.
-- A balance the company files only by segment, such as Berkshire's cash, is summed into a company total when the same segments' total assets add up to the consolidated total assets.
+- A balance the company files only by segment, such as Berkshire's cash, stays missing. It is not summed into a company total.
 - Insurers are checked for the key figures their statements have under SEC Regulation S-X Article 7: equity and cash in place of operating income and long-term debt, which an insurer's statements do not present.
 - Revenue growth and share dilution are graded for insurers, REITs and other companies on the research-only route. Margins, cash flow, leverage and the business grade stay withheld there.
 - A moat finding about one business of a company with several counts only when that business is at least a tenth of revenue or operating profit, a Métis scoring convention. A move under one percent in one quarter is not a finding. Lawsuits, verdicts, accidents and disasters no longer count as missed plans.
@@ -152,7 +157,7 @@
 - Partial reports identify a missing check in the library and sidebar. A saved report with a failed check cannot appear as Completed. Malformed claim rows or web source records in a report with filing-reader evidence no longer prevent the library from loading. Métis also checks the contents of newly published HTML files when reopening them, including changes that leave the file size unchanged.
 - The `layout` command preserves a report from an earlier format when it cannot reproduce the valuation or scorecard. It explains incompatible saved evidence without a traceback.
 - Cash-flow history, business grades and valuation now use consistent capital spending. The reader recognizes qualifying capital-improvements lines, checks separately reported depreciation and amortization, and reconciles signed company-specific working-capital changes.
-- The balance sheet retains proof for segment totals, recognizes debt that already includes finance leases and checks the listed share class before using class-specific earnings. Conflicting conversion ratios block a combined count. The reader recognizes long-term convertible notes and checks amounts split between related and unrelated parties before totaling borrowings.
+- The balance sheet recognizes debt that already includes finance leases and checks the listed share class before using class-specific earnings. Conflicting conversion ratios block a combined count. The reader recognizes long-term convertible notes and checks amounts split between related and unrelated parties before totaling borrowings.
 - Scorecard findings need a matching independent verdict. A repeated passage counts once. Saved filing evidence from earlier releases remains usable when its original checks still match.
 - Checkers reuse the normalized text of recently cited sources while the content is unchanged. Publication rechecks whole numbers and words, including short financial table cells.
 - The report and forecasts use consolidated revenue when a filing also lists a contract-sales component. Capital spending totals link to each contributing line.
@@ -165,7 +170,6 @@
 - Per-class EPS in cents no longer passes as a whole-number class ratio within rounding, and a class-equivalent total without the second class it converts to is refused.
 - Earlier share counts stay as comparisons when the count is in listed-class shares, divided by the same ratio.
 - A 10-K that prints its Items out of form order, such as a cross-reference 10-K, keeps every Item. A table row after an Item heading is no longer taken for a contents row.
-- Two segment breakdowns of one balance must agree on the company total, or neither is used.
 - A 10-K or 10-Q is split into Items in the form's order. A stray Item heading inside another Item, such as a statements index listing "Item 1" inside Item 8, no longer takes over that Item, and contents rows are skipped. Realty Income's statements had been saved as Item 1 with its business section inside Item 9C, and Berkshire's quarterly discussion was cut to its first pages.
 - A cost of debt below the Treasury yield, from older fixed coupons or borrowings that rose during the year, is labeled Estimated. The range up to that yield must pass the 5% materiality test.
 - A trailing-twelve-months total is withheld when its prior-year interim was restated after the fiscal year, so it no longer mixes two bases.

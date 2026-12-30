@@ -54,6 +54,7 @@ def download(
     log: Any = print,
     *,
     exclude: set[str] | None = None,
+    sic: str = "",
 ) -> int:
     """Save the company's structured data as a text source and as rows for code. Returns the number of rows."""
     url = COMPANY_FACTS.format(cik)
@@ -64,12 +65,13 @@ def download(
 
     if str(raw.get("cik", cik)).lstrip("0") != str(cik):
         raise ValueError("Company Facts issuer does not match the requested CIK")
-    disclosures: list[Row] = []
-    currency = include_filed_statements(raw, run_dir, cache_dir, cik, as_of, exclude, scorecard_rows=disclosures)
+    disclosed: list[Row] = []
+    currency = include_filed_statements(raw, run_dir, cache_dir, cik, as_of, exclude, scorecard_rows=disclosed, sic=sic)
     data = xbrl.extract(raw, as_of, currency)
-    data["scorecard_disclosures"] = disclosures
+    data["scorecard_disclosures"] = disclosed
     index = [s for s in _read_index(run_dir) if s["id"] != SOURCE_ID]
     data["earnings_index"] = raw.get("earnings_index", [])
+    data["operating_profit_printed"] = raw.get("operating_profit_printed")
     if not data["rows"]:
         _write_index(run_dir, index)
         (run_dir / xbrl.ROWS_FILE).unlink(missing_ok=True)
@@ -86,6 +88,7 @@ def download(
     return len(data["rows"])
 
 
+METHOD = "2"  # raise it when saved rows would be read by other rules than today's
 ROW_KIND = {"fiscal_year": "fiscal_year", "balance_sheet_date": "instant"}
 
 
@@ -351,25 +354,22 @@ def _filled_figure(
         refs = [leaf["row_id"] for leaf in row.get("derivation_rows", [])]
         suffix = hashlib.sha256(repr((row["row_id"], row["line"], refs)).encode()).hexdigest()[:16]
         it["id"] += "_" + suffix
-    authority = row_authority(row, metric, source)
     derivation_rows = row.get("derivation_rows", [])
-    worked_out = ("derivation_rows", "formula", "derived", "segment_components", "share_components")
-    if authority and not any(row.get(key) for key in worked_out):
+    worked_out = any(row.get(key) for key in ("derivation_rows", "formula", "share_components"))
+    if not worked_out and (authority := row_authority(row, metric, source)):
         it["authority"] = authority
     inputs: list[Row] = []
     for leaf in derivation_rows:
         leaf_metric = next((m for m, tags in TAGS.items() if leaf["tag"] in tags), leaf["tag"])
         leaf_authority = row_authority(leaf, leaf_metric, source)
         if leaf_authority and leaf["line"] in lines:
-            if row.get("segment_components"):
-                leaf_authority["decimals"] = leaf.get("decimals", "")
             inputs.append({"id": leaf["row_id"], "authority": leaf_authority})
     if inputs and len(inputs) == len(derivation_rows):
         it["derivation"] = {"formula": row["formula"], "inputs": [leaf["id"] for leaf in inputs], "figures": inputs}
     optional = ("decimals", "share_classes", "common_listings", "consolidated_treasury", "components", "direction")
     cast(Row, it).update({key: row[key] for key in optional if row.get(key)})
-    what = METRICS[metric] + (f", worked out by code as {row['derived']} (the income statement prints no "
-                              "operating income line)," if row.get("derived") else "")  # fmt: skip
+    what = METRICS[metric] + (f", worked out by code as {row['formula']} (the income statement prints no "
+                              "operating income line)," if row["tag"] == xbrl.DERIVED else "")  # fmt: skip
     when = {"fiscal_year": "the fiscal year ended", "year_to_date": f"the period from {row['start']} to",
             "quarter": "the quarter (three months) ended", "balance_sheet_date": "the balance sheet date"}[period_type]  # fmt: skip
     unit = "per share" if row["unit"] == "USD/shares" else xbrl.unit_label(row["unit"], "units")
@@ -381,23 +381,14 @@ def _filled_figure(
     return it
 
 
-def _peer_rows(run: Path, cache: Path, cik: int, filing: FilingSource, bank: bool) -> tuple[list[Row], FilingSource]:
+def _peer_rows(run: Path, cache: Path, peer: Row, filing: FilingSource, bank: bool) -> tuple[list[Row], FilingSource]:
     """Select comparable annual facts from this accession using the subject's filing reader."""
-    cached = cache_path(cache, COMPANY_FACTS.format(cik))
-    raw: Row = {"cik": cik, "facts": {}}
-    try:
-        feed = json.loads(cached.read_bytes())
-    except (FileNotFoundError, ValueError):
-        feed = {}
-    if (
-        isinstance(feed, dict)
-        and isinstance(feed.get("facts"), dict)
-        and str(feed.get("cik", "")).lstrip("0") == str(cik)
-    ):
-        raw = feed
-        _filter_accessions(raw, lambda accession: accession == filing["accession"])
-
-    currency = include_filed_statements(raw, run, cache, cik, filing["filed"], source=filing)
+    cik, sic = int(figures.cik(peer["cik"])), str(peer.get("sic", ""))
+    raw = storage.read(cache_path(cache, COMPANY_FACTS.format(cik)))
+    if not isinstance(raw.get("facts"), dict) or str(raw.get("cik", "")).lstrip("0") != str(cik):
+        raw = {"cik": cik, "facts": {}}
+    _filter_accessions(raw, lambda accession: accession == filing["accession"])
+    currency = include_filed_statements(raw, run, cache, cik, filing["filed"], source=filing, sic=sic)
     data = xbrl.extract(raw, filing["filed"], currency)
     current = filing["period"]
     years = [end for end in data["fiscal_years"] if end <= current][-2:]
@@ -413,11 +404,11 @@ def _peer_rows(run: Path, cache: Path, cik: int, filing: FilingSource, bank: boo
     text = "\n".join([xbrl.HEADER, *sorted(passages)]) + "\n"
     if selected:
         storage.write_evidence(run / source, text)
-    figures = []
+    read = []
     for metric, kind, row in selected:
         item = _filled_figure(metric, kind, row, data["currency"], passages, source)
-        figures.append({**item, "company": filing["rival"], "id": f"{filing['rival']}.{item['id']}"})
-    return figures, {
+        read.append({**item, "company": filing["rival"], "id": f"{filing['rival']}.{item['id']}"})
+    return read, {
         **filing,
         "id": source,
         "chars": len(text),
@@ -451,7 +442,7 @@ def peer_figures(run: Path, cache: Path, company: Row, rivals: Iterable[Row]) ->
         }
         # A peer observation must originate in its independently identified annual accession and currency.
         if len(filings) == 1:
-            rows, source = _peer_rows(run, cache, int(cik), next(iter(filings.values())), bank_method(company))
+            rows, source = _peer_rows(run, cache, report, next(iter(filings.values())), bank_method(company))
             observations.extend(rows)
             if rows:
                 updated.append(source)

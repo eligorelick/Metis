@@ -18,7 +18,6 @@ from typing import Any
 from . import share_reconciliation
 from .figures import MAGNITUDES, METRICS, _precision, cik, one_year_apart
 from .filing_types import FILING_CONCEPTS
-from .reference_data import FILING_REFERENCE
 
 AGENT = "sec_data"  # the "agent" named on figures code read from the structured data
 SOURCE_ID = "sources/sec/structured-data.txt"
@@ -142,7 +141,7 @@ def _reporting_basis(raw: dict[str, Any], as_of: str) -> tuple[bool, str]:
     return foreign, units.pop() if len(units) == 1 else ""
 
 
-# Lines used only to work out operating income where the income statement prints none.
+# Lines read only to check or complete one of the measures above.
 HELPERS: dict[str, str] = _CATALOG["helpers"]
 YEARS_KEPT = 6
 FLOW_PERIODS: dict[str, list[str]] = _CATALOG["flow_periods"]
@@ -247,34 +246,14 @@ def _tag_periods(data: dict[str, Any], tag: str, as_of: str, unit: str) -> Itera
         yield list(records.values())
 
 
-SEGMENT_SUM = "Sum of segment balances whose assets reconcile to consolidated assets"
-
-
-def assets_reconcile(facts: list[dict[str, Any]]) -> bool:
-    """Check the segment assets against the final consolidated asset figure at filed precision."""
-    amounts = [f["signed"] for f in facts]
-    return (
-        min(amounts) >= 0
-        and amounts[-1] > 0
-        and abs(sum(amounts[:-1]) - amounts[-1]) <= sum(map(share_reconciliation.rounding, facts))
-    )
-
-
-def segment_context(fact: dict[str, Any]) -> str:
-    """Identify the filed scope and rounding of a balance used in a segment sum."""
-    dimensions = fact.get("dimensions") or {}
-    scope = ", ".join(f"{k}={v}" for k, v in dimensions.items()) or "consolidated"
-    return f" ? context {fact.get('column')} ? {scope} ? decimals {fact.get('decimals', '')}"
-
-
 def _component_derivation(row: dict[str, Any]) -> None:
     shares = row.get("share_components")
-    parts = shares or row.get("segment_components")
+    parts = shares or row.get("statement_lines")
     if not parts:
         return
     filing = f"{row['form']} filed {row['filed']} {row['accession']}"
     leaves = []
-    for index, fact in enumerate([*parts, *row.get("segment_assets", [])]):
+    for index, fact in enumerate(parts):
         tag = fact["definition"]
         value, scale = value_text(fact["signed"], row["unit"])
         leaf = {
@@ -282,25 +261,18 @@ def _component_derivation(row: dict[str, Any]) -> None:
             **{k: fact[k] for k in ("dimensions", "column")},
             "tag": tag, "val": fact["signed"], "value": value, "scale": scale, "decimals": fact.get("decimals", ""),
         }  # fmt: skip
-        if shares:
-            label, suffix = "Common share component", tag.split(":")[-1]
-            context = f" ? context {fact['column']}"
-            if fact["row_text"]:
-                context += " ? " + " ".join(fact["row_text"].split()).replace("|", "/")
-        else:
-            label, suffix = statement_concepts()[tag.removeprefix("us-gaap:")][1], str(index)
-            context = segment_context(fact)
+        context = f" ? context {fact['column']}"
+        if shares and fact["row_text"]:
+            context += " ? " + " ".join(fact["row_text"].split()).replace("|", "/")
+        label, suffix = ("Common share component", tag.split(":")[-1]) if shares else (fact["label"], str(index))
         leaf["row_id"] = row["row_id"] + "." + suffix
         leaf["line"] = _line(label, tag, leaf, filing + context)
         leaves.append(leaf)
     row["derivation_rows"] = leaves
-    row["formula"] = share_reconciliation.SUBTRACTIONS[leaves[1]["tag"].split(":")[-1]] if shares else SEGMENT_SUM
-    label = (
-        f"Common shares worked out as {row['formula']}"
-        if shares
-        else statement_concepts()[row["tag"]][1] + ", summed across the segments"
-    )
-    row["line"] = _line(label, "us-gaap:" + row["tag"], row, filing)
+    if shares:
+        row["formula"] = share_reconciliation.SUBTRACTIONS[leaves[1]["tag"].split(":")[-1]]
+    what, tag = ("Common shares", "us-gaap:" + row["tag"]) if shares else ("Operating income", DERIVED)
+    row["line"] = _line(f"{what} worked out as {row['formula']}", tag, row, filing)
 
 
 def statement_unit(metric: str, currency: str) -> str:
@@ -520,7 +492,6 @@ def extract(data: dict[str, Any], as_of: str, currency: str = "") -> dict[str, A
     retained = {(r["tag"], fact_scope(r)) for r in rows}
     revisions = [r for r in revisions if (r["tag"], fact_scope(r)) in retained]
     _append_zero_preferred_equity(rows, currency)
-    rows += _operating_income(rows)
     part = [r["end"] for r in rows if r["kind"] == "part_year" and r["tag"] in anchors]
     interim = max((end for end in part if end > fy_ends[-1]), default=None)
     prior = next((end for end in part if interim and end < fy_ends[-1] and one_year_apart(end, interim)), None)
@@ -535,61 +506,3 @@ def extract(data: dict[str, Any], as_of: str, currency: str = "") -> dict[str, A
         "interim_end": interim,
         "prior_interim_end": prior,
     }
-
-
-def _operating_income(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Where no operating income is filed, work it out from gross profit and one method's filed operating lines, kept
-    only when it reconciles to pretax income through the filed non-operating lines: the statement's own figure."""
-    by: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
-    for r in rows:
-        if r["kind"] != "instant":
-            by.setdefault((r["start"], r["end"]), {})[r["tag"]] = r
-    out = []
-    for period in by.values():
-        gross = period.get("GrossProfit")
-        pretax = next((period[t] for t in TAGS["pretax_income"] if t in period), None)
-        if not gross or not pretax or "OperatingIncomeLoss" in period:
-            continue
-        unit = 1_000_000 if int(gross["val"]) % 1_000_000 == 0 else 1_000 if int(gross["val"]) % 1_000 == 0 else 1
-        tolerance = max(0.001 * abs(pretax["val"]), 2 * unit)
-        scope = ("issuer", "unit", "accession")
-        period = {tag: r for tag, r in period.items() if all(r.get(k) == gross.get(k) for k in scope)}
-        below = _below_operating(period) if pretax["tag"] in period else []
-        methods, added = FILING_REFERENCE["operating_income_methods"], FILING_REFERENCE["operating_income_additions"]
-        for words in methods:
-            costs = [period[tag] for tag in methods[words] if tag in period]
-            value = gross["val"] - sum(-c["val"] if c["tag"] in added else c["val"] for c in costs)
-            if len(costs) == len(methods[words]) and any(abs(value + b - pretax["val"]) <= tolerance for b in below):
-                break
-        else:
-            continue
-        row = {"tag": DERIVED, "start": gross["start"], "end": gross["end"], "days": gross["days"], "kind": gross["kind"],
-               "issuer":gross.get("issuer",""),"accession":gross.get("accession",""), "val": value, "unit": gross["unit"], "form": "", "filed": "", "derived": words}  # fmt: skip
-        row["derivation_rows"] = [gross, *costs] if "row_id" in gross else []
-        if "row_id" in gross:
-            row["row_id"] = gross["row_id"]
-        row["formula"] = words
-        row["value"], row["scale"] = value_text(value, gross["unit"])
-        row["line"] = _line(f"Operating income, worked out as {words}", DERIVED, row,
-                            "from the rows of this table; it reconciles to income before income taxes")  # fmt: skip
-        out.append(row)
-    return out
-
-
-def _below_operating(period: dict[str, dict[str, Any]]) -> list[float]:
-    """Return the only sums allowed between operating and pretax income: the filed total, or interest with or without
-    filed interest income plus the other non-operating line, either sign. So few candidates make a match meaningful."""
-
-    def signed(tag: str) -> list[float]:
-        """Return both sign conventions for the cited reconciling amount."""
-        row = period.get(tag)
-        return [row["val"], -row["val"]] if row else []
-
-    sums = signed("NonoperatingIncomeExpense")
-    others = signed("OtherNonoperatingIncomeExpense") or [0.0]
-    interest = signed("InterestIncomeExpenseNonoperatingNet")
-    if not interest:
-        income = period.get("InvestmentIncomeInterest", {}).get("val", 0.0)
-        expense = (period.get("InterestExpenseNonoperating") or period.get("InterestExpense", {})).get("val", 0.0)
-        interest = list(dict.fromkeys([income - expense, -expense]))
-    return sums + [i + o for i, o in itertools.product(interest, others)]

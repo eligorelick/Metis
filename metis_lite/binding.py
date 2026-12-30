@@ -8,7 +8,7 @@ from collections import Counter
 from collections.abc import Mapping
 from typing import Any, cast
 
-from . import reader, reader_statements, share_reconciliation
+from . import operating_profit, reader, reader_statements, share_reconciliation
 from . import xbrl_facts as xbrl
 from .figures import MAGNITUDES, METRICS, SCALES, Row, cik, excluded_accessions, filed_shape, fmt
 from .filing_recovery import PRIMARY_TAGS, REPORT_BASES, TABLE_PREFIX
@@ -84,45 +84,12 @@ def _derived_leaves_match(
     return True
 
 
-def _segment_sum(leaves: list[Row], tag: str, currency: str) -> float | None:
-    count = len(leaves) // 2
-    parts, assets = leaves[:count], leaves[count:]
-    if count < 2 or len(assets) != count + 1 or assets[-1].get("dimensions"):
-        return None
-    members: list[tuple[str, str]] = []
-    for i, a in enumerate(leaves):
-        dims = a.get("dimensions", {})
-        if (
-            a["basis"] != "us-gaap:" + (tag if i < count else "Assets")
-            or a["unit"] != currency
-            or a.get("security_class")
-            or not a.get("column")
-            or not isinstance(dims, dict)
-            or not a["passage"].endswith(xbrl.segment_context(a))
-        ):
-            return None
-        if i < 2 * count:
-            if len(dims) != 1 or not all(isinstance(v, str) and v for v in (*dims, *dims.values())):
-                return None
-            members.extend(dims.items())
-    if members[:count] != members[count:] or len(set(members)) != count or len({k for k, _ in members}) != 1:
-        return None
-    if xbrl.assets_reconcile([dict(a, signed=a["value"]) for a in assets]):
-        return sum(a["value"] for a in parts)
-    return None
-
-
 def _evaluate_derivation(
     row: Row, authorities: list[Row], metric: str | None, period_type: str, currency: str, formula: Any
 ) -> float | None:
     first = authorities[0]
     tags = [a["basis"].removeprefix("us-gaap:") for a in authorities]
     vals = [a["value"] for a in authorities]
-    if formula == xbrl.SEGMENT_SUM and period_type == "balance_sheet_date":
-        tag = row.get("definition")
-        if metric and tag in TAGS.get(metric, []):
-            return _segment_sum(authorities, tag, currency)
-        return None
     if metric == "depreciation_amortization" and formula == row.get("definition") == xbrl.DA_SUM:
         if (
             len(tags) == 2
@@ -156,24 +123,18 @@ def _evaluate_derivation(
         if not share_reconciliation.valid_net_authority(row, authorities, tags, formula):
             return None
         return vals[0] - vals[1]
-    if metric == "operating_income":
-        # Recompute the producer's pretax-reconciled subtotal from exactly its typed operating leaves.
-        methods: dict[str, list[str]] = FILING_REFERENCE["operating_income_methods"]
-        if (
-            not isinstance(formula, str)
-            or formula not in methods
-            or period_type == "balance_sheet_date"
-            or row.get("definition") != "derived by code"
-            or tags != ["GrossProfit", *methods[formula]]
-            or any(
-                a["unit"] != currency or a["currency"] != currency or a.get("dimensions") or a.get("security_class")
-                for a in authorities
-            )
-            or [a["metric"] for a in authorities] != ["gross_profit", *methods[formula]]
-        ):
-            return None
-        added = FILING_REFERENCE["operating_income_additions"]
-        return vals[0] - sum(-v if tag in added else v for tag, v in zip(tags[1:], vals[1:], strict=True))
+    if (
+        metric == "operating_income"
+        and isinstance(formula, str)
+        and period_type != "balance_sheet_date"
+        and row.get("definition") == xbrl.DERIVED
+        and f" worked out as {formula} | " in row.get("passage", "")
+        and operating_profit.is_pretax({first["basis"]}, first["passage"].partition(" | ")[0])
+        and all(a["unit"] == a["currency"] == currency for a in authorities)
+        and not any(a.get("dimensions") or a.get("security_class") for a in authorities)
+        and (lines := operating_profit.lines_left_out(formula, authorities)) is not None
+    ):
+        return first["value"] - sum(amount for _, amount in lines)
     return None
 
 
@@ -219,9 +180,8 @@ def derived_authority(row: Row, company: Row | None, sources: SourceIndex | None
         return None
 
     foreign = (company or {}).get("annual_form", "").removesuffix("/A") in xbrl.FOREIGN_ANNUALS
-    if not all(
-        xbrl.filed_statement(a, {}, foreign, sources.values() if sources is not None else None) for a in authorities
-    ):
+    index = sources or {}
+    if not all(xbrl.filed_statement(a, index.get(a["source"], {}), foreign, index.values()) for a in authorities):
         return None
     if not _derived_leaves_match(row, authorities, issuer, cutoff, excluded, sources):
         return None

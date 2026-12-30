@@ -142,7 +142,8 @@ def _requests(source: Row, company: Row, snapshot: Row, years: list[str], latest
     for kind, start, end in windows:
         base, banking = (BALANCE, BANK_BALANCE) if kind == INSTANT else ([*FLOW, DISPOSALS], BANK_FLOW)
         for metric in [*base, *(banking if bank else ())]:
-            if kind != "quarter" or metric not in CASH_FLOW:
+            unprinted = metric == "operating_income" and snapshot.get("operating_profit_printed") is False
+            if not unprinted and (kind != "quarter" or metric not in CASH_FLOW):
                 yield _request(company, metric, currency, kind, start, end)
     reported = {end for kind, _, end in windows if kind == INSTANT}
     cover = {

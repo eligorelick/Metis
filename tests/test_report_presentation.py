@@ -114,6 +114,13 @@ def test_qualitative_factors_explain_their_slots_without_internal_wording() -> N
     assert "</h4><p>The research found too little checked evidence for this grade.</p>" in html
 
 
+def test_the_matter_that_decides_a_letter_stands_right_under_the_grade() -> None:
+    note = "Without this one matter the letter would be B instead of F: A payment."
+    factor = _factor("leadership", "graded", [_slot("controls_audit", 0, "Checked")], notes=[note])
+    html = report_presentation.factor_block(factor, {}, {})
+    assert note in html and html.index(note) < html.index("<h4>")
+
+
 def test_factor_evidence_preserves_zero_and_explains_missing_areas_as_text() -> None:
     slots = [_slot("retention", 0, "Checked"), _slot("pricing", None, "No substantiated economic finding.")]
     slots[1]["inventory_gaps"] = ["Missing renewal data"]

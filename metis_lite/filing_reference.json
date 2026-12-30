@@ -1,5 +1,5 @@
 {
-  "share_fields": {"security_class": "", "share_classes": [], "consolidated_treasury": "", "share_components": [], "segment_components": []},
+  "share_fields": {"security_class": "", "share_classes": [], "consolidated_treasury": "", "share_components": []},
   "bank_sics": [
     "6021",
     "6022",
@@ -351,24 +351,5 @@
     "cross_checks",
     "confidence_blocker",
     "share_split_dates"
-  ],
-  "operating_income_methods": {
-    "gross profit less operating expenses": [
-      "OperatingExpenses"
-    ],
-    "gross profit less selling, general and administrative expense": [
-      "SellingGeneralAndAdministrativeExpense"
-    ],
-    "gross profit less selling, general and administrative expense and research and development expense": [
-      "SellingGeneralAndAdministrativeExpense",
-      "ResearchAndDevelopmentExpense"
-    ],
-    "gross profit plus equity-method income less general and administrative expense": [
-      "IncomeLossFromEquityMethodInvestments",
-      "GeneralAndAdministrativeExpense"
-    ]
-  },
-  "operating_income_additions": [
-    "IncomeLossFromEquityMethodInvestments"
   ]
 }

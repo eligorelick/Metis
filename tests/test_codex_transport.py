@@ -615,7 +615,7 @@ def test_app_resume_after_incomplete_chatgpt_attempt(
         run / "run_settings.json",
         {"report": CODEX_PLAN, "edgar_contact": "Example", "billing": {"codex": "chatgpt"}},
     )
-    run_settings.pin_account(run, identity, "codex")
+    run_settings.pin_account(run, json.dumps([identity, "user:123"], separators=(",", ":")), "codex")
     run_settings.write(
         run / "usage.json",
         [

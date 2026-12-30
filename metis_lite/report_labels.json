@@ -248,6 +248,7 @@
     "carrying_basis": "Cash and securities outside operations add to enterprise value. Borrowings and senior equity claims reduce it. Operating leases remain in operating profit.",
     "date_gap": "The forecast starts with the full fiscal year after {opened}, with net cash of that date, because comparable interim sales and operating profit were unavailable. The time from then to {measured}",
     "calendar": "Projected fiscal year ends use the month and day of the last filed fiscal close, {close}.",
+    "other_line": "The income statement prints no operating profit, and lines that can hold operating costs equal {share:.0f}% of the profit worked out for the {period} to {end}. Such lines are those called only \"other\" and the interest a lending business pays, so a rule withholds the values.",
     "unaligned": "Aligned operating profit and sales are unavailable for the fiscal year ended {end}.",
     "finance_arm": "The company has a large finance arm at {end}. This model cannot value its lending and debt apart from the rest.",
     "restricted_shares": "{restriction}. No filed economic common share count for the valuation was established at {anchor}.",
@@ -272,6 +273,7 @@
     "finished": "The published report is unchanged. Use a new directory for a fresh report.",
     "unfinished": "Run the report again to work out its values and grades by the current rules."
   },
+  "filed_figures_unread": "The company's filed figures could not be read again, because the SEC did not answer or a file is in use. Nothing paid for is lost. Run the report again to resume.",
   "stop_messages": [
     "Research agents failed:",
     "Some claims were not checked.",
@@ -416,7 +418,7 @@
   "valuation_limit": "Scenario values use dated common shares and assumptions measured from the company's filings and dated market data. The equity risk premium is a fixed convention.",
   "range_record": "The cases use three years of history. In a test on past filings of 162 companies, operating profit ended inside the range of three such years 44%, 40% and 37% of the time after one, three and five years, and sales 34%, 38% and 38%. Failed companies are under-represented, so their real record is worse. This tests the growth and margin cases, not the value per share.",
   "filing_limits": {
-    "derived_operating_income": "The income statement prints no operating income line. The report works it out from gross profit and the filed operating lines, which reconcile to income before income taxes.",
+    "derived_operating_income": "The income statement prints no operating income line. The report works it out from income before income taxes by leaving out interest and the other lines that are not operating. The evidence names each line.",
     "tax_signs_fixed": "Income tax shown in brackets was treated as an expense where it reconciles to filed net income."
   },
   "fixed_rows": ["Next results release"],

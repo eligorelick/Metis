@@ -8,7 +8,7 @@ import math
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from functools import partial
 from pathlib import Path
@@ -89,24 +89,7 @@ def require_meter(result: RunResult, record: Callable[[RunResult], None] | None 
 
 _stage_lock = threading.Lock()
 _stopped: dict[Path, str] = {}
-_release: Path | None = None
-
-
-@contextlib.contextmanager
-def release_session(run_dir: Path, *, account: str | None = None) -> Iterator[None]:
-    """Bind the release launcher's approved account and directory before any report stage."""
-    global _release
-    if _release is not None:
-        raise RuntimeError("A release validation session is already active.")
-    directory = run_dir.resolve()
-    if account is not None:
-        run_settings.pin_account(directory, account)
-    _release = directory
-    try:
-        yield
-    finally:
-        _release = None
-        _stopped.pop(directory, None)
+release_run: Path | None = None  # the one report that tools/release_validation.py has open
 
 
 def require_history(run_dir: Path, *, resume: bool = False) -> list[dict[str, Any]]:
@@ -329,7 +312,7 @@ def run_stage(run_dir: Path, stage: str, name: str, **kwargs: Any) -> RunResult:
     directory = run_dir.resolve()
     saved = run_settings.snapshot(directory) or {}
     marked = saved.get("validation_policy") == run_settings.VALIDATION_POLICY
-    if (_release is not None or marked) and (_release != directory or not marked):
+    if (release_run is not None or marked) and (release_run != directory or not marked):
         raise RuntimeError("Start this validation report with the release launcher.")
     with _stage_lock:
         if directory in _stopped:

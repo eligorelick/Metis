@@ -299,6 +299,7 @@ def factor_block(factor: Factor, sources: dict[str, Row], ev: dict[str, Row]) ->
     if value:
         result.append(f"<p>{cite(details['calculation_ids'], esc(plain_measure(details)), ev)}</p>")
     if details.get("slots"):
+        result.append(items(details.get("notes", [])))
         for slot in details["slots"]:
             result.append(f"<h4>{esc(SLOT_NAMES[slot['id']])}</h4>")
             reason = slot["reason"].replace(scorecard_evidence.WORST_ANCHOR, "Scored on the weakest finding below.")

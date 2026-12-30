@@ -6,7 +6,7 @@ from collections import defaultdict
 from operator import itemgetter
 from typing import cast
 
-from . import figures, scorecard_inputs
+from . import figures, operating_profit, scorecard_inputs
 from .figures import METRICS, TRAILING_FORMULA, BridgeTotal, Calc, Row, _scope, _series, one_year_apart, trailing
 from .input_confidence import SUPERSEDED, standard_balance
 from .reference_data import FILING_REFERENCE, REPORT_LABELS
@@ -496,8 +496,15 @@ def rival_calcs(figs: list[Row], bank: bool = False) -> list[Calc]:
             out.append(Calc(f"rival_{t}_revenue_growth_{cur}", label,
                             (rev[cur]["value"] / rev[prev]["value"] - 1) * 100, "percent",
                             "revenue this year / revenue prior year - 1", ids[cur] + ids[prev]))  # fmt: skip
-        if cur in op and rev[cur]["value"] and op[cur].get("currency", "USD") == rev[cur].get("currency", "USD"):
+        profit = op.get(cur)
+        settled = profit and abs(operating_profit.unexplained(profit)) <= abs(profit["value"]) / 10  # as for the values
+        if (
+            profit
+            and settled
+            and rev[cur]["value"]
+            and profit.get("currency", "USD") == rev[cur].get("currency", "USD")
+        ):
             out.append(Calc(f"rival_{t}_{kind}_margin_{cur}", f"{t} {kind} margin, year to {cur}",
-                            op[cur]["value"] / rev[cur]["value"] * 100, "percent", f"{kind} income / revenue",
-                            [op[cur]["id"], *ids[cur]]))  # fmt: skip
+                            profit["value"] / rev[cur]["value"] * 100, "percent", f"{kind} income / revenue",
+                            [profit["id"], *ids[cur]]))  # fmt: skip
     return out

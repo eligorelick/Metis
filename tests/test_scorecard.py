@@ -835,7 +835,7 @@ def test_pipeline_start_carries_evidence_from_custom_run_to_default_sibling(tmp_
 
     def stage(run, day, annual_date, adverse):
         (run / "sources").mkdir(parents=True)
-        company = {**COMPANY, "as_of": day, "name": "Fixture", "history": True, "structured": True}
+        company = {**COMPANY, "as_of": day, "name": "Fixture", "history": True, "statement_method": structured.METHOD}
         verify.write_json(run / "company.json", company)
         sources = {
             f"_item-{key}.txt": source(f"_item-{key}.txt", "Annual filing.", annual_date) for key in (8, 9, "9A")
@@ -2844,6 +2844,47 @@ def test_a_family_is_graded_on_two_areas_or_on_one_adverse_area():
     assert families(retention=100) == {"moat": None, "leadership": None}
     assert families(retention=100, pricing=50)["moat"] == 75
     assert families(controls_audit=0)["leadership"] == 0  # a material weakness alone still counts
+
+
+def _leadership(found, unresolved=(), quotes=None):
+    """Grade leadership from (area, stance, event) findings. The areas named in `unresolved` have unread passages."""
+    qual = {}
+    for slot in scorecard_evidence.SLOTS:
+        rows = [{"id": f"{event}-{n}", "fingerprint": f"{event}-{n}", "event": event, "stance": stance,
+                 "passage": f"Quote {n} on {event}.", "reason": f"What the filing says about {event}."}
+                for n, (area, stance, event) in enumerate(found) if area == slot]  # fmt: skip
+        rows = [{**row, "passage": (quotes or {}).get(row["event"], row["passage"])} for row in rows]
+        gaps = ["passage"] if slot in unresolved else []
+        qual[slot] = {"id": slot, "weight": 5, "findings": rows, "unresolved_hits": gaps, "inventory_gaps": [],
+                      **scorecard_evidence.assess(rows, [], " ".join(gaps))}  # fmt: skip
+    return {f["id"]: f for f in scorecard._qualitative_families(qual)}["leadership"]
+
+
+def test_the_leadership_grade_names_the_one_matter_that_decides_its_letter():
+    # Amazon, December 2026: two fines and one payment to a company of its chair. Without the payment the letter rises.
+    fines = [("controls_audit", "adverse", "luxembourg fine"), ("controls_audit", "adverse", "italian fine")]
+    payment = ("rights_related", "adverse", "payment to a related company")
+    others = [("rights_related", "favorable", "stock pay"), ("delivery", "favorable", "met its plan")]
+    grade = _leadership([*fines, payment, *others])
+    assert grade["grade"]["letter"] == "F"
+    assert grade["notes"] == [scorecard.NOTES["one_matter"].format(
+        other="B", letter="F", finding="What the filing says about payment to a related company.")]  # fmt: skip
+    # A matter quoted twice, in two areas, is one matter, and a favorable reading of it goes with it.
+    weakness = [(area, "adverse", "weakness") for area in ("controls_audit", "rights_related")]
+    [note] = _leadership([*weakness, ("controls_audit", "favorable", "weakness"), *others])["notes"]
+    assert "about weakness" in note
+    # An earlier report quoted more of the same passage and gave the event another name.
+    renamed = ("rights_related", "adverse", "payments of the year")
+    quotes = {payment[2]: "$1.8 billion was paid.", renamed[2]: "It does business there. $1.8 billion  was paid."}
+    [note] = _leadership([*fines, payment, renamed, *others], quotes=quotes)["notes"]
+    assert "payment to a related company" in note
+    assert _leadership([*fines, payment, renamed, *others])["notes"] == []  # two matters, and neither decides alone
+    assert _leadership(others)["notes"] == []  # nothing counts against it
+    assert _leadership([*fines, *others])["notes"] == []  # neither fine decides alone
+    assert _leadership([payment])["notes"] == []  # without it there would be too little left to grade
+    # Unread passages could hold another adverse finding, so the area would be ungraded, not favorable.
+    [note] = _leadership([payment, *others, ("controls_audit", "mixed", "x")], ["rights_related"])["notes"]
+    assert "would be B" in note
 
 
 def test_a_readers_confirming_row_shares_the_filed_rows_basis_and_must_agree_in_amount():

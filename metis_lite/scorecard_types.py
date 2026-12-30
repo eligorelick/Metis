@@ -82,6 +82,7 @@ class QualitativeFamily(WeightedScore, Rationale):
 
     id: str
     label: str
+    notes: list[str]
     grade: Grade
     slots: list[QualitativeSlot]
 

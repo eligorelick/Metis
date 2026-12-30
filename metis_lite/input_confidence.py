@@ -194,6 +194,10 @@ def _reconcile_sources(rows: list[Row]) -> None:
         if row.get("confidence_blocker"):
             continue
         key = (*_scope(row), _authority(row).get("accession"), row["metric"], row["value"])
+        if row["metric"] == "operating_income" and row.get(
+            "derivation"
+        ):  # worked out from the statement of these sales
+            key = next((k for k in scopes if k[:-2] == key[:-2] and k[-2] == "revenue"), key)
         if key in scopes:
             row.setdefault("scope", scopes[key])
         groups[comparison_key(row)].append(row)
@@ -485,7 +489,6 @@ def _recheck_filed_scale(row: Row, structured: Row) -> None:
         and f.get("accession") == a["accession"]
         and f.get("filed") == a["filed"]
         and not f.get("share_components")
-        and not f.get("segment_components")
         and financial.cik(f["issuer"]) == financial.cik(a["cik"])
         and f["tag"].removeprefix("us-gaap:") == row["basis"].removeprefix("us-gaap:")
         and all(f.get(k, "") == a.get(k, "") for k in ("unit", "start", "end", "security_class"))

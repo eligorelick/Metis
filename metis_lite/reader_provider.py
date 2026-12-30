@@ -278,7 +278,7 @@ def _generate(run: Path, state: Path, batch: _Batch, role: str) -> dict[str, Any
         nonlocal account
         if provider == "codex":
             run_settings.pin_account(run, identity, "codex")
-            identity = _digest(run_settings.account_key(run, identity, "codex"))
+            identity = _digest(identity)
         if not _ACCOUNT_DIGEST.fullmatch(identity):
             raise SubscriptionStop("The subscription account was not verified.")
         _pin(state.parent, provider, identity, fresh=True)

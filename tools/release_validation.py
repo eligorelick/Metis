@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
 import shutil
 import sys
+from collections.abc import Iterator
 from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -216,6 +218,22 @@ def _pin(
     return directory
 
 
+@contextlib.contextmanager
+def session(run_dir: Path, *, account: str | None = None) -> Iterator[None]:
+    """Bind the approved account and directory before any report stage. The app refuses every other stage meanwhile."""
+    if agents.release_run is not None:
+        raise RuntimeError("A release validation session is already active.")
+    directory = run_dir.resolve()
+    if account is not None:
+        run_settings.pin_account(directory, account)
+    agents.release_run = directory
+    try:
+        yield
+    finally:
+        agents.release_run = None
+        agents._stopped.pop(directory, None)
+
+
 def _execute(
     tickers: dict[str, str],
     slot: str,
@@ -256,7 +274,7 @@ def _execute(
         try:
             if pipeline.publication(directory)[0] in ("verified", "partial"):
                 return publication.print_acceptance(directory)
-            with agents.release_session(directory, account=account):
+            with session(directory, account=account):
                 pipeline.run_held(tickers[slot], directory)
             if pipeline.publication(directory)[0] not in ("verified", "partial", "failed"):
                 return 1

@@ -126,7 +126,7 @@ def test_release_stages_are_pinned_and_log_only_nonsecret_observations(validatio
     monkeypatch.setenv("ANTHROPIC_API_KEY", SECRET)
     with pytest.raises(RuntimeError, match="release launcher"):
         _stage(directory)
-    with agents.release_session(directory):
+    with release_validation.session(directory):
         rows = [_stage(directory, stage, stage).to_json() for stage in run_settings.STAGES]
         with pytest.raises(RuntimeError, match="release launcher"):
             _stage(tmp_path / "unrelated")
@@ -166,7 +166,7 @@ def test_failure_blocks_all_queued_batches(validation, tmp_path, monkeypatch, ke
     _, trace = validation
     directory = _pin(tmp_path) if release else tmp_path
     monkeypatch.setenv(key, value)
-    session = agents.release_session(directory) if release else nullcontext()
+    session = release_validation.session(directory) if release else nullcontext()
     with session, ThreadPoolExecutor(max_workers=4) as pool:
         futures = [pool.submit(_stage, directory, "research", f"batch-{n}") for n in range(4)]
         failures = []
@@ -266,7 +266,7 @@ def test_unknown_meter_does_not_block_verified_subscription_stages(validation, t
     monkeypatch.setenv("METIS_FAKE_RATE", '{"status":"rejected"}')
     monkeypatch.setenv("METIS_FAKE_NO_METER", "claude")
     monkeypatch.setenv("METIS_FAKE_NO_COST", "claude")
-    with agents.release_session(directory):
+    with release_validation.session(directory):
         monkeypatch.setenv("METIS_FAKE_EXIT", "claude")
         first = _stage(directory)
         assert not first.ok and "code 7" in first.error
@@ -282,7 +282,7 @@ def test_unknown_meter_does_not_block_verified_subscription_stages(validation, t
 def test_matching_new_local_account_still_changes_session_identity(validation, tmp_path, monkeypatch):
     home, trace = validation
     directory = _pin(tmp_path)
-    with agents.release_session(directory):
+    with release_validation.session(directory):
         assert _stage(directory).ok
         other = "replacement@example.test"
         monkeypatch.setenv("METIS_FAKE_ACCOUNT_EMAIL", other)
