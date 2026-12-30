@@ -592,12 +592,12 @@ def _assess_slot(
 
 def last_told(findings: list[Row], ended: Container[str]) -> list[Row]:
     """Keep the latest finding, by its filing and then by the last year it names, with those still in force first."""
-
-    def told(row: Row) -> tuple[bool, str, str]:
+    order = []
+    for place, row in enumerate(findings):
         years = re.findall(r"\b(?:19|20)\d\d\b", f"{row['reason']} {row['passage']}")
-        return row["id"] not in ended, row["filed"], max((y for y in years if y <= row["filed"]), default="")
-
-    return sorted(findings, key=told)[-1:]
+        named = max((year for year in years if year <= row["filed"]), default="")
+        order.append((row["id"] not in ended, row["filed"], named, place))
+    return [findings[max(order)[-1]]] if order else []
 
 
 def qualitative(
