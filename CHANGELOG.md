@@ -6,6 +6,7 @@
 
 - Companies whose income statement prints no operating profit, such as Pfizer, Eli Lilly and Nucor, now get one, worked out line by line from the statement. Their profitability, business and valuation letters no longer stay blank for that reason. Lines that can hold operating costs, such as one called only “other”, can still withhold them, and the report says so.
 - Segment profit no longer stands in for a company's operating profit. Disney's profitability had been graded on it, a B at 18.4% of sales instead of a C at 12.6%.
+- Lease and sales-commission payments no longer count as new capital when operating profit already bears their cost. Values had been too low for companies such as Salesforce and ADP.
 - When one matter decides the leadership letter, the report names it and gives the letter without it.
 - A rival's operating margin is left out of the table when it rests on lines that can hold operating costs.
 - A report left unfinished on an earlier version reads the company's filed figures again under the current rules. It keeps the filing readers' answers that still apply.

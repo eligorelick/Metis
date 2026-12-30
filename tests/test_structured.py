@@ -277,6 +277,24 @@ def test_a_companys_own_line_takes_the_direction_its_statement_prints(tmp_path):
     assert -sum(effects) == 176e6
 
 
+@pytest.mark.parametrize(
+    "tag", ["OperatingLeaseRightOfUseAssetAmortizationExpense", "CapitalizedContractCostAmortization"]
+)
+def test_a_payment_already_charged_to_profit_is_no_new_capital(tmp_path, tag):
+    """Operating profit already bears the year's lease or commission cost, so only a payment above it is new capital."""
+    changes = (cash_cell("Lease and contract payments", "IncreaseDecreaseInOtherOperatingAssets", 500, outflow=True)
+               + cash_cell("Inventories", "IncreaseDecreaseInInventories", 30, outflow=True))  # fmt: skip
+    cost = cash_cell("Cost already charged", tag, 480)
+    for folder, lines, notes, expected in (("statement", cost, "", 50e6), ("note", "", cost, 530e6)):
+        (tmp_path / folder).mkdir()
+        items, sources = cash_statement(tmp_path / folder, lines, changes=changes, notes=notes)
+        rows = [r for r in items if r["metric"] == "operating_capital_change"]
+        bound = binding.authorities(rows, sources, {"cik": 1, "as_of": "2026-03-01"})
+        assert len(bound) == len(rows) == rows[0]["components"]
+        effects = [scenario_drivers._capital_effect({**r, "value": bound[r["id"]]["value"]}) for r in rows]
+        assert -sum(effects) == expected
+
+
 @pytest.mark.parametrize("case", ["standard-wrong-sign", "unknown", "note-only", "missing-tag"])
 def test_an_extension_cannot_fill_an_unverified_cash_flow_line(tmp_path, case):
     first = cash_cell("Receivables", "IncreaseDecreaseInAccountsReceivable", 749, outflow=True)

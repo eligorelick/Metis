@@ -88,7 +88,7 @@ def download(
     return len(data["rows"])
 
 
-METHOD = "2"  # raise it when saved rows would be read by other rules than today's
+METHOD = "3"  # raise it when saved rows would be read by other rules than today's
 ROW_KIND = {"fiscal_year": "fiscal_year", "balance_sheet_date": "instant"}
 
 
@@ -121,13 +121,14 @@ class _Rows:
         return [r for tag in tags for r in self.by.get((tag, kind, end), [])]
 
     def changes(self, metric: str, cash: Row) -> list[Row]:
-        """Collect nonzero changes from the same filed operating cash flow column."""
-        inline = "cash_flow" in cash
+        """Collect nonzero changes, or the costs printed above them, from the same operating cash flow column."""
+        inline, above = "cash_flow" in cash, metric == "operating_capital_cost"
         keys = ("accession", "start", "unit") + (("cash_flow", "column") if inline else ())
         return [
             r for r in self.all(metric, cash["kind"], cash["end"])
             if r["val"] and all(r.get(k) == cash.get(k) for k in keys)
-            and (r.get("cash_label") and cash.get("column") if inline else r["tag"] not in self.extensions)
+            and (bool(r.get("cash_label")) != above and cash.get("column") if inline
+                 else not above and r["tag"] not in self.extensions)
         ]  # fmt: skip
 
     def one(self, tags: list[str], period_type: str, end: str, like: int = 0) -> Row | None:
@@ -242,6 +243,7 @@ def _operating_capital_rows(run_dir: Path, rows: _Rows, periods: list[tuple[str,
             if not any(sorted([*effects, extra]) == _changes(block, cash["val"], labels) for block in blocks):
                 continue
             group += other
+        group += rows.changes("operating_capital_cost", cash)
         selected.extend((metric, kind, {**f, "components": len(group)}) for f in group)
     return selected
 
