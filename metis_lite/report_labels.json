@@ -443,7 +443,7 @@
     "other_dollar": "\\b(?:aud?|cad?|hkd?|nzd?|sgd?|twd|ntd?|mxn|clp|cop|ars|brl|c|(?:australi|canadi|mexic)an|hong kong|new zealand|singapore|taiwan)(?: dollars?)? ?\\0|\\0 ?\\(?(?:(?:(?:australi|canadi|mexic)an|hong kong|new zealand|singapore|taiwan) (?:dollar|peso)s?|aud|cad|hkd|nzd|sgd|twd|mxn)\\b",
     "amount": "((?:\\b[A-Z]{1,3}(?=\\$))?[$\\u20ac\\u00a3]\\s?|\\b(?:USD|EUR|GBP|CHF|CNY|RMB|JPY|INR|KRW|DKK|SEK|NOK|CAD|AUD|HKD|TWD|SGD|BRL|MXN|ILS)\\s?(?=\\d))(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?:\\s*(thousand|million|billion|trillion)s?)?\\b|(?<![\\w.$,])(?P<count>\\d{1,3}(?:,\\d{3})+)\\s*thousand\\b",
     "body_number": "(?<![\\w.+-])(?P<dollar>-?\\$)?(?P<number>-?\\d(?:[\\d,]*\\d)?(?:\\.\\d+)?(?:e[+-]?\\d+)?)(?P<unit>%| (?:USD(?:/shares?)?|shares)(?![\\w/])|(?(dollar)(?![.,]?\\d)|(?!)))",
-    "units_note": "(?i)\\s*\\([^()]*\\bin (?:thousands|millions|billions)\\b[^()]*\\)",
+    "units_note": "(?i)\\s*\\((?:(?:(?:U\\.?S\\.? )?dollars|amounts) )?in (?:thousands|millions|billions)(?: of (?:U\\.?S\\.? )?dollars)?(?:,? except[^()]*)?\\)",
     "scaled": "illion|thousand|%",
     "quantity": "\\(?[+−-]?(?:[A-Z]{3} )?[$€£¥]?\\d[\\d,.]*(?: ?[%x×kKmMbBtT]| (?:thousand|million|billion|trillion|bps|percentage points|shares))?\\)?"
   },

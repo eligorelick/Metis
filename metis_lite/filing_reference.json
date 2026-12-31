@@ -150,6 +150,7 @@
     "20-F depositary": "depositary|\\bADSs?\\b",
     "registered": "(?s)pursuant to Section\\s*12\\(b\\)(.*?Section\\s*12\\(g\\)(?:.{0,9000}?not for trading.{0,300})?)"
   },
+  "own_forms": ["10-K", "10-K405", "10-KT", "10-Q", "10-QT", "8-K", "20-F", "40-F", "6-K", "DEF 14A", "DEFA14A", "DEFM14A", "DEFR14A", "ARS", "NT 10-K", "NT 10-Q", "S-1"],
   "form_titles": {
     "10-K": "Annual report (10-K)",
     "10-Q": "Quarterly report (10-Q)",

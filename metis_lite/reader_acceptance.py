@@ -155,10 +155,9 @@ def balance_zero(request: Row, sections: list[str], tags: Sequence[Amount]) -> R
         caption = _ACCRUED
     elif metric == "long_term_debt":
         caption = r"other (?:non.current|long.term) liabilities"
-    embedded = (
-        rf"(?:(?:{term})[^.\n]{{0,100}}? {_INCLUDES}|\binclude [^.\n]{{0,60}}?(?:{term}) in (?:the |our )?)"
-        rf"(?:prepaid expenses and )?(?:{caption})\b"
-    )
+    embedded = rf"(?:{term})[^.\n]{{0,100}}? {_INCLUDES}(?:prepaid expenses and )?(?:{caption})\b"
+    if metric == "short_term_investments":
+        embedded += rf"|(?<!not )\binclude [^.\n]{{0,60}}?(?:{term}) in (?:prepaid expenses and )?(?:{caption})\b"
     gloss = r"debt (?:discounts|issuance costs)\b|no (?:outstanding )?(?:borrowings|debt)\b[^.\n]*"
     disclosure = re.sub(rf"\b(?:{gloss})", "", "\n".join(sections), flags=re.I)
     if not tags and re.search(embedded, disclosure, re.I):

@@ -261,6 +261,23 @@ def test_a_heading_in_millions_goes_when_the_amounts_name_their_own_scale(amount
     assert f"<h3>{title}</h3>" in report._narrative_table(shares)
 
 
+@pytest.mark.parametrize("note", ["(in millions, as of June 30, 2026)", "(in millions, constant currency)"])
+def test_a_note_that_says_more_than_the_scale_stays(note) -> None:
+    rows = [{"cells": [cell("Debt"), cell("$14.781 billion", "w")]}]
+    page = report._narrative_table({"title": f"Debt {note}", "columns": ["Line", f"Amount {note}"], "rows": rows})
+    assert page.count(note) == 2
+
+
+def test_the_first_column_follows_the_amounts_beside_it() -> None:
+    def table(name: str, amount: str) -> str:
+        rows = [{"cells": [cell(name), cell(amount, "w")]}]
+        return report._narrative_table({"title": "Sales (in millions)", "columns": ["(in millions)", "2025"], "rows": rows})  # fmt: skip
+
+    assert "in millions" not in table("U.S.", "$14.781 billion")
+    assert table("U.S.", "$14,781").count("(in millions)") == 2
+    assert table("$14,781", "12%").count("(in millions)") == 2  # the only sign of what the first amount means
+
+
 @pytest.mark.parametrize("note", ["(in millions of US dollars)", "(dollars in millions, except per share)"])
 def test_a_longer_note_on_the_scale_goes_too(note) -> None:
     rows = [{"cells": [cell("U.S."), cell("$14.781 billion", "w")]}]

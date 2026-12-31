@@ -196,7 +196,6 @@ def filing_cover(head: str) -> str:
 def collect(run_dir: Path, unrepaired: Collection[str] = ()) -> list[dict[str, Any]]:
     """Collect claims from saved agent outputs with unique identifiers, leaving the given ones as first written."""
     items: list[dict[str, Any]] = []
-    firsts: list[dict[str, Any]] = []  # true statements that a repair replaced
     seen: set[str] = set()
     repairs: dict[str, dict[str, Any] | None] = {}  # the agent's one repair of a claim the checker rejected
     true_before: set[str] = set()  # repaired because only the scorecard label was refused
@@ -221,20 +220,21 @@ def collect(run_dir: Path, unrepaired: Collection[str] = ()) -> list[dict[str, A
                 cid = f"{first}~{copies}"
             seen.add(cid)
             it = {**claim, "id": cid, "agent": agent, "type": "claim"}
+            replaced: list[dict[str, Any]] = []  # a true statement stays beside an answer from another passage
             if fix := repairs.get(cid):
-                if cid in true_before and normalize(fix["passage"]) != normalize(claim["passage"]):  # both are true
-                    kept = {**it, "id": f"{cid}~first", "label_refused": it["question"], "question": ""}
-                    firsts.append({**kept, "repaired": True})
+                if cid in true_before and normalize(fix["passage"]) != normalize(claim["passage"]):
+                    refused = {"label_refused": it["question"], "question": "", "repaired": True}
+                    replaced = [{**it, **refused, "id": f"{cid}~first"}]
                 it.update((k, fix[k]) for k in ("text", "source", "passage", "context") if k in fix)
                 it["repaired"] = True
             elif cid in repairs:
                 it["withdrawn"] = True
             if cid in true_before:
                 it["true_before"] = True
-            items.append(it)
+            items += [it, *replaced]
     rivals = json.loads(path.read_bytes()) if (path := run_dir / "rivals.json").exists() else []
     named = {n["claim"] for r in rivals for n in r.get("named", [r])}
-    return sorted(items + firsts, key=lambda it: it["id"] not in named)  # they have the first call on a page's words
+    return sorted(items, key=lambda it: it["id"] not in named)  # they have the first call on a page's words
 
 
 def capped(src: Mapping[str, Any]) -> bool:

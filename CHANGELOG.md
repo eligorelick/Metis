@@ -7,7 +7,7 @@
 - A finding quoted from one of the company's own filings that a research agent opened itself now counts in the grades, by the date it was filed. Before, it was dropped. Eli Lilly's own notice that it had missed its sales forecast was lost this way, so the part of its leadership grade about commitments rested on the good news alone.
 - A stated target missed by less than 5% now counts as a mixed finding and not as a failure. Eli Lilly's sales for 2024 came in about 3% below its forecast, and that alone would have made its leadership grade an F.
 - Whether a company met a stated plan is judged only from findings that the checker accepted for that purpose. Code used to pair a spending plan with its result by itself, which worked for the wording of one company, Costco, and could count a finding that the checker had refused.
-- When the checker finds a statement true and refuses only its grade label, the statement stays in the report even if the agent answers with another passage. Eli Lilly's report said that CVS had dropped Zepbound and not that CVS had announced its return.
+- When the checker finds a statement true and refuses only its grade label, the statement stays beside the agent's answer from another passage, as long as the 40 words allowed from its page cover both. Before, the answer always replaced it.
 - A named rival no longer leaves the comparison because other quotations had used up the words allowed from its page. If that still happens, the report gives this reason instead of saying that the claim failed its checks.
 - An agent that is asked to shorten a quotation is told how many words its page has left.
 - Short-term investments are no longer read as zero when only a note to the balance sheet still shows them.

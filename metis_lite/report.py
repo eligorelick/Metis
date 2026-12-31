@@ -469,9 +469,10 @@ def _narrative_table(table: Row) -> str:
     values = [{cell["text"].strip() for cell in col} - {"", MISSING, "-", "—", "N/A"} for col in columns]
     numeric = {i for i, v in enumerate(values) if i and v and all(quantity.fullmatch(x) for x in v)}
     whole = {i for i in numeric if all(map(scaled.search, values[i]))}
-    names = [units.sub("", col) if i in whole else col for i, col in enumerate(table["columns"])]
-    bare = any(re.search(r"\d", x) for i, v in enumerate(values) if i and i not in whole for x in v)
-    title = units.sub("", table["title"]) if whole and not bare else table["title"]
+    bare = any(re.search(r"\d" if i else r"\$\s*\d", x) for i, v in enumerate(values) if i not in whole for x in v)
+    clean = whole and not bare  # no amount in the table needs the note
+    names = [units.sub("", col) if clean or i in whole else col for i, col in enumerate(table["columns"])]
+    title = units.sub("", table["title"]) if clean else table["title"]
     head = "".join(f"<th class='{'n' if i in numeric else ''}'>{esc(name)}</th>" for i, name in enumerate(names))
     rows = "".join("<tr>" + "".join(_text_cell(cell, narrative=True, numeric=i in numeric, row_label=i == 0)
                    for i, cell in enumerate(r["cells"])) + "</tr>" for r in table["rows"])  # fmt: skip

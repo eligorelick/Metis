@@ -278,9 +278,11 @@ def test_the_repaired_finding_goes_before_its_first_statement(tmp_path):
     (run / "agents/repairs").mkdir()
     saved = dict(asked=["s1"], true_statements=["s1"], claims=[fix], withdrawn=[])
     (run / "agents/repairs/business.json").write_text(json.dumps(saved))
+    research(run, "leadership", ("c1", FACT, source, FACT))
     items, sources = verify.collect(run), verify.load_sources(run)
-    verify.code_check(items, sources, run)
-    states = {item["id"]: (item["status"], item["question"], item.get("label_refused", "")) for item in items}
+    assert [item["id"] for item in items] == ["business.s1", "business.s1~first", "leadership.c1"]
+    verify.code_check(items[:2], sources, run)
+    states = {item["id"]: (item["status"], item["question"], item.get("label_refused", "")) for item in items[:2]}
     assert states == {"business.s1": ("passage ok", LABEL, ""), "business.s1~first": ("dropped", "", LABEL)}
 
 

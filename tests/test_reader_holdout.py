@@ -138,6 +138,13 @@ Total liabilities and stockholders' equity | 120 | 118
             "We include restricted cash and short-term investments in Prepaid expenses and other current assets in the statement.",
             False,
         ),
+        (
+            "short_term_investments",
+            "Short-term investments are included in prepaid expenses and other current assets.",
+            False,
+        ),
+        ("short_term_investments", "We do not include short-term investments in other current assets.", True),
+        ("current_borrowings", "We include accrued interest on our debt in accrued expenses.", True),
         # LLY 0000059478-26-000013 L385: only the note still shows them, under a line with the date.
         ("short_term_investments", "[table]\nDecember 31, 2022\nShort-term investments | $ 105\n[/table]", False),
         (
