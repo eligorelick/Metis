@@ -50,9 +50,9 @@ def sections(content: str, bank: bool) -> list[str]:
             table_start = index if line == "[table]" else None
             continue
         cells = [cell.strip() for cell in line.split("|") if cell.strip()]
-        if len(cells) != 1 or len(title := cells[0]) > 145 or title.endswith("."):
+        statement = _STATEMENT.match(title := cells[0]) if len(cells) == 1 else None
+        if len(cells) != 1 or len(title) > (200 if statement else 145) or title.endswith("."):
             continue
-        statement = _STATEMENT.match(title)
         if table_start is not None:
             if statement and table_start >= boundaries[-1][0]:
                 boundaries.append((table_start, True, True))

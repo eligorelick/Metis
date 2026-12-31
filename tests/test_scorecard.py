@@ -2010,7 +2010,7 @@ def test_utility_method_boundary_preserves_other_scores(tmp_path, ticker, sic):
     assert evidence["report:scenarios"]["text"] == valuation["research_only"]
     assert not valuation["scenarios"]
     result = build(company, rows, [], valuation=valuation, market_history=weekly_prices(company))
-    assert "Valuation not supported" in result["market"]["valuation"]["reason"]
+    assert "does not value" in result["market"]["valuation"]["reason"]
     assert result["market"]["valuation"]["letter"] is None
     assert result["market"]["technicals"]["letter"]
     assert factors(result)["profitability"]["value"] == 12

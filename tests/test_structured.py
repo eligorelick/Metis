@@ -640,3 +640,75 @@ def test_adobe_quarter_cannot_replace_nine_months_ending_on_same_day(run: Path) 
     assert items[0]["incompatible"]
     replacement = filing_figures.trailing(pipeline.own_figures(items), "revenue")
     assert replacement and replacement["value"] == (1200 + 960 - 880) * M
+
+
+FOREIGN = {"cik": 1, "as_of": "2026-06-01", "annual_form": "20-F"}
+
+
+def foreign_figures(run: Path, tags: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    snapshot = xbrl_facts.extract({"cik": 1, "facts": {"ifrs-full": facts(tags, "TWD")}}, FOREIGN["as_of"], "TWD")
+    source = run / xbrl_facts.SOURCE_ID
+    source.parent.mkdir(parents=True)
+    source.write_text(structured.render("Example", snapshot, FOREIGN["as_of"]), encoding="utf-8")
+    (run / "structured.json").write_text(json.dumps(snapshot), encoding="utf-8")
+    items: list[dict[str, Any]] = []
+    structured.apply(run, items, bank=False)
+    return items
+
+
+def test_growth_is_measured_when_a_foreign_company_drops_one_of_its_two_revenue_tags(tmp_path):
+    # TSMC tagged its revenue twice until its report for 2024 and once in the next, so its growth for 2025 stayed blank.
+    from metis_lite import contexts, financial_history, pipeline
+
+    def filed(n: int, val: float, last: int) -> dict[str, Any]:
+        more = dict(filed=f"{last + 1}-04-16", form="20-F")
+        return dict(year(n, val, **more), accn=f"0000000001-{last - 1999}-000001")
+
+    both = [filed(2023, 80, 2024), filed(2024, 100, 2024)]
+    tags = {
+        "Revenue": both,
+        "RevenueFromContractsWithCustomers": [*both, filed(2024, 100, 2025), filed(2025, 130, 2025)],
+    }
+    items = pipeline._assess_figures(tmp_path, FOREIGN, foreign_figures(tmp_path, tags))
+    calcs = contexts.checked(financial_history.history(items, False), items, [])
+    growth = {c.id: c.value for c in calcs if c.id.startswith("revenue_growth")}
+    assert growth == {"revenue_growth_2024-12-31": 25.0, "revenue_growth_2025-12-31": pytest.approx(30)}
+
+
+def test_a_foreign_companys_dividends_buybacks_and_share_based_pay_are_read(tmp_path):
+    def filed(n: int, val: float) -> dict[str, Any]:
+        return dict(year(n, val, filed="2026-04-16", form="20-F"), accn="0000000001-26-000001")
+
+    owners = "DividendsPaidToEquityHoldersOfParentClassifiedAsFinancingActivities"
+    tags = {
+        "Revenue": [filed(2024, 900), filed(2025, 1000)],
+        "DividendsPaidClassifiedAsFinancingActivities": [filed(2024, 30), filed(2025, 42)],
+        owners: [filed(2025, 40)],  # the part of all dividends that went to the company's own shareholders
+        "PaymentsToAcquireOrRedeemEntitysShares": [filed(2025, 15)],
+        "AdjustmentsForSharebasedPayments": [filed(2025, 7)],
+    }
+    items = foreign_figures(tmp_path, tags)
+    read = {(i["metric"], i["period_end"][:4]): i["value"] for i in items if i["metric"] != "revenue"}
+    assert read == {
+        ("dividends_paid", "2024"): "30",
+        ("dividends_paid", "2025"): "40",
+        ("share_repurchases", "2025"): "15",
+        ("stock_based_compensation", "2025"): "7",
+    }
+
+
+def test_every_year_shown_has_its_balance_sheet_amounts(tmp_path):
+    # Eli Lilly's and Amazon's oldest year stayed blank although the SEC feed holds the amounts.
+    ends = [f"{n}-12-31" for n in range(2022, 2026)]
+    tags = {"Revenues": [year(n, 1000 * M) for n in range(2022, 2026)]}
+    for n, tag in enumerate(("Assets", "CashAndCashEquivalentsAtCarryingValue", "LongTermDebtNoncurrent"), 1):
+        tags[tag] = [fact(end, n * 100 * M) for end in ends]
+    snapshot = xbrl_facts.extract({"cik": 1, "facts": {"us-gaap": facts(tags)}}, "2026-03-01")
+    source = tmp_path / xbrl_facts.SOURCE_ID
+    source.parent.mkdir(parents=True)
+    source.write_text(structured.render("Example", snapshot, "2026-03-01"), encoding="utf-8")
+    (tmp_path / "structured.json").write_text(json.dumps(snapshot), encoding="utf-8")
+    items: list[dict[str, Any]] = []
+    structured.apply(tmp_path, items, bank=False)
+    for metric in ("total_assets", "cash_and_equivalents", "long_term_debt"):
+        assert sorted(i["period_end"] for i in items if i["metric"] == metric) == ends

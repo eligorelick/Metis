@@ -99,12 +99,12 @@
     }
   },
   "method_limits": {
-    "foreign": "The foreign filing and listed share can use different currencies and share units. Metis has no verified valuation bridge between them.",
-    "utility": "Valuation not supported for this electric, gas-distribution, combined-utility or water SIC. Metis has no utility model for rate base, allowed returns and the timing of capital recovery.",
-    "reit": "For a real estate investment trust, property values and recurring funds from operations require a property valuation method that Metis does not implement.",
-    "insurer": "Insurance reserves, investment assets and regulatory capital require an insurance equity valuation method that Metis does not implement.",
-    "financial": "This financial intermediary requires an equity valuation method outside the supported routes.",
-    "unclassified": "The SEC gives this company no industry code. That is usual for investment companies, such as business development companies, and Metis has no method for valuing them."
+    "foreign": "A foreign company's filing can use another currency and another share unit than the share listed in the US, and Métis does not convert between them.",
+    "utility": "Métis does not value electric, gas-distribution, combined or water utilities. It has no method for the rate base, allowed returns and the timing of cost recovery.",
+    "reit": "For a real estate investment trust, property values and recurring funds from operations require a property valuation method that Métis does not have.",
+    "insurer": "Insurance reserves, investment assets and regulatory capital require an insurance valuation method that Métis does not have.",
+    "financial": "This kind of financial company needs a valuation method that Métis does not have.",
+    "unclassified": "The SEC gives this company no industry code. That is usual for investment companies, such as business development companies, and Métis has no method for valuing them."
   },
   "sector_names": {
     "software": "software",
@@ -452,7 +452,7 @@
   "tag_legend": "Tags: Verified, the same amount in a second filing, in a second independent reading or in a matching statement total; Calculated, a total of several filed lines; Estimated, rests on an approximation; Located by AI, found in the filing by an AI reader and checked; AI judgment, an assessment by the AI model that no filing states. Untagged figures are as filed or worked out from filed figures.",
   "sold_businesses": "The company's reported sales fell in a period that the forecast uses, and the bear case at least carries that fall forward. If it sold a business, the loss of those sales counts as a fall too, and the values can then be too low.",
   "bought_growth": "The forecast's sales growth includes acquired sales, and its new capital leaves out what was paid for them, so the values can be too high. The growth grade is withheld for the same purchases.",
-  "peer_comparison": "Pay peers are named in the proxy statement for pay comparison. P/E is the last close by the cutoff divided by the latest fiscal year's diluted earnings per share. A dash means the measure was unavailable. P/E requires a comparable closing price, positive US dollar earnings per share and no subsequent split, and there is none where the quoted share is a depositary share. A rival's net income and earnings per share can include a business that it is selling, which its revenue leaves out.",
+  "peer_comparison": "P/E is the last close by the cutoff divided by the latest fiscal year's diluted earnings per share. A dash means the measure was unavailable. P/E requires a comparable closing price, positive US dollar earnings per share and no subsequent split, and there is none where the quoted share is a depositary share. A rival's net income and earnings per share can include a business that it is selling, which its revenue leaves out.",
   "rival_notes": {
     "revenue as filed": "revenue is the filed total, because no net interest income is reported, so it does not compare directly with a bank",
     "53-week year": "one of the two years has an extra week, which makes it about two percent longer, and growth is not adjusted for that",

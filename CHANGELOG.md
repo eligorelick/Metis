@@ -38,6 +38,12 @@
 - Company names are written as the company prints them in its filings, such as U.S. Bancorp instead of “Us Bancorp \De\”. The names of 72 of the 187 companies tested change.
 - A share count that a filing prints in very few digits, such as 1.6 billion, is no longer shown in the table as if it were exact.
 - Earnings per share are checked against net income and against the profit left for common shares, so preferred dividends no longer set off a warning.
+- The two AI readers get a filing's balance sheet, income statement and cash flow statement under more kinds of title, such as one with the company's name in front, “Statements of Consolidated Cash Flows” or “Statements of Financial Condition”. Before, they missed at least one of these at companies such as Macy's, Johnson & Johnson, AutoZone and TSMC, and those figures went unconfirmed.
+- The table of key figures shows cash, debt and total assets for every year for which the SEC's data has them. Before, the oldest year stayed blank.
+- Companies that report under international standards, such as TSMC, Novo Nordisk and Shell, now show their dividends, buybacks and stock-based pay, and the figures worked out from them.
+- Growth in sales is shown when a foreign company stops using one of its two revenue labels. TSMC's 31.6% for 2025 had stayed blank.
+- A web page that says “Issued on” in front of its date is dated, so a company's own announcement of a plan can count in the grades.
+- The reasons for giving no valuation to foreign companies, utilities, property trusts and insurers are in plainer words, and the note under the rival table mentions the proxy statement only where a rival was found there.
 - When a filing reader answers one question twice, only that question is lost. Before, all the questions sent with it were.
 - The checker sees the headings and units above a table on a web page, and not only the row that a claim quotes.
 - A web page that prints one plain date beside its headline is dated by it. Before, such a page counted as undated, so its facts could not support a grade.

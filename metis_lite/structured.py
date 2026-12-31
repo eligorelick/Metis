@@ -85,7 +85,7 @@ def download(
     return len(data["rows"])
 
 
-METHOD = "8"  # raise it when filed rows or reader answers would be read by other rules than today's
+METHOD = "9"  # raise it when filed rows or reader answers would be read by other rules than today's
 ROW_KIND = {"fiscal_year": "fiscal_year", "balance_sheet_date": "instant"}
 
 
@@ -159,7 +159,7 @@ def _wanted_periods(
     if not bank:
         wanted.extend(("long_term_debt_total", balance, end) for end in balance_dates)
     headline = xbrl.BALANCE_METRICS["bank" if bank else "general"]
-    wanted.extend((m, balance, end) for end in (dates if bank else balance_dates) for m in headline)
+    wanted.extend((m, balance, end) for end in dates for m in headline)
     wanted.extend((m, balance, end) for m in xbrl.BALANCE_METRICS["common"] for end in balance_dates)
     return wanted
 
@@ -220,12 +220,11 @@ def _credit_bridge_rows(rows: _Rows, balance_dates: list[str], years: list[str])
 
 def _revenue_comparatives(rows: _Rows, years: list[str]) -> list[tuple[str, str, Row]]:
     revenue_comparatives: list[tuple[str, str, Row]] = []
-    revenue_tags = ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax")
-    for end in years:
-        filed = rows.all("revenue", "fiscal_year", end)
-        consolidated = [
-            r for r in filed if r["tag"] in revenue_tags and not r.get("dimensions") and not r.get("security_class")
-        ]
+    us_tags = ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax")
+    foreign_tags = ("ifrs-full:Revenue", "ifrs-full:RevenueFromContractsWithCustomers")
+    for end, revenue_tags in [(end, tags) for end in years for tags in (us_tags, foreign_tags)]:
+        filed = [r for r in rows.all("revenue", "fiscal_year", end) if r["tag"] in revenue_tags]
+        consolidated = [r for r in filed if not r.get("dimensions") and not r.get("security_class")]
         amounts = {(r["val"], r["start"], r["unit"]) for r in consolidated}
         if {r["tag"] for r in consolidated} == set(revenue_tags) and len(amounts) == 1:
             revenue_comparatives.extend(("revenue", "fiscal_year", r) for r in consolidated if _issuer_filed(r))
