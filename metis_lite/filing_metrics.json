@@ -43,6 +43,10 @@
     "share_repurchases": "Share repurchases",
     "common_stock_issuance": "Proceeds from issuing common shares"
   },
+  "by_tag": {
+    "ifrs-full:DividendsPaidClassifiedAsFinancingActivities": "Dividends paid (including any to minority owners of subsidiaries)",
+    "ifrs-full:ExpenseFromEquitysettledSharebasedPaymentTransactionsInWhichGoodsOrServicesReceivedDidNotQualifyForRecognitionAsAssets": "Stock-based compensation settled in shares"
+  },
   "derived": {
     "consolidated_profit": "Consolidated profit including noncontrolling interests",
     "statement_consolidated_pretax": "Consolidated income before income taxes",

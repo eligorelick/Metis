@@ -318,7 +318,7 @@ class App:
         identity_error = _issuer_error(d)
         if identity_error:
             company, status = {}, {**status, "error": identity_error, "issuer_error": True}
-        integrity, report = ("failed", None) if identity_error else pipeline.publication(d)
+        integrity, report = ("failed", None) if identity_error else pipeline.publication(d, listing=True)
         marker = _json(d / pipeline.PUBLICATION) or {}
         if not alive and not report and marker.get("state") in ("verified", "partial"):
             integrity = "failed"

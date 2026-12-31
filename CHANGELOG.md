@@ -39,8 +39,10 @@
 - A share count that a filing prints in very few digits, such as 1.6 billion, is no longer shown in the table as if it were exact.
 - Earnings per share are checked against net income and against the profit left for common shares, so preferred dividends no longer set off a warning.
 - The two AI readers get a filing's balance sheet, income statement and cash flow statement under more kinds of title, such as one with the company's name in front, “Statements of Consolidated Cash Flows” or “Statements of Financial Condition”. Before, they missed at least one of these at companies such as Macy's, Johnson & Johnson, AutoZone and TSMC, and those figures went unconfirmed.
-- The table of key figures shows cash, debt and total assets for every year for which the SEC's data has them. Before, the oldest year stayed blank.
-- Companies that report under international standards, such as TSMC, Novo Nordisk and Shell, now show their dividends, buybacks and stock-based pay, and the figures worked out from them.
+- The library opens at once however many reports it holds. Before, it checked each report's filing answers again every few seconds, which took 5 to 8 seconds for a report made by the current version, so a few such reports could keep the page from loading. That full check still runs when a report is opened, and is faster.
+- The table of key figures shows cash, debt and total assets for every year for which the SEC's data has them on the same basis as the latest year. Before, the oldest year often stayed blank.
+- Companies that report under international standards, such as TSMC, Novo Nordisk and Shell, now show their dividends and buybacks, and their stock-based pay where they file it, with the figures worked out from them. The report says so when a dividend total can include payments to minority owners of subsidiaries.
+- The line “Cash returned to shareholders” is now called “Dividends paid plus share repurchases”, which is what it adds up.
 - Growth in sales is shown when a foreign company stops using one of its two revenue labels. TSMC's 31.6% for 2025 had stayed blank.
 - A web page that says “Issued on” in front of its date is dated, so a company's own announcement of a plan can count in the grades.
 - The reasons for giving no valuation to foreign companies, utilities, property trusts and insurers are in plainer words, and the note under the rival table mentions the proxy statement only where a rival was found there.

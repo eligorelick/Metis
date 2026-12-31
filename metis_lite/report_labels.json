@@ -78,7 +78,7 @@
       "formula": "cash from operations - capital spending - stock-based compensation (a cost paid in shares, which cash from operations leaves out)"
     },
     "cash_returned": {
-      "label": "Cash returned to shareholders",
+      "label": "Dividends paid plus share repurchases",
       "unit": "usd",
       "formula": "dividends paid + share repurchases"
     },
@@ -721,7 +721,7 @@
     "ebitda": "EBITDA",
     "interest_cover": "Interest cover (operating income / gross interest expense)",
     "fcf_after_stock_pay": "Free cash flow after stock-based compensation",
-    "cash_returned": "Cash returned to shareholders"
+    "cash_returned": "Dividends paid plus share repurchases"
   },
   "driver_requirements": {
     "revenue_growth": "two consecutive years of comparable filed revenue",

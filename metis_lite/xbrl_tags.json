@@ -145,6 +145,7 @@
     "stock_based_compensation": [
       "ShareBasedCompensation",
       "AllocatedShareBasedCompensationExpense",
+      "ifrs-full:ExpenseFromEquitysettledSharebasedPaymentTransactionsInWhichGoodsOrServicesReceivedDidNotQualifyForRecognitionAsAssets",
       "ifrs-full:AdjustmentsForSharebasedPayments"
     ],
     "dividends_paid": [

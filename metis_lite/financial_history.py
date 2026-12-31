@@ -430,7 +430,7 @@ def _cash_and_profit(fy: AnnualSeries, rev: dict[str, Row], ends: list[str], ban
             cover = op["value"] / interest["value"]
             out.append(_annual("interest_cover", end, cover, op["id"], interest["id"]))
         if free and pay:
-            out.append(_annual("fcf_after_stock_pay", end, free.value - abs(pay["value"]), *free.inputs, pay["id"]))
+            out.append(_annual("fcf_after_stock_pay", end, free.value - pay["value"], *free.inputs, pay["id"]))
         dividends, buybacks = fy["dividends_paid"].get(end), fy["share_repurchases"].get(end)
         if dividends and buybacks:
             cash = abs(dividends["value"]) + abs(buybacks["value"])

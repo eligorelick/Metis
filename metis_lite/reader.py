@@ -267,10 +267,7 @@ def _precise(q: Row, lines: list[str], facts: list[Row], tags: list[Amount], rea
 
 
 def _review(
-    packet: Row,
-    src: Row,
-    by_request: dict[str, list[Answer]],
-    snapshot: Row,
+    packet: Row, src: Row, by_request: dict[str, list[Answer]], snapshot: Row
 ) -> tuple[list[Row], dict[str, Row]]:
     decisions, claims = [], {}
     sid = packet["source_id"]

@@ -36,7 +36,7 @@ _STATEMENT = re.compile(FILING_CONCEPTS["patterns"]["statement_heading"], re.I)
 _NOTE = re.compile(FILING_CONCEPTS["patterns"]["note_heading"], re.I)
 _DEBT = re.compile(FILING_CONCEPTS["patterns"]["debt_note"], re.I)
 _BANK = re.compile(FILING_CONCEPTS["patterns"]["bank_note"], re.I)
-_STOP = re.compile(r"^(?:part (?:ii|iii|iv)\b|item [27]\.? management|signatures)", re.I)
+_STOP = re.compile(r"^(?:part (?:ii|iii|iv)\b|item [27]\.? management|signatures|table of contents$)", re.I)
 _PERIOD_TAGS = set(FILING_CONCEPTS["reader_period_tags"])
 
 
@@ -61,11 +61,7 @@ def sections(content: str, bank: bool) -> list[str]:
         wanted = bool(_DEBT.search(title.lstrip("0123456789")) or (bank and _BANK.search(title)))
         if statement or (wanted and (_DEBT.fullmatch(title) or (bank and _BANK.fullmatch(title)))):
             boundaries.append((index, True, bool(statement)))
-        elif (
-            (note and "continued" not in title.casefold())
-            or _STOP.match(title)
-            or title.casefold() == "table of contents"
-        ):
+        elif (note and "continued" not in title.casefold()) or _STOP.match(title):
             boundaries.append((index, bool(note and wanted), False))
     output = []
     for (start, kept, is_statement), (end, _, _) in pairwise([*boundaries, (len(lines), False, False)]):

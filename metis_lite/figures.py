@@ -20,13 +20,15 @@ SCALES = {"units": 1.0, "thousands": 1e3, "millions": 1e6, "billions": 1e9}
 _LABELS: dict[str, dict[str, str]] = json.loads(Path(__file__).with_name("filing_metrics.json").read_bytes())
 AGENT_METRICS = {**_LABELS["general"], **_LABELS["bank"]}  # quoted from filings by research agents
 EXTRA_METRICS = _LABELS["extra"]  # read by code from the SEC's structured data only
-METRICS = {**AGENT_METRICS, **EXTRA_METRICS, **_LABELS["derived"]}
+# A filed tag has its own name here when its line holds more or less than its metric's plain name says.
+METRICS = {**AGENT_METRICS, **EXTRA_METRICS, **_LABELS["derived"], **_LABELS["by_tag"]}
 CASH_METRICS = {"cash_and_equivalents", "short_term_investments", "cash_investments_total"}
 DEBT_METRICS = {"short_borrowings", "current_borrowings", "long_term_debt", "current_debt", "long_term_debt_total"}
 CASH_PARTS = ("cash_investments_total", "cash_and_equivalents", "short_term_investments")  # total, then components
 BRIDGE_METRICS = CASH_METRICS | DEBT_METRICS | {"common_shares_outstanding", "preferred_equity", "total_equity"}
 # Lines that are amounts paid or charged whatever sign the statement prints them with.
-MAGNITUDES = {"capital_expenditures", "depreciation_amortization", *EXTRA_METRICS} - {"interest_expense"}
+MAGNITUDES = {"capital_expenditures", "depreciation_amortization", *EXTRA_METRICS}
+MAGNITUDES -= {"interest_expense", "stock_based_compensation"}  # a company can take back more than it adds
 
 
 class _FiledObservation(TypedDict):

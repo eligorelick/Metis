@@ -161,7 +161,7 @@ def figures_table(figs: list[Row], calcs: list[Row], *, ticker: str = "") -> str
 
         rows = []
         for metric in TABLE_METRICS:
-            cells = {}
+            cells, title = {}, METRICS[metric]
             point = metric == "common_shares_outstanding"
             for col in columns:
                 if metric == "common_shares_outstanding":
@@ -175,6 +175,7 @@ def figures_table(figs: list[Row], calcs: list[Row], *, ticker: str = "") -> str
                     point = f["period_type"] == "balance_sheet_date"
                     origin = levels[f["id"]] + (" · " + reader.LABEL if f.get("reader_verification") else "")
                     amount = presentation.amount(f["value"], f["unit"])
+                    title = METRICS.get(f.get("definition", ""), title)
                     if metric == "diluted_eps":
                         security = (f.get("authority") or {}).get("security_class")
                         if security and security != "common" and listed != {security}:
@@ -187,7 +188,7 @@ def figures_table(figs: list[Row], calcs: list[Row], *, ticker: str = "") -> str
             if point and cells:  # a balance has no year-to-date value
                 cells |= {col: "<td class='n note'>—</td>" for col in columns if col[0] == "year_to_date"}
             basis = f" <span class='small'>({'as of date shown' if point else 'year ended'})</span>"
-            rows.append(_row(esc(METRICS[metric]) + (basis if annual or point else ""), cells))
+            rows.append(_row(esc(title) + (basis if annual or point else ""), cells))
         for prefix, label in (HISTORICAL_CALCS if annual else {}).items():
             cells = {}
             for col in columns:

@@ -205,16 +205,15 @@ def _credit_bridge_rows(rows: _Rows, balance_dates: list[str], years: list[str])
     cover_dates = {
         end for tag, kind, end in rows.by if tag == "dei:EntityCommonStockSharesOutstanding" and kind == "instant"
     }
+    # An older year's cash or debt under another tag than the latest year's can include more, such as leases.
+    changing = figures.CASH_METRICS | figures.DEBT_METRICS
+    latest = {tag for tag, kind, end in rows.by if kind == "instant" and end == years[-1]}
     return [
         (metric, "balance_sheet_date", r)
         for metric in sorted(figures.BRIDGE_METRICS | {"total_assets"})
-        for end in sorted(
-            set(balance_dates)
-            | (cover_dates if metric == "common_shares_outstanding" else set())
-            | (set(years) if metric in ("total_equity", "preferred_equity") else set())
-        )
+        for end in sorted({*balance_dates, *(cover_dates if metric == "common_shares_outstanding" else years)})
         for r in rows.all(metric, "balance_sheet_date", end)
-        if _issuer_filed(r)
+        if _issuer_filed(r) and (end in balance_dates or metric not in changing or r["tag"] in latest)
     ]
 
 
@@ -262,7 +261,7 @@ def _filled_figure(
         it["derivation"] = {"formula": row["formula"], "inputs": [leaf["id"] for leaf in inputs], "figures": inputs}
     optional = ("decimals", "share_classes", "common_listings", "consolidated_treasury")
     cast(Row, it).update({key: row[key] for key in optional if row.get(key)})
-    what = METRICS[metric] + (
+    what = METRICS.get(row["tag"], METRICS[metric]) + (
         f", worked out by code as {row['formula']}," if row["tag"] in xbrl.WORKED_OUT.values() else ""
     )
     if row["tag"] == xbrl.DERIVED:

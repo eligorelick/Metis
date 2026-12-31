@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from metis_lite import binding, structured, verify, xbrl_facts
+from metis_lite import binding, contexts, financial_history, pipeline, report, structured, verify, xbrl_facts
 from metis_lite.figures import SCALES
 from metis_lite.text import parse_number, passage_found
 from tests.test_cash_flow import cash_cell, cash_statement
@@ -20,8 +20,17 @@ def sec_contact(monkeypatch):
     monkeypatch.setenv("EDGAR_CONTACT", "Example Tester tester@example.com")
 
 
-def fact(end: str, val: float, start: str = "", filed: str = "2026-02-06", form: str = "10-K") -> dict[str, Any]:
-    return {"end": end, "val": val, "filed": filed, "form": form, **({"start": start} if start else {})}
+def fact(
+    end: str, val: float, start: str = "", filed: str = "2026-02-06", form: str = "10-K", accn: str = ""
+) -> dict[str, Any]:
+    return {
+        "end": end,
+        "val": val,
+        "filed": filed,
+        "form": form,
+        **({"start": start} if start else {}),
+        **({"accn": accn} if accn else {}),
+    }
 
 
 def year(n: int, val: float, **more: Any) -> dict[str, Any]:
@@ -658,8 +667,6 @@ def foreign_figures(run: Path, tags: dict[str, list[dict[str, Any]]]) -> list[di
 
 def test_growth_is_measured_when_a_foreign_company_drops_one_of_its_two_revenue_tags(tmp_path):
     # TSMC tagged its revenue twice until its report for 2024 and once in the next, so its growth for 2025 stayed blank.
-    from metis_lite import contexts, financial_history, pipeline
-
     def filed(n: int, val: float, last: int) -> dict[str, Any]:
         more = dict(filed=f"{last + 1}-04-16", form="20-F")
         return dict(year(n, val, **more), accn=f"0000000001-{last - 1999}-000001")
@@ -695,14 +702,52 @@ def test_a_foreign_companys_dividends_buybacks_and_share_based_pay_are_read(tmp_
         ("share_repurchases", "2025"): "15",
         ("stock_based_compensation", "2025"): "7",
     }
+    said = {i["period_end"][:4]: i["text"] for i in items if i["metric"] == "dividends_paid"}
+    assert said["2024"].startswith(
+        "Dividends paid (including any to minority owners of subsidiaries) for the fiscal year"
+    )
+    assert said["2025"].startswith("Dividends paid for the fiscal year")
+    page = report.figures_table(pipeline.own_figures(items), [])
+    assert "<th>Dividends paid (including any to minority owners of subsidiaries)" in page
+
+
+def test_free_cash_flow_after_stock_pay_leaves_out_pay_settled_in_cash(tmp_path):
+    # SAP's cash flow statement adds back all share-based pay and then takes off what it paid out in cash.
+    def filed(val: float) -> dict[str, Any]:
+        return dict(year(2025, val, filed="2026-02-26", form="20-F"), accn="0000000001-26-000001")
+
+    settled = "ExpenseFrom{}settledSharebasedPaymentTransactionsInWhichGoodsOrServicesReceivedDidNotQualifyForRecognitionAsAssets"
+    tags = {
+        "Revenue": [filed(1000)],
+        "CashFlowsFromUsedInOperatingActivities": [filed(300)],
+        "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities": [filed(50)],
+        "AdjustmentsForSharebasedPayments": [filed(70)],
+        settled.format("Equity"): [filed(40)],
+        settled.format("Cash"): [filed(30)],
+    }
+    items = pipeline._assess_figures(tmp_path, FOREIGN, foreign_figures(tmp_path, tags))
+    pay = next(i for i in items if i["metric"] == "stock_based_compensation")
+    assert pay["text"].startswith("Stock-based compensation settled in shares for the fiscal year")
+    calcs = {c.id: c.value for c in financial_history.history(items, False)}
+    assert calcs["fcf_after_stock_pay_2025-12-31"] == 300 - 50 - 40
+    for name in ("Equity", "Cash"):
+        del tags[settled.format(name)]
+    tags["AdjustmentsForSharebasedPayments"] = [filed(-5)]  # SK Telecom took back more of this cost than it added
+    items = pipeline._assess_figures(tmp_path / "back", FOREIGN, foreign_figures(tmp_path / "back", tags))
+    calcs = {c.id: c.value for c in financial_history.history(items, False)}
+    assert calcs["fcf_after_stock_pay_2025-12-31"] == 300 - 50 + 5
 
 
 def test_every_year_shown_has_its_balance_sheet_amounts(tmp_path):
     # Eli Lilly's and Amazon's oldest year stayed blank although the SEC feed holds the amounts.
     ends = [f"{n}-12-31" for n in range(2022, 2026)]
-    tags = {"Revenues": [year(n, 1000 * M) for n in range(2022, 2026)]}
+    filed = {"accn": "0000000001-26-000001"}
+    tags = {"Revenues": [year(n, 1000 * M, **filed) for n in range(2022, 2026)]}
     for n, tag in enumerate(("Assets", "CashAndCashEquivalentsAtCarryingValue", "LongTermDebtNoncurrent"), 1):
-        tags[tag] = [fact(end, n * 100 * M) for end in ends]
+        tags[tag] = [fact(end, n * 100 * M, **filed) for end in ends]
+    # Alphabet's older debt includes finance leases, so it can't stand in one row with today's.
+    tags["LongTermDebtNoncurrent"] = tags["LongTermDebtNoncurrent"][1:]
+    tags["LongTermDebtAndCapitalLeaseObligations"] = [fact(ends[0], 900 * M, **filed)]
     snapshot = xbrl_facts.extract({"cik": 1, "facts": {"us-gaap": facts(tags)}}, "2026-03-01")
     source = tmp_path / xbrl_facts.SOURCE_ID
     source.parent.mkdir(parents=True)
@@ -710,5 +755,5 @@ def test_every_year_shown_has_its_balance_sheet_amounts(tmp_path):
     (tmp_path / "structured.json").write_text(json.dumps(snapshot), encoding="utf-8")
     items: list[dict[str, Any]] = []
     structured.apply(tmp_path, items, bank=False)
-    for metric in ("total_assets", "cash_and_equivalents", "long_term_debt"):
-        assert sorted(i["period_end"] for i in items if i["metric"] == metric) == ends
+    for metric, shown in (("total_assets", ends), ("cash_and_equivalents", ends), ("long_term_debt", ends[1:])):
+        assert sorted(i["period_end"] for i in items if i["metric"] == metric) == shown
