@@ -20,8 +20,7 @@ SCALES = {"units": 1.0, "thousands": 1e3, "millions": 1e6, "billions": 1e9}
 _LABELS: dict[str, dict[str, str]] = json.loads(Path(__file__).with_name("filing_metrics.json").read_bytes())
 AGENT_METRICS = {**_LABELS["general"], **_LABELS["bank"]}  # quoted from filings by research agents
 EXTRA_METRICS = _LABELS["extra"]  # read by code from the SEC's structured data only
-# A filed tag has its own name here when its line holds more or less than its metric's plain name says.
-METRICS = {**AGENT_METRICS, **EXTRA_METRICS, **_LABELS["derived"], **_LABELS["by_tag"]}
+METRICS = {**AGENT_METRICS, **EXTRA_METRICS, **_LABELS["derived"], **_LABELS["tags_with_own_name"]}
 CASH_METRICS = {"cash_and_equivalents", "short_term_investments", "cash_investments_total"}
 DEBT_METRICS = {"short_borrowings", "current_borrowings", "long_term_debt", "current_debt", "long_term_debt_total"}
 CASH_PARTS = ("cash_investments_total", "cash_and_equivalents", "short_term_investments")  # total, then components

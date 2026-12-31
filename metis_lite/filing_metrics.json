@@ -43,7 +43,7 @@
     "share_repurchases": "Share repurchases",
     "common_stock_issuance": "Proceeds from issuing common shares"
   },
-  "by_tag": {
+  "tags_with_own_name": {
     "ifrs-full:DividendsPaidClassifiedAsFinancingActivities": "Dividends paid (including any to minority owners of subsidiaries)",
     "ifrs-full:ExpenseFromEquitysettledSharebasedPaymentTransactionsInWhichGoodsOrServicesReceivedDidNotQualifyForRecognitionAsAssets": "Stock-based compensation settled in shares"
   },

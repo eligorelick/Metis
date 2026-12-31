@@ -35,7 +35,7 @@ def test_publication_rechecks_quoted_numbers_and_words_after_a_source_changes(qu
     assert not publication.acceptance(run, [claim], {}, "")[check]
 
 
-def test_a_finished_report_still_opens_after_the_reading_rules_change(tmp_path):
+def test_a_finished_report_still_opens_after_the_reading_rules_change(tmp_path, monkeypatch):
     """New reading rules once locked every finished report, because its reader answers were judged again by them."""
     run = tmp_path / "EXM-2026-11-27"
     run.mkdir()
@@ -57,6 +57,10 @@ def test_a_finished_report_still_opens_after_the_reading_rules_change(tmp_path):
     assert pipeline.publication(run) == ("pending", None)  # by the same rules the whole reading is replayed
     app = app_mod.App(run.parent, run / "settings.json")  # the library asks every few seconds, about every report
     assert app.summary(run)["label"] == "Completed"
+    shown = app.detail(run)  # the report's own page runs the full check, so it offers to resume what can't be opened
+    assert (shown["label"], shown["state"]) == ("Integrity failed", "stopped")
+    monkeypatch.setattr(app, "resume", lambda *_: {"id": "resumed"})
+    assert app.run_action(run, "resume", {}) == {"id": "resumed"}
     pipeline._write(run / "claims.json", [{**claim, "number": 1_653_000_000}])
     assert app.summary(run)["label"] == "Integrity failed"
 
