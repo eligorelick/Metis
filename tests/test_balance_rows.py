@@ -503,8 +503,18 @@ def test_a_redeemable_stake_under_the_general_tag_is_read_by_its_caption():
     )
     found = claims(rows, saved="")
     assert (found["redeemable_minority"], found["statement_preferred"]) == (293, 0)
-    unnamed = claims([("Temporary equity", *r[1:]) if r[1] == tag else r for r in rows], saved="")
-    assert "statement_preferred" not in unnamed and "redeemable_minority" not in unnamed  # so the claim stays open
+    unnamed = [("Temporary equity", *r[1:]) if r[1] == tag else r for r in rows]
+    assert (
+        not {"statement_preferred", "redeemable_minority"} & claims(unnamed, saved="").keys()
+    )  # so the claim stays open
+    plain = [(r[0], "TemporaryEquityCarryingAmount", *r[2:]) if r[1] == tag else r for r in rows]
+    assert claims(plain, saved="")["statement_preferred"] == 0  # the amount under this tag is deducted by itself
+
+
+def test_a_declared_dividend_is_neither_a_lease_nor_a_borrowing():
+    owed = [("Dividend payable", "DividendsPayableCurrent", 400), ("Other liabilities", "OtherLiabilitiesCurrent", 50)]
+    found = read(face([CASH], [], owed, [], classified=False), saved="")
+    assert claim_bound(found, "Finance leases") / 1e6 == pytest.approx(50, abs=2)
 
 
 def test_a_column_for_another_scenario_does_not_hide_the_share_line():

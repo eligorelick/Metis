@@ -273,14 +273,19 @@ def test_explicit_zero_debt_is_evidence_for_separately_carried_leases():
 
 @pytest.mark.parametrize(
     ("payable", "value"),
-    [([("2025-12-31", 13)], 7), ([("2024-12-31", 13)], 20), ([("2025-12-31", 13), ("2025-12-31", 12)], None), ([], 20)],
+    [
+        ([("2025-12-31", 13)], 7),
+        ([("2024-12-31", 13), ("2026-03-31", 9)], 20),
+        ([("2025-12-31", 13), ("2025-12-31", 12)], None),
+        ([], 20),
+    ],
 )
 def test_a_declared_dividend_is_owed_until_it_is_paid(payable, value):
     """Costco's cash still held a special dividend of $30 a share that its later share price no longer carried."""
     end = "2025-12-31"
     rows = [fig(metric, end, 0, stock=True) for metric in ("statement_debt", "preferred_equity", "minority_interest")]
     rows += [fig("statement_cash", end, 20, stock=True), fig("finance_lease_total", end, 0, stock=True)]
-    rows += [fig("dividends_payable", day, amount, stock=True) for day, amount in payable]
+    rows += [fig("dividends_payable", day, amount, stock=True, filed="2026-05-01") for day, amount in payable]
     bridge = _bridge([{**f, "confidence": "Standard", "basis": f["authority"]["basis"]} for f in rows], end)
     assert bridge["value"] == value
 

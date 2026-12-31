@@ -90,9 +90,9 @@ def _bridge(figures: list[Row], end: str, sources: Row | None = None) -> Row:
         claim = dated_balance(figures, metric, name, end, sources)
         state = claim["state"]
         if state == "unresolved":
-            filed = [f for f in figures if f["metric"] == metric]
+            owed = metric == "dividends_payable"  # one of another date is paid or not yet declared
+            filed = [f for f in figures if f["metric"] == metric and (not owed or f["period_end"] == end)]
             last = max((f["period_end"] for f in filed if f["period_end"] <= end), default="")
-            last = end if metric == "dividends_payable" else last  # an earlier one has been paid
             open_rows = [f for f in filed if f["period_end"] >= last and (f["value"] or f.get("confidence_blocker"))]
             optional = {
                 "redeemable_minority",
@@ -368,10 +368,10 @@ def _publish_cases(
         estimates.insert(0, rate["estimate"])
     if result.get("calendar_source", "").startswith("same month"):
         estimates.append(NOTES["calendar"].format(close=result["fiscal_anchor"]))
-    if not bank and equity > 0:
+    if not bank:
         usual = base_drivers["operating_margin"]
         settled = _project({**start, "margin": usual / 100}, base_drivers, model.fraction, bank, bridge["value"])[3]
-        if abs(settled / equity - 1) > UNUSUAL_YEAR:
+        if abs(settled - equity) > UNUSUAL_YEAR * equity:
             estimates.append(NOTES["opening_margin"].format(
                 opened=fmt(start["margin"] * 100, "percent"), usual=fmt(usual, "percent"),
                 price=fmt(settled / shares["value"], "usd_per_share")))  # fmt: skip

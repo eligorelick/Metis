@@ -113,13 +113,13 @@ def test_a_changed_fiscal_year_does_not_mix_dates():
     assert "2025-06-30" in problem and "2026-03-31" in problem
 
 
-@pytest.mark.parametrize(("profit", "said"), [(156.55, False), (-100, True), (500, True)])
+@pytest.mark.parametrize(("profit", "said"), [(156.55, False), (-100, True), (500, True), (-3000, True)])
 def test_a_value_that_rests_on_an_unusual_latest_year_says_so(profit, said):
     """Boston Beer's year held a jury verdict of $194 million, and Valero's a rare peak in refining margins."""
     usual = [r for r in issuer() if (r["metric"], r["period_end"]) != ("operating_income", QUARTER)]
     result = value([*usual, fig("operating_income", QUARTER, profit, "year_to_date")])
     notes = [n for n in result.get("estimates", []) if "latest twelve months" in n]
-    assert base(result) > 0 and len(notes) == said
+    assert (base(result) > 0) == (profit > -3000) and len(notes) == said
     if said:
         settled = scenario_model.case_price(
             {**result, "starting_state": {**result["starting_state"], "margin": 0.15}}, "base"

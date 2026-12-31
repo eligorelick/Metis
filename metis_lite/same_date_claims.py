@@ -301,6 +301,7 @@ _PARENT = {"StockholdersEquity", "EquityAttributableToOwnersOfParent"}
 _PARENT_COMPONENT = re.compile(FILING_CONCEPTS["patterns"]["parent_component"])
 _EQUITY = {"Equity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"}
 _TEMPORARY = set(FILING_CONCEPTS["temporary_equity_tags"])
+_DEDUCTED = set(xbrl_facts.TAGS["redeemable_minority"])  # the equity bridge takes these amounts off under any caption
 _TOTAL = "LiabilitiesAndStockholdersEquity"
 _LEASE_BOUND = "Finance lease upper bound"
 _BOUNDS = (_LEASE_BOUND, "Carrying borrowings upper bound", "Preferred equity upper bound", "Noncontrolling equity upper bound")  # fmt: skip
@@ -474,7 +475,7 @@ def _presentation_claims(
         )
         others = []
     preferred_disclosed = any(_ZERO_TAGS["preferred"].search(tag) for tag in preferred_tags) or any(
-        f.tag in _TEMPORARY and f.value and classify(f.row.partition(" | ")[0], f.tag) is None for f in operands
+        f.tag in _TEMPORARY - _DEDUCTED and f.value and not classify(f.row.partition(" | ")[0], f.tag) for f in operands
     )
     if not preferred_disclosed and not _ZERO_LINES["preferred"].search(labels):
         claims["preferred"] = presentation_zero
