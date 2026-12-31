@@ -513,7 +513,7 @@ def valuation_share_restriction(figures: list[Row]) -> str:
 
 
 def valuation_share_counts(figures: list[Row], anchor: str, *, bank: bool = False, ticker: str = "") -> Row | None:
-    """Sum the latest complete filed cover count, or use the latest diluted weighted average."""
+    """Sum the latest complete filed cover count."""
     cover = [r for r in figures if _authority(r).get("basis") == "dei:EntityCommonStockSharesOutstanding"]
     last = max((r["period_end"] for r in cover), default="")  # classes last counted two years before it are gone
     multiple = [r for r in figures if r["metric"] in GROUPS["shares"] and len(r.get("share_classes", [])) > 1
@@ -523,24 +523,7 @@ def valuation_share_counts(figures: list[Row], anchor: str, *, bank: bool = Fals
     if multiple:
         eps = [r for r in figures if r["metric"] in financial.SHARE_RIGHTS]
         return _filed_share_counts(multiple + eps, anchor, ticker)
-    if (shares := _filed_share_counts(figures if bank else cover, anchor, ticker)) or bank:
-        return shares
-    periods: dict[tuple[str, bool, str, str], list[Row]] = defaultdict(list)
-    for r in figures:
-        a = _authority(r)
-        if (r["metric"] == "diluted_shares" and r["period_end"] <= anchor and not r.get("confidence_blocker")
-                and r["value"] > 0 and a.get("unit") == "shares" and not a.get("dimensions")
-                and not a.get("security_class")):  # fmt: skip
-            fiscal = r["period_type"] == "fiscal_year"
-            periods[r["period_end"], fiscal, r.get("period_start", ""), a["filed"]].append(r)
-    if periods and (selected := financial.same_value(periods[max(periods)])):
-        end = selected["period_end"]
-        known = _filed_share_counts(figures, anchor)
-        comparisons = [known] if known and not split_between(figures, known["period_end"], end) else []
-
-        return dict(value=selected["value"], inputs=[selected["id"]], period_end=end, classes=["common"], confidence="Estimated",
-                    formula="filed diluted weighted-average common shares", diluted=True, comparisons=comparisons)  # fmt: skip
-    return None
+    return _filed_share_counts(figures if bank else cover, anchor, ticker)
 
 
 def dilution(figures: list[Row]) -> Row | None:

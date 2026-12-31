@@ -457,14 +457,11 @@ def test_a_split_does_not_make_the_report_deny_a_count_that_it_compared():
     assert "no two comparable share counts that cover all the time since then" in notes
 
 
-def test_a_different_count_of_the_same_date_still_withholds_the_value():
-    """The balance sheet gives 85 shares at the close, where the comparable diluted average is 108."""
+def test_an_average_of_diluted_shares_never_stands_in_for_a_count_on_the_cover():
     rows = [row for row in issuer(quarter="2026-03-31", interim=False) if row["metric"] != "common_shares_outstanding"]
-    close = share_count("2025-12-31", 85)
-    close["authority"]["basis"] = "us-gaap:CommonStockSharesOutstanding"
     averages = fig("diluted_shares", "2025-12-31", 108), fig("diluted_shares", "2026-03-31", 110, "year_to_date")
-    result = value([*rows, close, *averages], "2026-03-31")
-    assert any("2025-12-31" in p and "up to 29.4%" in p for p in result["problems"]) and not result["scenarios"]
+    result = value([*rows, *averages], "2026-03-31")
+    assert "how many common shares to count" in " ".join(result["problems"]) and not result["scenarios"]
 
 
 def test_two_counts_filed_for_one_date_are_both_compared():

@@ -18,6 +18,12 @@ def archive_cik(url: str) -> str:
     return match[1] if match else ""
 
 
+def archive_accession(url: str) -> str:
+    """Return the accession number in an SEC archive URL, without its separators."""
+    match = re.search(r"/Archives/edgar/data/\d+/(\d{10})-?(\d\d)-?(\d{6})", url)
+    return "".join(match.groups()) if match else ""
+
+
 def filing_index(record: Mapping[str, Any]) -> str:
     """Link an SEC filing by registrant and full accession, with or without its two separators."""
     issuer = cik(record.get("cik"))

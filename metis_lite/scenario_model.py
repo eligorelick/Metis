@@ -208,7 +208,7 @@ def model_basis(figs: list[Row], company: Row, ends: list[dt.date], reported_qua
             reason = f"Métis could not work out from the filings how many common shares to count at {anchor}."
         result.header["problems"].append(reason)
         return result
-    if not bank and not shares.get("diluted") and (extra := dilution(figs)):
+    if not bank and (extra := dilution(figs)):
         shares["dilution"] = extra
     result.header.update(shares=shares, share_basis=f"{company['ticker']}:economic-common:{shares['period_end']}")
     try:
@@ -231,8 +231,7 @@ def model_basis(figs: list[Row], company: Row, ends: list[dt.date], reported_qua
             days = sorted({f["period_end"] for f in figs if f["metric"] in GROUPS["shares"]})
             counts = (valuation_share_counts([f for f in figs if f["period_end"] <= day], day, ticker=company["ticker"])
                       for day in (opened, *(day for day in days if day > opened)))  # fmt: skip
-            # The first count after that date stands in for a missing one. A diluted average is no share count.
-            then = next((c for c in counts if c and c.get("diluted") == shares.get("diluted")), shares)
+            then = next(filter(None, counts), shares)  # the first count after that date stands in for a missing one
             first, last = then["period_end"], shares["period_end"]
             if first < last and not split_between(figs, first, last):
                 known = {key: then[key] for key in ("period_end", "value", "inputs")}
@@ -268,9 +267,7 @@ def _materiality(
         estimates.append(NOTES["unchecked_shares"].format(opened=opened))
     day = shares["period_end"]
     days = abs((dt.date.fromisoformat(day) - dt.date.fromisoformat(bridge.get("period_end") or day)).days)
-    if shares.get("diluted"):
-        estimates.append(NOTES["diluted_shares"].format(day=day))
-    elif days and ("comparisons" not in shares or days > 120 or not estimates):
+    if days and ("comparisons" not in shares or days > 120 or not estimates):
         estimates.append(f"The filed share count is dated {shares['period_end']}, {days} days from the balance sheet.")
     return problems, estimates
 
@@ -391,7 +388,7 @@ def _publish_cases(
                  else "discounted FCFF and perpetuity + carrying-value equity bridge")  # fmt: skip
     denominator = (
         shares.get("formula")
-        if shares.get("diluted") or shares.get("equal_eps_classes") or shares.get("class_ratios")
+        if shares.get("equal_eps_classes") or shares.get("class_ratios")
         else "dated common shares outstanding"
     )
     formula = f"max(0, {numerator}) / {denominator}"

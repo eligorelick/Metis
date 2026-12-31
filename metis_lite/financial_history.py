@@ -126,10 +126,10 @@ def _lease_groups(rows: list[Row]) -> dict[str, Row]:
 
 
 def _lease_adjustment(debt: BridgeTotal, rows: list[Row], groups: dict[str, Row], finance: Calc, filing: str) -> BridgeTotal | None:  # fmt: skip
-    scope, inputs = finance_lease_scope(rows, groups, filing)
+    scope = finance_lease_scope(rows, groups, filing)
     if scope == "unknown":
         return None
-    ids = debt["ids"] + (finance.inputs if scope == "outside debt" else inputs)
+    ids = debt["ids"] + (finance.inputs if scope == "outside debt" else [])
     basis = debt["formula"] + (" + separately carried finance lease liabilities" if scope == "outside debt"
                               else " (includes finance lease liabilities)")  # fmt: skip
     return {**debt, "value": debt["value"] + (finance.value if scope == "outside debt" else 0),
@@ -160,7 +160,7 @@ def debt_and_leases(
             )
         if kind == "finance" and adjusted and (candidates or claim_bound(at, "Finance leases")):
             selected = [f for f in at if f["id"] in adjusted["ids"]]
-            if not candidates and finance_lease_scope(selected, {}, filing)[0] == "within debt":
+            if not candidates and finance_lease_scope(selected, {}, filing) == "within debt":
                 continue
             if not rows or scopes != {(adjusted["cik"], adjusted["currency"])}:
                 adjusted = None
@@ -236,9 +236,8 @@ def _balance_at(rows: list[Row], metric: str, end: str, sources: Row) -> Row | N
              and not r.get("confidence_blocker")]  # fmt: skip
     leases, adjusted = debt_and_leases(filed, end, cast(BridgeTotal | None, debt), filing=filing)
     terms = _lease_groups([r for r in filed if r["metric"].startswith("finance_lease_")])
-    scope, inputs = finance_lease_scope(carried, terms, filing)
-    if scope == "within debt":
-        return dict(value=0, inputs=inputs, period_end=end, state="included",
+    if finance_lease_scope(carried, terms, filing) == "within debt":
+        return dict(value=0, inputs=[], period_end=end, state="included",
                     evidence=f"The carrying borrowings at {end} include finance leases.")  # fmt: skip
     if not (lease := leases.get(metric)):
         return None

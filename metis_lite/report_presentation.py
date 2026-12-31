@@ -312,7 +312,7 @@ def factor_block(factor: Factor, sources: dict[str, Row], ev: dict[str, Row]) ->
             results = {f["event"]: f["filed"] for f in slot["findings"]} if slot["id"] == "delivery" else {}
             plans = [{**d, "stance": _LABELS["earlier_plan"]} for d in slot.get("dispositions", [])
                      if not d["candidate"] and d["filed"] < results.get(d["event"], "")]  # fmt: skip
-            findings = _distinct([*plans, *counted, *slot["adverse"], *slot.get("checked_resolutions", []), *reported])
+            findings = _distinct([*plans, *slot["adverse"], *counted, *slot.get("checked_resolutions", []), *reported])
             if findings:
                 result.append("<ul>" + "".join(finding(f, sources, ev) for f in findings) + "</ul>")
             result.append(items(slot["inventory_gaps"], "Evidence problems"))
@@ -353,8 +353,8 @@ def plain_measure(factor: Mapping[str, Any]) -> str:
 
 
 def _distinct(findings: list[Row]) -> list[Row]:
-    """One finding per quoted passage and reading: one carried from an earlier report quotes the same words again."""
-    return list({(" ".join(f["passage"].split()), f.get("stance")): f for f in findings}.values())
+    """The first finding per quoted passage and reading: one from an earlier report quotes the same words again."""
+    return list({(" ".join(f["passage"].split()), f.get("stance")): f for f in reversed(findings)}.values())[::-1]
 
 
 def explain(score: CalculatedScorecard, company: Row, sources: dict[str, Row], ev: dict[str, Row]) -> str:

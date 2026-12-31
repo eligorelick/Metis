@@ -226,7 +226,7 @@ def _report_result(res: RunResult, stream: claude_transport.Stream) -> RunResult
         res.error = limit
     if not res.error:
         if not final or stream.code:
-            res.error = f"Claude exited with code {stream.code}."
+            res.error = " ".join(map(str, final.get("errors") or [f"Claude exited with code {stream.code}."]))[:200]
         elif res.models_used != [res.model]:
             res.error = "Claude returned an unsupported model."
         elif final.get("is_error"):

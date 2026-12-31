@@ -16,6 +16,7 @@ from metis_lite import (
     research,
     sec,
     structured,
+    verify,
     writer,
 )
 
@@ -357,17 +358,20 @@ def test_the_table_names_each_rival_left_out_with_the_reason(tmp_path):
     rivals = [
         rival("Shown", "SHN"),
         rival("Refused", "RFD"),
+        rival("Crowded", "CRD"),
         rival("Mistaken", "", no_report="ticker", owner="Owner Inc"),
         rival("Private", "", no_report="filing"),
         rival("Offline", "OFF", no_report="download"),
         dict(rival("Blank", "BLK"), report={"cik": 9, "period": "2025-12-31"}),
     ]
-    kept = [{"id": r["claim"]} for r in rivals if r["name"] != "Refused"]
+    kept = [{"id": r["claim"]} for r in rivals if r["name"] not in ("Refused", "Crowded")]
+    crowded = {"id": "peers.Crowded", "reason": verify.OVER_LIMIT}  # true, but its page had no quoted words left
+    verify.write_json(tmp_path / "claims.json", [crowded, {"id": "peers.Refused", "reason": "checker: unsupported"}])
     calcs = [{"id": "rival_SHN_price_to_earnings", "display": "12.0x"}]
     table = publication.rival_table(SUBJECT, rivals, kept, calcs, [])
     left = publication.left_out(tmp_path, SUBJECT, rivals, table)
     assert left == [("Mistaken (Owner Inc)", "ticker"), ("Private", "filing"), ("Offline", "download"), ("Blank", "figures"),
-                    ("Refused", "claim")]  # fmt: skip
+                    ("Refused", "claim"), ("Crowded", "words")]  # fmt: skip
     page = report.rival_block(table, [*left, ("Tenth <b>", "limit")])
     note = page.partition("Named rivals left out: ")[2].partition(". ")[0]
     reasons = report.REPORT_LABELS["rival_left_out"]

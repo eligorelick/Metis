@@ -106,7 +106,13 @@ def test_agents_must_say_which_questions_stayed_open():
         if "unanswered" in fields:  # the program works out "failed" and "silent" itself
             offered = set(fields["unanswered"]["items"]["properties"]["reason"]["enum"])
             assert offered == {"not_found", "not_disclosed", "not_applicable", "not_opened"}
-    assert set(research.OPEN["important"]) <= {q for q, _ in research.QUESTIONS["core"]}
+
+
+def test_every_industry_has_a_question_that_is_named_when_open():
+    """Eli Lilly's report said little about its medicines in development and did not say that it said little."""
+    asked = {book: {qid for qid, _ in rows} for book, rows in research.QUESTIONS.items()}
+    named = set(research.OPEN["important"])
+    assert named <= set().union(*asked.values()) and all(named & own for own in asked.values())
 
 
 def finished_run(run):

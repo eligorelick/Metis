@@ -85,7 +85,7 @@ def download(
     return len(data["rows"])
 
 
-METHOD = "5"  # raise it when filed rows or reader answers would be read by other rules than today's
+METHOD = "6"  # raise it when filed rows or reader answers would be read by other rules than today's
 ROW_KIND = {"fiscal_year": "fiscal_year", "balance_sheet_date": "instant"}
 
 

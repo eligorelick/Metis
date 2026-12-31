@@ -574,7 +574,7 @@ def test_unclassified_borrowings_and_finance_leases_must_reconcile_separately(de
     rows = unclassified_statement(debt)
     borrowing = rows["statement_debt"]
     assert borrowing["number"] == 100 and len(borrowing["context"].splitlines()) == len(debt)
-    assert finance_lease_scope([borrowing], {})[0] == "outside debt"
+    assert finance_lease_scope([borrowing], {}) == "outside debt"
     assert "OtherLiabilities" in borrowing["context"]
     named = unclassified_statement(debt, extra=[("Subordinated borrowing", "abc:Funding", 8)], total=158)
     assert named["statement_debt"]["number"] == 108
@@ -584,7 +584,7 @@ def test_unclassified_borrowings_and_finance_leases_must_reconcile_separately(de
     ]:
         assert "statement_debt" not in unclassified_statement(debt, **broken)
     broken_note = unclassified_statement(debt, lease_total=25)
-    assert finance_lease_scope([broken_note["statement_debt"]], {})[0] == "unknown"
+    assert finance_lease_scope([broken_note["statement_debt"]], {}) == "unknown"
 
 
 @pytest.mark.parametrize(
@@ -605,7 +605,7 @@ def test_instrument_borrowings_accept_a_company_tag_but_no_ambiguous_note():
     assert unclassified_statement([("Notes payable", "abc:NotesPayable", 100)])["statement_debt"]["number"] == 100
     debt = [("Notes payable", "us-gaap:NotesPayable", 100)]
     rows = unclassified_statement(debt, other_note=[("Finance leases", "us-gaap:FinanceLeaseLiability", 7)])
-    assert finance_lease_scope([rows["statement_debt"]], {})[0] == "unknown"
+    assert finance_lease_scope([rows["statement_debt"]], {}) == "unknown"
     assert "finance_lease_total" not in rows
 
 
@@ -616,7 +616,7 @@ def test_reconciled_lease_proof_preserves_the_amount_for_the_debt_bridge():
     for tag, expected in [("OtherLiabilities", "outside debt"), ("NotesPayable", "unknown")]:
         placement = [("Current", tag), ("Noncurrent", tag)]
         lease = dict(rows["finance_lease_total"], lease_placement=placement)
-        assert finance_lease_scope([rows["statement_debt"]], {"finance_lease_total": lease})[0] == expected
+        assert finance_lease_scope([rows["statement_debt"]], {"finance_lease_total": lease}) == expected
 
 
 def test_equity_bridge_bounds_conflicting_lease_placement_in_a_reconciled_note():
@@ -651,21 +651,6 @@ def test_agreeing_lease_amounts_cannot_hide_opposing_placement_evidence(duplicat
         assert leases["finance_lease_total"].value == 9 and adjusted is None
         claim = _bridge(ordered, end)["claims"]["finance leases"]
         assert claim["state"] == "bounded" and claim["value"] == 0 and claim["upper"] == 9
-
-
-def test_finance_lease_scope_checks_combined_debt_and_avoids_a_second_deduction():
-    debt = {
-        "id": "debt",
-        "metric": "statement_debt",
-        "value": 225,
-        "authority": {"accession": "filing"},
-        "context": "c1 | LongTermDebtAndCapitalLeaseObligations | 200 USD | Debt\nc1 | DebtCurrent | 25 USD | Debt",
-    }
-    current = {"id": "lease", "value": 25, "authority": {"accession": "filing"}}
-    assert finance_lease_scope([debt], {"finance_lease_current": current})[0] == "within debt"
-    assert finance_lease_scope([debt], {"finance_lease_current": {**current, "value": 17}})[0] == "unknown"
-    debt["lease_placement"] = [("outside debt", "Separate finance leases")]
-    assert finance_lease_scope([debt], {"finance_lease_current": current})[0] == "unknown"
 
 
 @pytest.mark.parametrize(

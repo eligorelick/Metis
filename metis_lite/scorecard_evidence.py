@@ -12,7 +12,7 @@ from typing import Any, cast
 
 from .figures import METRICS, Row, excluded_accessions
 from .figures import cik as normalize_cik
-from .filing_types import archive_cik
+from .filing_types import archive_accession, archive_cik
 from .reference_data import REPORT_LABELS, SCORECARD_RUBRIC
 from .scorecard_types import QualitativeSlot
 from .text import WRAP, normalize, normalized_source, parse_number, passage_found
@@ -100,8 +100,8 @@ def _cutoff(company: Row) -> str:
     return min(company["as_of"], company.get("cutoff") or company["as_of"])[:10]
 
 
-def own_sources(company: Row, sources: Row, *, annual: bool = False) -> Row:
-    """Select company filings dated within the scorecard cutoff."""
+def own_sources(company: Row, sources: Row, *, annual: bool = False, opened: bool = False) -> Row:
+    """Select company filings dated within the scorecard cutoff, with those that an agent opened if asked."""
     cik = normalize_cik(company.get("cik"))
     return {
         sid: s
@@ -112,8 +112,8 @@ def own_sources(company: Row, sources: Row, *, annual: bool = False) -> Row:
         and cik
         and archive_cik(s.get("url", "")) == cik
         and (not annual or (s.get("period") and s.get("form") == company.get("annual_form", "10-K")))
-        and s.get("accession")
-        and s["accession"].replace("-", "") not in excluded_accessions(company)
+        and (accession := s.get("accession") or opened and archive_accession(s["url"]))
+        and accession.replace("-", "") not in excluded_accessions(company)
         and "" < s.get("filed", "") <= _cutoff(company)
     }
 
@@ -148,7 +148,7 @@ def statement_sections(text: str, heading: str, total: str) -> Iterator[tuple[Li
 
 
 def evidence_sources(company: Row, sources: Row) -> Row:
-    """Add web pages that name their publisher and carry a publication date within the cutoff to own filings."""
+    """Add filings that an agent opened, and web pages with a publisher and a date within the cutoff, to own filings."""
     web = {}
     for sid, s in sources.items():
         try:
@@ -157,7 +157,7 @@ def evidence_sources(company: Row, sources: Row) -> Row:
             continue
         if s.get("kind") == "web" and s.get("host") and day == s["published"] <= _cutoff(company):
             web[sid] = s
-    return own_sources(company, sources) | web
+    return own_sources(company, sources, opened=True) | web
 
 
 def latest_fiscal_year(company: Row, sources: Row, figures: list[Row]) -> str:
@@ -315,7 +315,9 @@ def bind_claims(items: list[Row], company: Row, sources: Row, history: Row) -> N
         sid = claim.get("source")
         waiting = "quotation limit" in claim.get("reason", "")  # the checker can still free words for it
         if sid not in eligible and (waiting or claim.get("status") == "passage ok"):
-            if (page := sources.get(sid or "", {})).get("kind") == "web" and not page.get("published"):
+            page = sources.get(sid or "", {})
+            own = archive_cik(page.get("url", "")) == normalize_cik(company.get("cik"))
+            if (own or page.get("kind") == "web") and not (page.get("published") or page.get("filed")):
                 refuse_label(claim, INELIGIBLE)  # an undated page can hold a true statement, but supports no grade
             else:
                 claim.update(status="dropped", reason=INELIGIBLE)

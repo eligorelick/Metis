@@ -108,8 +108,8 @@ def _lease_note(filing: str) -> tuple[str, str] | None:
     return None
 
 
-def finance_lease_scope(debt: list[Row], leases: dict[str, Row], filing: str = "") -> tuple[str, list[str]]:
-    """Resolve dated lease placement and return any additional amount inputs."""
+def finance_lease_scope(debt: list[Row], leases: dict[str, Row], filing: str = "") -> str:
+    """Say whether dated evidence places the finance leases within debt, outside debt or in neither."""
     lines = [cells for row in debt if row["metric"] == "statement_debt" for line in row.get("context", "").splitlines()
              if len(cells := line.split(" | ", 3)) == 4]  # fmt: skip
     tagged = [(row.get("definition", row.get("authority", {}).get("basis", "")).split(":")[-1], row["value"])
@@ -131,27 +131,19 @@ def finance_lease_scope(debt: list[Row], leases: dict[str, Row], filing: str = "
         ):  # fmt: skip
             scopes.add("outside debt")
         else:
-            return "unknown", []
-        return (scopes.pop() if len(scopes) == 1 else "unknown"), []
-    current = leases.get("finance_lease_current", {})
-    accession = current.get("authority", {}).get("accession")
-    inputs = []
+            return "unknown"
+        return scopes.pop() if len(scopes) == 1 else "unknown"
     named = {line[1] for line in lines if re.match(r"(?!.*(?:exclud|except))[^|]*lease", line[3].lower())}
     named |= {tag for tag in tags if re.search(r"Debt\w*Lease", tag)}
     if len(named) > 1 or any(re.match(r"DebtAnd|\w+IncludingCurrentMaturities", tag) for tag in named):
         scopes.add("within debt")
-    elif accession and _COMBINED in tags and {r.get("authority", {}).get("accession") for r in debt} == {accession}:
-        values = [float(line[2].split()[0]) for line in lines if line[1] == "DebtCurrent"]
-        if values == [current["value"]]:
-            scopes.add("within debt")
-            inputs.append(current["id"])
     if scopes:
-        return (scopes.pop(), inputs) if len(scopes) == 1 else ("unknown", [])
+        return scopes.pop() if len(scopes) == 1 else "unknown"
     separate = {"LongTermDebtNoncurrent", "LongTermDebtCurrent"} <= tags and not any(
         "Lease" in tag or tag == "DebtCurrent" for tag in tags
     )
     short = tagged and not lines and not any(value and tag not in _SHORT_TAGS for tag, value in tagged)
-    return ("outside debt" if separate or short or (debt and not any(row["value"] for row in debt)) else "unknown"), []
+    return "outside debt" if separate or short or (debt and not any(row["value"] for row in debt)) else "unknown"
 
 
 def _row_text(row: ET.Element) -> str:
@@ -327,7 +319,7 @@ def presentation_evidence(row: Row) -> str:
     if tag == [_DISPLAYED_ZERO]:
         return f"The balance sheet shows zero on the preferred equity line for {row['period_end']}."
     if tag == [_LEASE_ZERO]:
-        return f"The saved filings tag operating lease liabilities and contain no finance lease facts, establishing zero finance leases for {row['period_end']}."
+        return f"The saved filings tag operating lease liabilities and give no finance lease amounts, so none is added to the reported debt for {row['period_end']}."
     if tag == [_PRESENTATION]:
         names = {_DEBT: "borrowings", _PREFERRED: "preferred equity", _MINORITY: "noncontrolling interest"}
         return f"The reconciled balance sheet for {row['period_end']} and its disclosures establish zero {names[row['metric']]}."

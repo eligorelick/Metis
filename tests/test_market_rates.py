@@ -8,21 +8,6 @@ from metis_lite.assumptions import DRIVERS, LONG_RUN, REINVESTMENT, parameter
 from metis_lite.scenario_records import DriverEvidence
 
 
-def test_market_equity_identifies_a_diluted_average(monkeypatch):
-    from metis_lite import market_metrics
-
-    day = "2025-12-31"
-    shares = {"diluted": True, "value": 100.0, "period_end": day, "inputs": ["shares"]}
-    val = {"valuation_date": day, "shares": shares}
-    monkeypatch.setattr(market_metrics, "_usable_beta", lambda *_: True)
-    rate = {"rate": 4.0, "date": day, "source": "fixture"}
-    beta = a_beta(1.0, day)
-    record = market_metrics.model_capital([], [], val, {"price": 8, "date": day}, rate, beta, bank=True, bridge={})
-    equity = next(r for r in record["calculations"] if r["id"] == "model_market_equity")
-    assert equity["value"] == 800
-    assert "diluted weighted-average" in equity["formula"] and "Estimated" in equity["label"]
-
-
 @pytest.mark.parametrize("field,day", [("rate", "2025-12-16"), ("price", "2025-12-23"), ("price", "2026-01-01")])
 def test_capital_cost_rejects_stale_or_future_market_inputs(monkeypatch, field, day):
     from metis_lite import market_metrics

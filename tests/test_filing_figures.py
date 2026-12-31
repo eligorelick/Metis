@@ -219,12 +219,13 @@ def test_reported_totals_reconcile_without_counting_parts_twice(tmp_path, monkey
             "LongTermDebt": 6_000_000,
             "LongTermDebtNoncurrent": 5_000_000,
             "LongTermDebtCurrent": 1_000_000,
-            "DebtCurrent": 1_000_000,
         },
     )
     assert cash_total(figs)["value"] == 30_000_000
     assert len(cash_total(figs)["ids"]) == 1
     assert debt_total(figs)["value"] == 6_000_000
+    maturity = next(f for f in figs if f["metric"] == "current_debt")
+    assert debt_total([*figs, {**maturity, "metric": "current_borrowings"}]) is None  # it can overlap the maturities
 
 
 def test_explicit_zero_preferred_shares_carries_its_filing_input(tmp_path, monkeypatch):

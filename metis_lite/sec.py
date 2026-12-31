@@ -604,6 +604,7 @@ def current_filings(
     window = filing_window(client, subs, as_of, 3)
     filings = select_filings(window, as_of or dt.date.today().isoformat())
     (run_dir / "sources" / "sec").mkdir(parents=True, exist_ok=True)
+    write(run_dir / "sources" / "sec_dates.json", {f.accession.replace("-", ""): f.filed for f in window})
     index: list[FilingSource] = []
     for f in filings:
         _save_filing(client, f, cik, run_dir, index)

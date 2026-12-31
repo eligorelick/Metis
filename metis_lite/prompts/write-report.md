@@ -15,7 +15,7 @@ equivalents from investments, debt from available credit, and ownership dates fr
 display units for money and counts, writing scale in words (million, billion), never M, m, bn or B. Give a
 person's role with their name on first mention in a section. Match dates to the actual role or event, and write every date in words (November 3, 2026), never as 2026-11-03. Never set two figures for one quantity side by side on different
 bases without naming each basis. Two sources give the same data only when they are the same survey for the same
-period. Use tables for series and comparisons. Table titles and column headings name what is shown and hold no figures except
+period. A market share names its exact market and who claims it. Give a disputed share together with the other side's figure. Use tables for series and comparisons. Table titles and column headings name what is shown and hold no figures except
 years and dates.
 When a table lists only some of the people or items its source lists, say so in the text. Drop mostly empty rows or columns. An isolated unavailable value is "not found in the sources" with no citations.
 

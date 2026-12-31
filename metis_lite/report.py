@@ -124,6 +124,7 @@ HISTORICAL_CALCS = REPORT_LABELS["historical_calcs"]
 
 def figures_table(figs: list[Row], calcs: list[Row], *, ticker: str = "") -> str:
     """Render filing figures and their historical calculations in an annual table and a latest interim table."""
+    levels = {f["id"]: f.get("confidence", "Standard") for f in figs}  # growth can rest on a replaced year
     figs = [f for f in figs if not f.get("confidence_blocker")]
     years = sorted({f["period_end"] for f in figs if f["period_type"] == "fiscal_year"})[-5:]
     if not years:
@@ -141,7 +142,6 @@ def figures_table(figs: list[Row], calcs: list[Row], *, ticker: str = "") -> str
                 if (listed == {security} and security != prior) or (security and not prior):
                     by_period[key] = figure
     by_calc = {k["id"]: k for k in calcs}
-    levels = {f["id"]: f.get("confidence", "Standard") for f in figs}
 
     def _level(ids: list[str]) -> str:  # the weakest confidence among a cell's inputs
         return input_confidence.weakest(levels.get(i, "Estimated") for i in ids)
@@ -460,11 +460,27 @@ def _text_cell(cell: Row, *, numeric: bool = False, narrative: bool = False, row
     return f"<{tag}{scope} class='{css} note'>{esc(text)}</{tag}>"
 
 
+def _narrative_table(table: Row) -> str:
+    """Render a written table. A heading's "in millions" goes where the amounts below it name their own scale."""
+    quantity, units, scaled = (
+        re.compile(REPORT_LABELS["wording_patterns"][k]) for k in ("quantity", "units_note", "scaled")
+    )
+    columns = zip(*(r["cells"] for r in table["rows"]), strict=False)
+    values = [{cell["text"].strip() for cell in col} - {"", MISSING, "-", "—", "N/A"} for col in columns]
+    numeric = {i for i, v in enumerate(values) if i and v and all(quantity.fullmatch(x) for x in v)}
+    plain = {i for i in numeric if not all(map(scaled.search, values[i]))}  # these amounts need the note
+    names = [col if i in plain else units.sub("", col) for i, col in enumerate(table["columns"])]
+    title = table["title"] if plain or not numeric else units.sub("", table["title"])
+    head = "".join(f"<th class='{'n' if i in numeric else ''}'>{esc(name)}</th>" for i, name in enumerate(names))
+    rows = "".join("<tr>" + "".join(_text_cell(cell, narrative=True, numeric=i in numeric, row_label=i == 0)
+                   for i, cell in enumerate(r["cells"])) + "</tr>" for r in table["rows"])  # fmt: skip
+    return f"<h3>{esc(title)}</h3><div class='wrap'><table class='narrative-data'><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>"
+
+
 def _narrative(run: Row, sections: list[Row]) -> list[str]:
     c, calcs = run["company"], run["calcs"]
     body: list[str] = []
     numbers = count(1)
-    quantity = re.compile(REPORT_LABELS["wording_patterns"]["quantity"])
     fees = str(c.get("sic")) in SCORECARD_RUBRIC["fee_businesses"]
     caution = f"<p class='note'>{esc(REPORT_LABELS['fee_business'])}</p>" if fees else ""
 
@@ -489,17 +505,7 @@ def _narrative(run: Row, sections: list[Row]) -> list[str]:
                 body.append(f"<h3 class='sub'>{esc(heading)}</h3>")
             body.append(f"<p{judg}>{prose(p['sentences'])}</p>")
         for t in sec["tables"]:
-            columns = zip(*(r["cells"] for r in t["rows"]), strict=False)
-            values = [{cell["text"].strip() for cell in col} - {"", MISSING, "-", "—", "N/A"} for col in columns]
-            numeric = {i for i, v in enumerate(values) if i and v and all(quantity.fullmatch(x) for x in v)}
-            head = "".join(
-                f"<th class='{'n' if i in numeric else ''}'>{esc(col)}</th>" for i, col in enumerate(t["columns"])
-            )
-            rows = "".join("<tr>" + "".join(_text_cell(cell, narrative=True, numeric=i in numeric, row_label=i == 0)
-                           for i, cell in enumerate(r["cells"])) + "</tr>" for r in t["rows"])  # fmt: skip
-            body.append(
-                f"<h3>{esc(t['title'])}</h3><div class='wrap'><table class='narrative-data'><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>"
-            )
+            body.append(_narrative_table(t))
         if sec["key"] == "competitors":
             rivals = rival_block(run.get("rival_table", []), run.get("left_out", []))
             body.append(rivals and rivals + caution)

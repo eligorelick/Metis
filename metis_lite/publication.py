@@ -71,10 +71,12 @@ def left_out(run_dir: Path, company: Row, rivals: list[Row], table: list[Row]) -
     """The named rivals the table does not show, each with the key of its reason in the report labels."""
     kept, shown = ({c for r in rows[1:] for c in r["basis"]["cites"]} for rows in (table, report.shown_rivals(table)))
     named = [*named_rivals(company, rivals, [{"id": c} for c in kept]), *rivals]  # a kept claim speaks for its company
+    crowded = {c["id"] for c in _read(run_dir / "claims.json", []) if c.get("reason") == verify.OVER_LIMIT}
     out = []
     for r in distinct_rivals(company, named):
         if r["claim"] not in shown:
-            why = "claim" if r["claim"] not in kept else r.get("no_report", "figures")
+            refused = "words" if r["claim"] in crowded else "claim"
+            why = refused if r["claim"] not in kept else r.get("no_report", "figures")
             out.append((f"{r['name']} ({r['owner']})" if why == "ticker" else r["name"], why))
     return out + [(name, "limit") for name in _read(run_dir / LEFT_OUT, [])]
 

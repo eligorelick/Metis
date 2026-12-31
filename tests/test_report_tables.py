@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from metis_lite import narrative_checks, verify, writer, writer_review
+from metis_lite import narrative_checks, report, verify, writer, writer_review
 
 SUPPORTED = {"verdict": "supported"}
 
@@ -231,3 +231,25 @@ def test_a_refused_row_label_is_repaired_and_its_supported_cells_are_left_alone(
     clean, _ = writer.check_report(review["repaired_draft"], writer.evidence([claim], [], source), review=review)
     (row,) = tables(clean)[0]["rows"]
     assert [c["text"] for c in row["cells"]] == ["Notes maturity", "May 20, 2027", "$812 million"]
+
+
+@pytest.mark.parametrize(
+    ("amounts", "title", "column"),
+    [
+        (("$14.781 billion", "$6.175 million"), "Revenue by region", "2025"),
+        (("$14,781", "$6,175"), "Revenue by region (US dollars in millions)", "2025 (in millions)"),
+        (("$14.781 billion", "$6,175"), "Revenue by region (US dollars in millions)", "2025 (in millions)"),
+    ],
+)
+def test_a_heading_in_millions_goes_when_the_amounts_name_their_own_scale(amounts, title, column) -> None:
+    """Eli Lilly's sales by region stood under "in millions" as $14.781 billion."""
+    rows = [
+        {"cells": [cell(region), cell(amount, "w")]} for region, amount in zip(("U.S.", "Europe"), amounts, strict=True)
+    ]
+    table = {
+        "title": "Revenue by region (US dollars in millions)",
+        "columns": ["Region", "2025 (in millions)"],
+        "rows": rows,
+    }
+    page = report._narrative_table(table)
+    assert f"<h3>{title}</h3>" in page and f">{column}</th>" in page

@@ -53,9 +53,8 @@ def price_gap(close: float, cases: dict[str, float | None]) -> str:
 
 def share_caption(shares: Mapping[str, Any], *, common: str = "common shares outstanding at") -> str:
     """Identify the date or duration of the denominator and the listed share class."""
-    basis = "diluted weighted-average common shares for the period ended" if shares.get("diluted") else common
     equivalents = f" in Class {shares['share_class']} equivalents" if shares.get("share_class") else ""
-    return f"{basis} {shares['period_end']}{equivalents}"
+    return f"{common} {shares['period_end']}{equivalents}"
 
 
 def price_calc(price: Row) -> Calc:
@@ -108,10 +107,9 @@ def price_calcs(snap: Row, price: Row, val: Row, figs: list[Row], company: Row, 
         omitted.append(REPORT_LABELS["short_price_history"])
     shares = val.get("shares") or {}
     if price.get("date") == end and _positive(shares.get("value")) and _positive(price.get("price")):
-        label = "Estimated market value" if shares.get("diluted") else "Market value"
         value = price["price"] * shares["value"]
         caption = share_caption(shares)
-        out.append(_measure("market_value", value, *shares["inputs"], date=date, label=label, shares=caption))
+        out.append(_measure("market_value", value, *shares["inputs"], date=date, shares=caption))
     else:
         omitted.append(price.get("error") or "No filed share count matches the latest close.")
     traded = [r["traded_value"] for r in rows[-50:] if _positive(r.get("traded_value"))]
@@ -365,11 +363,10 @@ def model_capital(
     if not _positive(price.get("price")) or not _recent(price, date, CLOSE_TOLERANCE_DAYS):
         return {**record, "reason": "A comparable close near the model date is required."}
     shares = valuation["shares"]
-    label = "Estimated market equity" if shares.get("diluted") else "Market equity"
     count = share_caption(shares, common="common shares at")
     cap = Calc(
         "model_market_equity",
-        f"{label} at the {long_date(price['date'])} close",
+        f"Market equity at the {long_date(price['date'])} close",
         price["price"] * shares["value"],
         "usd",
         f"USD as-traded close x {count}",

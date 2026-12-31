@@ -224,15 +224,6 @@ def test_a_fifty_two_week_high_excludes_an_older_anniversary_close():
     assert got["price_return"]["value"] == pytest.approx(100 * (PRICE["price"] / 800 - 1))
 
 
-def test_market_value_does_not_describe_diluted_period_average_as_shares_outstanding():
-    val = {"shares": {**VAL["shares"], "diluted": True, "confidence": "Estimated"}}
-    rows = market_metrics.price_calcs(snapshot(), PRICE, val, FIGS, COMPANY, [])
-    market_value = next(k for k in rows if k["id"] == "price_market_value")
-    assert "estimated" in market_value["label"].lower()
-    assert "diluted weighted-average" in market_value["formula"]
-    assert "outstanding" not in market_value["formula"]
-
-
 @pytest.mark.parametrize("bad_close", [0, -2, None, float("inf")])
 def test_invalid_benchmark_and_rival_quotes_leave_the_company_measures_intact(bad_close):
     snap = snapshot()

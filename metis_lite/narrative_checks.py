@@ -15,6 +15,7 @@ from typing import Any
 
 from . import binding
 from .figures import Row, excluded_accessions, fmt
+from .filing_types import archive_accession
 from .reference_data import REPORT_LABELS
 from .source_records import SourceIndex
 from .text import numbers_in, passage_found
@@ -66,8 +67,7 @@ def evidence(claims: list[Row], calcs: list[Row], sources: SourceIndex | None = 
         day = max(days, default="")
         # No look-ahead: a source dated after the cutoff or an excluded filing supports nothing. An undated one backs
         # no scenario or grade sentence, and nothing under a historical cutoff (else it was saved during the run).
-        filing = re.search(r"/Archives/edgar/data/\d+/(\d{18})/", source.get("url", ""))
-        accession = (source.get("accession") or (filing[1] if filing else "")).replace("-", "")
+        accession = (source.get("accession") or archive_accession(source.get("url", ""))).replace("-", "")
         item["undated"] = not day and "atom" not in item
         # A page is saved under a UTC time, so an evening run may stamp it with the next day.
         saved = _iso_day(source.get("fetched"))

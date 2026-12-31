@@ -4,6 +4,19 @@
 
 ### Changes
 
+- A finding quoted from one of the company's own filings that a research agent opened itself now counts in the grades, by the date it was filed. Before, it was dropped. Eli Lilly's own notice that it had missed its sales forecast was lost this way, and its leadership grade rested on the good news alone.
+- When the checker finds a statement true and refuses only its grade label, the statement stays in the report even if the agent answers with another passage. Eli Lilly's report said that CVS had dropped Zepbound and not that CVS had announced its return.
+- A named rival no longer leaves the comparison because other quotations had used up the words allowed from its page. If that still happens, the report gives this reason instead of saying that the claim failed its checks.
+- An agent that is asked to shorten a quotation is told how many words its page has left.
+- Short-term investments are no longer read as zero when only a note to the balance sheet still shows them.
+- An amount that a later filing prints with more rounding is no longer listed as restated history, and no longer keeps the sales of the latest twelve months blank, as at Arthur J. Gallagher.
+- More ways to say "in millions" above a table are recognised, so the amounts under them are not refused for having no unit.
+- A written table no longer says "in millions" over amounts that name their own scale, such as $14.781 billion.
+- Growth worked out from two filed amounts is not tagged Estimated when a later filing has replaced one of them.
+- An earnings result is no longer shown as the outcome of an earlier plan for sales when both stand on one line of a filing.
+- The limits of the report name the most important open question of the company's industry, such as the medicines in development or comparable sales, and the size of its markets.
+- A long check by the AI checker is no longer cut off after it has answered. Eight checks in seven live reports were, and had to be repeated. When Claude stops at a limit, the log now says which.
+- The share count behind a value per share comes only from a filing's cover, or for a bank also from its balance sheet. A yearly average of diluted shares no longer stands in for it. None of the companies tested had needed one.
 - Card companies, brokers and online lenders that file their total as revenues net of interest expense, such as American Express and SoFi, get that total as revenue. Before, only the fees from customers counted: $0.6 billion instead of $3.6 billion for SoFi in 2025.
 - Return on equity leaves out profit that belongs to outside owners of subsidiaries. Freeport-McMoRan's for 2025 goes from 22.0% to 11.7%. It leaves out preferred shares as well, and stays blank when the filings disagree on their amount.
 - Dividends paid and buybacks are the amounts printed on the annual cash flow statement, where Métis can read it as one table. Before, another data tag could give a part of them: $159 million instead of $9.6 billion of dividends for TransDigm in fiscal 2025, and $400 million instead of $944 million of buybacks for Leidos in fiscal 2025.

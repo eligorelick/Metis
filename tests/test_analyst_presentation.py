@@ -134,6 +134,16 @@ def test_all_debt_due_within_a_year_is_shown_when_the_filing_gives_only_that_tot
     assert "Current borrowings" in table and "$304.7 million" in table
 
 
+@pytest.mark.parametrize("confidence, tagged", [("Standard", False), ("Estimated", True)])
+def test_growth_from_two_filed_figures_is_not_called_estimated(confidence, tagged):
+    """Eli Lilly's 2023 growth came from one filing's own two columns, one of which a later filing had replaced."""
+    row = dict(metric="revenue", period_type="fiscal_year", unit="USD")
+    old = dict(row, id="a", period_end="2022-12-31", value=28.5e9, confidence=confidence, confidence_blocker="replaced")
+    new = dict(row, id="b", period_end="2023-12-31", value=34.1e9, confidence="Standard")
+    growth = dict(id="revenue_growth_2023-12-31", value=19.6, unit="%", figure_inputs=["a", "b"])
+    assert ("Estimated" in report.figures_table([old, new], [growth])) == tagged
+
+
 @pytest.mark.parametrize("sic, noted", [("6200", True), ("6211", True), ("3711", False), ("6021", False)])
 def test_a_fee_business_says_what_its_cash_flow_and_margins_can_include(sic, noted):
     # Cboe, December 2026: $2.27 billion of cash from operations held $1.42 billion of customers' deposits.
@@ -470,17 +480,6 @@ def test_a_bank_is_shown_against_its_book_value_and_its_forecast_is_of_equity():
     html = view.analyst_tables(val, [], [], ev)
     assert "Price to book" in html and "2.5×" in html and "EV/EBITDA" not in html and "Free cash flow" not in html
     assert "Return on opening equity" in html and "17.3%" in html and "Operating margin" not in html
-
-
-def test_diluted_valuation_denominator_is_labelled_as_period_average():
-    sample = next(iter(SAMPLES.values()))
-    val, figs, calcs = (sample[key] for key in ("valuation", "figures", "calcs"))
-    shares = {**val["shares"], "diluted": True}
-    val = {**val, "shares": shares}
-    ev = {key: {} for key in [*shares["inputs"], "calc:fiscal_close_price"]}
-    view.analyst_tables(val, figs, calcs, ev)
-    caption = f"diluted weighted-average common shares for the period ended {shares['period_end']}"
-    assert caption in ev["calc:issuer_equity"]["formula"]
 
 
 @pytest.mark.parametrize("ticker", SAMPLES)

@@ -368,7 +368,7 @@ def primary_observations(
                 if metric and wanted and (period := _period(r, fiscal_ends)):
                     scope = "continuing operations" if recast and (income or excise) else "consolidated"
                     observation = _measure([{**r, **provenance, "row": _text(tr)}], metric, basis, period_type=period)
-                    out.append(dict(observation, scope=scope, **excise))
+                    out.append(dict(observation, scope=scope, decimals=r["decimals"], **excise))
     return out
 
 

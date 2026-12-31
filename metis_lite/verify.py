@@ -14,16 +14,19 @@ from pathlib import Path
 from typing import Any
 
 from . import agents, run_settings, scorecard_evidence
+from .filing_types import archive_accession
 from .output_schema import STRING, array, choice, stage_instructions
 from .output_schema import record as object_schema
 from .reference_data import FILING_REFERENCE
 from .source_records import EvidenceSource, SourceIndex, page_day
+from .storage import read
 from .text import normalize, passage_found, word_count
 from .web import headline_lines, sec_filing, sec_host, second_hand
 
 WEB_WORD_CAP = 40  # words quoted in all from any one page that can be copyrighted
 OVER_LIMIT = f"over the {WEB_WORD_CAP}-word quotation limit"
 BATCH = 25
+MAX_COST = 5.00  # stops a runaway call, at list prices. A long batch costs about 1.00 with Opus.
 SECOND_HAND = "the source repackages data or opinion; it is not an original source"
 CHECKER_RULES = stage_instructions("check-claims")
 
@@ -148,6 +151,7 @@ def load_sources(run_dir: Path) -> dict[str, EvidenceSource]:
     """Load saved filing and web metadata with the archived text and its digest."""
     index = json.loads((run_dir / "sources" / "sec_index.json").read_bytes())
     out: dict[str, EvidenceSource] = {s["id"]: s for s in index}
+    dates = read(run_dir / "sources" / "sec_dates.json")
     for meta in (run_dir / "sources" / "web").glob("*.json"):
         m: EvidenceSource = json.loads(meta.read_bytes())
         if not isinstance(m, dict) or not isinstance(m.get("url"), str) or not isinstance(m.get("id"), str):
@@ -159,6 +163,8 @@ def load_sources(run_dir: Path) -> dict[str, EvidenceSource]:
             cover = filing_cover((run_dir / m["id"]).read_text(encoding="utf-8")[:20_000])
             if cover:  # a fetched filing's own cover says whose it is; its HTML title is often a file code
                 m["title"] = f"{cover} (from the filing's cover page; file {m['title']})"
+            if filed := dates.get(archive_accession(m["url"])):
+                m["filed"], m["title"] = filed, f"{m['title']}, filed {filed}"
         out[m["id"]] = m
     for sid, src in out.items():
         path = run_dir / sid
@@ -215,6 +221,8 @@ def collect(run_dir: Path, unrepaired: Collection[str] = ()) -> list[dict[str, A
             seen.add(cid)
             it = {**claim, "id": cid, "agent": agent, "type": "claim"}
             if fix := repairs.get(cid):
+                if cid in true_before and normalize(fix["passage"]) != normalize(claim["passage"]):
+                    items.append({**it, "id": f"{cid}~first", "question": "", "repaired": True})  # still true
                 it.update((k, fix[k]) for k in ("text", "source", "passage", "context") if k in fix)
                 it["repaired"] = True
             elif cid in repairs:
@@ -222,7 +230,9 @@ def collect(run_dir: Path, unrepaired: Collection[str] = ()) -> list[dict[str, A
             if cid in true_before:
                 it["true_before"] = True
             items.append(it)
-    return items
+    rivals = json.loads(path.read_bytes()) if (path := run_dir / "rivals.json").exists() else []
+    named = {n["claim"] for r in rivals for n in r.get("named", [r])}
+    return sorted(items, key=lambda it: it["id"] not in named)  # they have the first call on a page's words
 
 
 def capped(src: Mapping[str, Any]) -> bool:
@@ -269,6 +279,9 @@ def allow_quotations(items: list[dict[str, Any]], sources: SourceIndex) -> bool:
         elif it.get("reason") == OVER_LIMIT:
             it["status"], admitted = "passage ok", True
             del it["reason"]
+    for it in items:
+        if it.get("reason") == OVER_LIMIT:
+            it["words_left"] = WEB_WORD_CAP - words.get(pages[it["source"]], 0)
     return admitted
 
 
@@ -381,7 +394,7 @@ def judge(check_dir: Path, jobs: list[dict[str, str]], rules: str, header: str, 
         for start in range(0, len(todo), BATCH):
             batch = todo[start : start + BATCH]
             name = f"{tag}-{int(time.time())}-{start // BATCH:02d}"
-            allowance = budget(name, 0.50) if budget else 0.50
+            allowance = budget(name, MAX_COST) if budget else MAX_COST
             if allowance < 0.02:
                 continue
             res = agents.run_stage(

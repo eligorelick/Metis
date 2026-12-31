@@ -82,6 +82,7 @@ def test_panel_net_debt_keeps_leases_that_are_already_in_carrying_debt():
         context="c | LongTermDebtAndCapitalLeaseObligations | 36 USD | Long-term debt\n"
         "c | DebtCurrent | 4 USD | Current debt",
     )
+    debt["lease_placement"] = [("within debt", "Current maturities and the combined line")]
     rows = [
         debt,
         balance_fact("statement_cash", 10),
@@ -91,7 +92,7 @@ def test_panel_net_debt_keeps_leases_that_are_already_in_carrying_debt():
     ]
     by_name = observations(rows, [])
     assert by_name["fv.netDebt"][0]["value"] == 30
-    assert by_name["fv.netDebt"][0]["inputs"] == ["statement_debt", "finance_lease_current", "statement_cash"]
+    assert by_name["fv.netDebt"][0]["inputs"] == ["statement_debt", "statement_cash"]
     assert by_name["totalDebtIncludingLeases.latest"][0]["value"] == 45
     calcs = {r.id: r.value for r in history(rows, bank=False)}
     assert (calcs["net_debt"], calcs["debt_including_leases"]) == (30, 45)

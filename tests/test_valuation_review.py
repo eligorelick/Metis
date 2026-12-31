@@ -287,10 +287,6 @@ def test_valuation_selects_a_complete_filed_balance_sheet(annual_lease, quarter_
     assert result["scenarios"]["base"]["rows"][0]["duration"] == duration
     assert any(f"as of {prior}" in line for line in report_presentation.case_block(result, {}).split("<li>")
                if "finance leases" in line)  # fmt: skip
-    diluted = {**result, "shares": {**result["shares"], "diluted": True}}
-    assert f"diluted weighted-average common shares for the period ended {chosen}" in report_presentation.case_block(
-        diluted, {}
-    )
     assert "start_note" not in result
     quote = dict(
         ticker="EX",
