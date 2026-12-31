@@ -11,6 +11,7 @@ from metis_lite import (
     filing_recovery,
     financial_factors,
     financial_history,
+    input_confidence,
     meaning,
     pipeline,
     report_inputs,
@@ -1774,6 +1775,19 @@ def test_latest_comparable_restatement_respects_cutoff_and_exclusions(amount):
     assert factors(build({**COMPANY, "as_of": "2026-02-09"}, observations, []))["growth"]["value"] == 0
 
 
+def test_an_amount_the_readers_took_from_the_filing_that_was_revised_later_is_not_used():
+    """Macy's revised fiscal 2022. The readers had read the old report, so two profits stood for one year."""
+    old = fig("operating_income", YEARS[0], 1730, basis="us-gaap:OperatingIncomeLoss", filed="2024-03-22")
+    new = {"filed": "2025-03-21", "accession": "0001-25-002"}
+    revised = fig("operating_income", YEARS[0], 1689, basis="us-gaap:OperatingIncomeLoss", **new)
+    reader = fig("operating_income", YEARS[0], 1730, basis="operating_income", filed="2024-03-22")
+    reader.update(id="reader:1", reader_verification=True, reader_evidence={"test": True})
+    other = {**fig("operating_income", YEARS[1], 1730, basis="operating_income"), "id": "reader:2"}
+    other.update(reader_verification=True, reader_evidence={"test": True})
+    rows = input_confidence.assess([old, revised, reader, other], COMPANY)
+    assert [r.get("confidence_blocker") for r in rows] == [input_confidence.SUPERSEDED, None] * 2
+
+
 @pytest.mark.parametrize("change", [{"filed": "2026-02-01"}, {"accession": "0001-26-001"}])
 def test_different_scope_or_contradiction_is_not_a_restatement(change):
     rows = [fig("revenue", y, 100) for y in YEARS]
@@ -2524,6 +2538,19 @@ def test_filed_factor_modifier_requires_an_exact_second_issuer_passage(ticker, f
     [accepted] = scorecard_evidence.checked_features(company, {sid: filing}, [claim])[feature]
     assert accepted["passage"] == passage
     assert not scorecard_evidence.checked_features(company, {sid: filing}, [{**claim, "passage": "Different wording."}])
+
+
+def test_a_large_one_off_gain_is_named_beside_the_operating_margin():
+    """A third of Macy's operating profit was one settlement, and its profitability card did not say so."""
+    sid = "sources/sec/10-K_2026-02-01_item-8.txt"
+    passage = "Interchange fee settlement, net | 328 | - | -"
+    claim = {"id": "a", "source": sid, "status": "kept", "passage": passage, "text": passage}
+    claim["question"] = "scorecard.feature.one_off"
+    filing = source(sid, passage)
+    check_findings({sid: filing}, [claim], COMPANY)
+    rows = [fig(metric, day, value) for day in YEARS for metric, value in (("revenue", 100), ("operating_income", 5))]
+    card = factors(build(COMPANY, rows, [], sources={sid: filing}, claims=[claim]))["profitability"]
+    assert [found["passage"] for found in card["evidence"]] == [passage]
 
 
 def test_rights_findings_count_from_own_proxies_filed_by_the_cutoff():

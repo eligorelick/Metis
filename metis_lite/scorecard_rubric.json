@@ -19,6 +19,9 @@
     "growth": [
       "acquisition"
     ],
+    "profitability": [
+      "one_off"
+    ],
     "cash_generation": [
       "working_capital",
       "tax"

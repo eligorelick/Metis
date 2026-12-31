@@ -21,10 +21,11 @@ publisher, call a company press release the company's own statement, and take wh
 filing, the company's release or an established outlet, never a blog or aggregator. Two sources give the same data
 only when they are the same survey for the same period. For judgment, distinguish the dated
 supporting fact from the inference. Report material adverse evidence. Quote enough to support each attribution and
-cause. Read on past each passage: when the next sentences limit, end or reverse it, quote the passage that says so. From any one web page outside .gov sites take at most two passages of at most 20 words each, give the first
+cause. Read on past each passage: when the same or the next sentence limits, ends, explains or reverses it, state and quote both in the one claim. From any one web page outside .gov sites take at most two passages of at most 20 words each, give the first
 the key figures (size, growth, share), and take further facts from other pages or the original publisher.
 Code performs all financial calculations. Do not supply your own ratios, forecasts, scores or target prices.
-Give the writer the facts a reader needs, including role start dates, comparable periods and what changed. When the
+Give the writer the facts a reader needs, including role start dates, comparable periods and what changed. With the
+latest quarter's growth rate, also claim the rates of the quarters before it and any guidance for the next one. When the
 result of a segment or line moved sharply, also claim the cause the filing states. A claim that names a
 person also gives the role the person had at that time, from the passage or its context line.
 If your output has an unanswered list, put each assigned question you leave without a claim there, with its ID, the reason and, in detail, what you

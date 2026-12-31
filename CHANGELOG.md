@@ -42,6 +42,9 @@
 - The library opens at once however many reports it holds. Before, it checked each report's filing answers again every few seconds, which took 5 to 8 seconds for a report made by the current version, so a few such reports could keep the page from loading. That full check still runs when a report is opened, and is faster.
 - The table of key figures shows cash, debt and total assets for every year for which the SEC's data has them on the same basis as the latest year. Before, the oldest year often stayed blank.
 - Companies that report under international standards, such as TSMC, Novo Nordisk and Shell, now show their dividends and buybacks, and their stock-based pay where they file it, with the figures worked out from them. The report says so when a dividend total can include payments to minority owners of subsidiaries.
+- When a quarterly report leaves out the finance leases, their last filed amount is now also enough where the balance sheet prints equity on one line, as Macy's does. Before, such a company got no value per share and no balance sheet grade for that reason.
+- When a company revises an earlier year, the old amount that the AI readers took from the earlier report is no longer used. For Macy's fiscal 2022 it stood beside the revised one, so that year was missing from the valuation without a word.
+- One-off gains and charges above a tenth of operating profit are listed beside the profitability grade, such as the $328 million settlement in Macy's operating profit for 2025.
 - The line “Cash returned to shareholders” is now called “Dividends paid plus share repurchases”, which is what it adds up.
 - Growth in sales is shown when a foreign company stops using one of its two revenue labels. TSMC's 31.6% for 2025 had stayed blank.
 - A web page that says “Issued on” in front of its date is dated, so a company's own announcement of a plan can count in the grades.

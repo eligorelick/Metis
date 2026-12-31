@@ -200,16 +200,18 @@ def dated_balance(rows: list[Row], metric: str, name: str, end: str, sources: Ro
         state = latest.get("state") or ("measured" if latest["value"] else "established_zero")
         return {**latest, "state": state, "evidence": latest.get("evidence") or proof}
     face = claim_bound(current, name.capitalize())
+    if latest and metric == "finance_lease_total" and not latest.get("state"):  # a whole amount, not only a part
+        assets = standard_balance(current, "total_assets", end)
+        age = date.fromisoformat(end) - date.fromisoformat(latest["period_end"])
+        if assets and age.days < LEASE_RECORD_DAYS:
+            most = 2 * latest["value"] + assets["value"] * LEASE_GROWTH
+            face = min(most, most if face is None else face)
     if face is None:
         return dict(state="unresolved", value=None, inputs=[])
     if not latest or latest.get("state") in ("bounded", "included", "unresolved") or latest["value"] > face:
         return dict(state="bounded", value=0, upper=face, low=0, high=face, inputs=[],
                     evidence=f"{name.capitalize()} at {end} has a filed upper bound of {figures.fmt(face, 'usd')}.")  # fmt: skip
     value, day, rise = latest["value"], latest["period_end"], face - latest["value"]
-    whole = metric == "finance_lease_total" and latest.get("state") != "estimated"  # not only their current part
-    assets = standard_balance(current, "total_assets", end) if whole else None
-    if assets and (date.fromisoformat(end) - date.fromisoformat(day)).days < LEASE_RECORD_DAYS:
-        rise = min(rise, value + assets["value"] * LEASE_GROWTH)
     return {**latest, "state": "estimated", "confidence": "Estimated", "upper": max(value, rise),
             "low": -value, "high": rise,
             "evidence": f"{name.capitalize()} at {end} uses {figures.fmt(value, 'usd')} filed at {day}."}  # fmt: skip

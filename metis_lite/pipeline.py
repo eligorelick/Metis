@@ -64,13 +64,7 @@ from .reference_data import FILING_REFERENCE, REPORT_LABELS, company_playbook
 from .report import shown_rivals
 from .report_inputs import read as _read
 from .scenario_model import ModelBasis
-from .writer_review import (
-    _names,
-    _resume_writer_review,
-    review,
-    review_context,
-    review_matches,
-)
+from .writer_review import _names, _resume_writer_review, review, review_context, review_matches
 
 ROOT = Path(__file__).resolve().parent.parent
 

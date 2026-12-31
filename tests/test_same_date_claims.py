@@ -647,6 +647,27 @@ def test_leases_missing_from_a_quarterly_report_stay_near_their_last_filed_amoun
     assert (claim["state"], claim["value"], claim["low"], claim["high"]) == ("estimated", lease, -lease, upper)
 
 
+@pytest.mark.parametrize(
+    ("day", "assets", "state"),
+    [
+        pytest.param("2026-01-31", 17_485, "estimated", id="M"),  # 13 may grow by itself and 1% of assets
+        pytest.param("2025-02-01", 17_485, "unresolved", id="more-than-a-year-old"),
+        pytest.param("2026-01-31", None, "unresolved", id="assets-unknown"),
+    ],
+)
+def test_last_filed_leases_are_enough_when_the_balance_sheet_gives_no_upper_bound(day, assets, state):
+    """Macy's prints its equity in one line, so its quarterly balance sheet can't show what else holds leases."""
+    end = "2026-10-31"
+    filed = fig("finance_lease_total", day, 13, stock=True, filed="2026-03-27", basis="us-gaap:FinanceLeaseLiability")
+    rows = [filed, fig("statement_cash", end, 1_216, stock=True, filed="2026-12-02")]
+    rows += [fig("total_assets", end, assets, stock=True, filed="2026-12-02")] if assets else []
+    rows = [{**r, "confidence": "Standard", "basis": r["authority"]["basis"]} for r in rows]
+    claim = dated_balance(rows, "finance_lease_total", "finance leases", end)
+    assert claim["state"] == state
+    if state == "estimated":
+        assert (claim["value"], claim["low"], claim["high"]) == (13, -13, pytest.approx(13 + 174.85))
+
+
 def test_the_current_part_of_the_finance_leases_does_not_limit_the_whole():
     day, end = "2025-12-31", "2026-03-31"
     part = fig(
