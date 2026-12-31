@@ -97,8 +97,8 @@ def _load(run: Path, company: Row) -> tuple[Row, dict[str, Row], Row, list[Row]]
 
 
 def start_over(run: Path) -> None:
-    """Drop the reading plan and decisions, then the filed rows they rest on, before the filings are read again."""
-    for name in (QUESTIONS, DECISIONS, xbrl_facts.ROWS_FILE):  # a plan without its rows could never be resumed
+    """Drop the grades, reading plan and decisions, then the filed rows they rest on, before a new reading."""
+    for name in ("scorecard.json", QUESTIONS, DECISIONS, xbrl_facts.ROWS_FILE):  # no plan can resume without its rows
         (run / name).unlink(missing_ok=True)
 
 
@@ -176,6 +176,7 @@ def _record(
         loc["first_row_line"] = src["content"].splitlines().index(zero)
     approaches = set(re.findall(r"\b(standardized|advanced) approach\b", result.passage.casefold()))
     regulatory = metric in {"cet1_minimum", "cet1_ratio"} and len(approaches) == 1
+    printed = [part["decimals"] for part in operands] or [str(-int((result.step or result.value).as_tuple().exponent))]
     return dict(
         id=CLAIM_PREFIX + _digest(q), type="figure", status="kept",
         issuer=q["cik"], metric=q["metric"], definition=formula if operands else basis,
@@ -190,6 +191,7 @@ def _record(
         reader_evidence={"question": q, **proofs, **({"formula": formula} if operands else {}),
                          **({"balance_sheet_footing": loc} if zero else {})},
         **({"regulatory_approach": approaches.pop()} if regulatory else {}),
+        **({} if zero else {"decimals": min(printed, key=int)}),
     )  # fmt: skip
 
 
@@ -232,7 +234,7 @@ def _components(
         tags = xbrl_facts.paired_votes({**q, "metric": "capital_expenditures"}, facts)
         part = reader_acceptance.evaluate(q, [r for r, _ in paired], sections, tags=tags)
         if tags and part.value is not None and tags[0][1].adjusted() <= int(part.value.as_tuple().exponent):
-            part = Reading(tags[0][0], scale=part.scale, passage=passage)
+            part = Reading(tags[0][0], scale=part.scale, passage=passage, step=tags[0][1])
         if part.value is None:
             return Reading(reason=f"{row['quote']} was withheld. {part.reason}"), ()
         value += part.value
@@ -258,7 +260,7 @@ def _precise(q: Row, lines: list[str], facts: list[Row], tags: list[Amount], rea
                 ):
                     continue
                 scale = next((s for s, exp in reader_acceptance.SCALE.items() if exp == fact["scale"]), "units")
-                return Reading(tag_value, scale=scale, passage=passage, line=fact["line"])
+                return Reading(tag_value, scale=scale, passage=passage, line=fact["line"], step=precision)
     if q["metric"] == "interest_expense":
         return read
     return read if read.value == tag_value else Reading(reason="The precise tag has no saved filing citation.")
@@ -402,14 +404,15 @@ def replay_authority(claim: Row, sources: SourceIndex) -> Row | None:
     original = getattr(sources, "reader_claims", {}).get(claim["id"])
     if original is None or claim.get("source") not in sources:
         return None
-    core = _core(claim)
-    # Early v6 reports predate this display field. Only the sealed replay can supply it.
-    verified = core.get("reader_verification")
-    if isinstance(verified, dict) and "located_by" not in verified and "reader_verification" in original:
-        core["reader_verification"] = dict(verified, located_by=original["reader_verification"]["located_by"])
-    if core != original:
+    if _core(claim) != original:
         return None
     return {**original["authority"], "period_type": original["period_type"]}
+
+
+def matches_sealed(run: Path, claims: list[Row]) -> bool:
+    """Check a report read by earlier rules against its own sealed decisions, which today's rules may not repeat."""
+    sealed = {key: float(d["amount"]) for d in _read(run, DECISIONS)["questions"] for key in d["figure_ids"]}
+    return sealed == {c["id"]: float(c["number"]) for c in claims if c["id"].startswith(CLAIM_PREFIX)}
 
 
 def publication_sources(run: Path, company: Row, claims: list[Row], sources: SourceIndex) -> dict[str, Any]:

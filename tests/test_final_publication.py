@@ -1,9 +1,10 @@
 import sqlite3
 from contextlib import closing
+from hashlib import sha256
 
 import pytest
 
-from metis_lite import pipeline, publication, report, scorecard, sec, writer
+from metis_lite import pipeline, publication, reader, report, scorecard, sec, structured, writer
 from metis_lite.reference_data import REPORT_LABELS
 
 CHECK = "every written sentence was read by the checker against what it cites"
@@ -31,6 +32,26 @@ def test_publication_rechecks_quoted_numbers_and_words_after_a_source_changes(qu
     assert publication.acceptance(run, [claim], {}, "")[check]
     source["content"] = changed
     assert not publication.acceptance(run, [claim], {}, "")[check]
+
+
+def test_a_finished_report_still_opens_after_the_reading_rules_change(tmp_path):
+    """New reading rules once locked every finished report, because its reader answers were judged again by them."""
+    page = b"<h1>Example</h1>"
+    claim = {"id": "reader:1", "number": 1_635_000_000, "reader_verification": {"request_id": "debt"}}
+    asked = [{"figure_ids": ["reader:1"], "amount": "1635000000"}, {"figure_ids": [], "amount": None}]
+    receipt = dict(state="verified", file="EXM-report.html", size=len(page), sha256=sha256(page).hexdigest())
+    receipt |= dict(version=publication.VERSION, missing_checks=[], reader_ids=["reader:1"])
+    (tmp_path / "EXM-report.html").write_bytes(page)
+    for name, saved in (("acceptance.json", {"checked": True}), (publication.PUBLICATION, receipt),
+                        (reader.DECISIONS, {"questions": asked}), ("claims.json", [claim])):  # fmt: skip
+        pipeline._write(tmp_path / name, saved)
+    pipeline._write(tmp_path / "company.json", {"ticker": "EXM", "statement_method": "earlier"})
+    assert pipeline.publication(tmp_path) == ("verified", tmp_path / "EXM-report.html")
+    pipeline._write(tmp_path / "claims.json", [{**claim, "number": 1_653_000_000}])  # not the amount that was sealed
+    assert pipeline.publication(tmp_path) == ("pending", None)
+    pipeline._write(tmp_path / "claims.json", [claim])
+    pipeline._write(tmp_path / "company.json", {"ticker": "EXM", "statement_method": structured.METHOD})
+    assert pipeline.publication(tmp_path) == ("pending", None)  # by the same rules the whole reading is replayed
 
 
 def test_scorecard_history_rejects_a_foreign_report_under_the_local_cik(tmp_path):

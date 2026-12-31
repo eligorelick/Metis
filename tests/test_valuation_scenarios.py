@@ -493,6 +493,15 @@ def test_bank_book_identity() -> None:
     assert bank_value(100, a) == pytest.approx(100)
 
 
+def test_a_missing_discount_rate_names_everything_it_needs() -> None:
+    header = dict(ticker="EX", valuation_date="2026-01-01", knowledge_cutoff="2026-01-01", problems=[])
+    company = {"ticker": "EX", "as_of": "2026-01-01"}
+    problems = scenario_model.build(scenario_model.ModelBasis([], header), company, None)["problems"]
+    # A company with a price, beta and Treasury yield can still lack a filed debt balance.
+    assert any("the discount rate. It needs" in p and "filed borrowing balance" in p for p in problems)
+    assert any("the terminal growth. It needs the discount rate" in p for p in problems)
+
+
 def test_normal_estimate_selects_and_labels_numeric_assumptions_in_code(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(agents, "run_stage", lambda *args, **kwargs: pytest.fail("model selects numbers"))
     result = pipeline.estimate(

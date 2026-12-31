@@ -309,6 +309,8 @@ _EQUITY = {"Equity", "StockholdersEquityIncludingPortionAttributableToNoncontrol
 _TEMPORARY = set(FILING_CONCEPTS["temporary_equity_tags"])
 _TOTAL = "LiabilitiesAndStockholdersEquity"
 _LEASE_BOUND = "Finance lease upper bound"
+_BOUNDS = (_LEASE_BOUND, "Carrying borrowings upper bound", "Preferred equity upper bound", "Noncontrolling equity upper bound")  # fmt: skip
+_RELATED = (("us-gaap:RelatedPartyTransactionsByRelatedPartyAxis", "us-gaap:RelatedPartyMember"),)
 _LIABILITY_TOTALS = {"LiabilitiesCurrent", "LiabilitiesNoncurrent"}
 _SEPARATE = set(FILING_CONCEPTS["separate_liabilities"])
 
@@ -327,10 +329,8 @@ def presentation_evidence(row: Row) -> str:
     if tag == [_LEASE_ZERO]:
         return f"The saved filings tag operating lease liabilities and contain no finance lease facts, establishing zero finance leases for {row['period_end']}."
     if tag == [_PRESENTATION]:
-        label = {_DEBT: "borrowings", _PREFERRED: "preferred equity", _MINORITY: "noncontrolling interest"}[
-            row["metric"]
-        ]
-        return f"The reconciled balance sheet for {row['period_end']} and its disclosures establish zero {label}."
+        names = {_DEBT: "borrowings", _PREFERRED: "preferred equity", _MINORITY: "noncontrolling interest"}
+        return f"The reconciled balance sheet for {row['period_end']} and its disclosures establish zero {names[row['metric']]}."
     return ""
 
 
@@ -345,17 +345,20 @@ def claim_bound(rows: list[Row], name: str) -> float | None:
 
 def _equity_column(
     table: list[ET.Element], index: FactIndex, end: str
-) -> tuple[list[DatedFact], bool, list[DatedFact]]:
+) -> tuple[list[DatedFact], list[DatedFact], bool, list[DatedFact]]:
+    """The lines that add up, equity lines that may be other owners', whether two totals prove it, and liabilities."""
     totals = {"Assets", "Liabilities", _TOTAL} | _PARENT | _EQUITY | _TEMPORARY
     at: dict[str, DatedFact] = {}
     liabilities: list[DatedFact] = []
     components: list[DatedFact] = []
     in_equity = segmented = False
+    own = 0  # how many equity lines come before the parent's total
     for tr in table:
         cells = list(tr)[1:]
         read = [list(meaning.row_facts(cell, index)) for cell in cells]
         dated = [f for found in read for f in found if f.date == end]
         facts = [f for f in dated if not f.dimensions or f.tag == "CommonStockValue" and "Assets" in at]
+        facts = facts or [f for f in dated if f.dimensions == _RELATED]
         if not facts:
             detail = "Assets" in at and "Liabilities" not in at and not in_equity
             if dated and detail and all(f.us_gaap for f in dated):
@@ -367,16 +370,17 @@ def _equity_column(
             # Amounts that are all tagged for older columns leave nothing unread for this date.
             unread = dated or any(not f and parse_number(_text(c)) for c, f in zip(cells, read, strict=True))
             if "Assets" in at and unread and filing_inputs.has_statement_amount(tr, table):
-                return [], False, []
+                return [], [], False, []
             continue
         f = replace(facts[0], row=_row_text(tr))
         if f.tag in at or len({(x.tag, x.value, x.dimensions) for x in facts}) != 1:
-            return [], False, []
+            return [], [], False, []
         in_equity |= f.tag in _TEMPORARY or f.tag.startswith(
             ("CommonStock", "PreferredStock", "ConvertiblePreferredStock", "AdditionalPaidInCapital")
         )
         if f.tag in totals:
             at[f.tag] = f
+            own = len(components) if f.tag in _PARENT else own
         elif in_equity or "Liabilities" in at:
             if not f.value and f.us_gaap and f.tag == "CommitmentsAndContingencies":
                 continue
@@ -389,7 +393,7 @@ def _equity_column(
     assets, total = at.get("Assets"), at.get(_TOTAL)
     parent, equity, temporary = ([at[tag] for tag in at.keys() & group] for group in (_PARENT, _EQUITY, _TEMPORARY))
     parent_matches = parent and equity and _agrees(parent, equity)
-    equity = equity or parent
+    own, equity = own if equity else 0, equity or parent
     leaves = [f for f in liabilities if f.tag not in _LIABILITY_TOTALS]
     current = next((i for i, f in enumerate(liabilities) if f.tag == "LiabilitiesCurrent"), len(liabilities))
     subtotals = [f for f in liabilities if f.tag in _LIABILITY_TOTALS]
@@ -407,11 +411,12 @@ def _equity_column(
         or (segmented and "Liabilities" not in at)
         or not (_agrees([assets], [total]) and _agrees([assets], parts) and _agrees(equity, components))
     ):
-        return [], False, []
+        return [], [], False, []
     if not _agrees(liabilities, leaves) or any(f.value < 0 for f in leaves):
         leaves = liabilities
-    parent_only = parent_matches or all(_PARENT_COMPONENT.match(f.tag) for f in components)
-    return [assets, total, *parts, *components], bool(parent_only), [] if segmented else leaves
+    others = [] if parent_matches else [f for f in components[own:] if not _PARENT_COMPONENT.match(f.tag)]
+    gap = bool(others and parent and equity != parent and _agrees(parent + others, equity))
+    return [assets, total, *parts, *components], others, gap, [] if segmented else leaves
 
 
 def _agrees(left: list[DatedFact], right: list[DatedFact]) -> bool:
@@ -446,7 +451,7 @@ _UNDRAWN = re.compile(FILING_CONCEPTS["patterns"]["undrawn"], re.I)
 def _presentation_claims(
     table: list[ET.Element], index: FactIndex, end: str, preferred_tags: set[str], saved: str, last_funding: str
 ) -> dict[str, DatedFact]:
-    operands, parent_only, liabilities = _equity_column(table, index, end)
+    operands, others, gap, liabilities = _equity_column(table, index, end)
     if not operands:
         return {}
     tags = {f.tag for f in index.values() if f.date == end}
@@ -454,8 +459,13 @@ def _presentation_claims(
     proof = "Reconciled face rows: " + " / ".join(f.row for f in operands)
     presentation_zero = DatedFact(0, _PRESENTATION, end, operands[0].column, proof)
     claims = {}
-    if parent_only and not any(_ZERO_TAGS[_MINORITY].search(tag) for tag in tags):
+    if not others and not any(_ZERO_TAGS[_MINORITY].search(tag) for tag in tags):
         claims[_MINORITY] = presentation_zero
+    elif gap:
+        claims[_MINORITY] = replace(
+            others[0], value=sum(f.value for f in others), row=" / ".join(f.row for f in others)
+        )
+        others = []
     preferred_disclosed = any(_ZERO_TAGS["preferred"].search(tag) for tag in preferred_tags)
     if not preferred_disclosed and not _ZERO_LINES["preferred"].search(labels):
         claims["preferred"] = presentation_zero
@@ -487,8 +497,7 @@ def _presentation_claims(
     preferred = [f for f in operands[2:] if _PREFERRED_LINE.match(f.row) or f.tag in _TEMPORARY]
     if not preferred:
         preferred = [f for f in operands[2:] if f.tag.startswith("AdditionalPaidInCapital")]
-    for name, lines in (("Carrying borrowings upper bound", borrowings), (_LEASE_BOUND, leases),
-                        ("Preferred equity upper bound", preferred)):  # fmt: skip
+    for name, lines in zip(_BOUNDS, [leases, borrowings, preferred] + [others] * bool(others), strict=False):
         claims[name] = replace(operands[0], tag=name, value=sum(max(0, f.value) + f.rounding for f in lines),
                                row="Possible carrying rows: " + " / ".join(f.row for f in lines))  # fmt: skip
     return claims
@@ -622,7 +631,7 @@ def _statement_claims(
                 if metric == _STAKES and (owed := at.get("owed_to_others")):
                     claim["held_for_others"] = owed[0].row.partition(" | ")[0]
                 if metric in ("statement_cash", _DEBT):
-                    for name in (_LEASE_BOUND, "Carrying borrowings upper bound", "Preferred equity upper bound"):
+                    for name in _BOUNDS:
                         if bound := at.get(name):
                             claim["context"] += f" [{name} {bound[0].value} {unit}: {bound[0].row}]"
                 claims.append(claim)

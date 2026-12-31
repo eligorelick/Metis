@@ -258,6 +258,28 @@ def test_calm_uses_the_precise_tag_and_excludes_fragmented_reader_quotes(metric,
     assert not claims and "quoted" in decisions[0]["reason"]
 
 
+def test_amounts_reprinted_in_a_larger_unit_still_agree():
+    from metis_lite import figures, reader
+
+    # Eli Lilly printed thousands until its FY2025 10-K, 0000059478-26-000014, and millions since.
+    q = reader_statements._request(
+        {"cik": 59478}, "income_tax_expense", "USD", "fiscal_year", "2023-01-01", "2023-12-31"
+    )
+    row = dict(answer("Income taxes", "1,314", "millions", start=q["start"], end=q["end"]), request_id=q["id"])
+    tag = dict(tag="us-gaap:IncomeTaxExpenseBenefit", cik=59478, dimensions={}, value="1314000000", text="1,314",
+               scale=6, unit="USD", start=q["start"], end=q["end"])  # fmt: skip
+    src = dict(content="In millions\nIncome taxes | 1,314", cik=59478, filed="2026-02-12", cell_contexts={"1:1": [tag]},
+               accession="0000059478-26-000014")  # fmt: skip
+    packet = dict(source_id="filing", sections=[], requests=[q])
+    votes = [(row, dict(role=role, model=role)) for role in ("reader", "checker")]
+    _, claims = reader._review(packet, src, {q["id"]: votes}, {})
+    read = dict(claims[q["id"]], value=claims[q["id"]]["number"])
+    older = dict(id="sec_data.older", value=1_314_200_000.0, decimals="-5")
+    newer = dict(id="sec_data.newer", value=1_314_000_000.0, decimals="-6")
+    assert figures.same_value([newer, read, older]) == older
+    assert not figures.same_value([read, dict(older, value=1_315_200_000.0)])
+
+
 @pytest.mark.parametrize(
     "label,printed,scale",
     [

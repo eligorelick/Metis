@@ -105,11 +105,11 @@ class Facts:
             if (reason := row.get("confidence_blocker")) and not input_confidence.revenue_comparative(row):
                 raise Unavailable(f"Conflicting or unsupported {row['metric']} for {row['period_end']}: {reason}")
 
-    def consolidated(self, metric: str, end: str = "", annual: bool = True, basis: str = "") -> list[Row]:
-        """Return unsegmented, class-neutral rows on the requested measurement basis."""
+    def consolidated(self, metric: str, end: str = "", annual: bool = True) -> list[Row]:
+        """Return unsegmented, class-neutral rows."""
         periods = self.years if annual else self.balances
         rows = [r for day in ([end] if end else periods) for r in periods.get(day, {}).get(metric, [])]
-        rows = [r for r in rows if scorecard_inputs.consolidated(r) and (not basis or self.scope(r)[0] == basis)]
+        rows = [r for r in rows if scorecard_inputs.consolidated(r)]
         filed = [r for r in rows if r["id"].startswith("sec_data.primary_")] if end else []
         return filed or rows
 
@@ -297,11 +297,6 @@ class Facts:
 
     def board_allocations(self, ends: list[str]) -> float:
         """Sum board-approved common dividends and executed common buybacks for the selected years."""
-        paid = {
-            r["period_end"] for r in self.consolidated("dividends_paid", basis="us-gaap:PaymentsOfDividendsCommonStock")
-        }
-        if missing_paid := [end for end in ends if end not in paid]:
-            self.notes.append("Common cash dividends paid are unavailable for " + ", ".join(missing_paid) + ".")
         dividends = self.series_rows("common_cash_dividends_declared", ends)
         if any(self.scope(r)[0] != "us-gaap:DividendsCommonStockCash" for r in dividends):
             raise Unavailable("The board allocation measure requires filed common cash dividends declared.")

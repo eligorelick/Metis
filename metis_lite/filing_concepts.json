@@ -42,24 +42,6 @@
       "Common cash dividends declared"
     ]
   },
-  "revenue_tags": {
-    "Revenues": [
-      "revenue",
-      "Reported revenue"
-    ],
-    "RevenueFromContractWithCustomerExcludingAssessedTax": [
-      "revenue",
-      "Revenue from contracts with customers"
-    ],
-    "ifrs-full:Revenue": [
-      "revenue",
-      "Reported revenue"
-    ],
-    "ifrs-full:RevenueFromContractsWithCustomers": [
-      "revenue",
-      "Revenue from contracts with customers"
-    ]
-  },
   "capex_totals": [
     "PaymentsToAcquireProductiveAssets",
     "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets"
@@ -80,6 +62,7 @@
     [
       "PaymentsToDevelopSoftware",
       "PaymentsToAcquireSoftware",
+      "PaymentsForSoftware",
       "PaymentsForCapitalizedSoftware"
     ],
     [
@@ -358,9 +341,21 @@
     "TemporaryEquityCarryingAmount",
     "TemporaryEquityCarryingAmountAttributableToParent"
   ],
+  "per_share_tags": [
+    "EarningsPerShareBasic",
+    "EarningsPerShareDiluted",
+    "EarningsPerShareBasicAndDiluted",
+    "IncomeLossFromContinuingOperationsPerBasicShare",
+    "IncomeLossFromContinuingOperationsPerDilutedShare",
+    "IncomeLossFromContinuingOperationsPerBasicAndDilutedShare",
+    "NetIncomeLossPerOutstandingLimitedPartnershipUnitBasicNetOfTax",
+    "NetIncomeLossNetOfTaxPerOutstandingLimitedPartnershipUnitDiluted"
+  ],
   "primary_tags": {
     "PaymentsToAcquirePropertyAndEquipment": "capital_expenditures",
     "PaymentsForCapitalImprovements": "capital_expenditures",
+    "PaymentsToAcquireMachineryAndEquipment": "capital_expenditures",
+    "PaymentsToAcquireOtherProductiveAssets": "capital_expenditures",
     "OperatingIncomeLoss": "operating_income",
     "EarningsPerShareDiluted": "diluted_eps",
     "NetCashProvidedByUsedInOperatingActivities": "operating_cash_flow",

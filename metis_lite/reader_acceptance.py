@@ -41,7 +41,7 @@ _MONTH_DAY = re.compile(FILING_CONCEPTS["patterns"]["month_day"])
 
 @dataclass(frozen=True)
 class Reading:
-    """The asserted amount and precision, with the saved passage used for evidence."""
+    """The asserted amount, with the saved passage used for evidence and a tag's own rounding step."""
 
     value: Decimal | None = None
     reason: str = ""
@@ -49,6 +49,7 @@ class Reading:
     passage: str = ""
     footing_start: str = ""
     line: int | None = None
+    step: Decimal | None = None
 
 
 def decimal(token: str) -> Decimal:

@@ -2,9 +2,11 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
+from metis_lite.financial_history import dated_balance
 from metis_lite.same_date_claims import _filing_groups, _statement_claims
 
 DATE = "2025-12-31"
+SOURCE = dict(id="sources/sec/balance.txt", period=DATE, filed="2026-02-01", accession="0000000001-26-000001")
 
 
 def _statement(
@@ -115,6 +117,34 @@ def test_employee_trust_is_contra_equity_but_other_equity_can_include_minorities
     assert "minority_interest" not in other
 
 
+def test_the_difference_between_two_printed_equity_totals_belongs_to_outside_owners():
+    """Hewlett Packard Enterprise prints both totals, with the line between them under a tag few companies use."""
+    line = "<tr><td>{}</td><td><ix:nonFraction contextRef='parent' name='us-gaap:{}' unitRef='USD' scale='6' decimals='-6'>{}</ix:nonFraction></td></tr>"
+    tags = ("StockholdersEquityAttributableToNoncontrollingInterestContinuingOperations",
+            "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest")  # fmt: skip
+    for outside, whole, valid in ((7, 100, True), (17, 110, False)):  # the second does not add up to the total assets
+        both = line.format("Non-controlling interests", tags[0], outside) + line.format("Total equity", tags[1], whole)
+        raw = _statement(retained=83, total=93, after_total=both)
+        claims = {c["metric"]: c["number"] for c in _statement_claims(raw, SOURCE, 1, "USD", False, "")}
+        assert claims.get("minority_interest") == (7e6 if valid else None)
+    # Bunge prints "Registered shares" of $2 million under its own tag. They are within rounding, and its own holders'.
+    both = line.format("Non-controlling interests", tags[0], 7) + line.format("Total equity", tags[1], 100)
+    raw = _statement(retained=86, total=93, after_total=both, surplus="OtherAdditionalCapital")
+    raw = b">2<".join(raw.rsplit(b">5<", 1))
+    claims = {c["metric"]: c["number"] for c in _statement_claims(raw, SOURCE, 1, "USD", False, "")}
+    assert claims["minority_interest"] == 7e6
+
+
+def test_an_equity_line_that_may_hold_outside_owners_is_the_most_they_can_own():
+    """Eli Lilly prints other equity of $22 million. That line alone kept the whole valuation blank."""
+    rows = _statement_claims(_statement(surplus="OtherAdditionalCapital"), SOURCE, 1, "USD", False, "")
+    assert not [r for r in rows if r["metric"] == "minority_interest"]
+    claim = dated_balance(
+        [{**r, "value": r["number"]} for r in rows], "minority_interest", "noncontrolling equity", DATE
+    )
+    assert (claim["state"], claim["value"]) == ("bounded", 0) and 5e6 <= claim["upper"] <= 6e6
+
+
 def test_common_stock_printed_by_class_belongs_to_the_equity_that_adds_up():
     """Globus Medical prints class A and class B stock, and no preferred stock line above them."""
     classes = _statement().replace(b"UnitAxis", b"ClassAxis")
@@ -222,6 +252,20 @@ def test_dimensioned_payables_do_not_block_equity_or_masquerade_as_debt():
     at = _filing_groups(_statement(liabilities=lines), 1, "USD", DATE, "")[DATE]
     assert at["preferred"][0].value == at["minority_interest"][0].value == 0
     assert not at.get("statement_debt") or at["statement_debt"][0].value == 0
+
+
+def test_a_line_owed_to_related_parties_is_one_of_the_liabilities_that_add_up():
+    """Atlas Energy Solutions prints its payables to related parties under a tag that others use for a detail."""
+    lines = [
+        ("Accounts payable", "AccountsPayableCurrent", 26),
+        ("Accounts payable - related parties", "AccountsPayableOtherCurrent", 4, "segment"),
+        ("Total liabilities", "Liabilities", 30),
+    ]
+    raw = _statement(liabilities=lines)
+    assert not _filing_groups(raw, 1, "USD", DATE, "")[DATE].get("minority_interest")
+    raw = raw.replace(b"abc:UnitAxis", b"us-gaap:RelatedPartyTransactionsByRelatedPartyAxis")
+    raw = raw.replace(b"abc:ConsumerMember", b"us-gaap:RelatedPartyMember")
+    assert _filing_groups(raw, 1, "USD", DATE, "")[DATE]["minority_interest"][0].value == 0
 
 
 @pytest.mark.parametrize("tag", ["LongTermDebtNoncurrent", "OtherLiabilitiesNoncurrent"])

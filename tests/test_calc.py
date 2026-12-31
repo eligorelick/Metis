@@ -88,6 +88,42 @@ def test_history_growth_margins_and_cash() -> None:
     assert v["return_on_equity_2025-12-31"] == pytest.approx(22.0)
 
 
+def test_return_on_equity_leaves_out_the_profit_of_other_owners() -> None:
+    """Freeport, Simon Property and Interactive Brokers tag only the profit of the whole group as net income."""
+    day = "2025-12-31"
+    whole = fig("net_income", day, 40.0) | {"definition": "ProfitLoss"}
+    figs = [fig("revenue", day, 100.0), fig("total_equity", day, 200.0, "balance_sheet_date"), whole]
+    ours = fig("common_income", day, 20.0)
+    found = {c.id: c for c in financial_history.history([*figs, ours], bank=False)}
+    assert found[f"return_on_equity_{day}"].value == pytest.approx(10.0)
+    assert ours["id"] in found[f"return_on_equity_{day}"].inputs
+    assert found[f"net_margin_{day}"].value == pytest.approx(40.0)  # the group's profit over the group's sales
+    alone = by_id(financial_history.history(figs, bank=False))  # no other owners' share is filed
+    assert alone[f"return_on_equity_{day}"] == pytest.approx(20.0)
+    shares = [fig("diluted_shares", day, 10.0), fig("diluted_eps", day, 2.0)]
+    assert financial_history.figure_checks([*figs, ours, *shares], bank=False) == []
+    # Common shareholders' profit is after preferred dividends, so their equity leaves out the preferred shares.
+    preferred = [fig("preferred_equity", day, 40.0, "balance_sheet_date")]
+    assert by_id(financial_history.history([*figs, ours, *preferred], bank=False))[f"return_on_equity_{day}"] == 12.5
+    same = whole | {"value": 20.0}  # Invesco has filed the common shareholders' profit as its net income
+    figures = [*figs[:-1], same, ours, *preferred]
+    assert by_id(financial_history.history(figures, bank=False))[f"return_on_equity_{day}"] == 12.5
+    unsettled = [*preferred, fig("preferred_equity", day, 60.0, "balance_sheet_date")]
+    assert f"return_on_equity_{day}" not in by_id(financial_history.history([*figs, ours, *unsettled], bank=False))
+
+
+def test_growth_this_year_compares_the_same_months_when_earlier_quarters_are_known_too() -> None:
+    """Splunk's quarterly reports give sales for three, six and nine months. The growth had disappeared."""
+    half = fig("revenue", "2026-06-30", 55.0, "year_to_date") | {"period_start": "2026-01-01"}
+    calcs = by_id(financial_history.history([*FIGS, half], bank=False))  # type: ignore[arg-type]
+    assert calcs["revenue_growth_ytd_2026-09-30"] == pytest.approx(20.0)
+    whole_year = fig("revenue", "2026-12-31", 130.0) | {
+        "period_start": "2026-01-01"
+    }  # Apple's last nine months are old
+    calcs = by_id(financial_history.history([*FIGS, half, whole_year], bank=False))  # type: ignore[arg-type]
+    assert "revenue_growth_ytd_2026-09-30" not in calcs
+
+
 def test_free_cash_flow_and_the_charts_do_not_depend_on_a_filed_sales_total() -> None:
     """A year whose sales are unknown keeps its cash flow, and no chart ends in an older year as if it were the latest."""
     without = [f for f in FIGS if (f["metric"], f["period_end"]) != ("revenue", "2025-12-31")]

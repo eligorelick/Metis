@@ -132,17 +132,12 @@ def period_start(row: Row) -> str:
 
 
 def _compatible(flow: dict[str, list[Row]], *metrics: str) -> list[Row]:
-    selected, starts = [], set()
-    for row in (_same_period(flow.get(metric, [])) for metric in metrics):
-        if not row:
-            return []
-        authority = row.get("authority") or {}
-        start = period_start(row)
-        if not start or authority.get("unit", row.get("unit")) != "USD" or authority.get("dimensions"):
-            return []
-        starts.add(start)
-        selected.append(row)
-    return selected if len(starts) == 1 else []
+    """Return one row for each metric, or none unless all are the whole company's dollars over the same period."""
+    rows = [row for metric in metrics if (row := _same_period(flow.get(metric, [])))]
+    filed = [{"unit": row.get("unit"), **(row.get("authority") or {})} for row in rows]
+    starts = {period_start(row) for row in rows}
+    comparable = len(rows) == len(metrics) and len(starts) == 1 and "" not in starts
+    return rows if comparable and all(a["unit"] == "USD" and not a.get("dimensions") for a in filed) else []
 
 
 def _add(out: History, end: str, name: str, value: float, rows: list[Row], formula: str) -> None:

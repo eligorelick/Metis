@@ -2,6 +2,7 @@
   "tags": {
     "revenue": [
       "Revenues",
+      "RevenuesNetOfInterestExpense",
       "RegulatedAndUnregulatedOperatingRevenue",
       "RevenueFromContractWithCustomerExcludingAssessedTax",
       "RevenueFromContractWithCustomerIncludingAssessedTax",
@@ -151,7 +152,8 @@
       "PaymentsOfOrdinaryDividends"
     ],
     "share_repurchases": [
-      "PaymentsForRepurchaseOfCommonStock"
+      "PaymentsForRepurchaseOfCommonStock",
+      "PaymentsForRepurchaseOfEquity"
     ],
     "common_stock_issuance": [
       "ProceedsFromIssuanceOfCommonStock"

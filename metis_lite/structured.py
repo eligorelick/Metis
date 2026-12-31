@@ -85,7 +85,7 @@ def download(
     return len(data["rows"])
 
 
-METHOD = "4"  # raise it when saved rows would be read by other rules than today's
+METHOD = "5"  # raise it when filed rows or reader answers would be read by other rules than today's
 ROW_KIND = {"fiscal_year": "fiscal_year", "balance_sheet_date": "instant"}
 
 
@@ -227,9 +227,8 @@ def _revenue_comparatives(rows: _Rows, years: list[str]) -> list[tuple[str, str,
             r for r in filed if r["tag"] in revenue_tags and not r.get("dimensions") and not r.get("security_class")
         ]
         amounts = {(r["val"], r["start"], r["unit"]) for r in consolidated}
-        if {r["tag"] for r in consolidated} != set(revenue_tags) or len(amounts) != 1:
-            continue
-        revenue_comparatives.extend(("revenue", "fiscal_year", r) for r in consolidated if _issuer_filed(r))
+        if {r["tag"] for r in consolidated} == set(revenue_tags) and len(amounts) == 1:
+            revenue_comparatives.extend(("revenue", "fiscal_year", r) for r in consolidated if _issuer_filed(r))
     return revenue_comparatives
 
 

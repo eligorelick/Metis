@@ -154,7 +154,7 @@ def fmt(value: float, unit: str) -> str:
         return f"{rounded(value, 0)} shares"
     if unit == "percent":
         return rounded(value, 1, legacy=True) + "%"
-    if unit == "usd_per_share":
+    if unit in ("usd_per_share", "USD/shares"):
         return "$" + rounded(value, 2, legacy=True)
     if unit == "ratio":
         return rounded(value, 2, grouping=False)
