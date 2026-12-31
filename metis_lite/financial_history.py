@@ -110,7 +110,7 @@ def figure_checks(figs: list[Row], bank: bool) -> list[str]:
     if not bank:
         for end, interest in sorted(fy["interest_expense"].items()):
             if interest["value"] < 0:
-                notes.append(CHECKS["net_interest_income"].format(end=end))
+                notes.append(CHECKS["negative_interest"].format(end=end))
         for end, rev in sorted(fy["revenue"].items()):
             gross, op = fy["gross_profit"].get(end), fy["operating_income"].get(end)
             if gross and gross["value"] > rev["value"] > 0:
@@ -415,7 +415,7 @@ def _cash_and_profit(fy: AnnualSeries, rev: dict[str, Row], ends: list[str], ban
             out.append(free)
             if sales := rev.get(end, {}).get("value"):
                 out.append(_annual("fcf_margin", end, free.value / sales * 100, *free.inputs, rev[end]["id"]))
-        if free and interest and pre and tax and pre["value"] > 0:
+        if free and interest and interest["value"] >= 0 and pre and tax and pre["value"] > 0:
             after_tax = 1 - tax["value"] / pre["value"]
             fcff = free.value + interest["value"] * after_tax
             out.append(_annual("fcff", end, fcff, *free.inputs, interest["id"], tax["id"], pre["id"]))

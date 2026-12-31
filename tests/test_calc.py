@@ -331,6 +331,16 @@ def test_cover_stock_pay_and_cash_returned_needs_both_cash_flow_lines() -> None:
         assert not [k for k in one if k.startswith("cash_returned")]
 
 
+@pytest.mark.parametrize(("interest", "used"), [(4.0, True), (0.0, True), (-4.0, False)])
+def test_interest_filed_as_a_negative_amount_is_not_added_to_cash_flow(interest: float, used: bool) -> None:
+    figs = [*FIGS, fig("interest_expense", "2025-12-31", interest), fig("pretax_income", "2025-12-31", 20.0),
+            fig("income_tax_expense", "2025-12-31", 5.0)]  # fmt: skip
+    found = by_id(financial_history.history(figs, bank=False))  # type: ignore[arg-type]
+    assert ("fcff_2025-12-31" in found) == used and ("cash_conversion_2025-12-31" in found) == used
+    notes = [n for n in financial_history.figure_checks(figs, bank=False) if "nterest" in n]  # type: ignore[arg-type]
+    assert used != any("negative amount" in n for n in notes) and not any("net interest income" in n for n in notes)
+
+
 @pytest.mark.parametrize(
     "tag", ["PaymentsOfDividendsCommonStock", "PaymentsOfDividends", "PaymentsOfOrdinaryDividends"]
 )

@@ -121,7 +121,7 @@ The report includes a second full-year sales estimate when it can match the curr
 
 This check preserves the prior year's seasonal pattern. It changes neither the discounted cash flows nor the grades.
 
-Historical free cash flow to the firm starts with operating cash flow, subtracts capital spending and adds back interest expense times one minus the effective tax rate. The forecast starts with operating profit, subtracts modeled cash taxes and deducts reinvestment. The two measures can differ in their treatment of stock-based compensation.
+Historical free cash flow to the firm starts with operating cash flow, subtracts capital spending and adds back interest expense times one minus the effective tax rate. When interest expense is filed as a negative amount, as Walt Disney files it, the figure stays blank. The forecast starts with operating profit, subtracts modeled cash taxes and deducts reinvestment. The two measures can differ in their treatment of stock-based compensation.
 
 ## Price and trading measures
 

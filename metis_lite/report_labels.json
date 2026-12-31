@@ -423,7 +423,7 @@
     "per_share": "{income} divided by diluted shares for the year to {end} is {implied}, but the diluted earnings per share figure is {filed}; one of the three figures may be in the wrong units or belong to another line.",
     "tax_rate": "The effective tax rate for the year to {end} works out at {rate}%, outside the usual range; the tax line may be a benefit, or may be printed with the opposite sign.",
     "fivefold": "{measure} changes more than fivefold between the years to {first} and {last}; the two figures may be in different units{split}.",
-    "net_interest_income": "The company had net interest income for the year to {end}, so interest cover is not meaningful."
+    "negative_interest": "The filings give interest expense for the year to {end} as a negative amount. It can be interest earned, or an expense filed with a minus sign, so interest cover and cash flow to all investors are left blank."
   },
   "short_price_history": "Less than a year of comparable closes, stale prices or a trading gap prevents a full-year return.",
   "valuation_limit": "Scenario values use dated common shares and assumptions measured from the company's filings and dated market data. The equity risk premium is a fixed convention.",
