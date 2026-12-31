@@ -200,7 +200,8 @@ def dated_balance(rows: list[Row], metric: str, name: str, end: str, sources: Ro
         state = latest.get("state") or ("measured" if latest["value"] else "established_zero")
         return {**latest, "state": state, "evidence": latest.get("evidence") or proof}
     face = claim_bound(current, name.capitalize())
-    if latest and metric == "finance_lease_total" and not latest.get("state"):  # a whole amount, not only a part
+    own = any(r["metric"].startswith("finance_lease") for r in current)  # this report's leases, in part or in doubt
+    if latest and metric == "finance_lease_total" and not latest.get("state") and not own:  # a whole earlier amount
         assets = standard_balance(current, "total_assets", end)
         age = date.fromisoformat(end) - date.fromisoformat(latest["period_end"])
         if assets and age.days < LEASE_RECORD_DAYS:

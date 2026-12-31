@@ -1786,6 +1786,10 @@ def test_an_amount_the_readers_took_from_the_filing_that_was_revised_later_is_no
     other.update(reader_verification=True, reader_evidence={"test": True})
     rows = input_confidence.assess([old, revised, reader, other], COMPANY)
     assert [r.get("confidence_blocker") for r in rows] == [input_confidence.SUPERSEDED, None] * 2
+    # A note added to the tagged rows would change the saved grades of finished reports.
+    alone = input_confidence.assess([old, revised], COMPANY)
+    history = [[c for c in r["cross_checks"] if c["name"] == input_confidence.RESTATED] for r in [*rows, *alone]]
+    assert [len(notes) for notes in history] == [1, 1, 1, 0, 1, 1]
 
 
 @pytest.mark.parametrize("change", [{"filed": "2026-02-01"}, {"accession": "0001-26-001"}])

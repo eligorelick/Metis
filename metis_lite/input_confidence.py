@@ -251,9 +251,10 @@ def _reconcile_sources(rows: list[Row]) -> None:
             else:
                 r["superseded_values"] = superseded
     for copies in printed.values():  # the readers name no tag, so a revised amount is found by filing and value
-        if {r.get("confidence_blocker") for r in copies if not r.get("reader_verification")} == {SUPERSEDED}:
-            _note(copies, RESTATED, "selected", SUPERSEDED, [r["id"] for r in copies])
-            for r in copies:
+        read = [r for r in copies if r.get("reader_verification")]
+        if {r.get("confidence_blocker") for r in copies if r not in read} == {SUPERSEDED}:
+            _note(read, RESTATED, "selected", SUPERSEDED, [r["id"] for r in copies])
+            for r in read:
                 r["confidence_blocker"] = SUPERSEDED
 
 
