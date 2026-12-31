@@ -192,6 +192,10 @@
     "redeemable_minority": [
       "TemporaryEquityCarryingAmount"
     ],
+    "dividends_payable": [
+      "DividendsPayableCurrent",
+      "DividendsPayableCurrentAndNoncurrent"
+    ],
     "property_sale_gains": [
       "GainLossOnSaleOfProperties"
     ],
@@ -257,7 +261,8 @@
       "long_term_investments",
       "convertible_debt",
       "pension_claim",
-      "redeemable_minority"
+      "redeemable_minority",
+      "dividends_payable"
     ]
   },
   "flow_periods": {

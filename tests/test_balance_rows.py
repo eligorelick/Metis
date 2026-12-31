@@ -31,7 +31,7 @@ def face(current_assets, other_assets, current, noncurrent, classified=True, unr
     ]
 
 
-def read(rows, saved=None):
+def read(rows, saved=None, pro_forma=None):
     """Read the claims of a filing with these face rows: caption, tag, millions and an optional axis and member."""
     contexts, cells = {"c": ""}, []
     for label, tag, value, *dimension in rows:
@@ -41,7 +41,15 @@ def read(rows, saved=None):
             axis, member = dimension
             contexts[ref] = f'<segment><explicitMember dimension="{axis}">abc:{member}</explicitMember></segment>'
         name = tag if ":" in tag else "us-gaap:" + tag
-        cell = f'<nonFraction name="{name}" contextRef="{ref}" unitRef="u" scale="6">{value}</nonFraction>'
+        sign = ' sign="-"' if value < 0 else ""
+        cell = f'<nonFraction name="{name}" contextRef="{ref}" unitRef="u" scale="6"{sign}>{abs(value)}</nonFraction>'
+        if pro_forma and tag.startswith("CommonStockValue"):
+            contexts["p"] = (
+                '<segment><explicitMember dimension="us-gaap:StatementScenarioAxis">us-gaap:ProFormaMember</explicitMember></segment>'
+            )
+            cell += (
+                f'</td><td><nonFraction name="{name}" contextRef="p" unitRef="u" scale="6">{pro_forma}</nonFraction>'
+            )
         cells.append(f"<tr><td>{label}</td><td>{cell}</td></tr>")
     raw = "".join(
         f'<context id="{ref}"><entity><identifier>1</identifier>{segment}</entity>'
@@ -56,9 +64,9 @@ def read(rows, saved=None):
     return found
 
 
-def claims(rows):
+def claims(rows, saved=None, pro_forma=None):
     """Give each claim of these face rows in millions."""
-    return {r["metric"]: round(r["number"] / 1e6, 1) for r in read(rows)}
+    return {r["metric"]: round(r["number"] / 1e6, 1) for r in read(rows, saved, pro_forma)}
 
 
 @pytest.mark.parametrize(
@@ -390,3 +398,131 @@ def test_lines_that_cannot_hold_leases_do_not_widen_their_upper_bound():
     ]
     found = read(face([CASH], [], current, NOTES, classified=False), saved="")
     assert claim_bound(found, "Finance leases") == 70e6  # only the other liabilities
+
+
+def equity_face(liabilities, equity, total):
+    """Lay out a balance sheet whose liabilities and equity lines are given as they are printed."""
+    return [
+        CASH,
+        ("Total current assets", "AssetsCurrent", 5000),
+        ("Total assets", "Assets", total),
+        *liabilities,
+        *equity,
+        ("Total liabilities and equity", "LiabilitiesAndStockholdersEquity", total),
+    ]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        pytest.param(  # The amount before treasury stock is a subtotal, printed without a caption.
+            equity_face(
+                [("Total current liabilities", "LiabilitiesCurrent", 25195), ("Total liabilities", "Liabilities", 72675)],
+                [
+                    ("Common stock", "CommonStockValue", 0),
+                    ("Additional paid-in capital", "AdditionalPaidInCapitalCommonStock", 2526),
+                    ("Earnings reinvested in the business", "RetainedEarningsAccumulatedDeficit", 36866),
+                    ("Accumulated other losses", "AccumulatedOtherComprehensiveIncomeLossNetOfTax", -11871),
+                    ("", "StockholdersEquityBeforeTreasuryStock", 27521),
+                    ("Less: cost of repurchased stock", "TreasuryStockValue", 35458),
+                    ("Total stockholders' deficit", "StockholdersEquity", -7937),
+                    ("Noncontrolling interests", "MinorityInterest", 1992),
+                    ("Total deficit", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", -5945),
+                ],
+                66730,
+            ),
+            id="PM",
+        ),
+        pytest.param(  # No line prints the total liabilities, and one adds up the four before it.
+            equity_face(
+                [
+                    ("Total current liabilities", "LiabilitiesCurrent", 4542),
+                    ("Long-term debt", "LongTermDebtAndCapitalLeaseObligations", 13164),
+                    ("Deferred income taxes, net", "DeferredIncomeTaxLiabilitiesNet", 1671),
+                    ("Benefit plan obligations", "PensionAndOtherPostretirementDefinedBenefitPlansLiabilitiesNoncurrent", 1904),
+                    ("Deferred revenue", "DeferredRevenueNoncurrent", 8238),
+                    ("Other liabilities", "OtherLiabilitiesNoncurrent", 2927),
+                    ("Total deferred credits", "DeferredCreditsAndOtherLiabilitiesNoncurrent", 14740),
+                ],
+                [
+                    ("Common stock", "CommonStockValue", 19196),
+                    ("Accumulated other loss", "AccumulatedOtherComprehensiveIncomeLossNetOfTax", -551),
+                    ("Accumulated deficit", "RetainedEarningsAccumulatedDeficit", -20367),
+                    ("Total stockholders' deficit", "StockholdersEquity", -1722),
+                ],
+                30724,
+            ),
+            id="LUMN",
+        ),
+        pytest.param(  # Each class of common stock has its own line.
+            equity_face(
+                [("Total current liabilities", "LiabilitiesCurrent", 1287.5), ("Total liabilities", "Liabilities", 5336.1)],
+                [
+                    ("Class A", "CommonStockValueOutstanding", 0.1, "us-gaap:StatementClassOfStockAxis", "ClassAMember"),
+                    ("Class B", "CommonStockValueOutstanding", 0.1, "us-gaap:StatementClassOfStockAxis", "ClassBMember"),
+                    ("Treasury stock, at cost", "TreasuryStockCommonValue", 416.8),
+                    ("Additional paid-in capital", "AdditionalPaidInCapital", 17390.6),
+                    ("Accumulated deficit", "RetainedEarningsAccumulatedDeficit", -14744.4),
+                    ("Accumulated other income", "AccumulatedOtherComprehensiveIncomeLossNetOfTax", 0.6),
+                    ("Total stockholders' equity", "StockholdersEquity", 2230.2),
+                ],
+                7566.3,
+            ),
+            id="SNAP",
+        ),
+    ],
+)  # fmt: skip
+def test_subtotals_and_share_classes_do_not_leave_preferred_shares_open(rows):
+    assert claims(rows, saved="")["statement_preferred"] == 0
+
+
+def test_a_wrong_subtotal_still_leaves_the_equity_unconfirmed():
+    equity = [
+        ("Common stock", "CommonStockValue", 100),
+        ("Retained earnings", "RetainedEarningsAccumulatedDeficit", 700),
+        ("Other line of equity", "abc:OtherEquity", 900),
+        ("Total equity", "StockholdersEquity", 800),
+    ]
+    rows = equity_face([("Total liabilities", "Liabilities", 1200)], equity, 2000)
+    assert "statement_preferred" not in claims(rows, saved="")
+
+
+def test_a_redeemable_stake_under_the_general_tag_is_read_by_its_caption():
+    tag = "TemporaryEquityCarryingAmountIncludingPortionAttributableToNoncontrollingInterests"
+    rows = equity_face(
+        [("Total liabilities", "Liabilities", 31249)],
+        [
+            ("Temporary Equity - Redeemable non-controlling interest", tag, 293),
+            ("Common stock", "CommonStockValue", 3409),
+            ("Reinvested earnings", "RetainedEarningsAccumulatedDeficit", 22877),
+            ("Accumulated other loss", "AccumulatedOtherComprehensiveIncomeLossNetOfTax", -2435),
+            ("Non-controlling interests", "MinorityInterest", 7),
+            ("Total equity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", 23858),
+        ],
+        55400,
+    )
+    found = claims(rows, saved="")
+    assert (found["redeemable_minority"], found["statement_preferred"]) == (293, 0)
+    unnamed = [("Temporary equity", *r[1:]) if r[1] == tag else r for r in rows]
+    assert (
+        not {"statement_preferred", "redeemable_minority"} & claims(unnamed, saved="").keys()
+    )  # so the claim stays open
+    plain = [(r[0], "TemporaryEquityCarryingAmount", *r[2:]) if r[1] == tag else r for r in rows]
+    assert claims(plain, saved="")["statement_preferred"] == 0  # the amount under this tag is deducted by itself
+
+
+def test_a_declared_dividend_is_neither_a_lease_nor_a_borrowing():
+    owed = [("Dividend payable", "DividendsPayableCurrent", 400), ("Other liabilities", "OtherLiabilitiesCurrent", 50)]
+    found = read(face([CASH], [], owed, [], classified=False), saved="")
+    assert claim_bound(found, "Finance leases") / 1e6 == pytest.approx(50, abs=2)
+
+
+def test_a_column_for_another_scenario_does_not_hide_the_share_line():
+    """A newly listed company prints a pro forma amount beside the actual one."""
+    equity = [
+        ("Common stock", "CommonStockValueOutstanding", 100),
+        ("Retained earnings", "RetainedEarningsAccumulatedDeficit", 700),
+    ]
+    total = ("Total equity", "StockholdersEquity", 800)
+    rows = equity_face([("Total liabilities", "Liabilities", 1200)], [*equity, total], 2000)
+    assert claims(rows, saved="", pro_forma=130)["statement_preferred"] == 0

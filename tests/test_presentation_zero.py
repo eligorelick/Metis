@@ -154,12 +154,12 @@ def test_contrary_or_incomplete_evidence_withholds_valuation(tmp_path, changes, 
     assert {name for name, claim in bridge["claims"].items() if claim["state"] == "unresolved"} == unresolved
 
 
-@pytest.mark.parametrize(("equity_value", "withheld"), [(10_000, False), (6_000, False), (5_000, True)])
-def test_txrh_folded_finance_lease_uses_other_liabilities_as_bound(tmp_path, equity_value, withheld):
+@pytest.mark.parametrize(("equity_value", "withheld"), [(10_000, False), (300, False), (200, True)])
+def test_txrh_folded_finance_lease_stays_near_its_last_filed_amount(tmp_path, equity_value, withheld):
     rows, bridge, _ = report(tmp_path, debt=True, hidden=fact("FinanceLeaseLiability", 2.7, "prior"))
     assert "finance_lease_total" not in {row["metric"] for row in rows if row["period_end"] == END}
     lease = bridge["claims"]["finance leases"]
-    assert lease["state"] == "estimated" and lease["upper"] == pytest.approx(297.3)
+    assert lease["state"] == "estimated" and lease["upper"] == pytest.approx(2.7 + 10)  # and 1% of assets
     assert bridge["value"] == pytest.approx(20 - 100 - 2.7)
     issues, estimates = scenario_model._materiality(bridge, {"value": 100, "period_end": END}, equity_value)
     assert bool(issues) == withheld
@@ -290,16 +290,21 @@ def test_annual_lease_estimate_carries_its_history_into_both_consumers(tmp_path)
     _, bridge, factor = report(tmp_path, debt=True, extra_figures=history)
     assert bridge["claims"]["finance leases"]["state"] == "estimated"
     assert bridge["value"] == -90 and factor["value"] == 9
-    assert factor["score"] is None
+    assert factor["score"] == 70  # the letter holds from no leases to twice the amount and 1% of assets
     assert any("2025-12-31" in note for note in factor["notes"])
 
 
-@pytest.mark.parametrize(("bound", "scored"), [(15, True), (300, False)])
-def test_balance_sheet_tests_its_own_letter_at_the_filed_lease_bound(tmp_path, bound, scored):
+@pytest.mark.parametrize(
+    ("bound", "tag", "scored"),
+    [
+        (15, "FinanceLeaseLiability", True),
+        (300, "FinanceLeaseLiability", True),
+        (300, "FinanceLeaseRightOfUseAsset", False),  # no liability was ever filed, so only the wide bound is left
+    ],
+)
+def test_balance_sheet_tests_its_own_letter_at_the_filed_lease_bound(tmp_path, bound, tag, scored):
     # META FY2025 reports finance leases in other liabilities. Model narrow and broad bounds.
-    _, _, factor = report(
-        tmp_path, debt=True, other_liabilities=bound, hidden=fact("FinanceLeaseLiability", 2.7, "prior")
-    )
+    _, _, factor = report(tmp_path, debt=True, other_liabilities=bound, hidden=fact(tag, 2.7, "prior"))
     assert bool(factor["grade"]["letter"]) == scored
     assert any("bound" in note or "filed at" in note for note in factor["notes"])
 

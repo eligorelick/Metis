@@ -7,7 +7,7 @@ import json
 import re
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -63,7 +63,9 @@ def classify(label: str, tag: str, side: str = "") -> str | None:
         return "short" if side == "current" else "noncurrent"
     if side in _OWED and _CAPTIONS["owed_to_others"].search(label):
         return "owed_to_others"
-    mandatory = tag.startswith("SharesSubjectToMandatoryRedemptionSettlementTermsAmount")
+    mandatory = tag.startswith(
+        ("SharesSubjectToMandatoryRedemptionSettlementTermsAmount", "TemporaryEquityCarryingAmountIncl")
+    )
     redeemable = mandatory and re.search(r"\bredeemable non[ -]?controlling interests?\b", label)
     return (
         "redeemable_minority" if redeemable or tag == "RedeemableNoncontrollingInterestEquityCarryingAmount" else None
@@ -299,6 +301,7 @@ _PARENT = {"StockholdersEquity", "EquityAttributableToOwnersOfParent"}
 _PARENT_COMPONENT = re.compile(FILING_CONCEPTS["patterns"]["parent_component"])
 _EQUITY = {"Equity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"}
 _TEMPORARY = set(FILING_CONCEPTS["temporary_equity_tags"])
+_DEDUCTED = set(xbrl_facts.TAGS["redeemable_minority"])  # the equity bridge takes these amounts off under any caption
 _TOTAL = "LiabilitiesAndStockholdersEquity"
 _LEASE_BOUND = "Finance lease upper bound"
 _BOUNDS = (_LEASE_BOUND, "Carrying borrowings upper bound", "Preferred equity upper bound", "Noncontrolling equity upper bound")  # fmt: skip
@@ -349,8 +352,8 @@ def _equity_column(
         cells = list(tr)[1:]
         read = [list(meaning.row_facts(cell, index)) for cell in cells]
         dated = [f for found in read for f in found if f.date == end]
-        facts = [f for f in dated if not f.dimensions or f.tag == "CommonStockValue" and "Assets" in at]
-        facts = facts or [f for f in dated if f.dimensions == _RELATED]
+        facts = [f for f in dated if not f.dimensions]
+        facts = facts or [f for f in dated if f.dimensions == _RELATED or f.tag.startswith("CommonStockValue") and at]
         if not facts:
             detail = "Assets" in at and "Liabilities" not in at and not in_equity
             if dated and detail and all(f.us_gaap for f in dated):
@@ -395,6 +398,9 @@ def _equity_column(
         liabilities = subtotals
     else:
         liabilities = liabilities[current:]
+    if assets and equity and "Liabilities" not in at:
+        liabilities = _without_subtotals(liabilities, [assets], equity + temporary)
+    leaves, components = _without_subtotals(leaves, liabilities), _without_subtotals(components, equity)
     parts = liabilities + equity + temporary
     if (
         not (assets and total and liabilities and equity and components)
@@ -409,6 +415,16 @@ def _equity_column(
     others = [] if parent_matches else [f for f in components[own:] if not _PARENT_COMPONENT.match(f.tag)]
     gap = bool(others and parent and equity != parent and _agrees(parent + others, equity))
     return [assets, total, *parts, *components], others, gap, [] if segmented else leaves
+
+
+def _without_subtotals(
+    lines: list[DatedFact], total: list[DatedFact], rest: Sequence[DatedFact] = ()
+) -> list[DatedFact]:
+    """Count a printed subtotal as nothing when the lines do not add up to their total with it."""
+    kept: list[DatedFact] = []
+    for f in lines if not _agrees(total, [*lines, *rest]) else ():
+        kept.append(replace(f, value=0) if any(_agrees([f], kept[i:]) for i in range(len(kept) - 1)) else f)
+    return kept or lines
 
 
 def _agrees(left: list[DatedFact], right: list[DatedFact]) -> bool:
@@ -458,7 +474,9 @@ def _presentation_claims(
             others[0], value=sum(f.value for f in others), row=" / ".join(f.row for f in others)
         )
         others = []
-    preferred_disclosed = any(_ZERO_TAGS["preferred"].search(tag) for tag in preferred_tags)
+    preferred_disclosed = any(_ZERO_TAGS["preferred"].search(tag) for tag in preferred_tags) or any(
+        f.tag in _TEMPORARY - _DEDUCTED and f.value and not classify(f.row.partition(" | ")[0], f.tag) for f in operands
+    )
     if not preferred_disclosed and not _ZERO_LINES["preferred"].search(labels):
         claims["preferred"] = presentation_zero
     if not liabilities:

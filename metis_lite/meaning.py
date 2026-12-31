@@ -12,8 +12,6 @@ from .reader_ixbrl import decode_number, parse_document
 T = TypeVar("T")
 FactKey = tuple[str, str, str]
 Fact = dict[str, Any]
-EPS_TAGS = ("NetIncomeLoss", "WeightedAverageNumberOfSharesOutstandingBasic", "EarningsPerShareBasic")
-_EPS_TAGS = {f"us-gaap:{tag}" for tag in EPS_TAGS}
 
 
 def last_digit(fact: dict[str, Any]) -> float:
@@ -81,16 +79,12 @@ def _filing_facts(root: ET.Element, namespaces: dict[str, str]) -> list[Fact]:
         elif len(numerator) == len(denominator) == 1:
             units[e.attrib["id"]] = "/".join((m.text or "").split(":")[-1] for m in numerator + denominator)
     details: dict[ET.Element, Fact] = {}
-    for i, parent in enumerate(root.iter()):
+    for parent in root.iter():
         rows = parent.findall("{*}tr")
         if not rows:
             continue
         cells = {tr: tr.findall(".//{*}nonFraction") for tr in rows}
         labels = {tr: " ".join("".join(tr[0].itertext()).split()).casefold() if len(tr) else "" for tr in rows}
-        captions = set(labels.values())
-        eps_table = {"basic per share", "diluted per share"} <= captions or any(
-            t.startswith("earnings per share") and "available to common stockholders" in t for t in captions
-        )
         declaration = None
         previous = ""
         for tr, heading in labels.items():
@@ -106,8 +100,6 @@ def _filing_facts(root: ET.Element, namespaces: dict[str, str]) -> list[Fact]:
                 name = fact.get("name")
                 if declaration and not tr.findall(".//{*}table"):
                     extra["table_scale"] = declaration
-                if eps_table and name in _EPS_TAGS:
-                    extra.update(row_text=" ".join(line.split()), eps_table=i)
                 if name in {"us-gaap:CommonStockSharesOutstanding", "us-gaap:CommonStockSharesIssued",
                             "us-gaap:TreasuryStockCommonShares"}:  # fmt: skip
                     extra["row_text"] = (previous + " " if line.lower().startswith("shares issued:") else "") + line

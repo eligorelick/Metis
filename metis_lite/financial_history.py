@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from datetime import date
 from operator import itemgetter
 from typing import cast
 
 from . import figures, operating_profit, scorecard_inputs
+from .assumptions import LEASE_GROWTH, LEASE_RECORD_DAYS
 from .figures import METRICS, TRAILING_FORMULA, BridgeTotal, Calc, Row, _scope, _series, one_year_apart, trailing
 from .input_confidence import SUPERSEDED, standard_balance
 from .reference_data import FILING_REFERENCE, REPORT_LABELS
@@ -203,9 +205,13 @@ def dated_balance(rows: list[Row], metric: str, name: str, end: str, sources: Ro
     if not latest or latest.get("state") in ("bounded", "included", "unresolved") or latest["value"] > face:
         return dict(state="bounded", value=0, upper=face, low=0, high=face, inputs=[],
                     evidence=f"{name.capitalize()} at {end} has a filed upper bound of {figures.fmt(face, 'usd')}.")  # fmt: skip
-    value, day = latest["value"], latest["period_end"]
-    return {**latest, "state": "estimated", "confidence": "Estimated", "upper": max(value, face - value),
-            "low": -value, "high": face - value,
+    value, day, rise = latest["value"], latest["period_end"], face - latest["value"]
+    whole = metric == "finance_lease_total" and latest.get("state") != "estimated"  # not only their current part
+    assets = standard_balance(current, "total_assets", end) if whole else None
+    if assets and (date.fromisoformat(end) - date.fromisoformat(day)).days < LEASE_RECORD_DAYS:
+        rise = min(rise, value + assets["value"] * LEASE_GROWTH)
+    return {**latest, "state": "estimated", "confidence": "Estimated", "upper": max(value, rise),
+            "low": -value, "high": rise,
             "evidence": f"{name.capitalize()} at {end} uses {figures.fmt(value, 'usd')} filed at {day}."}  # fmt: skip
 
 

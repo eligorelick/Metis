@@ -103,7 +103,8 @@
     "utility": "Valuation not supported for this electric, gas-distribution, combined-utility or water SIC. Metis has no utility model for rate base, allowed returns and the timing of capital recovery.",
     "reit": "For a real estate investment trust, property values and recurring funds from operations require a property valuation method that Metis does not implement.",
     "insurer": "Insurance reserves, investment assets and regulatory capital require an insurance equity valuation method that Metis does not implement.",
-    "financial": "This financial intermediary requires an equity valuation method outside the supported routes."
+    "financial": "This financial intermediary requires an equity valuation method outside the supported routes.",
+    "unclassified": "The SEC gives this company no industry code. That is usual for investment companies, such as business development companies, and Metis has no method for valuing them."
   },
   "sector_names": {
     "software": "software",
@@ -256,6 +257,7 @@
     "unchecked_shares": "Shares issued after {opened} could not be fully checked: the filings have no two comparable share counts that cover all the time since then.",
     "omitted_investments": "These values leave out filed long-term investments of at least {held} at {day}{less}, carried at {each} a share before tax. With them the bear, base and bull values would be {cases}. Other holdings, such as convertible notes or warrants, can come on top.",
     "counted_securities": ", after {0} of securities counted with cash",
+    "opening_margin": "The forecast starts from the operating margin of the latest twelve months, {opened}. If that was not a normal year, for example because of one large charge or a price peak, the values can mislead. Starting from the base case's {usual} instead would give a base value of {price}.",
     "unsettled_investments": "These values leave out long-term investments filed at {day}. Their amount could not be settled."
   },
   "research_agents": {

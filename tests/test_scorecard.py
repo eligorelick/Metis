@@ -904,7 +904,7 @@ def _margin_grade(sic, margin, **company):
 )
 @pytest.mark.parametrize("margin", [2, 12, 30])
 def test_the_same_margin_earns_the_same_grade_under_neighbouring_industry_codes(neighbours, margin):
-    assert len({_margin_grade(sic, margin)["score"] for sic in (*neighbours, "")}) == 1
+    assert len({_margin_grade(sic, margin)["score"] for sic in (*neighbours, "9995")}) == 1
 
 
 def test_stores_that_resell_goods_share_one_named_margin_scale():
@@ -1290,6 +1290,14 @@ def test_balance_sheet_keeps_a_letter_when_unknown_leases_can_only_worsen_net_de
     factor = factors(build(COMPANY, rows, []))["balance_sheet"]
     assert factor["grade"]["letter"] == "F"
     assert factor["confidence"] == "Estimated"
+
+
+def test_net_debt_counts_a_declared_dividend_as_money_owed():
+    end = YEARS[-1]
+    lines = dict(total_assets=1000, cash_investments_total=300, long_term_debt_total=60, finance_lease_total=0)
+    rows = [fig(metric, end, value, stock=True) for metric, value in lines.items()]
+    owed = fig("dividends_payable", end, 140, stock=True)
+    assert [factors(build(COMPANY, r, []))["balance_sheet"]["value"] for r in (rows, [*rows, owed])] == [-24, -10]
 
 
 def test_an_estimated_preferred_claim_leaves_net_debt_confidence_alone():
@@ -1935,6 +1943,17 @@ def test_one_web_page_is_one_moat_finding_per_area_and_direction():
     assert _findings(*praise, page=True)[0]["pricing"]["score"] is None
     mixed = _findings(*praise, ("pricing", "adverse", "c"), page=True)[0]["pricing"]
     assert mixed["score"] == 50  # the page's good and bad statements are two findings, not one bad against two good
+
+
+def test_a_company_without_an_industry_code_is_research_only(tmp_path):
+    """Main Street Capital, an investment company, was graded F for its balance sheet like a manufacturer."""
+    company = {**COMPANY, "sic": ""}
+    rows = [*_years_of("revenue", [100] * 3), *_years_of("operating_income", [12] * 3)]
+    valuation = pipeline.estimate(tmp_path, company, rows, [], [], {}, materialize=False)
+    assert "no industry code" in valuation["research_only"] and not valuation["scenarios"]
+    assert build(company, rows, [])["route"] == "research_only"
+    unknown = {k: v for k, v in COMPANY.items() if k != "sic"}  # an older saved report may not say
+    assert build(unknown, rows, [])["route"] == "general"
 
 
 @pytest.mark.parametrize(("ticker", "sic"), [("IDA", "4911"), ("DUK", "4931"), ("RIVN", "3711")])
@@ -3046,6 +3065,11 @@ def test_share_growth_is_not_graded_for_companies_that_fund_themselves_with_stoc
     ]
     reit = factors(build({**COMPANY, "sic": "6798"}, rows, [], fiscal_years=YEARS))["share_count_change"]
     assert reit["score"] is None and "issuing shares" in reit["reason"]
+    # Main Street Capital, an investment company to which the SEC gives no code, got an F here.
+    unknown = factors(build({**COMPANY, "sic": ""}, rows, [], fiscal_years=YEARS))
+    assert {unknown[key]["reason"] for key in ("growth", "share_count_change")} == {
+        "This type of company needs a different grading method."
+    }
     insurer = factors(build({**COMPANY, "sic": "6331"}, rows, [], fiscal_years=YEARS))["share_count_change"]
     assert insurer["score"] is not None and insurer["score"] < 50
 

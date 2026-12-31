@@ -23,6 +23,7 @@ from metis_lite import (
     runlock,
     runner,
     sec,
+    structured,
     verify,
     web,
 )
@@ -314,6 +315,25 @@ def test_a_rerun_that_cannot_start_keeps_the_finished_report(tmp_path, monkeypat
     with pytest.raises(RuntimeError, match="signed out"):
         pipeline.run_held("FIX", run, print)
     assert (run / "FIX-report.html").exists()
+
+
+@pytest.mark.parametrize(
+    ("method", "answer"), [("earlier", "signed out"), (structured.METHOD, "Filing reader stopped")]
+)
+def test_answers_that_will_be_read_again_need_not_match_the_earlier_reading(tmp_path, monkeypatch, method, answer):
+    for name, saved in ("company.json", {"statement_method": method}), (reader.QUESTIONS, {}), (reader.DECISIONS, {}):
+        run_settings.write(tmp_path / name, saved)
+
+    def changed(*_args, **_kwargs):
+        raise ValueError("The completed filing decisions differ from the sealed responses.")
+
+    def signed_out(*_args, **_kwargs):
+        raise RuntimeError("provider signed out")
+
+    monkeypatch.setattr(reader, "_replay", changed)
+    monkeypatch.setattr(agents, "require_history", signed_out)
+    with pytest.raises(RuntimeError, match=answer):
+        pipeline.run_held("FIX", tmp_path, print)
 
 
 def test_the_finished_report_goes_before_its_inputs_change(tmp_path, monkeypatch):

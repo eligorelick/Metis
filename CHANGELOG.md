@@ -4,6 +4,12 @@
 
 ### Changes
 
+- More companies get a balance sheet grade, such as Oshkosh and Boston Beer, or a value per share, such as Costco. When a quarterly report leaves out the finance leases, their last filed amount now sets how large they could be, if it is less than 400 days old. Before, any liability that Métis could not name counted as a possible lease.
+- A dividend that a company has declared but not yet paid is taken off its value and counts in its net debt. Costco's balance sheet of November 2026 still held the cash for a special dividend of $30 a share.
+- When more than 10% of the base value rests on an unusual margin in the latest twelve months, the report says so and gives the value without it. Examples are a jury verdict at Boston Beer and a peak in refining margins at Valero.
+- Balance sheets that print a subtotal inside a list, as Philip Morris and Lumen do, or a line for each share class, as Snap does, are added up correctly.
+- Outside owners' shares that can be handed back to the company are recognised under one more data tag, as at Archer-Daniels-Midland.
+- A company to which the SEC gives no industry code, such as Main Street Capital, is research only. Before, it was graded like an ordinary business and got an F for issuing the shares it funds itself with.
 - A finding quoted from one of the company's own filings that a research agent opened itself now counts in the grades, by the date it was filed. Before, it was dropped. Eli Lilly's own notice that it had missed its sales forecast was lost this way, so the part of its leadership grade about commitments rested on the good news alone.
 - A stated target missed by less than 5% now counts as a mixed finding and not as a failure. Eli Lilly's sales for 2024 came in about 3% below its forecast, and that alone would have made its leadership grade an F.
 - Whether a company met a stated plan is judged only from findings that the checker accepted for that purpose. Code used to pair a spending plan with its result by itself, which worked for the wording of one company, Costco, and could count a finding that the checker had refused.
@@ -23,6 +29,7 @@
 - Return on equity leaves out profit that belongs to outside owners of subsidiaries. Freeport-McMoRan's for 2025 goes from 22.0% to 11.7%. It leaves out preferred shares as well, and stays blank when the filings disagree on their amount.
 - Dividends paid and buybacks are the amounts printed on the annual cash flow statement, where Métis can read it as one table. Before, another data tag could give a part of them: $159 million instead of $9.6 billion of dividends for TransDigm in fiscal 2025, and $400 million instead of $944 million of buybacks for Leidos in fiscal 2025.
 - When a company starts to print its amounts in millions instead of thousands, the older and newer filings still agree on a year. Before, Eli Lilly's tax and investment records lost the years that both had printed, and its bull value came out at $1,861 a share instead of $1,601.
+- An unfinished report can be resumed after an update that changed how filings are read. Before, it could stop and ask for a new report, although its paid answers were still good.
 - A report left unfinished on an earlier version no longer loses points because its old grades do not match the figures read again.
 - Buybacks filed only under the tag for all equity are read, as at Sherwin-Williams, Aon and SLB. Their share count grade no longer stops at C for that reason.
 - Capital spending is found on more cash flow statements, such as Verizon's, Ralph Lauren's, Knight-Swift's and Graphic Packaging's, which file it under unusual data tags. The printed line must name all capital spending, or one kind of it beside another spending line, as at Churchill Downs, Western Union and Macy's. Their cash generation had been too high because a part was missing.

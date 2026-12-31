@@ -237,9 +237,9 @@ def run_held(ticker: str, run_dir: Path, log: Any = print) -> Path:
     """The run itself. The caller holds the run folder's lock."""
     regrade = _uses_earlier_method(run_dir, resume=True)
     start = time.monotonic()
-    today = dt.date.today().isoformat()
     run_dir.mkdir(parents=True, exist_ok=True)
-    reader.check_stop(run_dir, verify_existing=True)
+    read_now = _read(run_dir / "company.json", {}).get("statement_method") == structured.METHOD  # else step 1 repeats
+    reader.check_stop(run_dir, verify_existing=read_now)
     cache = ROOT / "cache"
     usage: list[Row] = _read(run_dir / "usage.json", [])
     state: Row = _read(run_dir / "state.json", {"wall_seconds": 0.0, "failures": {}})
@@ -289,7 +289,7 @@ def run_held(ticker: str, run_dir: Path, log: Any = print) -> Path:
             return run_dir
         if resumed is None:
             invalidate_publication(run_dir)  # only now: a rerun that can't start keeps the finished report
-            company = _prepare_filings(ticker, run_dir, cache, today, log)
+            company = _prepare_filings(ticker, run_dir, cache, dt.date.today().isoformat(), log)
             log(f"Company: {company['name']}; sector questions: {company['playbook'] or 'none'}")
             score_history = scorecard.prior_evidence(run_dir, company, run_dir.parent)
 
@@ -406,7 +406,7 @@ def offered_method_limit(company: Row) -> str:
         return str(limits["reit"])
     if sic.startswith("63") and len(sic) == 4:
         return str(limits["insurer"])
-    fallback = limits["financial"] if scorecard.route(company) == "research_only" else ""
+    fallback = limits["financial" if sic else "unclassified"] if scorecard.route(company) == "research_only" else ""
     return str(company.get("research_only") or fallback)
 
 

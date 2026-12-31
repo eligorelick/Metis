@@ -10,6 +10,7 @@
     "convertible_debt": "Convertible debt",
     "pension_claim": "Defined benefit liabilities",
     "redeemable_minority": "Temporary equity",
+    "dividends_payable": "Dividends declared and not yet paid",
     "cash_taxes": "Cash income taxes paid",
     "working_capital_investment": "Increase in noncash operating working capital",
     "depreciation_amortization": "Depreciation and amortization",

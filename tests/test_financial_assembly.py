@@ -2,7 +2,7 @@
 
 import pytest
 
-from metis_lite import binding, figures, filing_inputs, input_confidence, share_reconciliation
+from metis_lite import binding, figures, input_confidence, share_reconciliation
 
 
 def test_scaled_filing_amount_binds_in_its_printed_units_without_a_dollar_tolerance():
@@ -25,35 +25,6 @@ def test_scaled_filing_amount_binds_in_its_printed_units_without_a_dollar_tolera
     assert binding._printed_value_matches(authority, src, "revenue", "fiscal_year", 16_781_100_000)
     for wrong in (16_781_100_001, 16_781_099_999, 16_781_100, -16_781_100_000):
         assert not binding._printed_value_matches(authority, src, "revenue", "fiscal_year", wrong)
-
-
-def test_parent_eps_requires_tagged_crossfoot_and_same_column():
-    amounts = [
-        ("NetIncomeLoss", "USD", 1_294_000_000, -6, "Net income attributable to parent"),
-        ("WeightedAverageNumberOfSharesOutstandingBasic", "shares", 125_363_000, -3, "Basic shares"),
-        ("EarningsPerShareBasic", "USD/shares", 10.32, 2, "Basic EPS"),
-    ]
-    facts = [
-        dict(
-            definition="us-gaap:" + tag,
-            unit=unit,
-            signed=value,
-            decimals=str(decimals),
-            row_text=label,
-            dimensions={},
-            period_start="2025-01-01",
-            period_end="2025-12-31",
-            column="fy",
-            issuer="1",
-            eps_table=1,
-        )
-        for tag, unit, value, decimals, label in amounts
-    ]
-    reconcile = filing_inputs._filed_basic_eps_numerators
-    assert [r["signed"] for r in reconcile(facts, "2025-12-31")] == [1_294_000_000]
-    assert not reconcile([*facts[:2], {**facts[2], "signed": 8.39}], "2025-12-31")
-    assert not reconcile([*facts[:2], {**facts[2], "column": "prior"}], "2025-12-31")
-    assert not reconcile([*facts[:2], {**facts[2], "dimensions": {"ClassAxis": "B"}}], "2025-12-31")
 
 
 def _class_row(name, count, classes=("A", "B"), day="2026-10-03"):

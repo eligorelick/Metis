@@ -358,45 +358,6 @@ def _annual_fact(fact: dict[str, Any], cutoff: str) -> bool:
     return bool(start and end <= cutoff and 350 <= xbrl_facts.period_days(start, end) + 1 <= 378)
 
 
-def _filed_basic_eps_numerators(facts: list[dict[str, Any]], end: str) -> list[dict[str, Any]]:
-    """Identify parent income explicitly used by a filed, dated basic EPS reconciliation."""
-    columns: dict[tuple[int, str, str], dict[str, list[dict[str, Any]]]] = {}
-    for f in facts:
-        if f.get("eps_table") is not None and not f["dimensions"] and _annual_fact(f, end):
-            key = f["eps_table"], f["column"], f["issuer"]
-            columns.setdefault(key, {}).setdefault(f["definition"], []).append(f)
-    out = {}
-    for column in columns.values():
-        rows = [column.get("us-gaap:" + tag, []) for tag in meaning.EPS_TAGS]
-        if not all(row and len({r["signed"] for r in row}) == 1 for row in rows):
-            continue
-        income, shares, eps = (row[0] for row in rows)
-        currency = income["unit"]
-        if (
-            not re.fullmatch(r"[A-Z]{3}", currency)
-            or shares["unit"] != "shares"
-            or eps["unit"] != currency + "/shares"
-            or shares["signed"] <= 0
-            or not re.match(r"^net (?:income|loss) attributable to ", income["row_text"], re.I)
-        ):
-            continue
-
-        def rounding(row: dict[str, Any]) -> float:
-            """Return half a unit at the filed precision."""
-            decimals = row["decimals"]
-            if decimals == "INF" or share_reconciliation.DECIMALS.fullmatch(decimals):
-                return share_reconciliation.rounding(row)
-            return 0.5 * 10 ** (row["exponent"] - len(row["printed"].partition(".")[2]))
-
-        tolerance = rounding(income) + abs(eps["signed"]) * rounding(shares)
-        tolerance += rounding(eps) * (shares["signed"] + rounding(shares))
-        if abs(income["signed"] - shares["signed"] * eps["signed"]) > tolerance:
-            continue
-        key = income["period_start"], income["period_end"], income["signed"]
-        out[key] = {**income, "eps_passage": " / ".join(r["row_text"] for r in (income, shares, eps))}
-    return list(out.values())
-
-
 def _annual_scorecard_disclosures(text: str, end: str, facts: list[dict[str, Any]], add: Callable[..., None]) -> None:
     retained_earnings = {"us-gaap:StatementEquityComponentsAxis": "us-gaap:RetainedEarningsMember"}
     for fact in facts:
@@ -415,8 +376,6 @@ def _annual_scorecard_disclosures(text: str, end: str, facts: list[dict[str, Any
     if split := split_disclosure(text):
         day, ratio, passage = split
         add("share_split", "filing:issued common stock split", passage, (day, ratio, "ratio"))
-    for row in _filed_basic_eps_numerators(facts, end):
-        add("common_income_eps", "filing:parent income in the basic EPS reconciliation", row["eps_passage"], row)
 
 
 def _capital_and_industrial_disclosures(

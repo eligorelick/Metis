@@ -38,6 +38,7 @@ RATES = {True: ("cost_of_equity", "long_term_growth"), False: ("discount_rate", 
 OUT_OF_ORDER = "At this company's record, faster growth lowers value, so the three cases do not form a range."
 UNPAID_SPENDING: str = REPORT_LABELS["spending_without_return"]
 WIDEST = 5  # the most base values that a bull value can be worth
+UNUSUAL_YEAR = 0.1  # the share of the base value that may rest on the latest year's own margin without a note
 
 
 @dataclass
@@ -89,10 +90,16 @@ def _bridge(figures: list[Row], end: str, sources: Row | None = None) -> Row:
         claim = dated_balance(figures, metric, name, end, sources)
         state = claim["state"]
         if state == "unresolved":
-            filed = [f for f in figures if f["metric"] == metric]
+            owed = metric == "dividends_payable"  # one of another date is paid or not yet declared
+            filed = [f for f in figures if f["metric"] == metric and (not owed or f["period_end"] == end)]
             last = max((f["period_end"] for f in filed if f["period_end"] <= end), default="")
             open_rows = [f for f in filed if f["period_end"] >= last and (f["value"] or f.get("confidence_blocker"))]
-            optional = {"redeemable_minority", "statement_marketable_equity", "statement_marketable_debt"}
+            optional = {
+                "redeemable_minority",
+                "statement_marketable_equity",
+                "statement_marketable_debt",
+                "dividends_payable",
+            }
             if metric in optional and not open_rows:  # never filed, or last filed as zero
                 assumptions.append(name)
                 continue
@@ -361,6 +368,13 @@ def _publish_cases(
         estimates.insert(0, rate["estimate"])
     if result.get("calendar_source", "").startswith("same month"):
         estimates.append(NOTES["calendar"].format(close=result["fiscal_anchor"]))
+    if not bank:
+        usual = base_drivers["operating_margin"]
+        settled = _project({**start, "margin": usual / 100}, base_drivers, model.fraction, bank, bridge["value"])[3]
+        if abs(settled - equity) > UNUSUAL_YEAR * equity:
+            estimates.append(NOTES["opening_margin"].format(
+                opened=fmt(start["margin"] * 100, "percent"), usual=fmt(usual, "percent"),
+                price=fmt(settled / shares["value"], "usd_per_share")))  # fmt: skip
     omitted = bridge.get("omitted")
     if omitted and omitted["value"] is None:
         estimates.append(NOTES["unsettled_investments"].format(day=omitted["period_end"]))
