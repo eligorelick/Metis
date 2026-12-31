@@ -452,7 +452,7 @@
   "tag_legend": "Tags: Verified, the same amount in a second filing, in a second independent reading or in a matching statement total; Calculated, a total of several filed lines; Estimated, rests on an approximation; Located by AI, found in the filing by an AI reader and checked; AI judgment, an assessment by the AI model that no filing states. Untagged figures are as filed or worked out from filed figures.",
   "sold_businesses": "The company's reported sales fell in a period that the forecast uses, and the bear case at least carries that fall forward. If it sold a business, the loss of those sales counts as a fall too, and the values can then be too low.",
   "bought_growth": "The forecast's sales growth includes acquired sales, and its new capital leaves out what was paid for them, so the values can be too high. The growth grade is withheld for the same purchases.",
-  "peer_comparison": "Pay peers are named in the proxy statement for pay comparison. P/E is the last close by the cutoff divided by the latest fiscal year's diluted earnings per share. A dash means the measure was unavailable. P/E requires a comparable closing price, positive US dollar earnings per share and no subsequent split, and there is none where the quoted share is a depositary share.",
+  "peer_comparison": "Pay peers are named in the proxy statement for pay comparison. P/E is the last close by the cutoff divided by the latest fiscal year's diluted earnings per share. A dash means the measure was unavailable. P/E requires a comparable closing price, positive US dollar earnings per share and no subsequent split, and there is none where the quoted share is a depositary share. A rival's net income and earnings per share can include a business that it is selling, which its revenue leaves out.",
   "rival_notes": {
     "revenue as filed": "revenue is the filed total, because no net interest income is reported, so it does not compare directly with a bank",
     "53-week year": "one of the two years has an extra week, which makes it about two percent longer, and growth is not adjusted for that",
@@ -525,7 +525,8 @@
     "The balance sheet shows ",
     "The lines behind the filed ",
     "The filings show purchases of other businesses worth ",
-    "The filings mention an acquisition, but not what it cost "
+    "The filings mention an acquisition, but not what it cost ",
+    "Over the latest three fiscal years the bank paid out "
   ],
   "plain_reasons": [
     [
@@ -618,11 +619,19 @@
     ],
     [
       "no eligible cet1",
-      "Métis could not read the bank's CET1 capital ratio from the filings for{}"
+      "Métis could not read both the bank's CET1 capital ratio and its required minimum with all buffers from the filings for{}"
     ],
     [
       "no eligible common.cash.dividends",
       "Métis could not read the dividends declared on common shares from the filings for{}"
+    ],
+    [
+      "no eligible dividends.paid",
+      "Métis could not read the dividends paid on common shares from the filings for{}"
+    ],
+    [
+      "does not settle the (?:dividends|buybacks)",
+      "Métis could not read the dividends or buybacks on the filed cash flow statement for{}"
     ],
     [
       "no eligible gross.loans",
@@ -702,6 +711,7 @@
     ]
   ],
   "historical_calcs": {
+    "total_revenue": "Revenue (net interest income + noninterest income)",
     "revenue_growth": "Revenue growth",
     "gross_margin": "Gross margin",
     "operating_margin": "Operating margin",
@@ -732,7 +742,7 @@
   },
   "return_test": {
     "title": "Yearly return the close gives if the base case comes true",
-    "how": "Vary only the discount rate until the base cash flows are worth the close.",
+    "how": "Vary only the discount rate until the base case's payments are worth the close.",
     "on": ["on the whole business", "on the shares"],
     "found": "At the {0} close, the yearly return {1}, if the base case came true, is {2}.",
     "none": "The {0} close is {1} the base case gives at a yearly return {2} from {3} to {4}.",

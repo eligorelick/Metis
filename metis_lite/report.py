@@ -11,7 +11,7 @@ from typing import Any
 from . import binding, brand, input_confidence, reader, scorecard_evidence, scorecard_inputs
 from . import report_presentation as presentation
 from .agents import cost_label, total_cost
-from .figures import AGENT_METRICS, EXTRA_METRICS, METRICS, Row, common_shares, fmt, one_year_apart
+from .figures import AGENT_METRICS, EXTRA_METRICS, METRICS, Row, coarse_count, common_shares, fmt, one_year_apart
 from .filing_types import filing_index
 from .market_metrics import price_gap
 from .reference_data import REPORT_LABELS, SCORECARD_RUBRIC, bank_method
@@ -125,7 +125,10 @@ HISTORICAL_CALCS = REPORT_LABELS["historical_calcs"]
 def figures_table(figs: list[Row], calcs: list[Row], *, ticker: str = "") -> str:
     """Render filing figures and their historical calculations in an annual table and a latest interim table."""
     levels = {f["id"]: f.get("confidence", "Standard") for f in figs}  # growth can rest on a replaced year
-    figs = [f for f in figs if not f.get("confidence_blocker")]
+    by_calc = {k["id"]: k for k in calcs}
+    # A bank's filed total can be tax-equivalent, so its calculated revenue stands in the table, as in the chart.
+    bank = any(cid.startswith("total_revenue_2") for cid in by_calc)
+    figs = [f for f in figs if not f.get("confidence_blocker") and not (bank and f["metric"] == "revenue")]
     years = sorted({f["period_end"] for f in figs if f["period_type"] == "fiscal_year"})[-5:]
     if not years:
         return "<p class='note'>No headline figures passed the checks.</p>"
@@ -141,7 +144,6 @@ def figures_table(figs: list[Row], calcs: list[Row], *, ticker: str = "") -> str
                 security, prior = ((f.get("authority") or {}).get("security_class") for f in (figure, previous))
                 if (listed == {security} and security != prior) or (security and not prior):
                     by_period[key] = figure
-    by_calc = {k["id"]: k for k in calcs}
 
     def _level(ids: list[str]) -> str:  # the weakest confidence among a cell's inputs
         return input_confidence.weakest(levels.get(i, "Estimated") for i in ids)
@@ -163,7 +165,8 @@ def figures_table(figs: list[Row], calcs: list[Row], *, ticker: str = "") -> str
             point = metric == "common_shares_outstanding"
             for col in columns:
                 if metric == "common_shares_outstanding":
-                    if col[0] != "year_to_date" and (shares := common_shares(figs, col[1])):
+                    shares = common_shares(figs, col[1]) if col[0] != "year_to_date" else None
+                    if shares and not coarse_count([f for f in figs if f["id"] in shares["ids"]]):
                         amount = fmt(shares["value"], "shares")
                         if unit := shares.get("ratio_unit_class"):
                             amount += f" in Class {unit} equivalents"

@@ -371,13 +371,6 @@
     "EarningsPerShareDiluted",
     "NetCashProvidedByUsedInOperatingActivities"
   ],
-  "other_liability_components": [
-    "DeferredCreditsAndOtherLiabilities",
-    "FinanceLeaseLiability",
-    "OperatingLeaseLiability",
-    "OtherSundryLiabilities",
-    "SecurityDepositLiability"
-  ],
   "separate_liabilities": [
     "AccountsPayableCurrent",
     "AccruedIncomeTaxes",

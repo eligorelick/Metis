@@ -600,13 +600,17 @@ def test_filed_equity_is_read_at_every_fiscal_year_end(tmp_path, bank):
     revenue = [dict(year(n, 10_000 * M), **source) for n in (2023, 2024, 2025)]
     (tmp_path / "sources/sec").mkdir(parents=True)
     (tmp_path / "sources/sec_index.json").write_text("[]", encoding="utf8")
-    data = {"cik": 1, "facts": {"us-gaap": facts({"StockholdersEquity": equity, "Revenues": revenue})}}
+    filed = {"StockholdersEquity": equity, "Assets": equity, "Deposits": equity, "Revenues": revenue}
+    data = {"cik": 1, "facts": {"us-gaap": facts(filed)}}
     structured.cache_path(tmp_path, structured.COMPANY_FACTS.format(1)).write_text(json.dumps(data))
     structured.download(1, "Example", "2026-03-01", tmp_path, tmp_path)
     items: list[dict[str, Any]] = []
     structured.apply(tmp_path, items, bank)
-    found = {it["period_end"]: it["definition"] for it in items if it["metric"] == "total_equity"}
-    assert found == {f"{n}-12-31": "StockholdersEquity" for n in (2023, 2024, 2025)}
+    # U.S. Bancorp's table left deposits and assets blank for every year before the last one.
+    balances = {"total_assets": "Assets", "total_deposits": "Deposits"} if bank else {}
+    for metric, tag in {"total_equity": "StockholdersEquity", **balances}.items():
+        found = {it["period_end"]: it["definition"] for it in items if it["metric"] == metric}
+        assert found == {f"{n}-12-31": tag for n in (2023, 2024, 2025)}
 
 
 def test_untrusted_debt_quote_cannot_override_filed_borrowings(run: Path) -> None:

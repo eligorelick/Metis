@@ -108,6 +108,25 @@ def test_a_date_line_just_above_the_headline_counts():
     assert published_date(page(BODY, meta=published("2026-10-29T01:34:50+00:00"), above=above)) == "2026-10-28"
 
 
+def test_the_one_date_beside_the_headline_dates_a_page_without_metadata():
+    # FDIC and U.S. Bancorp, December 2026: releases whose date stands in a plain paragraph were called undated.
+    assert published_date(page("November 24, 2026", BODY)) == "2026-11-24"
+    assert (
+        published_date(page("EMBARGOED UNTIL RELEASE AT 8:30 a.m. EST, Tuesday, November 24, 2026", BODY))
+        == "2026-11-24"
+    )
+    assert published_date(page("Last updated: November 24, 2026", BODY)) == ""
+    assert published_date(page("November 24, 2026", "December 1, 2026", BODY)) == ""
+    for told in ("As of", "Quarter ended", "Data through", "Next release", "Effective"):  # another day than the page's
+        assert published_date(page(f"{told} November 24, 2026", BODY)) == ""
+
+
+def test_a_large_data_file_is_not_searched_for_a_headline():
+    started = time.monotonic()
+    assert published_date("20261115|ABCD|Example Corp|1000|1200\n" * 60_000) == ""
+    assert time.monotonic() - started < 2
+
+
 def test_metadata_that_contradicts_the_date_line_leaves_the_page_undated():
     assert published_date(page(BODY[:315], "October 30, 2026", BODY, meta=ld("2026-10-03"))) == ""
 

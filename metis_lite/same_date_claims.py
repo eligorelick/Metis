@@ -431,27 +431,6 @@ def _agrees(left: list[DatedFact], right: list[DatedFact]) -> bool:
     return abs(sum(f.value for f in left) - sum(f.value for f in right)) <= sum(f.rounding for f in left + right)
 
 
-def _lease_in_other_liabilities(filing: InlineFiling, facts: FactIndex, end: str, at: Components) -> None:
-    """Find the finance leases inside other liabilities, from a note whose lines add up to that balance-sheet row."""
-    leases = {
-        f.value for f in facts.values() if f.tag == "FinanceLeaseLiability" and f.date == end and not f.dimensions
-    }
-    if len(leases) != 1 or not at.keys() & _DEBT_ROLES or "unresolved_debt" in at:
-        return
-    for table in meaning.table_rows(filing.root):
-        note = [f for tr in table for f in meaning.row_facts(tr, facts) if f.date == end and not f.dimensions]
-        if (
-            len({(f.tag, f.column) for f in note}) == len(note) > 1
-            and note[-1].tag == "OtherLiabilities"
-            and "FinanceLeaseLiability" in {f.tag for f in note}
-            and {f.tag for f in note[:-1]} <= set(FILING_CONCEPTS["other_liability_components"])
-            and _agrees(note[:-1], note[-1:])
-        ):
-            at["other_liability_note"] = note
-            at["lease_total"] = [f for f in note if f.tag == "FinanceLeaseLiability"]
-            return
-
-
 _FUNDED = re.compile(r"(?:drawn|borrowed|owed)\s+\$\s*[1-9]|\$\s*[1-9][\d,.]*(?:\s+(?:million|billion))?\s+(?:(?:was|were)\s+)?(?:drawn|(?:in )?outstanding|owed|in borrowings)\b", re.I)  # fmt: skip
 _UNDRAWN = re.compile(FILING_CONCEPTS["patterns"]["undrawn"], re.I)
 
@@ -556,7 +535,6 @@ def _filing_groups(
                 presentation = _presentation_claims(table, facts, end, preferred_tags, saved, last_funding)
                 groups[end].update({role: [fact] for role, fact in presentation.items() if role not in groups[end]})
             _supplement_debt(facts, groups)
-            _lease_in_other_liabilities(filing, facts, end, groups[end])
             _noted_stakes(facts, groups[end], end)
             return groups
     return {}
@@ -629,11 +607,6 @@ def _statement_claims(
                 proposed["finance_lease_" + lease] = leases[lease]
         for metric, parts in proposed.items():
             if parts and (claim := _claim(parts, metric, src, cik, unit)):
-                if metric == _DEBT and (note := at.get("other_liability_note")):
-                    terms = [f"{f.tag} {f.value:.15g}" for f in note]
-                    proof = " + ".join(terms[:-1]) + " = " + terms[-1]
-                    claim["lease_placement"] = [("outside debt", proof)]
-                    claim["context"] += f" [{proof}]"
                 if metric.startswith("finance_lease_") and at.get("lease_lines"):
                     claim["lease_placement"] = [("outside debt", "Separate balance-sheet lines")]
                 if metric == _DEBT and not lease and _includes_leases(parts):

@@ -85,7 +85,7 @@ def download(
     return len(data["rows"])
 
 
-METHOD = "7"  # raise it when filed rows or reader answers would be read by other rules than today's
+METHOD = "8"  # raise it when filed rows or reader answers would be read by other rules than today's
 ROW_KIND = {"fiscal_year": "fiscal_year", "balance_sheet_date": "instant"}
 
 
@@ -159,7 +159,7 @@ def _wanted_periods(
     if not bank:
         wanted.extend(("long_term_debt_total", balance, end) for end in balance_dates)
     headline = xbrl.BALANCE_METRICS["bank" if bank else "general"]
-    wanted.extend((m, balance, end) for end in balance_dates for m in headline)
+    wanted.extend((m, balance, end) for end in (dates if bank else balance_dates) for m in headline)
     wanted.extend((m, balance, end) for m in xbrl.BALANCE_METRICS["common"] for end in balance_dates)
     return wanted
 

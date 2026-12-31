@@ -157,10 +157,10 @@ def published_date(body: str) -> str:
     if stories and not headline_lines(stories, page_title(body)):
         metadata.pop()  # structured data that names only other stories
     own = next(filter(None, metadata), [])
-    shown = _shown_days(body) if own or re.search(r"<time\b", body, re.I) else set()
+    shown = _shown_days(body) if "<" in body[:2000] else set()  # a data file has no headline
     if not own:
-        timed = {day for day, place, _ in shown if place == "time"}
-        return timed.pop().isoformat() if len(timed) == 1 else ""
+        days = {day for day, at, _ in shown if at == "time"} or {day for day, _, update in shown if not update}
+        return days.pop().isoformat() if len(days) == 1 else ""
     # Metadata often holds the UTC day, so a date line one day away wins.
     gaps = ((abs(day - stamp).days, day) for day, *_ in shown for stamp in sum(metadata, []))
     gap, day = min(gaps, default=(2, own[0]))

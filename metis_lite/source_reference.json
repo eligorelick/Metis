@@ -1,4 +1,12 @@
 {
+  "name_forms": {
+    "&": "(?:&|and)",
+    "CO": "Co(?:mpany)?",
+    "COS": "Co(?:mpanie)?s",
+    "CORP": "Corp(?:oration)?",
+    "INC": "Inc(?:orporated)?",
+    "LTD": "(?:Ltd|Limited)"
+  },
   "secondary_sites": [
     "finviz.com",
     "stockanalysis.com",
@@ -40,7 +48,7 @@
     "published": "\\b(?:published|posted|released?|first)\\b",
     "updated": "\\b(?:updated|modified|revised|last)\\b",
     "byline": "^\\W*by\\b",
-    "event": "\\b(?:calls?|webcasts?|conference|meetings?|events?|deadline|due|related|copyright)\\b"
+    "event": "\\b(?:calls?|webcasts?|conference|meetings?|events?|deadline|due|related|copyright|as of|ended|ending|through|since|effective|next|expires?|closing|balance)\\b"
   },
   "structured_headline": "\"headline\"\\s{0,5}:\\s{0,5}\"((?:[^\"\\\\]|\\\\.){1,300})\"",
   "date_line_words": "\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|published|updated|posted|modified|released?|date|first|last|on|at|by|(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?|[ap]\\.?m\\b\\.?|[ECMP][SD]?T|GMT|UTC|\\d*\\s?mins?|minutes?|read|views?)\\b",

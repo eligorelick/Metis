@@ -24,6 +24,7 @@ from metis_lite import (
     xbrl_facts,
 )
 from metis_lite.figures import filed_authority
+from metis_lite.report_presentation import _plain_reason
 from metis_lite.scorecard import BANK, GENERAL, PAYOUT_POINTS, POINTS, build, interpolate
 from metis_lite.scorecard_evidence import assess, qualitative
 from tools import check_score_dispersion
@@ -1493,6 +1494,39 @@ def test_a_missing_payout_line_counts_as_zero_only_when_the_filed_statement_prin
         assert factor["score"] == 50
         assert f"does not settle the {line}" in " ".join(factor["notes"])
     assert "show no dividends or buybacks" in " ".join(_buybacks(None, None, ("Debt", 5), ("Leases", 2))["notes"])
+
+
+def test_a_bank_is_graded_on_dividends_paid_when_the_declared_amount_is_not_filed():
+    # U.S. Bancorp, Wells Fargo, Regions and Northern Trust tag only the common dividends they paid.
+    common = "us-gaap:PaymentsOfDividendsCommonStock"
+
+    def graded(basis, declared=(), paid=40, unread=False):
+        """Grade a bank that earns 100 a year, pays 40 in dividends and prints no buyback."""
+        rows = [fig("common_income", end, 100, basis="us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic")
+                for end in YEARS[-3:]]  # fmt: skip
+        rows += [fig("dividends_paid", end, paid, basis=basis) for end in YEARS[-3:]]
+        rows += [fig("common_cash_dividends_declared", end, 50, basis="us-gaap:DividendsCommonStockCash")
+                 for end in declared]  # fmt: skip
+        bought = "Repurchase of common stock | (5)\n" if unread else ""
+        printed = f"Cash flows from financing activities:\nCash dividends paid | ({paid})\n{bought}Net cash used in financing activities | ({paid})"
+        filings = {f"_{end}.txt": {**source(f"_{end}.txt", printed), "period": end} for end in YEARS[-3:]}
+        built = build({**COMPANY, "sic": "6021"}, rows, [], fiscal_years=YEARS, sources=filings)
+        return factors(built)["capital_allocation"]
+
+    for some in ((), YEARS[-2:]):  # one basis for all three years
+        factor = graded(common, some)
+        assert factor["value"] == 40 and factor["score"] and "dividends paid" in " ".join(factor["notes"])
+    assert graded(common, YEARS[-3:])["value"] == 50
+    unnamed = graded("us-gaap:PaymentsOfDividends")  # may hold the preferred dividends too
+    assert unnamed["score"] is None and not unnamed["notes"]
+    missed = graded(common, unread=True)  # the statement prints a buyback that no figure gives
+    assert missed["score"] is None and not missed["notes"]
+    # Wells Fargo returned spare capital: 113% of what it earned. That alone does not make its decisions an F.
+    generous = graded(common, paid=113)
+    reason = _plain_reason(generous["unavailable"])
+    assert (
+        generous["score"] is None and "paid out 113.0% of its common earnings" in reason and "spare capital" in reason
+    )
 
 
 def test_an_insurer_earns_no_buyback_credit_from_cash_that_may_be_its_policyholders():

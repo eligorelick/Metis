@@ -134,6 +134,32 @@ def test_all_debt_due_within_a_year_is_shown_when_the_filing_gives_only_that_tot
     assert "Current borrowings" in table and "$304.7 million" in table
 
 
+def test_a_bank_shows_one_revenue_for_a_year():
+    # U.S. Bancorp, December 2026: the chart said $28.54 billion, the table the tax-equivalent $28.66 billion.
+    row = dict(period_type="fiscal_year", period_end="2025-12-31", unit="USD")
+    figs = [dict(row, id="te", metric="revenue", value=28.656e9), dict(row, id="ni", metric="net_income", value=7e9)]
+    total = dict(id="total_revenue_2025-12-31", value=28.54e9, unit="usd", figure_inputs=["ni"])
+    # Farmers National's nine months, before interest expense, stood above its full year.
+    part = dict(row, period_type="year_to_date", period_end="2026-09-30")
+    figs += [dict(part, id="ytd", metric="revenue", value=22.97e9), dict(part, id="nn", metric="net_income", value=6e9)]
+    table = report.figures_table(figs, [total])
+    assert "$28.54 billion" in table and "$6.00 billion" in table
+    assert "$28.66 billion" not in table and "$22.97 billion" not in table
+    assert "$28.66 billion" in report.figures_table(figs, [])
+
+
+@pytest.mark.parametrize("digits, decimals, shown", [(1.6e9, "", False), (1.558e9, "", True), (4.8e8, "-6", True)])
+def test_a_share_count_printed_in_two_digits_is_not_shown_as_exact(digits, decimals, shown):
+    # U.S. Bancorp tags "1.6 billion" shares, which the table printed as 1,600.0 million. It had 1,555 million.
+    # Archer-Daniels-Midland's 480 million is filed as exact to the million.
+    day = "2025-12-31"
+    authority = dict(unit="shares", scale="billions", accession="a", metric="common_shares_outstanding", value=digits)
+    shares = dict(id="s", metric="common_shares_outstanding", period_type="balance_sheet_date", period_end=day,
+                  value=digits, unit="shares", authority=authority, share_classes=[], decimals=decimals)  # fmt: skip
+    sales = dict(id="r", metric="revenue", period_type="fiscal_year", period_end=day, unit="USD", value=9e9)
+    assert (f"{digits / 1e6:,.1f} million" in report.figures_table([sales, shares], [])) == shown
+
+
 @pytest.mark.parametrize("confidence, tagged", [("Standard", False), ("Estimated", True)])
 def test_growth_from_two_filed_figures_is_not_called_estimated(confidence, tagged):
     """Eli Lilly's 2023 growth came from one filing's own two columns, one of which a later filing had replaced."""

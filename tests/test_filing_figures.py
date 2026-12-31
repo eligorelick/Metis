@@ -81,7 +81,7 @@ def test_defect_6_values_both_common_share_classes(tmp_path, monkeypatch):
       <x:context id="b"><x:entity><x:identifier>1</x:identifier><x:segment>
         <x:explicitMember dimension="us-gaap:StatementClassOfStockAxis">ex:ClassBCommonStockMember</x:explicitMember>
         </x:segment></x:entity><x:period><x:instant>2025-12-31</x:instant></x:period></x:context>
-      <ix:nonFraction contextRef="a" unitRef="s" name="us-gaap:CommonStockSharesOutstanding">100000000</ix:nonFraction>
+      <ix:nonFraction contextRef="a" unitRef="s" name="us-gaap:CommonStockSharesOutstanding">100100000</ix:nonFraction>
       <ix:nonFraction contextRef="b" unitRef="s" name="us-gaap:CommonStockSharesOutstanding">5500000</ix:nonFraction>
       <x:context id="eps-a"><x:entity><x:identifier>1</x:identifier><x:segment>
         <x:explicitMember dimension="us-gaap:StatementClassOfStockAxis">us-gaap:CommonStockMember</x:explicitMember>
@@ -103,10 +103,10 @@ def test_defect_6_values_both_common_share_classes(tmp_path, monkeypatch):
         },
     )
     shares = standard_balance(figs, "shares", END)
-    assert shares["value"] == 105_500_000
+    assert shares["value"] == 105_600_000
     assert len(shares["ids"]) == 4
     table = report.figures_table(figs, [])
-    assert "105.5 million shares" in table
+    assert "105.6 million shares" in table
     for fid in shares["ids"]:
         assert fid in table
     b_share = next(

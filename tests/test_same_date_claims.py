@@ -594,8 +594,6 @@ def test_unclassified_borrowings_and_finance_leases_must_reconcile_separately(de
     rows = unclassified_statement(debt)
     borrowing = rows["statement_debt"]
     assert borrowing["number"] == 100 and len(borrowing["context"].splitlines()) == len(debt)
-    assert finance_lease_scope([borrowing], {}) == "outside debt"
-    assert "OtherLiabilities" in borrowing["context"]
     named = unclassified_statement(debt, extra=[("Subordinated borrowing", "abc:Funding", 8)], total=158)
     assert named["statement_debt"]["number"] == 108
     for broken in [
@@ -603,8 +601,6 @@ def test_unclassified_borrowings_and_finance_leases_must_reconcile_separately(de
         dict(extra=[("Term loans", "us-gaap:LoansPayable", 13)], total=163),
     ]:
         assert "statement_debt" not in unclassified_statement(debt, **broken)
-    broken_note = unclassified_statement(debt, lease_total=25)
-    assert finance_lease_scope([broken_note["statement_debt"]], {}) == "unknown"
 
 
 @pytest.mark.parametrize(
@@ -627,16 +623,6 @@ def test_instrument_borrowings_accept_a_company_tag_but_no_ambiguous_note():
     rows = unclassified_statement(debt, other_note=[("Finance leases", "us-gaap:FinanceLeaseLiability", 7)])
     assert finance_lease_scope([rows["statement_debt"]], {}) == "unknown"
     assert "finance_lease_total" not in rows
-
-
-def test_reconciled_lease_proof_preserves_the_amount_for_the_debt_bridge():
-    rows = unclassified_statement([("Notes payable", "us-gaap:NotesPayable", 100)], finance=9.123456)
-    assert "FinanceLeaseLiability 9.123456" in rows["statement_debt"]["context"]
-    assert rows["finance_lease_total"]["number"] == 9.123456
-    for tag, expected in [("OtherLiabilities", "outside debt"), ("NotesPayable", "unknown")]:
-        placement = [("Current", tag), ("Noncurrent", tag)]
-        lease = dict(rows["finance_lease_total"], lease_placement=placement)
-        assert finance_lease_scope([rows["statement_debt"]], {"finance_lease_total": lease}) == expected
 
 
 @pytest.mark.parametrize(
@@ -677,6 +663,7 @@ def test_the_current_part_of_the_finance_leases_does_not_limit_the_whole():
 
 def test_equity_bridge_bounds_conflicting_lease_placement_in_a_reconciled_note():
     rows = unclassified_statement([("Notes payable", "us-gaap:NotesPayable", 100)])
+    rows["statement_debt"]["lease_placement"] = [("outside debt", "Other liabilities")]
     for row in rows.values():
         row.update(value=row["number"], confidence="Standard", basis=row["authority"]["basis"])
     end = "2025-09-30"
@@ -695,6 +682,7 @@ def test_agreeing_lease_amounts_cannot_hide_opposing_placement_evidence(duplicat
     from metis_lite.input_confidence import standard_balance
 
     claims = unclassified_statement([("Notes payable", "us-gaap:NotesPayable", 100)])
+    claims["statement_debt"]["lease_placement"] = [("outside debt", "Other liabilities")]
     for row in claims.values():
         row.update(value=row["number"], confidence="Standard", basis=row["authority"]["basis"])
     end = "2025-09-30"

@@ -133,6 +133,7 @@ def bank_rows(book: float, a: Mapping[str, float], fraction: float = 1) -> list[
     """Project residual income and a terminal year from opening book and scenario drivers."""
     roe, k, g, payout = (a[n] / 100 for n in ("return_on_equity", "cost_of_equity", "long_term_growth", "payout_rate"))
     start = a.get("starting_roe", a["return_on_equity"]) / 100
+    last = a.get("long_run_roe", a["cost_of_equity"]) / 100  # in the long run, its cost of equity
     bounds = (
         (book > 0, "Opening common equity must be positive."),
         (g >= 0, "Terminal growth must be at least 0%."),
@@ -142,8 +143,8 @@ def bank_rows(book: float, a: Mapping[str, float], fraction: float = 1) -> list[
     _check(fraction, {"opening_common_equity": book, **a}, bounds)
     rows = []
     for _, duration, t, early, fade in _timeline(fraction):
-        projected = (start + (roe - start) * early) * (1 - fade) + k * fade  # in the long run, its cost of equity
-        retention = (1 - payout) * (1 - fade) + g / k * fade
+        projected = (start + (roe - start) * early) * (1 - fade) + last * fade
+        retention = (1 - payout) * (1 - fade) + g / last * fade
         if duration < 1 and projected <= -1:
             raise ValueError("The first partial year's return on common equity must exceed -100%.")
         # Annual effective returns and the discount rate accrue on the same compounded basis.

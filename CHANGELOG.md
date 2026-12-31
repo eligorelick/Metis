@@ -28,8 +28,20 @@
 - Card companies, brokers and online lenders that file their total as revenues net of interest expense, such as American Express and SoFi, get that total as revenue. Before, only the fees from customers counted: $0.6 billion instead of $3.6 billion for SoFi in 2025.
 - Return on equity leaves out profit that belongs to outside owners of subsidiaries. Freeport-McMoRan's for 2025 goes from 22.0% to 11.7%. It leaves out preferred shares as well, and stays blank when the filings disagree on their amount.
 - Dividends paid and buybacks are the amounts printed on the annual cash flow statement, where Métis can read it as one table. Before, another data tag could give a part of them: $159 million instead of $9.6 billion of dividends for TransDigm in fiscal 2025, and $400 million instead of $944 million of buybacks for Leidos in fiscal 2025.
-- When a company starts to print its amounts in millions instead of thousands, the older and newer filings still agree on a year. Before, Eli Lilly's tax and investment records lost the years that both had printed, and its bull value came out at $1,861 a share instead of $1,601.
+- When a company starts to print its amounts in millions instead of thousands, the older and newer filings still agree on a year. Before, Eli Lilly's tax and investment records lost the years that both had printed, and its base value came out at $1,861 a share instead of $1,601.
 - When a company files its interest expense with a minus sign, as Walt Disney does, cash flow to all investors stays blank. Before, the interest was subtracted instead of added back, which made Disney's figure for 2026 about $3 billion too low, and a note said that the company had net interest income.
+- A bank's report states the yearly return that its share price implies while the return on equity that the base case ends at stays where it was. Before, the two moved together, and U.S. Bancorp's line said 6.6% a year instead of 9.5%.
+- More banks get a capital allocation grade, such as U.S. Bancorp and Regions Financial. When Métis cannot read the common dividends that a bank declared for all three years, the grade uses the common dividends it paid, and says so.
+- A bank that paid out more than it earned over three years gets no capital allocation grade, because that can be sound when it has capital to spare, as at Wells Fargo. The report gives the share it paid out and the reason. Beside a grade, it now says what the grade measures.
+- A bank's table of key figures shows one revenue for each year, and its deposits and total assets for every year. Before, a filed total that adjusts income for tax, or counts it before interest expense, could stand beside the revenue used everywhere else.
+- When Métis cannot read a bank's core capital ratio together with its required minimum, the report says that this is what is missing. Most banks get no balance sheet grade for this reason.
+- Company names are written as the company prints them in its filings, such as U.S. Bancorp instead of “Us Bancorp \De\”. The names of 72 of the 187 companies tested change.
+- A share count that a filing prints in very few digits, such as 1.6 billion, is no longer shown in the table as if it were exact.
+- Earnings per share are checked against net income and against the profit left for common shares, so preferred dividends no longer set off a warning.
+- When a filing reader answers one question twice, only that question is lost. Before, all the questions sent with it were.
+- The checker sees the headings and units above a table on a web page, and not only the row that a claim quotes.
+- A web page that prints one plain date beside its headline is dated by it. Before, such a page counted as undated, so its facts could not support a grade.
+- A finance lease that only a note places inside other liabilities is no longer looked for. It mattered to one of the 187 companies tested, a real estate trust that is research only.
 - An unfinished report can be resumed after an update that changed how filings are read. Before, it could stop and ask for a new report, although its paid answers were still good.
 - A report left unfinished on an earlier version no longer loses points because its old grades do not match the figures read again.
 - Buybacks filed only under the tag for all equity are read, as at Sherwin-Williams, Aon and SLB. Their share count grade no longer stops at C for that reason.
@@ -65,7 +77,7 @@
 - The appendix calls its source list “Sources of all accepted evidence”, because it includes sources that the text does not cite.
 - Price returns and trend grades use the same trading dates. The 52-week range and dividend yield keep their own cutoffs when the anniversary falls on a weekend. A missing peer quote or damaged dividend history leaves the other measures available.
 - Peer comparisons count each issuer once across share classes. Bank reports use a consistent definition of revenue and margin throughout the report. Bank ratios and valuations now check the same equity balances.
-- Reports can reconcile debt listed by borrowing type and identify finance leases recorded separately in other liabilities. Conflicting balances, mismatched periods and currency changes block the affected calculations.
+- Reports can reconcile debt listed by borrowing type. Conflicting balances, mismatched periods and currency changes block the affected calculations.
 - Balance-sheet checks distinguish note numbers from amounts and count liability subtotals once. They can verify preferred equity even when the filing also breaks down borrowings by business segment.
 - Filing downloads reject incomplete responses before replacing saved data. A company search returns promptly when the SEC pauses requests, and an empty filing refresh clears its obsolete source reference. Resumed reports respect filing exclusions whether the SEC accession number contains hyphens or only digits.
 - The cover dates the model values and shows how far the closing price is from the nearest available case. The report compares the price used for grading with the earlier model inputs when the dates differ.

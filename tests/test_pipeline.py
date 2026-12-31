@@ -249,7 +249,17 @@ def test_scorecard_and_writer_accept_the_same_issuer_identifier(tmp_path):
     company = {"ticker": "TEST", "cik": "CIK000001", "as_of": "2026-01-30"}
     score = pipeline.scorecard.build(company, [], [])
     assert score["cik"] == "1"
-    assert "grade:business" in writer.judgment_context(tmp_path, {**company, "cik": 1}, {}, score=score)
+    told = writer.judgment_context(tmp_path, {**company, "cik": 1}, {}, score=score)
+    assert "grade:business" in told
+    # The writer turned a raw reason into "capital headroom lacks a like-for-like measure", so it gets the printed one.
+    record = told["grade:factor:growth"]["record"]
+    assert "unavailable" not in record and "No eligible" not in record["reason"]
+    assert record["reason"].endswith("The grade is withheld to avoid guessing.")
+    leaders = next(f for f in score["factors"] if f["id"] == "leadership")
+    leaders["grade"] = {"status": "graded", "letter": "B", "score": 70.0}  # on two of its three areas
+    leaders["reason"] = "The areas with checked findings average 70 points."
+    told = writer.judgment_context(tmp_path, {**company, "cik": 1}, {}, score=score)
+    assert told["grade:factor:leadership"]["record"]["reason"] == leaders["reason"]
 
 
 @pytest.mark.parametrize(
