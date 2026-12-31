@@ -670,7 +670,9 @@ def test_last_filed_leases_are_enough_when_the_balance_sheet_gives_no_upper_boun
             own = fig(metric, end, 500, stock=True, filed="2026-12-02", basis="us-gaap:FinanceLeaseLiability")
             own = {**own, "confidence": "Standard", "basis": own["authority"]["basis"], "confidence_blocker": blocker}
             newer = dated_balance([*rows, own], "finance_lease_total", "finance leases", end)
-            assert newer["state"] == "unresolved"  # this quarter files leases, so the old amount says little
+            assert newer["state"] == "unresolved"  # this quarter files more than the old amount allows
+            small = dated_balance([*rows, {**own, "value": 12}], "finance_lease_total", "finance leases", end)
+            assert (small["state"], small["high"]) == ("estimated", claim["high"])
 
 
 def test_the_current_part_of_the_finance_leases_does_not_limit_the_whole():
