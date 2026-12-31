@@ -283,7 +283,7 @@ class App:
 
     def summary(self, d: Path) -> dict[str, Any]:
         """Return the run's public library entry."""
-        return self._state(d)[0]
+        return self._state(d, listing=True)[0]
 
     def viewer(self, d: Path) -> dict[str, Any]:
         """Describe the reader shell. The document request verifies the report before serving it."""
@@ -297,7 +297,7 @@ class App:
         return {"name": company_name(company) or ticker, "ticker": ticker, "label": label, "reason": reason,
                 "date": d.name[-10:], "report": f"/runs/{d.name}/{ticker}-report.html"}  # fmt: skip
 
-    def _state(self, d: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    def _state(self, d: Path, *, listing: bool = False) -> tuple[dict[str, Any], dict[str, Any]]:
         """Read one attempt, reconciling abandoned app processes before exposing controls."""
         company = _json(d / "company.json") or {}
         status = runner.read_status(d)
@@ -318,7 +318,7 @@ class App:
         identity_error = _issuer_error(d)
         if identity_error:
             company, status = {}, {**status, "error": identity_error, "issuer_error": True}
-        integrity, report = ("failed", None) if identity_error else pipeline.publication(d)
+        integrity, report = ("failed", None) if identity_error else pipeline.publication(d, listing=listing)
         marker = _json(d / pipeline.PUBLICATION) or {}
         if not alive and not report and marker.get("state") in ("verified", "partial"):
             integrity = "failed"
@@ -477,7 +477,7 @@ class App:
     def run_action(self, d: Path, action: str, body: dict[str, Any]) -> dict[str, Any]:
         """Apply a run action from the request body and return the run ID or an error."""
         with self._start_lock:
-            current = self.summary(d)
+            current, _ = self._state(d)
             if "revision" in body and body["revision"] != current["revision"]:
                 return {"error": "The run changed. Review its current status and try again."}
             if action == "resume":

@@ -115,6 +115,7 @@ def test_the_one_date_beside_the_headline_dates_a_page_without_metadata():
         published_date(page("EMBARGOED UNTIL RELEASE AT 8:30 a.m. EST, Tuesday, November 24, 2026", BODY))
         == "2026-11-24"
     )
+    assert published_date(page("Issued on: 2022/12/06", BODY)) == "2022-12-06"  # TSMC's releases
     assert published_date(page("Last updated: November 24, 2026", BODY)) == ""
     assert published_date(page("November 24, 2026", "December 1, 2026", BODY)) == ""
     for told in ("As of", "Quarter ended", "Data through", "Next release", "Effective"):  # another day than the page's

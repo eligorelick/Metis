@@ -72,17 +72,21 @@ An error was material when the displayed amount differed from the matching filin
 
 ## Verification runs (December 30, 2026)
 
-Métis wrote two more reports on the author's signed-in Claude subscription, with Claude Opus 5.6 for research, writing and checking. Two independent AI reviewers compared each with its saved filings and web pages, as described under [December 29](#verification-runs-december-29-2026). The faults they proved that can affect other companies were fixed afterwards with general rules, so neither report comes from the final version.
+Métis wrote four more reports, one at a time, on the author's signed-in Claude subscription, with Claude Opus 5.6 for research, writing and checking. Two independent AI reviewers compared each with its saved filings and web pages, as described under [December 29](#verification-runs-december-29-2026). The faults they proved that can affect other companies were fixed afterwards with general rules, so none of the reports comes from the final version.
 
 | Company | Integrity | Business | Valuation | Price trend | Claims kept | Cost at list prices |
 | --- | --- | :---: | --- | :---: | ---: | ---: |
 | Eli Lilly (drug maker) | Final, all 13 checks passed | B | B: $573.20 / $1,861.21 / $1,887.35 against a $1,339.25 close | B | 774 of 784 | $47.39 |
 | U.S. Bancorp (bank) | Final, all 13 checks passed | Withheld | D: $41.92 / $42.88 / $45.31 against a $52.61 close | D | 512 of 523 | $44.75 |
+| TSMC (foreign chip maker) | Partial, 12 of 13 checks passed | A | Not offered for foreign companies | B | 669 of 683 | $42.48 |
+| Macy's (shrinking retailer) | Partial, 12 of 13 checks passed | D | Withheld | F | 587 of 599 | $42.61 |
 
 - **Eli Lilly.** The reviewers read 258 sentences: 252 were right and 6 misled, because a later fact, a market or a unit was missing. The values and grades followed from the figures that the program used, but it had lost two years of tax and investment records when Lilly changed from thousands to millions. With them the base value is $1,601, not $1,861. Three short-term investment balances were shown as zero although a note gives them. A missed sales forecast had been left out of the leadership grade.
 - **U.S. Bancorp.** The reviewers read 235 sentences: 221 were right, 7 misled and 7 said something wrong. All 523 quoted passages were in their sources word for word, and the values, the letters and the rival table could be recalculated from the filings. The yearly return that the price implies was wrong, 6.6% instead of 9.5%. The capital allocation grade was missing although the filed dividends allow one. The table showed two different revenues for the same years.
+- **TSMC.** The reviewers read 248 sentences: 236 were right, 10 misled and 2 were wrong. Both wrong ones gave 2028 as the start of a second factory in Arizona, although the company had moved it to 2027 two months before. Of 390 figures 352 were right and 3 were wrong, because capital spending for 2022 included intangible assets and that for the other years did not. That is not fixed. The other 35 were blank although the filings hold them, mostly dividends, buybacks, stock-based pay and earlier balance sheets, which are now read.
+- **Macy's.** The reviewers read 250 sentences: 236 were right, 14 misled and none was wrong. The text did not say that growth had slowed for three quarters. Of 393 figures 367 were right, 1 was wrong, because a later filing had revised it, and 25 were blank although the filings hold them. The valuation was withheld for want of a lease amount that the company had filed. With both faults fixed, the values are $14.48, $20.08 and $42.29 against a $17.36 close, which is a B. They count a one-time settlement of $328 million as if it were ordinary profit, so they are too high. The leadership F was too harsh, because it counted a corrected accounting error as open.
 
-The fixes for both companies are covered by tests. Whether the new instructions for the AI models help can only be seen in later reports.
+The fixes in the code are covered by tests. The new instructions about settled matters were tried on Macy's again. The research then reported the control weakness and the restatement as two matters. The checker accepted the end of the first at once, and that of the second after its instructions had been made clearer. With the final wording it was asked about 16 cases, twice, and it was right each time. Eleven of them had to be refused, such as a repair that was only planned or an inquiry that was still open. What the other instructions change can only be seen in later reports.
 
 ### 187 companies graded without an AI model
 
@@ -91,7 +95,7 @@ After the last fixes, 187 companies were graded again from their saved filings a
 | | Ordinary companies | Banks | Research only |
 | --- | ---: | ---: | ---: |
 | Companies | 153 | 11 | 23 |
-| With all financial factor grades | 61 | 1 | — |
+| With all financial factor grades | 62 | 1 | — |
 | With a letter for the financial factors together | 124 | 4 | — |
 | With a valuation letter | 32 | 6 | — |
 | With a price-trend grade | 140 | 10 | 22 |
@@ -102,7 +106,7 @@ The yearly amounts were also compared with Yahoo Finance's standardized ones, fo
 
 | Measure | Same | Different | Métis had several amounts, one the same |
 | --- | ---: | ---: | ---: |
-| Total assets | 198 | 0 | 0 |
+| Total assets | 662 | 0 | 6 |
 | Cash flow from operations | 659 | 0 | 15 |
 | Income tax | 630 | 3 | 30 |
 | Profit before tax | 627 | 8 | 23 |
@@ -110,9 +114,9 @@ The yearly amounts were also compared with Yahoo Finance's standardized ones, fo
 | Shareholders' equity | 598 | 10 | 11 |
 | Capital spending | 494 | 46 | 34 |
 | Revenue | 437 | 150 | 48 |
-| All 15 measures with a match | 6,968 | 686 | 206 |
+| All 15 measures with a match | 7,893 | 699 | 225 |
 
-A difference is not always an error. Métis takes the amount from the company's own filing, and Yahoo defines some lines in its own way, such as revenue, capital spending and working capital. Net income differs mostly where Métis shows the profit before the share of outside owners, as at Freeport-McMoRan, or where the filing prints another amount than Yahoo, as at Beyond Meat.
+A difference is not always an error. Métis takes the amount from the company's own filing, and Yahoo defines some lines in its own way, such as revenue, capital spending and working capital. Net income differs mostly where Métis shows the profit before the share of outside owners, as at Freeport-McMoRan, or where the filing prints another amount than Yahoo, as at Beyond Meat. Dividends differ mostly at banks, because Yahoo adds those on preferred shares.
 
 These tests say little about the judgments in a report. They do not show whether companies with better grades do better later.
 

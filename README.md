@@ -35,7 +35,7 @@ Two reports from December 2, 2026, both marked Final and both checked figure by 
 
 ## Results
 
-On December 30, 2026, Métis wrote reports on the drug maker Eli Lilly and the bank U.S. Bancorp. Both passed all 13 publication checks and were marked Final. Independent AI reviewers compared them with their saved sources: 473 of 493 sentences were right, 13 misled and 7 were wrong. The faults that can affect other companies were fixed afterwards. After those fixes, 187 companies were graded again from their filings without an AI model and without an error. [Verification runs](docs/results.md#verification-runs-december-30-2026)
+On December 30, 2026, Métis wrote reports on the drug maker Eli Lilly, the bank U.S. Bancorp, the Taiwanese chip maker TSMC and the retailer Macy's. The first two passed all 13 publication checks and were marked Final. The other two passed 12 and were marked Partial. Independent AI reviewers compared all four with their saved sources: 945 of 991 sentences were right, 37 misled and 9 were wrong. The faults that can affect other companies were fixed afterwards. After those fixes, 187 companies were graded again from their filings without an AI model and without an error. [Verification runs](docs/results.md#verification-runs-december-30-2026)
 
 On December 29, 2026, Métis wrote reports on Amazon, the exchange operator Cboe, the manufacturer Deere and the small, loss-making drug maker Geron. Amazon and Cboe passed all 13 publication checks and were marked Final. Deere and Geron passed 11 and were marked Partial. Independent AI reviewers compared all four with their saved sources and found faults in each. The faults that can affect other companies were fixed. [Verification runs](docs/results.md#verification-runs-december-29-2026)
 

@@ -4,6 +4,7 @@ from hashlib import sha256
 
 import pytest
 
+from metis_lite import app as app_mod
 from metis_lite import pipeline, publication, reader, report, scorecard, sec, structured, writer
 from metis_lite.reference_data import REPORT_LABELS
 
@@ -34,24 +35,34 @@ def test_publication_rechecks_quoted_numbers_and_words_after_a_source_changes(qu
     assert not publication.acceptance(run, [claim], {}, "")[check]
 
 
-def test_a_finished_report_still_opens_after_the_reading_rules_change(tmp_path):
+def test_a_finished_report_still_opens_after_the_reading_rules_change(tmp_path, monkeypatch):
     """New reading rules once locked every finished report, because its reader answers were judged again by them."""
+    run = tmp_path / "EXM-2026-11-27"
+    run.mkdir()
     page = b"<h1>Example</h1>"
     claim = {"id": "reader:1", "number": 1_635_000_000, "reader_verification": {"request_id": "debt"}}
     asked = [{"figure_ids": ["reader:1"], "amount": "1635000000"}, {"figure_ids": [], "amount": None}]
     receipt = dict(state="verified", file="EXM-report.html", size=len(page), sha256=sha256(page).hexdigest())
     receipt |= dict(version=publication.VERSION, missing_checks=[], reader_ids=["reader:1"])
-    (tmp_path / "EXM-report.html").write_bytes(page)
+    (run / "EXM-report.html").write_bytes(page)
     for name, saved in (("acceptance.json", {"checked": True}), (publication.PUBLICATION, receipt),
                         (reader.DECISIONS, {"questions": asked}), ("claims.json", [claim])):  # fmt: skip
-        pipeline._write(tmp_path / name, saved)
-    pipeline._write(tmp_path / "company.json", {"ticker": "EXM", "statement_method": "earlier"})
-    assert pipeline.publication(tmp_path) == ("verified", tmp_path / "EXM-report.html")
-    pipeline._write(tmp_path / "claims.json", [{**claim, "number": 1_653_000_000}])  # not the amount that was sealed
-    assert pipeline.publication(tmp_path) == ("pending", None)
-    pipeline._write(tmp_path / "claims.json", [claim])
-    pipeline._write(tmp_path / "company.json", {"ticker": "EXM", "statement_method": structured.METHOD})
-    assert pipeline.publication(tmp_path) == ("pending", None)  # by the same rules the whole reading is replayed
+        pipeline._write(run / name, saved)
+    pipeline._write(run / "company.json", {"ticker": "EXM", "statement_method": "earlier"})
+    assert pipeline.publication(run) == ("verified", run / "EXM-report.html")
+    pipeline._write(run / "claims.json", [{**claim, "number": 1_653_000_000}])  # not the amount that was sealed
+    assert pipeline.publication(run) == ("pending", None)
+    pipeline._write(run / "claims.json", [claim])
+    pipeline._write(run / "company.json", {"ticker": "EXM", "statement_method": structured.METHOD})
+    assert pipeline.publication(run) == ("pending", None)  # by the same rules the whole reading is replayed
+    app = app_mod.App(run.parent, run / "settings.json")  # the library asks every few seconds, about every report
+    assert app.summary(run)["label"] == "Completed"
+    shown = app.detail(run)  # the report's own page runs the full check, so it offers to resume what can't be opened
+    assert (shown["label"], shown["state"]) == ("Integrity failed", "stopped")
+    monkeypatch.setattr(app, "resume", lambda *_: {"id": "resumed"})
+    assert app.run_action(run, "resume", {}) == {"id": "resumed"}
+    pipeline._write(run / "claims.json", [{**claim, "number": 1_653_000_000}])
+    assert app.summary(run)["label"] == "Integrity failed"
 
 
 def test_scorecard_history_rejects_a_foreign_report_under_the_local_cik(tmp_path):

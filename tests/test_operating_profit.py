@@ -8,6 +8,7 @@ from test_scorecard import COMPANY, YEARS, _years_of, build, factors
 
 from metis_lite import (
     binding,
+    figures,
     filing_inputs,
     financial_history,
     meaning,
@@ -440,6 +441,19 @@ def test_the_filing_reader_is_not_asked_for_an_operating_profit_that_is_not_prin
     snapshot = {"rows": rows, "operating_profit_printed": printed}
     asked = {request["metric"] for request in _requests(source, {"cik": 1}, snapshot, ["2025-12-31"], True)}
     assert "revenue" in asked and ("operating_income" in asked) == (printed is not False)
+
+
+def test_the_filing_reader_is_not_asked_for_an_amount_that_is_filed_under_its_own_name():
+    """SAP prints all its stock pay in one line, so the readers' answer would replace the part settled in shares."""
+    ends = ("2025-12-31", "2024-12-31")
+    named = [tag for tag in figures.METRICS if tag.startswith("ifrs-full:")]
+    total = "ifrs-full:AdjustmentsForSharebasedPayments"
+    filed = [(ends[0], tag) for tag in (*named, total, "ifrs-full:Revenue")] + [(ends[1], total)]
+    rows = [dict(kind="fiscal_year", start=e[:4] + "-01-01", end=e, tag=t, unit="EUR", accession="1") for e, t in filed]
+    source = {"form": "20-F", "period": ends[0], "accession": "1", "filed": "2026-02-26"}
+    asked = {(q["metric"], q["end"]) for q in _requests(source, {"cik": 1}, {"rows": rows}, list(ends), True)}
+    assert ("revenue", ends[0]) in asked and ("stock_based_compensation", ends[1]) in asked
+    assert not {("stock_based_compensation", ends[0]), ("dividends_paid", ends[0])} & asked
 
 
 def test_the_words_of_a_worked_out_profit_are_read_back_exactly():

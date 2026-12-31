@@ -36,7 +36,7 @@ _STATEMENT = re.compile(FILING_CONCEPTS["patterns"]["statement_heading"], re.I)
 _NOTE = re.compile(FILING_CONCEPTS["patterns"]["note_heading"], re.I)
 _DEBT = re.compile(FILING_CONCEPTS["patterns"]["debt_note"], re.I)
 _BANK = re.compile(FILING_CONCEPTS["patterns"]["bank_note"], re.I)
-_STOP = re.compile(r"^(?:part (?:ii|iii|iv)\b|item [27]\.? management|signatures)", re.I)
+_STOP = re.compile(r"^(?:part (?:ii|iii|iv)\b|item [27]\.? management|signatures|table of contents$)", re.I)
 _PERIOD_TAGS = set(FILING_CONCEPTS["reader_period_tags"])
 
 
@@ -50,9 +50,9 @@ def sections(content: str, bank: bool) -> list[str]:
             table_start = index if line == "[table]" else None
             continue
         cells = [cell.strip() for cell in line.split("|") if cell.strip()]
-        if len(cells) != 1 or len(title := cells[0]) > 145 or title.endswith("."):
+        statement = _STATEMENT.match(title := cells[0]) if len(cells) == 1 else None
+        if len(cells) != 1 or len(title) > (200 if statement else 145) or title.endswith("."):
             continue
-        statement = _STATEMENT.match(title)
         if table_start is not None:
             if statement and table_start >= boundaries[-1][0]:
                 boundaries.append((table_start, True, True))
@@ -61,11 +61,7 @@ def sections(content: str, bank: bool) -> list[str]:
         wanted = bool(_DEBT.search(title.lstrip("0123456789")) or (bank and _BANK.search(title)))
         if statement or (wanted and (_DEBT.fullmatch(title) or (bank and _BANK.fullmatch(title)))):
             boundaries.append((index, True, bool(statement)))
-        elif (
-            (note and "continued" not in title.casefold())
-            or _STOP.match(title)
-            or title.casefold() == "table of contents"
-        ):
+        elif (note and "continued" not in title.casefold()) or _STOP.match(title):
             boundaries.append((index, bool(note and wanted), False))
     output = []
     for (start, kept, is_statement), (end, _, _) in pairwise([*boundaries, (len(lines), False, False)]):
@@ -139,13 +135,14 @@ def _requests(source: Row, company: Row, snapshot: Row, years: list[str], latest
     bank = bank_method(company)
     currency = company.get("reporting_currency") or snapshot.get("currency") or "USD"
     windows = _windows(source, snapshot, years, latest)
-    worked_out = {(row["tag"], row.get("start"), row["end"]) for row in snapshot.get("rows", [])}
+    filed = {(row["tag"], row.get("start"), row["end"]) for row in snapshot.get("rows", [])}
     for kind, start, end in windows:
         base, banking = (BALANCE, BANK_BALANCE) if kind == INSTANT else ([*FLOW, DISPOSALS], BANK_FLOW)
         for metric in [*base, *(banking if bank else ())]:
             unprinted = metric == "operating_income" and snapshot.get("operating_profit_printed") is False
-            # The readers may not add lines up, so they are not asked for an amount that code worked out from several.
-            known = unprinted or (xbrl_facts.WORKED_OUT.get(metric), start, end) in worked_out
+            # No line prints an amount that code added up, and it can differ from one filed under a tag with its own name.
+            tags = [xbrl_facts.WORKED_OUT.get(metric), *(t for t in xbrl_facts.TAGS.get(metric, []) if t in LABELS)]
+            known = unprinted or any((tag, start, end) in filed for tag in tags)
             if not known and (kind != "quarter" or metric not in CASH_FLOW):
                 yield _request(company, metric, currency, kind, start, end)
     reported = {end for kind, _, end in windows if kind == INSTANT}

@@ -439,6 +439,53 @@ def test_three_filings_supply_four_annual_years_with_a_bank_group():
     assert ("cet1_minimum", "2026-03-31", "balance_sheet_date") in fields
 
 
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Macy's, Inc. Consolidated Statements of Income (millions, except per share data)",
+        "Johnson & Johnson and subsidiaries consolidated statements of earnings",
+        "Snap-on Incorporated \u2013 Consolidated Statements of Cash Flows",
+        "Taiwan Semiconductor Manufacturing Company Limited and Subsidiaries CONSOLIDATED STATEMENTS OF PROFIT OR LOSS AND "
+        "OTHER COMPREHENSIVE INCOME (In Millions of New Taiwan Dollars or U.S. Dollars)",
+        "/ Consolidated Statements of Financial Position of SAP Group as at December 31",
+        "Statements of Consolidated Earnings",
+        "Consolidated Statements of Financial Condition",
+        "Consolidated Statements of (Loss) Income",
+        "Consolidated Statements of Net Income",
+        "Consolidated cash flow statement",
+        "INCOME STATEMENTS",
+    ],
+)
+def test_the_readers_get_a_statement_whatever_the_common_form_of_its_title(title):
+    table = "[table]\nTotal of the statement | 301,999 | 285,309\n[/table]\n"
+    filing = f"Report of the auditor\n[table]\nFees | 1\n[/table]\n{title}\n{table}Notes to Consolidated Statements\n"
+    assert any(s.startswith(title) and "301,999" in s for s in reader_statements.sections(filing, False))
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Income Statement Analysis",
+        "Statement of financial condition Overview",
+        "statement of profit or loss in the Consolidated financial",
+        "Our income statement and the products of each segment",
+    ],
+)
+def test_a_discussion_of_a_statement_is_not_sent_to_the_readers(title):
+    filing = f"Item 7. Management's discussion\n{title}\n[table]\nSales by region | 5 | 4\n[/table]\n"
+    assert not any("Sales by region" in s for s in reader_statements.sections(filing, False) if s.startswith(title))
+
+
+def test_a_long_footnote_does_not_end_a_debt_note():
+    note = (
+        "(1) Amounts include unamortized discounts, premiums and issuance costs that are recognised over the life of "
+    )
+    note += "each issue and are shown here for the two latest years only"
+    filing = f"19. Debt\n[table]\nSenior notes | 2,400\n[/table]\n{note}\nTerm loan | 750\n"
+    assert 145 < len(note) <= 200
+    assert any("Senior notes" in s and "Term loan" in s for s in reader_statements.sections(filing, False))
+
+
 def test_chemed_style_title_inside_the_statement_table_keeps_the_full_table():
     filing = (
         "Table of Contents\n"

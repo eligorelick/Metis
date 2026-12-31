@@ -38,6 +38,19 @@
 - Company names are written as the company prints them in its filings, such as U.S. Bancorp instead of “Us Bancorp \De\”. The names of 72 of the 187 companies tested change.
 - A share count that a filing prints in very few digits, such as 1.6 billion, is no longer shown in the table as if it were exact.
 - Earnings per share are checked against net income and against the profit left for common shares, so preferred dividends no longer set off a warning.
+- The two AI readers get a filing's balance sheet, income statement and cash flow statement under more kinds of title, such as one with the company's name in front, “Statements of Consolidated Cash Flows” or “Statements of Financial Condition”. Before, they missed at least one of these at companies such as Macy's, Johnson & Johnson, AutoZone and TSMC, and those figures went unconfirmed.
+- The library opens at once however many reports it holds. Before, it checked each report's filing answers again every few seconds, which took 5 to 8 seconds for a report made by the current version, so a few such reports could keep the page from loading. That full check still runs when a report is opened, and is faster.
+- The table of key figures shows cash, debt and total assets for every year for which the SEC's data has them on the same basis as the latest year. Before, the oldest year often stayed blank.
+- Companies that report under international standards, such as TSMC, Novo Nordisk and Shell, now show their dividends and buybacks, and their stock-based pay where they file it, with the figures worked out from them. The report says so when a dividend total can include payments to minority owners of subsidiaries.
+- When a quarterly report leaves out the finance leases, their last filed amount is now also enough where the balance sheet prints equity on one line, as Macy's does. Before, Macy's got no value per share and no balance sheet grade for that reason.
+- When a company revises an earlier year, the old amount that the AI readers took from the earlier report is no longer used. For Macy's fiscal 2022 it stood beside the revised one, so that year was missing from the valuation without a word.
+- A control weakness and the restatement it led to are now two matters, each with its own end. Macy's leadership grade was an F because a corrected error still counted as open, although the weakness was repaired and the pay recovered. A repair that no clean audit has confirmed yet is a mixed finding.
+- Usual governance terms, such as a director who fails to win a majority having to offer to resign, no longer count as a limit on shareholders.
+- One-off gains and charges above a tenth of operating profit are listed beside the profitability grade, such as the $328 million settlement in Macy's operating profit for 2025.
+- The line “Cash returned to shareholders” is now called “Dividends paid plus share repurchases”, which is what it adds up.
+- Growth in sales is shown when a foreign company stops using one of its two revenue labels. TSMC's 31.6% for 2025 had stayed blank.
+- A web page that says “Issued on” in front of its date is dated, so a company's own announcement of a plan can count in the grades.
+- The reasons for giving no valuation to foreign companies, utilities, property trusts and insurers are in plainer words, and the note under the rival table mentions the proxy statement only where a rival was found there.
 - When a filing reader answers one question twice, only that question is lost. Before, all the questions sent with it were.
 - The checker sees the headings and units above a table on a web page, and not only the row that a claim quotes.
 - A web page that prints one plain date beside its headline is dated by it. Before, such a page counted as undated, so its facts could not support a grade.

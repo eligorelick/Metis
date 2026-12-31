@@ -335,7 +335,7 @@ def test_the_report_list_gives_the_same_partial_reason_as_the_report(tmp_path: P
     for name, value in files.items():
         (saved / name).write_text(json.dumps(value), encoding="utf-8")
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(app_mod.pipeline, "publication", lambda run: ("partial", saved / "EXM-report.html"))
+        patch.setattr(app_mod.pipeline, "publication", lambda run, **_: ("partial", saved / "EXM-report.html"))
         assert app._state(saved)[0]["reason"] == why
 
 

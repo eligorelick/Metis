@@ -139,18 +139,18 @@ def test_another_program_on_the_address_moves_the_app_to_the_next(port, launch):
 
 
 def test_every_launch_opens_the_window_at_the_address_in_use(port, launch, tmp_path):
-    show = f"app.webbrowser.open = lambda url: open({str(tmp_path / 'opened')!r}, 'a').write(url + ' ')"
-    command = f"import sys; from metis_lite import app; {show}; sys.exit(app.main(sys.argv[1:2]))"
+    # A file for each launch: Windows can lose a line when two programs add to one file at the same moment.
+    show = f"app.webbrowser.open = lambda url: open({str(tmp_path / 'opened')!r} + str(os.getpid()), 'w').write(url)"
+    command = f"import os, sys; from metis_lite import app; {show}; sys.exit(app.main(sys.argv[1:2]))"
     with serving(HTTPServer(("127.0.0.1", port), BaseHTTPRequestHandler)):  # another program has the first address
         first = launch(port, "-c", command)
         wait_for(port + 1, app_mod.BUILD)
         assert launch(port, "-c", command).wait(30) == 0 and first.poll() is None
-        opened, deadline = f"http://127.0.0.1:{port + 1}/ " * 2, time.monotonic() + 30
-        while (
-            tmp_path / "opened"
-        ).read_text() != opened:  # the first launch opens its window a moment after it answers
-            assert time.monotonic() < deadline, (tmp_path / "opened").read_text()
+        expected, opened, deadline = [f"http://127.0.0.1:{port + 1}/"] * 2, [""], time.monotonic() + 30
+        while opened != expected:  # the first launch opens its window a moment after it answers
+            assert time.monotonic() < deadline, opened
             time.sleep(0.1)
+            opened = [page.read_text() for page in tmp_path.glob("opened*")]
 
 
 def test_an_app_too_old_to_be_replaced_is_left_alone(port, launch):

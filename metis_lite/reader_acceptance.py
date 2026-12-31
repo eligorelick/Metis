@@ -103,25 +103,33 @@ def _column(day: dt.date, header: list[str], values: list[str]) -> str:
     return ""
 
 
-@lru_cache(maxsize=32)
-def _columns(end: str, sections: tuple[str, ...]) -> list[Column]:
+@lru_cache(maxsize=8)  # a filing's tables are the same for every date and question
+def _tables(sections: tuple[str, ...]) -> list[tuple[list[str], list[tuple[str, list[str], str]]]]:
     tables = []
-    day = dt.date.fromisoformat(end)
     for table in "\n".join(sections).split("[table]")[1:]:
         header: list[str] = []
-        dated: Column = []
+        rows: list[tuple[str, list[str], str]] = []
         for passage in table.partition("[/table]")[0].splitlines():
             label, _, cells = passage.partition("|")
             label = normalize(label)
             cells = re.sub(r"\|\s*\)", ")", cells).replace("$", "")
             numbers = [n for cell in cells.split("|") if (n := normalize(cell)) == "-" or _NUMERAL.fullmatch(n)]
             if label and numbers and not _DECLARATION.search(label):
-                dated.append((label, _column(day, header, numbers), passage))
-            elif not dated:
+                rows.append((label, numbers, passage))
+            elif not rows:
                 header.append("|".join(map(normalize, passage.split("|"))))
-        if dated:
-            tables.append(dated)
+        if rows:
+            tables.append((header, rows))
     return tables
+
+
+@lru_cache(maxsize=32)
+def _columns(end: str, sections: tuple[str, ...]) -> list[Column]:
+    day = dt.date.fromisoformat(end)
+    return [
+        [(label, _column(day, header, numbers), passage) for label, numbers, passage in rows]
+        for header, rows in _tables(sections)
+    ]
 
 
 _MISSING_CLAIMS = {
@@ -143,6 +151,12 @@ def _zero_rows(end: str, sections: list[str]) -> set[str]:
     }
 
 
+@lru_cache(maxsize=64)  # each date asks the same of the whole text
+def _discloses(pattern: str, sections: tuple[str, ...]) -> bool:
+    gloss = r"\b(?:debt (?:discounts|issuance costs)\b|no (?:outstanding )?(?:borrowings|debt)\b[^.\n]*)"
+    return bool(re.search(pattern, re.sub(gloss, "", "\n".join(sections), flags=re.I), re.I))
+
+
 def balance_zero(request: Row, sections: list[str], tags: Sequence[Amount]) -> Reading:
     """Establish a zero only from a dated balance sheet that reconciles its printed lines."""
     metric = request["metric"]
@@ -158,9 +172,7 @@ def balance_zero(request: Row, sections: list[str], tags: Sequence[Amount]) -> R
     embedded = rf"(?:{term})[^.\n]{{0,100}}? {_INCLUDES}(?:prepaid expenses and )?(?:{caption})\b"
     if metric == "short_term_investments":
         embedded += rf"|(?<!not )\binclude [^.\n]{{0,60}}?(?:{term}) in (?:prepaid expenses and )?(?:{caption})\b"
-    gloss = r"debt (?:discounts|issuance costs)\b|no (?:outstanding )?(?:borrowings|debt)\b[^.\n]*"
-    disclosure = re.sub(rf"\b(?:{gloss})", "", "\n".join(sections), flags=re.I)
-    if not tags and re.search(embedded, disclosure, re.I):
+    if not tags and _discloses(embedded, tuple(sections)):
         return Reading(reason=UNRESOLVED_CAPTION)
     noted = {line for text in sections for line in text.splitlines() if _NOTED.match(line)}
     if metric == "short_term_investments" and noted - _zero_rows(request["end"], sections):
@@ -250,13 +262,7 @@ def _match_text(request: Row, row: Row, amount: Decimal, sections: list[str]) ->
     return Reading(reason=NO_QUOTED_ROW)
 
 
-def evaluate(
-    request: Row,
-    rows: list[Row],
-    sections: list[str],
-    *,
-    tags: Sequence[Amount] = (),
-) -> Reading:
+def evaluate(request: Row, rows: list[Row], sections: list[str], *, tags: Sequence[Amount] = ()) -> Reading:
     """Check independent transcriptions against printed amounts and comparable tags."""
     tag = tags[0] if tags else None
     if tag and any(not agrees(tag, other) for other in tags[1:]):

@@ -106,8 +106,8 @@ def partial_reason(missing: object, valuation: Row | None = None) -> str:
     return reason
 
 
-def publication(run_dir: Path, *, body: bytes | None = None) -> tuple[str, Path | None]:
-    """Verify the saved output and its evidence, checking the exact response bytes when supplied."""
+def publication(run_dir: Path, *, body: bytes | None = None, listing: bool = False) -> tuple[str, Path | None]:
+    """Verify the saved output and its evidence. A listing skips the replay of the reading, which takes seconds."""
     try:
         state = _read(run_dir / PUBLICATION, {})
         status = state["state"]
@@ -122,7 +122,7 @@ def publication(run_dir: Path, *, body: bytes | None = None) -> tuple[str, Path 
                 if sorted(c["id"] for c in saved if c.get("reader_verification")) != state["reader_ids"]:
                     return "pending", None
                 company = _read(run_dir / "company.json")
-                if company.get("statement_method") == METHOD:
+                if company.get("statement_method") == METHOD and not listing:
                     reader.publication_sources(run_dir, company, saved, verify.load_sources(run_dir))
                 elif not reader.matches_sealed(run_dir, saved):
                     return "pending", None

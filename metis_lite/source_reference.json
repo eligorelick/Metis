@@ -51,7 +51,7 @@
     "event": "\\b(?:calls?|webcasts?|conference|meetings?|events?|deadline|due|related|copyright|as of|ended|ending|through|since|effective|next|expires?|closing|balance)\\b"
   },
   "structured_headline": "\"headline\"\\s{0,5}:\\s{0,5}\"((?:[^\"\\\\]|\\\\.){1,300})\"",
-  "date_line_words": "\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|published|updated|posted|modified|released?|date|first|last|on|at|by|(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?|[ap]\\.?m\\b\\.?|[ECMP][SD]?T|GMT|UTC|\\d*\\s?mins?|minutes?|read|views?)\\b",
+  "date_line_words": "\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|published|updated|posted|modified|released?|issued|date|first|last|on|at|by|(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?|[ap]\\.?m\\b\\.?|[ECMP][SD]?T|GMT|UTC|\\d*\\s?mins?|minutes?|read|views?)\\b",
   "web_tool": {
     "name": "fetch_page",
     "description": "Download a web page, save it as text in this run's sources, and return the saved text. Quote passages only from text returned by this tool or read from the saved file. Returns the source id to cite. Long pages are cut; read the saved file with Read for more.",

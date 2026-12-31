@@ -378,6 +378,7 @@ def test_the_table_names_each_rival_left_out_with_the_reason(tmp_path):
     assert note.startswith(f"Mistaken (Owner Inc): {report.esc(reasons['ticker'])}; Private: {reasons['filing']}")
     assert f"Tenth &lt;b&gt;: {reasons['limit']}" in note
     assert "Named rivals left out" not in report.rival_block(table)
+    assert "proxy statement" not in report.rival_block(table)  # a foreign company files none
 
 
 def facts(year_ends, **amounts):

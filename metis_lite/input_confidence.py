@@ -188,12 +188,14 @@ def reader_agreement(row: Row) -> str:
 
 def _reconcile_sources(rows: list[Row]) -> None:
     groups: dict[tuple[Any, ...], list[Row]] = defaultdict(list)
+    printed: dict[tuple[Any, ...], list[Row]] = defaultdict(list)
     scopes = {(*_scope(r), _authority(r).get("accession"), r["metric"], r["value"]): r["scope"]
               for r in rows if r.get("scope") and r["id"].startswith("sec_data.primary_")}  # fmt: skip
     for row in rows:
         if row.get("confidence_blocker"):
             continue
         key = (*_scope(row), _authority(row).get("accession"), row["metric"], row["value"])
+        printed[key].append(row)
         if row["metric"] == "operating_income" and row.get(
             "derivation"
         ):  # worked out from the statement of these sales
@@ -248,6 +250,12 @@ def _reconcile_sources(rows: list[Row]) -> None:
                 r["confidence_blocker"] = SUPERSEDED
             else:
                 r["superseded_values"] = superseded
+    for copies in printed.values():  # the readers name no tag, so a revised amount is found by filing and value
+        read = [r for r in copies if r.get("reader_verification")]
+        if {r.get("confidence_blocker") for r in copies if r not in read} == {SUPERSEDED}:
+            _note(read, RESTATED, "selected", SUPERSEDED, [r["id"] for r in copies])
+            for r in read:
+                r["confidence_blocker"] = SUPERSEDED
 
 
 def _accounting_identity(rows: list[Row], name: str, a: float, b: float, rounding: float) -> None:

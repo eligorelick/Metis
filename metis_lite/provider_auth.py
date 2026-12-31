@@ -9,8 +9,9 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -60,9 +61,7 @@ def scoped(variable: ContextVar[Any], value: Any) -> Iterator[None]:
         variable.reset(token)
 
 
-def report_account(pin: Callable[[str], None]) -> AbstractContextManager[None]:
-    """Apply the ordinary report identity alongside the filing reader's independent series guard."""
-    return scoped(_report_pin, pin)
+report_account = partial(scoped, _report_pin)  # the report's identity, beside the reader's own series guard
 
 
 class IncludedUsageError(RuntimeError):

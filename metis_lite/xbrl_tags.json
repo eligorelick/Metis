@@ -144,16 +144,21 @@
     ],
     "stock_based_compensation": [
       "ShareBasedCompensation",
-      "AllocatedShareBasedCompensationExpense"
+      "AllocatedShareBasedCompensationExpense",
+      "ifrs-full:ExpenseFromEquitysettledSharebasedPaymentTransactionsInWhichGoodsOrServicesReceivedDidNotQualifyForRecognitionAsAssets",
+      "ifrs-full:AdjustmentsForSharebasedPayments"
     ],
     "dividends_paid": [
       "PaymentsOfDividendsCommonStock",
       "PaymentsOfDividends",
-      "PaymentsOfOrdinaryDividends"
+      "PaymentsOfOrdinaryDividends",
+      "ifrs-full:DividendsPaidToEquityHoldersOfParentClassifiedAsFinancingActivities",
+      "ifrs-full:DividendsPaidClassifiedAsFinancingActivities"
     ],
     "share_repurchases": [
       "PaymentsForRepurchaseOfCommonStock",
-      "PaymentsForRepurchaseOfEquity"
+      "PaymentsForRepurchaseOfEquity",
+      "ifrs-full:PaymentsToAcquireOrRedeemEntitysShares"
     ],
     "common_stock_issuance": [
       "ProceedsFromIssuanceOfCommonStock"
@@ -239,6 +244,7 @@
   },
   "balance_metrics": {
     "general": [
+      "total_assets",
       "cash_and_equivalents",
       "short_term_investments",
       "long_term_debt",
