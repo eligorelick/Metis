@@ -15,6 +15,7 @@ from .report_inputs import distinct_rivals, named_rivals
 from .report_inputs import read as _read
 from .source_records import SourceIndex
 from .storage import write_bytes
+from .structured import METHOD
 from .text import company_name, normalize, passage_found, word_count
 from .verify import write_json as _write
 
@@ -116,15 +117,15 @@ def publication(run_dir: Path, *, body: bytes | None = None) -> tuple[str, Path 
         if out and _published_files_match(run_dir, out, state, body):
             if state["version"] >= 6 and state.get("reader_ids"):
                 saved = _read(run_dir / "claims.json")
-                if not isinstance(saved, list) or not all(isinstance(row, dict) for row in saved):
-                    return "pending", None
                 if sorted(c["id"] for c in saved if c.get("reader_verification")) != state["reader_ids"]:
                     return "pending", None
-                reader.publication_sources(
-                    run_dir, _read(run_dir / "company.json"), saved, verify.load_sources(run_dir)
-                )
+                company = _read(run_dir / "company.json")
+                if company.get("statement_method") == METHOD:
+                    reader.publication_sources(run_dir, company, saved, verify.load_sources(run_dir))
+                elif not reader.matches_sealed(run_dir, saved):
+                    return "pending", None
             return status, out
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
     return "pending", None
 

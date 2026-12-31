@@ -250,14 +250,10 @@ def test_primary_binding_withholds_disagreement_and_reopens_archived_answers(tmp
     assert not binding.authorities([{**accepted, "number": 900}], sources, company)
     archive = reader.publication_sources(tmp_path, company, original, {})
     assert archive == sources
-    legacy = {**accepted, "reader_verification": dict(accepted["reader_verification"])}
-    legacy["reader_verification"].pop("located_by")
-    assert reader.replay_authority(legacy, archive) == reader.replay_authority(accepted, archive)
-    legacy["reader_verification"]["located_by"] = ["unverified"]
-    assert not reader.replay_authority(legacy, archive)
-    legacy["reader_verification"].pop("located_by")
-    legacy["reader_verification"]["checker"] = "unverified"
-    assert not reader.replay_authority(legacy, archive)
+    assert reader.replay_authority(accepted, archive)
+    for field in ("located_by", "checker"):
+        changed = {**accepted, "reader_verification": {**accepted["reader_verification"], field: "unverified"}}
+        assert not reader.replay_authority(changed, archive)
     decisions = json.loads((tmp_path / reader.DECISIONS).read_bytes())["questions"]
     assert next(d for d in decisions if d["metric"] == "total_liabilities")["status"] == "withheld"
     assert len(calls) == 2

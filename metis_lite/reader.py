@@ -404,14 +404,15 @@ def replay_authority(claim: Row, sources: SourceIndex) -> Row | None:
     original = getattr(sources, "reader_claims", {}).get(claim["id"])
     if original is None or claim.get("source") not in sources:
         return None
-    core = _core(claim)
-    # Early v6 reports predate this display field. Only the sealed replay can supply it.
-    verified = core.get("reader_verification")
-    if isinstance(verified, dict) and "located_by" not in verified and "reader_verification" in original:
-        core["reader_verification"] = dict(verified, located_by=original["reader_verification"]["located_by"])
-    if core != original:
+    if _core(claim) != original:
         return None
     return {**original["authority"], "period_type": original["period_type"]}
+
+
+def matches_sealed(run: Path, claims: list[Row]) -> bool:
+    """Check a report read by earlier rules against its own sealed decisions, which today's rules may not repeat."""
+    sealed = {key: float(d["amount"]) for d in _read(run, DECISIONS)["questions"] for key in d["figure_ids"]}
+    return sealed == {c["id"]: float(c["number"]) for c in claims if c["id"].startswith(CLAIM_PREFIX)}
 
 
 def publication_sources(run: Path, company: Row, claims: list[Row], sources: SourceIndex) -> dict[str, Any]:
