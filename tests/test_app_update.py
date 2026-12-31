@@ -145,7 +145,12 @@ def test_every_launch_opens_the_window_at_the_address_in_use(port, launch, tmp_p
         first = launch(port, "-c", command)
         wait_for(port + 1, app_mod.BUILD)
         assert launch(port, "-c", command).wait(30) == 0 and first.poll() is None
-    assert (tmp_path / "opened").read_text() == f"http://127.0.0.1:{port + 1}/ " * 2
+        opened, deadline = f"http://127.0.0.1:{port + 1}/ " * 2, time.monotonic() + 30
+        while (
+            tmp_path / "opened"
+        ).read_text() != opened:  # the first launch opens its window a moment after it answers
+            assert time.monotonic() < deadline, (tmp_path / "opened").read_text()
+            time.sleep(0.1)
 
 
 def test_an_app_too_old_to_be_replaced_is_left_alone(port, launch):
