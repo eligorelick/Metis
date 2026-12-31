@@ -351,8 +351,8 @@ def _equity_column(
         cells = list(tr)[1:]
         read = [list(meaning.row_facts(cell, index)) for cell in cells]
         dated = [f for found in read for f in found if f.date == end]
-        facts = [f for f in dated if not f.dimensions or f.tag.startswith("CommonStockValue") and "Assets" in at]
-        facts = facts or [f for f in dated if f.dimensions == _RELATED]
+        facts = [f for f in dated if not f.dimensions]
+        facts = facts or [f for f in dated if f.dimensions == _RELATED or f.tag.startswith("CommonStockValue") and at]
         if not facts:
             detail = "Assets" in at and "Liabilities" not in at and not in_equity
             if dated and detail and all(f.us_gaap for f in dated):
@@ -473,7 +473,9 @@ def _presentation_claims(
             others[0], value=sum(f.value for f in others), row=" / ".join(f.row for f in others)
         )
         others = []
-    preferred_disclosed = any(_ZERO_TAGS["preferred"].search(tag) for tag in preferred_tags)
+    preferred_disclosed = any(_ZERO_TAGS["preferred"].search(tag) for tag in preferred_tags) or any(
+        f.tag in _TEMPORARY and f.value and classify(f.row.partition(" | ")[0], f.tag) is None for f in operands
+    )
     if not preferred_disclosed and not _ZERO_LINES["preferred"].search(labels):
         claims["preferred"] = presentation_zero
     if not liabilities:

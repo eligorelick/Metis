@@ -257,6 +257,7 @@
     "unchecked_shares": "Shares issued after {opened} could not be fully checked: the filings have no two comparable share counts that cover all the time since then.",
     "omitted_investments": "These values leave out filed long-term investments of at least {held} at {day}{less}, carried at {each} a share before tax. With them the bear, base and bull values would be {cases}. Other holdings, such as convertible notes or warrants, can come on top.",
     "counted_securities": ", after {0} of securities counted with cash",
+    "opening_margin": "The forecast starts from the operating margin of the latest twelve months, {opened}. If that was not a normal year, for example because of one large charge or a price peak, the values can mislead. Starting from the base case's {usual} instead would give a base value of {price}.",
     "unsettled_investments": "These values leave out long-term investments filed at {day}. Their amount could not be settled."
   },
   "research_agents": {

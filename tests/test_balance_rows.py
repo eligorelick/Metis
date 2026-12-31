@@ -31,7 +31,7 @@ def face(current_assets, other_assets, current, noncurrent, classified=True, unr
     ]
 
 
-def read(rows, saved=None):
+def read(rows, saved=None, pro_forma=None):
     """Read the claims of a filing with these face rows: caption, tag, millions and an optional axis and member."""
     contexts, cells = {"c": ""}, []
     for label, tag, value, *dimension in rows:
@@ -43,6 +43,13 @@ def read(rows, saved=None):
         name = tag if ":" in tag else "us-gaap:" + tag
         sign = ' sign="-"' if value < 0 else ""
         cell = f'<nonFraction name="{name}" contextRef="{ref}" unitRef="u" scale="6"{sign}>{abs(value)}</nonFraction>'
+        if pro_forma and tag.startswith("CommonStockValue"):
+            contexts["p"] = (
+                '<segment><explicitMember dimension="us-gaap:StatementScenarioAxis">us-gaap:ProFormaMember</explicitMember></segment>'
+            )
+            cell += (
+                f'</td><td><nonFraction name="{name}" contextRef="p" unitRef="u" scale="6">{pro_forma}</nonFraction>'
+            )
         cells.append(f"<tr><td>{label}</td><td>{cell}</td></tr>")
     raw = "".join(
         f'<context id="{ref}"><entity><identifier>1</identifier>{segment}</entity>'
@@ -57,9 +64,9 @@ def read(rows, saved=None):
     return found
 
 
-def claims(rows, saved=None):
+def claims(rows, saved=None, pro_forma=None):
     """Give each claim of these face rows in millions."""
-    return {r["metric"]: round(r["number"] / 1e6, 1) for r in read(rows, saved)}
+    return {r["metric"]: round(r["number"] / 1e6, 1) for r in read(rows, saved, pro_forma)}
 
 
 @pytest.mark.parametrize(
@@ -496,3 +503,16 @@ def test_a_redeemable_stake_under_the_general_tag_is_read_by_its_caption():
     )
     found = claims(rows, saved="")
     assert (found["redeemable_minority"], found["statement_preferred"]) == (293, 0)
+    unnamed = claims([("Temporary equity", *r[1:]) if r[1] == tag else r for r in rows], saved="")
+    assert "statement_preferred" not in unnamed and "redeemable_minority" not in unnamed  # so the claim stays open
+
+
+def test_a_column_for_another_scenario_does_not_hide_the_share_line():
+    """A newly listed company prints a pro forma amount beside the actual one."""
+    equity = [
+        ("Common stock", "CommonStockValueOutstanding", 100),
+        ("Retained earnings", "RetainedEarningsAccumulatedDeficit", 700),
+    ]
+    total = ("Total equity", "StockholdersEquity", 800)
+    rows = equity_face([("Total liabilities", "Liabilities", 1200)], [*equity, total], 2000)
+    assert claims(rows, saved="", pro_forma=130)["statement_preferred"] == 0

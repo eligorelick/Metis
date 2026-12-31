@@ -272,6 +272,20 @@ def test_explicit_zero_debt_is_evidence_for_separately_carried_leases():
 
 
 @pytest.mark.parametrize(
+    ("payable", "value"),
+    [([("2025-12-31", 13)], 7), ([("2024-12-31", 13)], 20), ([("2025-12-31", 13), ("2025-12-31", 12)], None), ([], 20)],
+)
+def test_a_declared_dividend_is_owed_until_it_is_paid(payable, value):
+    """Costco's cash still held a special dividend of $30 a share that its later share price no longer carried."""
+    end = "2025-12-31"
+    rows = [fig(metric, end, 0, stock=True) for metric in ("statement_debt", "preferred_equity", "minority_interest")]
+    rows += [fig("statement_cash", end, 20, stock=True), fig("finance_lease_total", end, 0, stock=True)]
+    rows += [fig("dividends_payable", day, amount, stock=True) for day, amount in payable]
+    bridge = _bridge([{**f, "confidence": "Standard", "basis": f["authority"]["basis"]} for f in rows], end)
+    assert bridge["value"] == value
+
+
+@pytest.mark.parametrize(
     ("redeemable", "problem"),
     [
         ([("2023-12-31", 9), ("2024-12-31", 0)], False),
@@ -640,6 +654,20 @@ def test_leases_missing_from_a_quarterly_report_stay_near_their_last_filed_amoun
     rows = [{**r, "confidence": "Standard", "basis": r["authority"]["basis"]} for r in [filed, *current]]
     claim = dated_balance(rows, "finance_lease_total", "finance leases", end)
     assert (claim["state"], claim["value"], claim["low"], claim["high"]) == ("estimated", lease, -lease, upper)
+
+
+def test_the_current_part_of_the_finance_leases_does_not_limit_the_whole():
+    day, end = "2025-12-31", "2026-03-31"
+    part = fig(
+        "finance_lease_current", day, 10, stock=True, filed="2026-02-20", basis="us-gaap:FinanceLeaseLiabilityCurrent"
+    )
+    rows = [{**part, "id": "sec_data.bridge_part", "context": "[Finance lease upper bound 610 USD: other liabilities]"}]
+    now = [fig(k, end, v, stock=True, filed="2026-04-20") for k, v in (("statement_cash", 1), ("total_assets", 2000))]
+    now[0]["context"] = "[Finance lease upper bound 650 USD: other liabilities]"
+    rows = [{**r, "confidence": "Standard", "basis": r["authority"]["basis"]} for r in [*rows, *now]]
+    assert dated_balance(rows, "finance_lease_total", "finance leases", day)["state"] == "estimated"  # at least 10
+    claim = dated_balance(rows, "finance_lease_total", "finance leases", end)
+    assert (claim["value"], claim["high"]) == (10, 640)
 
 
 def test_equity_bridge_bounds_conflicting_lease_placement_in_a_reconciled_note():

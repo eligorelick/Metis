@@ -206,7 +206,8 @@ def dated_balance(rows: list[Row], metric: str, name: str, end: str, sources: Ro
         return dict(state="bounded", value=0, upper=face, low=0, high=face, inputs=[],
                     evidence=f"{name.capitalize()} at {end} has a filed upper bound of {figures.fmt(face, 'usd')}.")  # fmt: skip
     value, day, rise = latest["value"], latest["period_end"], face - latest["value"]
-    assets = standard_balance(current, "total_assets", end) if metric == "finance_lease_total" else None
+    whole = metric == "finance_lease_total" and latest.get("state") != "estimated"  # not only their current part
+    assets = standard_balance(current, "total_assets", end) if whole else None
     if assets and (date.fromisoformat(end) - date.fromisoformat(day)).days < LEASE_RECORD_DAYS:
         rise = min(rise, value + assets["value"] * LEASE_GROWTH)
     return {**latest, "state": "estimated", "confidence": "Estimated", "upper": max(value, rise),

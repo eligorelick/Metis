@@ -335,17 +335,18 @@ class Facts:
         end = assets["period_end"]
         bridge = self.valuation.get("equity_bridge") or {}
         liquid = BRIDGE_BALANCES[-1]  # filed noncurrent marketable securities count as liquid investments when filed
+        if_filed = {liquid[1], "dividends declared and not yet paid"}
         required = {"cash and current liquid investments", "carrying borrowings"}
         known = bridge.get("claims", {}).items() if bridge.get("period_end") == end else ()
         claims = {name: claim for name, claim in known if claim["value"] is not None}
         balances = [(name, sign, claims.get(name) or dated_balance(self.rows, metric, name, end, self.sources))
-                    for metric, name, sign in (*BRIDGE_BALANCES[:5], liquid)]  # fmt: skip
+                    for metric, name, sign in (*BRIDGE_BALANCES[:6], liquid)]  # fmt: skip
         if missing := [name for name, _, claim in balances if name in required and claim["value"] is None]:
             # Name every missing balance, so one fix doesn't uncover the next.
             raise Unavailable(f"Filed {' and '.join(missing)} could not be established at {end}.")
         net, low, high = 0.0, 0.0, 0.0
         for name, sign, claim in balances:
-            if name == liquid[1] and claim["value"] is None:
+            if name in if_filed and claim["value"] is None:
                 continue
             self.use([r for r in self.rows if r["id"] in claim["inputs"]])
             if note := claim.get("evidence"):
@@ -353,7 +354,7 @@ class Facts:
             if name == "finance leases" and claim["value"] is None:
                 claim = dict(value=0, low=0, high=float("inf"), state="bounded")
                 self.notes.append(NOTES["lease_floor"])
-            if name in required | {"finance leases", liquid[1]}:
+            if name in required | if_filed | {"finance leases"}:
                 net -= sign * claim["value"]
                 a, b = sorted((-sign * claim.get("low", 0), -sign * claim.get("high", 0)))
                 low, high = low + a, high + b

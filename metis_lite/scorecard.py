@@ -347,7 +347,7 @@ def _financial_factor(
     try:
         if withdrawn:
             raise Unavailable(withdrawn)
-        if facts.other_method and key not in ROUTE_NEUTRAL:
+        if facts.other_method and (key not in ROUTE_NEUTRAL or facts.company["sic"] == ""):
             raise Unavailable(facts.other_method)
         if key == "share_count_change" and str(facts.company.get("sic", "")) in EQUITY_FUNDED_SIC:
             raise Unavailable("This kind of company funds itself by issuing shares, so share growth isn't dilution.")

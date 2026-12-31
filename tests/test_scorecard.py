@@ -1292,6 +1292,14 @@ def test_balance_sheet_keeps_a_letter_when_unknown_leases_can_only_worsen_net_de
     assert factor["confidence"] == "Estimated"
 
 
+def test_net_debt_counts_a_declared_dividend_as_money_owed():
+    end = YEARS[-1]
+    lines = dict(total_assets=1000, cash_investments_total=300, long_term_debt_total=60, finance_lease_total=0)
+    rows = [fig(metric, end, value, stock=True) for metric, value in lines.items()]
+    owed = fig("dividends_payable", end, 140, stock=True)
+    assert [factors(build(COMPANY, r, []))["balance_sheet"]["value"] for r in (rows, [*rows, owed])] == [-24, -10]
+
+
 def test_an_estimated_preferred_claim_leaves_net_debt_confidence_alone():
     day = YEARS[-1]
     rows = [
@@ -3057,6 +3065,11 @@ def test_share_growth_is_not_graded_for_companies_that_fund_themselves_with_stoc
     ]
     reit = factors(build({**COMPANY, "sic": "6798"}, rows, [], fiscal_years=YEARS))["share_count_change"]
     assert reit["score"] is None and "issuing shares" in reit["reason"]
+    # Main Street Capital, an investment company to which the SEC gives no code, got an F here.
+    unknown = factors(build({**COMPANY, "sic": ""}, rows, [], fiscal_years=YEARS))
+    assert {unknown[key]["reason"] for key in ("growth", "share_count_change")} == {
+        "This type of company needs a different grading method."
+    }
     insurer = factors(build({**COMPANY, "sic": "6331"}, rows, [], fiscal_years=YEARS))["share_count_change"]
     assert insurer["score"] is not None and insurer["score"] < 50
 

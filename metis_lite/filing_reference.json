@@ -292,6 +292,11 @@
       "sign": -1
     },
     {
+      "metric": "dividends_payable",
+      "label": "dividends declared and not yet paid",
+      "sign": -1
+    },
+    {
       "metric": "finance_lease_total",
       "label": "finance leases",
       "sign": -1
