@@ -339,7 +339,8 @@
   "temporary_equity_tags": [
     "RedeemableNoncontrollingInterestEquityCarryingAmount",
     "TemporaryEquityCarryingAmount",
-    "TemporaryEquityCarryingAmountAttributableToParent"
+    "TemporaryEquityCarryingAmountAttributableToParent",
+    "TemporaryEquityCarryingAmountIncludingPortionAttributableToNoncontrollingInterests"
   ],
   "per_share_tags": [
     "EarningsPerShareBasic",

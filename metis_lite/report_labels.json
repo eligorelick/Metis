@@ -103,7 +103,8 @@
     "utility": "Valuation not supported for this electric, gas-distribution, combined-utility or water SIC. Metis has no utility model for rate base, allowed returns and the timing of capital recovery.",
     "reit": "For a real estate investment trust, property values and recurring funds from operations require a property valuation method that Metis does not implement.",
     "insurer": "Insurance reserves, investment assets and regulatory capital require an insurance equity valuation method that Metis does not implement.",
-    "financial": "This financial intermediary requires an equity valuation method outside the supported routes."
+    "financial": "This financial intermediary requires an equity valuation method outside the supported routes.",
+    "unclassified": "The SEC gives this company no industry code. That is usual for investment companies, such as business development companies, and Metis has no method for valuing them."
   },
   "sector_names": {
     "software": "software",

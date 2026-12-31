@@ -904,7 +904,7 @@ def _margin_grade(sic, margin, **company):
 )
 @pytest.mark.parametrize("margin", [2, 12, 30])
 def test_the_same_margin_earns_the_same_grade_under_neighbouring_industry_codes(neighbours, margin):
-    assert len({_margin_grade(sic, margin)["score"] for sic in (*neighbours, "")}) == 1
+    assert len({_margin_grade(sic, margin)["score"] for sic in (*neighbours, "9995")}) == 1
 
 
 def test_stores_that_resell_goods_share_one_named_margin_scale():
@@ -1935,6 +1935,17 @@ def test_one_web_page_is_one_moat_finding_per_area_and_direction():
     assert _findings(*praise, page=True)[0]["pricing"]["score"] is None
     mixed = _findings(*praise, ("pricing", "adverse", "c"), page=True)[0]["pricing"]
     assert mixed["score"] == 50  # the page's good and bad statements are two findings, not one bad against two good
+
+
+def test_a_company_without_an_industry_code_is_research_only(tmp_path):
+    """Main Street Capital, an investment company, was graded F for its balance sheet like a manufacturer."""
+    company = {**COMPANY, "sic": ""}
+    rows = [*_years_of("revenue", [100] * 3), *_years_of("operating_income", [12] * 3)]
+    valuation = pipeline.estimate(tmp_path, company, rows, [], [], {}, materialize=False)
+    assert "no industry code" in valuation["research_only"] and not valuation["scenarios"]
+    assert build(company, rows, [])["route"] == "research_only"
+    unknown = {k: v for k, v in COMPANY.items() if k != "sic"}  # an older saved report may not say
+    assert build(unknown, rows, [])["route"] == "general"
 
 
 @pytest.mark.parametrize(("ticker", "sic"), [("IDA", "4911"), ("DUK", "4931"), ("RIVN", "3711")])

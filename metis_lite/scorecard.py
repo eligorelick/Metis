@@ -89,7 +89,8 @@ def route(company: Row) -> str:
     if bank_method(company):
         return "bank"
     sic = str(company.get("sic", ""))
-    return "research_only" if sic.isdecimal() and 6000 <= int(sic) <= 6799 else "general"
+    unclassified = company.get("sic") == ""  # the SEC gives investment companies no industry code
+    return "research_only" if unclassified or sic.isdecimal() and 6000 <= int(sic) <= 6799 else "general"
 
 
 def _band(score: float) -> str:

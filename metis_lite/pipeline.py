@@ -406,7 +406,7 @@ def offered_method_limit(company: Row) -> str:
         return str(limits["reit"])
     if sic.startswith("63") and len(sic) == 4:
         return str(limits["insurer"])
-    fallback = limits["financial"] if scorecard.route(company) == "research_only" else ""
+    fallback = limits["financial" if sic else "unclassified"] if scorecard.route(company) == "research_only" else ""
     return str(company.get("research_only") or fallback)
 
 

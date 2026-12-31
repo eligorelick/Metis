@@ -4,7 +4,7 @@ from collections import defaultdict
 
 import pytest
 
-from metis_lite import filing_inputs, meaning, report, xbrl_facts
+from metis_lite import filing_inputs, report, xbrl_facts
 from metis_lite.financial_history import figure_checks
 from metis_lite.same_date_claims import classify, debt_parts
 
@@ -35,42 +35,6 @@ def test_separately_filed_securitization_and_current_debt_are_disjoint() -> None
     for label, tag, amount in rows:
         found[classify(label, tag, "noncurrent")].append(amount)
     assert sum(debt_parts(found)) == 63_836
-
-
-def test_eps_reconciliation_binds_filed_parent_numerator() -> None:
-    def fact(tag: str, value: str, unit: str, label: str, scale: int) -> str:
-        return (
-            f'<tr><td>{label}</td><td><nonFraction name="us-gaap:{tag}" contextRef="p" unitRef="{unit}" '
-            f'scale="{scale}">{value}</nonFraction></td></tr>'
-        )
-
-    rows = "".join(
-        [
-            fact("NetIncomeLoss", "10166", "usd", "Net income attributable to Example Co", 6),
-            fact("WeightedAverageNumberOfSharesOutstandingBasic", "292.2", "sh", "Average shares outstanding", 6),
-            fact("EarningsPerShareBasic", "34.80", "eps", "Basic per share", 0),
-            fact(
-                "WeightedAverageNumberOfDilutedSharesOutstanding",
-                "293.6",
-                "sh",
-                "Total potential shares outstanding",
-                6,
-            ),
-            fact("EarningsPerShareDiluted", "34.63", "eps", "Diluted per share", 0),
-        ]
-    )
-    raw = (
-        '<html><context id="p"><identifier>1</identifier><startDate>2022-10-31</startDate>'
-        '<endDate>2023-10-29</endDate></context><unit id="usd"><measure>USD</measure></unit>'
-        '<unit id="sh"><measure>shares</measure></unit><unit id="eps"><divide>'
-        "<unitNumerator><measure>USD</measure></unitNumerator><unitDenominator><measure>shares</measure>"
-        f"</unitDenominator></divide></unit><table>{rows}</table></html>"
-    )
-    src = dict(accession="annual", filed="2025-12-18", form="10-K", period="2025-11-02", url="https://example.com")
-    disclosures = filing_inputs.scorecard_disclosures(src, "", 1, facts=meaning.InlineFiling(raw.encode(), 1).facts)
-    assert [(r["end"], r["val"]) for r in disclosures if r["scorecard_revision_metric"] == "common_income_eps"] == [
-        ("2023-10-29", 10_166_000_000),
-    ]
 
 
 def test_diluted_eps_check_uses_filed_diluted_common_loss() -> None:

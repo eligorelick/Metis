@@ -4,6 +4,10 @@
 
 ### Changes
 
+- More companies get a balance sheet grade and a value per share, such as Costco, Oshkosh and Boston Beer. When a quarterly report leaves out the finance leases, their last annual amount now sets how large they could be. Before, any liability that Métis could not name counted as a possible lease.
+- Balance sheets that print a subtotal inside a list, as Philip Morris and Lumen do, or a line for each share class, as Snap does, are added up correctly.
+- Outside owners' shares that can be handed back to the company are recognised under one more data tag, as at Archer-Daniels-Midland.
+- A company to which the SEC gives no industry code, such as Main Street Capital, is research only. Before, its investments were graded like those of an ordinary business.
 - A finding quoted from one of the company's own filings that a research agent opened itself now counts in the grades, by the date it was filed. Before, it was dropped. Eli Lilly's own notice that it had missed its sales forecast was lost this way, so the part of its leadership grade about commitments rested on the good news alone.
 - A stated target missed by less than 5% now counts as a mixed finding and not as a failure. Eli Lilly's sales for 2024 came in about 3% below its forecast, and that alone would have made its leadership grade an F.
 - Whether a company met a stated plan is judged only from findings that the checker accepted for that purpose. Code used to pair a spending plan with its result by itself, which worked for the wording of one company, Costco, and could count a finding that the checker had refused.
