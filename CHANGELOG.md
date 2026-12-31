@@ -4,7 +4,7 @@
 
 ### Changes
 
-- More companies get a balance sheet grade and a value per share, such as Costco, Oshkosh and Boston Beer. When a quarterly report leaves out the finance leases, their last filed amount now sets how large they could be, if it is less than 400 days old. Before, any liability that Métis could not name counted as a possible lease.
+- More companies get a balance sheet grade, such as Oshkosh and Boston Beer, or a value per share, such as Costco. When a quarterly report leaves out the finance leases, their last filed amount now sets how large they could be, if it is less than 400 days old. Before, any liability that Métis could not name counted as a possible lease.
 - A dividend that a company has declared but not yet paid is taken off its value and counts in its net debt. Costco's balance sheet of November 2026 still held the cash for a special dividend of $30 a share.
 - When more than 10% of the base value rests on an unusual margin in the latest twelve months, the report says so and gives the value without it. Examples are a jury verdict at Boston Beer and a peak in refining margins at Valero.
 - Balance sheets that print a subtotal inside a list, as Philip Morris and Lumen do, or a line for each share class, as Snap does, are added up correctly.
