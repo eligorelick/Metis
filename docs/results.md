@@ -95,7 +95,7 @@ After the last fixes, 187 companies were graded again from their saved filings a
 | | Ordinary companies | Banks | Research only |
 | --- | ---: | ---: | ---: |
 | Companies | 153 | 11 | 23 |
-| With all financial factor grades | 61 | 1 | — |
+| With all financial factor grades | 62 | 1 | — |
 | With a letter for the financial factors together | 124 | 4 | — |
 | With a valuation letter | 32 | 6 | — |
 | With a price-trend grade | 140 | 10 | 22 |
@@ -106,7 +106,7 @@ The yearly amounts were also compared with Yahoo Finance's standardized ones, fo
 
 | Measure | Same | Different | Métis had several amounts, one the same |
 | --- | ---: | ---: | ---: |
-| Total assets | 198 | 0 | 0 |
+| Total assets | 662 | 0 | 6 |
 | Cash flow from operations | 659 | 0 | 15 |
 | Income tax | 630 | 3 | 30 |
 | Profit before tax | 627 | 8 | 23 |
@@ -114,9 +114,9 @@ The yearly amounts were also compared with Yahoo Finance's standardized ones, fo
 | Shareholders' equity | 598 | 10 | 11 |
 | Capital spending | 494 | 46 | 34 |
 | Revenue | 437 | 150 | 48 |
-| All 15 measures with a match | 6,968 | 686 | 206 |
+| All 15 measures with a match | 7,893 | 699 | 225 |
 
-A difference is not always an error. Métis takes the amount from the company's own filing, and Yahoo defines some lines in its own way, such as revenue, capital spending and working capital. Net income differs mostly where Métis shows the profit before the share of outside owners, as at Freeport-McMoRan, or where the filing prints another amount than Yahoo, as at Beyond Meat.
+A difference is not always an error. Métis takes the amount from the company's own filing, and Yahoo defines some lines in its own way, such as revenue, capital spending and working capital. Net income differs mostly where Métis shows the profit before the share of outside owners, as at Freeport-McMoRan, or where the filing prints another amount than Yahoo, as at Beyond Meat. Dividends differ mostly at banks, because Yahoo adds those on preferred shares.
 
 These tests say little about the judgments in a report. They do not show whether companies with better grades do better later.
 
