@@ -70,6 +70,52 @@ The fixes changed seven displays across Bel Fuse and ESCO. The later independent
 
 An error was material when the displayed amount differed from the matching filing amount by more than 2%, when a nonzero amount was shown for a filed zero, or when the issuer, period, scope or unit was wrong. Forecast assumptions were checked for whether the cited evidence supported them.
 
+## Verification runs (December 30, 2026)
+
+Métis wrote two more reports on the author's signed-in Claude subscription, with Claude Opus 5.6 for research, writing and checking. Two independent AI reviewers compared each with its saved filings and web pages, as described under [December 29](#verification-runs-december-29-2026). The faults they proved that can affect other companies were fixed afterwards with general rules, so neither report comes from the final version.
+
+| Company | Integrity | Business | Valuation | Price trend | Claims kept | Cost at list prices |
+| --- | --- | :---: | --- | :---: | ---: | ---: |
+| Eli Lilly (drug maker) | Final, all 13 checks passed | B | B: $573.20 / $1,861.21 / $1,887.35 against a $1,339.25 close | B | 774 of 784 | $47.39 |
+| U.S. Bancorp (bank) | Final, all 13 checks passed | Withheld | D: $41.92 / $42.88 / $45.31 against a $52.61 close | D | 512 of 523 | $44.75 |
+
+- **Eli Lilly.** The reviewers read 258 sentences: 252 were right and 6 misled, because a later fact, a market or a unit was missing. The values and grades followed from the figures that the program used, but it had lost two years of tax and investment records when Lilly changed from thousands to millions. With them the base value is $1,601, not $1,861. Three short-term investment balances were shown as zero although a note gives them. A missed sales forecast had been left out of the leadership grade.
+- **U.S. Bancorp.** The reviewers read 235 sentences: 221 were right, 7 misled and 7 said something wrong. All 523 quoted passages were in their sources word for word, and the values, the letters and the rival table could be recalculated from the filings. The yearly return that the price implies was wrong, 6.6% instead of 9.5%. The capital allocation grade was missing although the filed dividends allow one. The table showed two different revenues for the same years.
+
+The fixes for both companies are covered by tests. Whether the new instructions for the AI models help can only be seen in later reports.
+
+### 187 companies graded without an AI model
+
+After the last fixes, 187 companies were graded again from their saved filings and dated prices. This tests the figures, grades and values, but not the web research, the moat, leadership or the text. All 187 finished without an error.
+
+| | Ordinary companies | Banks | Research only |
+| --- | ---: | ---: | ---: |
+| Companies | 153 | 11 | 23 |
+| With all financial factor grades | 61 | 1 | — |
+| With a letter for the financial factors together | 124 | 4 | — |
+| With a valuation letter | 32 | 6 | — |
+| With a price-trend grade | 140 | 10 | 22 |
+
+So 38 of the 187 got a valuation letter. For 57 the model does not fit the kind of company: insurers, other financial companies, foreign filers, real estate trusts, utilities and manufacturers with a large finance arm. For 11 a bankruptcy or an agreed takeover decides what the shares are worth. For 10 the bull value was more than five times the base value. For the other 71 Métis could not confirm something the model needs, such as the share count, the tax rate, the debt, or growth without bought sales. Each blank comes with its reason.
+
+The yearly amounts were also compared with Yahoo Finance's standardized ones, for the 171 companies saved from Yahoo and the years it covers. An amount counts as the same when it is within 1%.
+
+| Measure | Same | Different | Métis had several amounts, one the same |
+| --- | ---: | ---: | ---: |
+| Total assets | 198 | 0 | 0 |
+| Cash flow from operations | 659 | 0 | 15 |
+| Income tax | 630 | 3 | 30 |
+| Profit before tax | 627 | 8 | 23 |
+| Net income | 640 | 24 | 10 |
+| Shareholders' equity | 598 | 10 | 11 |
+| Capital spending | 494 | 46 | 34 |
+| Revenue | 437 | 150 | 48 |
+| All 15 measures with a match | 6,968 | 686 | 206 |
+
+A difference is not always an error. Métis takes the amount from the company's own filing, and Yahoo defines some lines in its own way, such as revenue, capital spending and working capital. Net income differs mostly where Métis shows the profit before the share of outside owners, as at Freeport-McMoRan, or where the filing prints another amount than Yahoo, as at Beyond Meat.
+
+These tests say little about the judgments in a report. They do not show whether companies with better grades do better later.
+
 ## Verification runs (December 29, 2026)
 
 Before this version was merged, Métis wrote four reports, one at a time, on the author's signed-in Claude subscription. They used Claude Opus 5.6 for research, writing and checking. After each one, two independent AI reviewers compared it with its saved filings and web pages: one read every written sentence, and one recalculated the figures, grades and values. Each page was also opened at desktop and phone sizes. Proven faults that can affect other companies were fixed with general rules. Each report therefore comes from a slightly different version, and none comes from the final one.

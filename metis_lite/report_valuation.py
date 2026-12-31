@@ -59,7 +59,7 @@ def sensitivity_block(val: Row) -> str:
         rows.append(presentation.analysis_row(title, cells))
     floor = REPORT_LABELS["case_tests"]["floor"] if any(0 in row for row in grid["per_share"]) else ""
     return (f"<h3>Model value per share at other rates (base scenario, Estimated)</h3>{presentation.analyst_table(header, rows)}"
-            f"<p class='note'>Only these two rates change, and with them any limit on new capital that follows from the discount rate. A dash marks an invalid combination.{floor}</p>")  # fmt: skip
+            f"<p class='note'>Only these two rates change, and with them what follows from the discount rate: any limit on new capital or, for a bank, the return on equity in the long run. A dash marks an invalid combination.{floor}</p>")  # fmt: skip
 
 
 def model_dates(val: Row) -> str:
@@ -76,7 +76,8 @@ def _return_line(val: Row, price: Row, ref: str, ev: Row) -> str:
     bank, words = "common_equity" in base, REPORT_LABELS["return_test"]
     rate, growth = scenario_model.RATES[bank]
     low, high = base["drivers"][growth] + 1.1, 50.0  # just above the smallest gap between the two that has a value
-    found, relation = scenario_model.price_match(val, price["price"], rate, low, high)
+    held = {"long_run_roe": base["drivers"][rate]} if bank else {}  # keeps the payments of the base case
+    found, relation = scenario_model.price_match(val, price["price"], rate, low, high, **held)
     if found is None:
         text = words["none"].format(price["date"], relation, words["on"][bank], *(f"{v:.1f}%" for v in (low, high)))
     else:

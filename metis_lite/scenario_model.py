@@ -520,14 +520,14 @@ def price_driver(base: Row) -> tuple[str, float, float]:
     return ("return_on_equity", -20.0, 40.0) if "common_equity" in base else ("revenue_growth", -30.0, 60.0)
 
 
-def price_match(val: Row, close: float, driver: str, low: float, high: float) -> tuple[float | None, str]:
+def price_match(val: Row, close: float, name: str, low: float, high: float, **held: float) -> tuple[float | None, str]:
     """Find the one input between two bounds that reprices the base case to the close, or say where the close lies."""
 
     @cache
     def gap(point: float) -> float:
         """Reprice the base case with just the tested driver changed. An invalid case has no price."""
         try:
-            return case_price(val, "base", **{driver: point}) - close
+            return case_price(val, "base", **held, **{name: point}) - close
         except (ValueError, ArithmeticError):
             return math.nan
 

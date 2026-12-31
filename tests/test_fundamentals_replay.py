@@ -183,16 +183,18 @@ def test_bank_board_allocation_uses_declared_basis_for_every_year():
 
     factor = allocation([*present, *declared])
     assert factor["value"] == pytest.approx(100 * 46 / 60)
-    assert "declared" in factor["label"]
-    assert {r["metric"] for r in factor["inputs"]} == {
-        "common_cash_dividends_declared",
-        "share_repurchases",
-        "common_income",
-    }
-    assert allocation([*present, *declared[:-1]])["value"] is None
+    shared = {"share_repurchases", "common_income"}
+    assert {r["metric"] for r in factor["inputs"]} == {"common_cash_dividends_declared", *shared}
+
+    only_common = [r for r in present if r["tag"] != "PaymentsOfDividends"]
+    paid = allocation([*only_common, *declared[:-1]])  # one basis for all three years, never a mix
+    assert paid["value"] == pytest.approx(100 * 45 / 60) and "dividends paid" in " ".join(paid["notes"])
+    assert {r["metric"] for r in paid["inputs"]} == {"dividends_paid", *shared}
 
     only_declared = [r for r in present if r["tag"] != "PaymentsOfDividendsCommonStock"]
     assert allocation([*only_declared, *declared])["value"] == factor["value"]
+    for rows in (only_declared, present):  # the total of all dividends holds the preferred ones too
+        assert allocation([*rows, *declared[:-1]])["value"] is None
 
 
 def test_declared_dividends_use_annual_consolidated_common_cash_tag():

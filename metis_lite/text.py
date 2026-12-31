@@ -296,10 +296,18 @@ def name_pattern(name: str) -> str:
 
 def display_name(name: str, filing: str = "") -> str:
     """Write an SEC company name the way its own filing most often does, else with conventional capitals."""
-    name = re.sub(r"\s*/[A-Z]{2,}/?$", "", name.strip())
-    written = [s for s in re.findall(rf"{name_pattern(name)}\.?", filing, re.I) if s not in (s.upper(), s.lower())]
-    if written or name != name.upper():
-        return max(written, key=written.count) if written else name
+    name = re.sub(r"\s*[/\\]\s*[A-Z]{2,}[/\\]?$", "", name.strip())
+    first, *rest = re.findall(r"\w+|&", name.upper()) or [""]
+    forms = SOURCE_REFERENCE["name_forms"]
+    for i in range(3):  # the SEC puts a founder's surname first, as in SCHWAB CHARLES CORP
+        if forms.keys() & rest[:i]:
+            break
+        words = [forms.get(word) or r"[.'’]?".join(word) for word in (*rest[:i], first, *rest[i:])]
+        printed = re.findall(r"\b" + r"[^\w\n]{0,3}".join(words) + r"\b\.?", filing, re.I)
+        if written := [s for s in printed if s not in (s.upper(), s.lower())]:
+            return re.sub(r"(\w{5})\.$", r"\1", max(written, key=written.count))  # a full stop, not Corp. or Inc.
+    if name != name.upper():
+        return name
     small = ("OF", "AND", "THE", "FOR")
     return re.sub(r"[A-Z][A-Z'’]*", lambda m: m[0].lower() if m[0] in small and m.start() else m[0].capitalize(), name)
 

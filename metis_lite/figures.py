@@ -525,6 +525,13 @@ def _equivalent_ratios(figs: list[Row], cik: str, active: set[str]) -> tuple[dic
     return {name: n if name == high else 1 for name in active}, proof
 
 
+def coarse_count(rows: list[Row]) -> bool:
+    """True when rounding can move a count by over 1%: "1.8 billion" can be 50 million off."""
+    scaled = [(r, f"{r['value']:.0f}") for r in rows if (r.get("authority") or {}).get("scale", "units") != "units"]
+    error = sum(_precision(r) or 10 ** (len(count) - len(count.rstrip("0"))) / 2 for r, count in scaled)
+    return error > sum(r["value"] for r in rows) / 100
+
+
 def common_shares(figs: list[Row], end: str) -> Row | None:
     """Count disjoint filed common classes once and identify any economic-rights qualification."""
     _, rows = _bridge_rows([r for r in figs if r["period_end"] == end], {"common_shares_outstanding"})

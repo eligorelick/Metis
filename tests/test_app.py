@@ -475,10 +475,22 @@ def test_names() -> None:
     # The company's own filing settles punctuation and capitals the SEC's name index drops.
     filing = "AMAZON.COM, INC.\nAmazon.com, Inc. was incorporated in 1994. References to Amazon.com, Inc. include"
     assert display_name("AMAZON COM INC", filing) == "Amazon.com, Inc."
-    assert (
-        display_name("JPMORGAN CHASE & CO", "JPMorgan Chase & Co. is a financial holding company")
-        == "JPMorgan Chase & Co."
-    )
+    for name, printed in {
+        "JPMORGAN CHASE & CO": "JPMorgan Chase & Co.",
+        "US BANCORP \\DE\\": "U.S. Bancorp",
+        "Rivian Automotive, Inc. / DE": "Rivian Automotive, Inc.",
+        "NVIDIA CORP": "NVIDIA Corporation",
+        "ELI LILLY & Co": "Eli Lilly and Company",
+        "MCDONALDS CORP": "McDonald\u2019s Corporation",
+        "SCHWAB CHARLES CORP": "Charles Schwab Corporation",  # the SEC puts a founder's surname first
+        "PRICE T ROWE GROUP INC": "T. Rowe Price Group, Inc.",
+    }.items():
+        assert (
+            display_name(name, f"{printed.upper()}\n{printed} is a holding company. In 2025 {printed} grew.") == printed
+        )
+    assert display_name("US BANCORP \\DE\\") == "Us Bancorp"
+    assert display_name("EXAMPLE CORP", "Copyright 2026 Example Corporation. All rights") == "Example Corporation"
+    assert display_name("PFIZER INC", "In 2022 it bought Arena Pharmaceuticals, Inc. Pfizer paid cash.") == "Pfizer Inc"
 
 
 class FakeProcess:

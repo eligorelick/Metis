@@ -58,6 +58,11 @@ def test_omitted_field_does_not_discard_other_transcriptions():
     request = {**batch.packet["requests"][0], "id": "debt", "metric": "total_debt"}
     batch = rp._Batch({**batch.packet, "requests": [*batch.packet["requests"], request]}, batch.policy)
     assert [row for row, _ in batch.answers("reader", {"answers": [answer]}, None)] == [answer]
+    # U.S. Bancorp, December 2026: one question answered twice, or a sentence before the JSON, lost a whole filing.
+    twice = [{**answer, "request_id": "debt", "value": value} for value in ("2442", "226")]
+    said = "The equity statement gives no total.\n" + json.dumps({"answers": [answer]})
+    for output in ({"answers": [answer, *twice]}, said):
+        assert [row for row, _ in batch.answers("reader", output, None)] == [answer]
 
 
 def test_blind_pinned_pair_uses_identical_inputs_and_reopens_immutable_records(tmp_path, monkeypatch):

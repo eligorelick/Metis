@@ -296,14 +296,17 @@ class Facts:
         return _ratio(total, sales)
 
     def board_allocations(self, ends: list[str]) -> float:
-        """Sum board-approved common dividends and executed common buybacks for the selected years."""
-        dividends = self.series_rows("common_cash_dividends_declared", ends)
-        if any(self.scope(r)[0] != "us-gaap:DividendsCommonStockCash" for r in dividends):
-            raise Unavailable("The board allocation measure requires filed common cash dividends declared.")
-        buybacks = self.series_rows("share_repurchases", ends)
-        if any(self.scope(r)[0] != "us-gaap:PaymentsForRepurchaseOfCommonStock" for r in buybacks):
-            raise Unavailable("The board allocation measure requires completed common buybacks.")
-        return sum(abs(r["value"]) for r in dividends + buybacks)
+        """Sum common buybacks and the common dividends declared, or paid when a year's declared amount is not filed."""
+        metric, tag = "common_cash_dividends_declared", "us-gaap:DividendsCommonStockCash"
+        if not all(self.consolidated(metric, day) for day in ends):
+            metric, tag = "dividends_paid", "us-gaap:PaymentsOfDividendsCommonStock"
+        dividends = self.series_rows(metric, ends)
+        bought = [r for day in ends for r in self.consolidated("share_repurchases", day)]
+        if not {self.scope(r)[0] for r in dividends + bought} <= {tag, "us-gaap:PaymentsForRepurchaseOfCommonStock"}:
+            raise Unavailable("The board allocation measure requires filed common cash dividends and common buybacks.")
+        total = sum(abs(r["value"]) for r in dividends) + self.paid_out("share_repurchases", ends)
+        self.notes.extend([NOTES["dividends_paid"]] if metric == "dividends_paid" else [])
+        return total
 
     def filed_lines(self, heading: str, total: str, metric: str, end: str) -> list[tuple[str, float]]:
         """Return the lines of the newest filed statement section that adds up to this company's figure for its total."""
@@ -399,10 +402,8 @@ class Facts:
         opening, closing = a["value"], b["value"]
         covers = [(r["period_end"], r["value"]) for r in self.rows if self.scope(r)[0] == COVER_SHARES]
         _, next_cover = min((cover for cover in covers if cover[0] > last), default=("", closing))
-        # "1.8 billion" has the digits 18 and can be 50 million off. Shares issued, unlike a cover, count treasury shares.
-        digits = [int(f"{r['value']:.0f}".rstrip("0") or 0) for r in chosen
-                  if input_confidence._authority(r).get("scale", "units") != "units"]  # fmt: skip
-        if self.one_class and (min(digits, default=50) < 50 or closing > 1.1 * next_cover):
+        # Shares issued, unlike a cover, count treasury shares.
+        if self.one_class and (any(figures.coarse_count([r]) for r in chosen) or closing > 1.1 * next_cover):
             return self.diluted_change()
         # The EPS table of one annual report restates every year for a split.
         split = any(r["metric"] == "share_split" and first < r["period_end"] <= last for r in self.rows)
@@ -620,9 +621,10 @@ def _measure(key: str, bank: bool, f: Facts, features: Row) -> tuple[float, floa
         if income_total <= 0 and allocated > 0:
             f.negatives.append("Common dividend declarations or buybacks continued with cumulative common losses.")
             return 140.0, 0
-        if allocated and income_total > 0 and allocated / income_total >= 0.55:
-            f.notes.append(NOTES["bank_payout"])
-        return _ratio(allocated, income_total), cap
+        if (share := _ratio(allocated, income_total)) > 100:
+            raise Unavailable(NOTES["bank_overpaid"].format(share))
+        f.notes.append(NOTES["bank_payout"])
+        return share, cap
     ends = f.dates(4) if len(f.annual) >= 4 else []
     change = f.share_change(ends, features.get("split", []))
     return change, _buyback_cap(f, f.dates(2 if f.alternate_label else 3)) if change < 0 else cap

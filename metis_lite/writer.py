@@ -35,6 +35,7 @@ from .narrative_checks import MISSING as MISSING
 from .narrative_checks import check_report as check_report
 from .output_schema import STRING, array, choice, stage_instructions
 from .output_schema import record as object_schema
+from .report_presentation import _plain_reason
 from .source_records import SourceIndex, page_day
 from .text import normalize
 
@@ -68,6 +69,9 @@ def _grade_records(saved: Mapping[str, Any]) -> Iterator[tuple[str, str, Row]]:
     for factor in factors:
         # Qualitative slots expose their reason and checked findings, not the search and scoring behind them.
         record = {k: v for k, v in factor.items() if k not in ("label", "notes", "knots", "score_cap")}
+        reasons = record.pop("unavailable", [])
+        if reasons and factor["grade"]["status"] != "graded":  # as the report words it
+            record["reason"] = _plain_reason([factor["reason"], *reasons] if "slots" in factor else reasons)
         if "slots" in factor:
             record["slots"] = [
                 {**_selected(slot, "id", "reason"), "findings": [

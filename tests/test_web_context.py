@@ -64,6 +64,21 @@ def test_the_checker_sees_a_line_that_stands_above_a_web_passage(tmp_path, host)
     assert LINE in block and block.index(LINE) < block.index(PASSAGE)
 
 
+def test_the_checker_sees_the_units_and_headings_of_a_web_table(tmp_path):
+    # Federal Reserve bank balances, December 2026: "$14,286.8 billion" was refused because no unit was shown.
+    units, heads, row = (
+        "Seasonally adjusted, billions of dollars.",
+        "Account | 2025 Nov | 2026 Nov",
+        "Loans | 13,201.4 | 14,286.8",
+    )
+    others = [f"Line {n} | {n}.5 | {n}.7" for n in range(4)]
+    text = "\n".join([TEXT, units, heads, *others, row])
+    claim, sources, _ = checked(tmp_path, "", passage=row, text=text)
+    block = verify.item_block(claim, sources, "Example")
+    assert units in block and heads in block and "page text, so data" in block
+    assert "near" not in claim and not claim["context"]  # the report quotes the passage alone
+
+
 def test_nothing_but_the_checker_reads_the_line(tmp_path):
     claim, sources, _ = checked(tmp_path, LINE)
     assert claim["context"] == "" and "near" not in claim

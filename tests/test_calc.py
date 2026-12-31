@@ -102,6 +102,11 @@ def test_return_on_equity_leaves_out_the_profit_of_other_owners() -> None:
     assert alone[f"return_on_equity_{day}"] == pytest.approx(20.0)
     shares = [fig("diluted_shares", day, 10.0), fig("diluted_eps", day, 2.0)]
     assert financial_history.figure_checks([*figs, ours, *shares], bank=False) == []
+    own = [whole | {"definition": "NetIncomeLoss"}, ours, *shares]  # U.S. Bancorp: preferred dividends make the gap
+    assert financial_history.figure_checks(own, bank=True) == []
+    # Primerica tags its profit before a loss on a closed business as the common shareholders'. Net income fits.
+    closed = [fig("net_income", day, 20.0), fig("common_income", day, 31.0), *shares]
+    assert financial_history.figure_checks(closed, bank=False) == []
     # Common shareholders' profit is after preferred dividends, so their equity leaves out the preferred shares.
     preferred = [fig("preferred_equity", day, 40.0, "balance_sheet_date")]
     assert by_id(financial_history.history([*figs, ours, *preferred], bank=False))[f"return_on_equity_{day}"] == 12.5
@@ -329,6 +334,16 @@ def test_cover_stock_pay_and_cash_returned_needs_both_cash_flow_lines() -> None:
     for lone in (figs[:-1], [*figs[:-2], figs[-1]]):  # only dividends, then only buybacks
         one = [c.id for c in financial_history.history(lone, bank=False)]  # type: ignore[arg-type]
         assert not [k for k in one if k.startswith("cash_returned")]
+
+
+@pytest.mark.parametrize(("interest", "used"), [(4.0, True), (0.0, True), (-4.0, False)])
+def test_interest_filed_as_a_negative_amount_is_not_added_to_cash_flow(interest: float, used: bool) -> None:
+    figs = [*FIGS, fig("interest_expense", "2025-12-31", interest), fig("pretax_income", "2025-12-31", 20.0),
+            fig("income_tax_expense", "2025-12-31", 5.0)]  # fmt: skip
+    found = by_id(financial_history.history(figs, bank=False))  # type: ignore[arg-type]
+    assert ("fcff_2025-12-31" in found) == used and ("cash_conversion_2025-12-31" in found) == used
+    notes = [n for n in financial_history.figure_checks(figs, bank=False) if "nterest" in n]  # type: ignore[arg-type]
+    assert used != any("negative amount" in n for n in notes) and not any("net interest income" in n for n in notes)
 
 
 @pytest.mark.parametrize(

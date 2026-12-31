@@ -210,33 +210,31 @@ class _Batch:
         self.key = _digest([SYSTEM, SCHEMA, self.prompt, policy])
 
     def answers(self, role: str, output: Any, usage: dict[str, int] | None) -> list[Answer]:
-        """Parse unique signed transcriptions for each requested measure or component."""
+        """Parse one signed transcription for each requested measure or component. A question answered twice has none."""
         try:
             if isinstance(output, str):
-                fenced = re.search(r"```(?:json)?\s*\n(.*?)\n```", output, re.I | re.S)  # notes may follow it
-                output = _read_json(fenced[1] if fenced else output)
+                fenced = re.search(r"```(?:json)?\s*\n(.*?)\n```", output, re.I | re.S)  # notes may stand around it
+                output = _read_json(fenced[1] if fenced else output[max(output.find("{"), 0) :])
         except (ValueError, TypeError):
             return []
         if not output_schema.matches(output, SCHEMA):
             return []
-        results = {}
+        results, refused = {}, set()
         for row in output["answers"]:
             rid = row["request_id"]
-            key = (rid, normalize(row["quote"]) if self.requests.get(rid) else "")
-            if (
-                rid not in self.requests
-                or key in results
-                or row["status"] == "missing"
-                and any(row[field] for field in ("quote", "value", "scale"))
-            ):
+            if rid not in self.requests:
                 return []
+            key = (rid, normalize(row["quote"]) if self.requests[rid] else "")
+            if key in results or row["status"] == "missing" and any(row[k] for k in ("quote", "value", "scale")):
+                refused.add(rid)
             results[key] = row
         provider = role_provider(self.policy, role)
         return [
             (answer, dict(role=role, provider=provider, model=self.policy[role]["model"],
                           billing_mode=run_settings.BILLING[provider], usage=usage, packet_sha256=self.key,
                           answer_sha256=_digest(answer)))
-            for answer in results.values()
+            for (rid, _), answer in results.items()
+            if rid not in refused
         ]  # fmt: skip
 
 

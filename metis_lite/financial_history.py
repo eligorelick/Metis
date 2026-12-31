@@ -81,20 +81,20 @@ def figure_checks(figs: list[Row], bank: bool) -> list[str]:
     for end in sorted(dates):
         if not figures.common_shares(figs, end):
             notes.append(CHECKS["share_classes"].format(end=end))
-    for end, ni in sorted((_own_income(fy) | fy["diluted_common_income"]).items()):
-        numerator_label = METRICS["diluted_common_income"] if end in fy["diluted_common_income"] else "Net income"
-        sh, eps = fy["diluted_shares"].get(end), fy["diluted_eps"].get(end)
-        if (
-            sh
-            and eps
-            and sh["value"] > 0
-            and len({(f.get("period_start"), _scope(f)[0]) for f in (ni, sh, eps)}) == 1
-            and _scope(ni)[1] == _scope(eps)[1]
-        ):
-            implied = ni["value"] / sh["value"]
-            if abs(implied - eps["value"]) > max(0.06 * abs(eps["value"]), 0.02):
-                shown, filed = (figures.fmt(v, eps.get("unit", "usd_per_share")) for v in (implied, eps["value"]))
-                notes.append(CHECKS["per_share"].format(income=numerator_label, end=end, implied=shown, filed=filed))
+    for end, eps in sorted(fy["diluted_eps"].items()):
+        filed, sh = eps["value"], fy["diluted_shares"].get(end)
+        implied = {}
+        exact = end in fy["diluted_common_income"]  # else one of the two broader lines has to fit
+        for metric in ("diluted_common_income",) if exact else ("net_income", "common_income"):
+            ni = fy[metric].get(end)
+            if not ni or not sh or sh["value"] <= 0 or _scope(ni)[1] != _scope(eps)[1]:
+                continue
+            if len({(f.get("period_start"), _scope(f)[0]) for f in (ni, sh, eps)}) == 1:
+                implied[metric] = ni["value"] / sh["value"]
+        if implied and all(abs(value - filed) > max(0.06 * abs(filed), 0.02) for value in implied.values()):
+            metric, value = implied.popitem()
+            shown, printed = (figures.fmt(v, eps.get("unit", "usd_per_share")) for v in (value, filed))
+            notes.append(CHECKS["per_share"].format(income=METRICS[metric], end=end, implied=shown, filed=printed))
     for end, pre in sorted(fy["pretax_income"].items()):
         tax = fy["income_tax_expense"].get(end)
         if tax and pre["value"] > 0 and not -5 <= tax["value"] / pre["value"] * 100 <= 60:
@@ -110,7 +110,7 @@ def figure_checks(figs: list[Row], bank: bool) -> list[str]:
     if not bank:
         for end, interest in sorted(fy["interest_expense"].items()):
             if interest["value"] < 0:
-                notes.append(CHECKS["net_interest_income"].format(end=end))
+                notes.append(CHECKS["negative_interest"].format(end=end))
         for end, rev in sorted(fy["revenue"].items()):
             gross, op = fy["gross_profit"].get(end), fy["operating_income"].get(end)
             if gross and gross["value"] > rev["value"] > 0:
@@ -415,7 +415,7 @@ def _cash_and_profit(fy: AnnualSeries, rev: dict[str, Row], ends: list[str], ban
             out.append(free)
             if sales := rev.get(end, {}).get("value"):
                 out.append(_annual("fcf_margin", end, free.value / sales * 100, *free.inputs, rev[end]["id"]))
-        if free and interest and pre and tax and pre["value"] > 0:
+        if free and interest and interest["value"] >= 0 and pre and tax and pre["value"] > 0:
             after_tax = 1 - tax["value"] / pre["value"]
             fcff = free.value + interest["value"] * after_tax
             out.append(_annual("fcff", end, fcff, *free.inputs, interest["id"], tax["id"], pre["id"]))

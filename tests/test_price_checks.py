@@ -332,21 +332,35 @@ def test_price_comparison_labels_extrapolation_and_does_not_invent_a_solution(gr
     assert "assumes wider margins" not in page
 
 
+def base_payments_worth(val, bank, rate, growth):
+    """The value per share of the base case's saved payments at another yearly return."""
+    base, r = val["scenarios"]["base"], 1 + rate / 100
+    *years, after = base["rows"]
+    if bank:
+        owned = [(row["common_distributions"], row["time"]) for row in years]
+        later, last, claims = after["common_distributions"], years[-1]["time"], 0
+    else:
+        owned = [(row["fcff"], row["time"] - row["duration"] / 2) for row in years]
+        later, last, claims = after["fcff"], years[-1]["time"] - 0.5, val["equity_bridge"]["value"]
+    worth = sum(paid / r**time for paid, time in owned) + later / (r - 1 - growth / 100) / r**last
+    return (worth + claims) / val["shares"]["value"]
+
+
 @pytest.mark.parametrize("bank", [False, True])
 @pytest.mark.parametrize(
     ("rate", "expected"),
     [(12.0, ""), (4.5, "assumes more than the base case"), (3.9, "above every value"), (55.0, "below every value")],
 )
 def test_the_required_return_stands_beside_the_one_the_price_implies(bank, rate, expected):
-    # The base case at another discount rate gives the price at which its own cash flows return that rate.
+    # A bank's own payments stay those of the base case, whose returns end at the cost of equity the model requires.
     val, grade = comparison(bank)
-    name, growth, required = (
-        ("cost_of_equity", "long_term_growth", 10) if bank else ("discount_rate", "terminal_growth", 9)
+    growth, required = ("long_term_growth", 10) if bank else ("terminal_growth", 9)
+    drivers = val["scenarios"]["base"]["drivers"]
+    assert base_payments_worth(val, bank, required, drivers[growth]) == pytest.approx(
+        val["scenarios"]["base"]["per_share"]
     )
-    if rate < 4:  # within one point of 3% long-run growth no value exists, so ask for more than the 4% value
-        price = 2 * scenario_model.case_price(val, "base", **{name: 4.0})
-    else:
-        price = scenario_model.case_price(val, "base", **{name: rate})
+    # Within one point of 3% long-run growth no value exists, so ask for more than the 4% value.
+    price = base_payments_worth(val, bank, max(rate, 4.0), drivers[growth]) * (2 if rate < 4 else 1)
     grade["inputs"][0]["price"]["price"] = price
     ev = evidence()
     page = report_valuation.market_block(val, grade, ev)

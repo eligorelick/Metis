@@ -24,7 +24,8 @@ supporting fact from the inference. Report material adverse evidence. Quote enou
 cause. From any one web page outside .gov sites take at most two passages of at most 20 words each, give the first
 the key figures (size, growth, share), and take further facts from other pages or the original publisher.
 Code performs all financial calculations. Do not supply your own ratios, forecasts, scores or target prices.
-Give the writer the facts a reader needs, including role start dates, comparable periods and what changed. A claim that names a
+Give the writer the facts a reader needs, including role start dates, comparable periods and what changed. When the
+result of a segment or line moved sharply, also claim the cause the filing states. A claim that names a
 person also gives the role the person had at that time, from the passage or its context line.
 If your output has an unanswered list, put each assigned question you leave without a claim there, with its ID, the reason and, in detail, what you
 searched and up to what date. Use not_applicable only when the question does not fit this company, and say why.
