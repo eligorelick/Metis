@@ -39,6 +39,16 @@ FORM_10K = ("10-K", "10-K405", "10-KT")
 FORM_10Q = ("10-Q",)
 FORM_PROXY = ("DEF 14A",)
 FORM_8K = ("8-K", "8-K/A")
+OWN_FORMS = {
+    *FORM_10K,
+    *FORM_10Q,
+    *FORM_PROXY,
+    *FORM_8K,
+    "DEFA14A",
+    "20-F",
+    "40-F",
+    "6-K",
+}  # made by the company itself
 
 ITEM_NAMES_10K: dict[str, str] = FILING_REFERENCE["item_names_10k"]
 ITEM_NAMES_10Q: dict[str, str] = FILING_REFERENCE["item_names_10q"]
@@ -604,7 +614,10 @@ def current_filings(
     window = filing_window(client, subs, as_of, 3)
     filings = select_filings(window, as_of or dt.date.today().isoformat())
     (run_dir / "sources" / "sec").mkdir(parents=True, exist_ok=True)
-    write(run_dir / "sources" / "sec_dates.json", {f.accession.replace("-", ""): f.filed for f in window})
+    history = history_filings(window)
+    since = min(f.filed for f in (*filings, *history))
+    own = (f for f in window if f.filed >= since and f.form.removesuffix("/A") in OWN_FORMS)
+    write(run_dir / "sources" / "sec_dates.json", {f.accession.replace("-", ""): f.filed for f in own})
     index: list[FilingSource] = []
     for f in filings:
         _save_filing(client, f, cik, run_dir, index)
@@ -619,4 +632,4 @@ def current_filings(
     }  # fmt: skip
     _write_index(run_dir, index)
     log(f"Saved {len(index)} filing texts ({client.requests} SEC requests).")
-    return company, history_filings(window)
+    return company, history

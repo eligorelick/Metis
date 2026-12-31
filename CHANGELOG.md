@@ -4,17 +4,19 @@
 
 ### Changes
 
-- A finding quoted from one of the company's own filings that a research agent opened itself now counts in the grades, by the date it was filed. Before, it was dropped. Eli Lilly's own notice that it had missed its sales forecast was lost this way, and its leadership grade rested on the good news alone.
+- A finding quoted from one of the company's own filings that a research agent opened itself now counts in the grades, by the date it was filed. Before, it was dropped. Eli Lilly's own notice that it had missed its sales forecast was lost this way, so the part of its leadership grade about commitments rested on the good news alone.
+- A stated target missed by less than 5% now counts as a mixed finding and not as a failure. Eli Lilly's sales for 2024 came in about 3% below its forecast, and that alone would have made its leadership grade an F.
+- Whether a company met a stated plan is judged only from findings that the checker accepted for that purpose. Code used to pair a spending plan with its result by itself, which worked for the wording of one company, Costco, and could count a finding that the checker had refused.
 - When the checker finds a statement true and refuses only its grade label, the statement stays in the report even if the agent answers with another passage. Eli Lilly's report said that CVS had dropped Zepbound and not that CVS had announced its return.
 - A named rival no longer leaves the comparison because other quotations had used up the words allowed from its page. If that still happens, the report gives this reason instead of saying that the claim failed its checks.
 - An agent that is asked to shorten a quotation is told how many words its page has left.
 - Short-term investments are no longer read as zero when only a note to the balance sheet still shows them.
 - An amount that a later filing prints with more rounding is no longer listed as restated history, and no longer keeps the sales of the latest twelve months blank, as at Arthur J. Gallagher.
 - More ways to say "in millions" above a table are recognised, so the amounts under them are not refused for having no unit.
-- A written table no longer says "in millions" over amounts that name their own scale, such as $14.781 billion.
+- A written table no longer carries a note such as "(in millions)" over amounts that name their own scale, such as $14.781 billion.
 - Growth worked out from two filed amounts is not tagged Estimated when a later filing has replaced one of them.
-- An earnings result is no longer shown as the outcome of an earlier plan for sales when both stand on one line of a filing.
-- The limits of the report name the most important open question of the company's industry, such as the medicines in development or comparable sales, and the size of its markets.
+- When two findings quote the same line of a filing, only the first is shown. Eli Lilly's earnings had stood beside its plan for sales as if they were the result of it.
+- The limits of the report name the size of the company's markets as an open question when nothing was found on it. In seven industries they also name the most important one, such as the medicines in development or comparable sales.
 - A long check by the AI checker is no longer cut off after it has answered. Eight checks in seven live reports were, and had to be repeated. When Claude stops at a limit, the log now says which.
 - The share count behind a value per share comes only from a filing's cover, or for a bank also from its balance sheet. A yearly average of diluted shares no longer stands in for it. None of the companies tested had needed one.
 - Card companies, brokers and online lenders that file their total as revenues net of interest expense, such as American Express and SoFi, get that total as revenue. Before, only the fees from customers counted: $0.6 billion instead of $3.6 billion for SoFi in 2025.

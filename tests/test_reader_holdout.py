@@ -132,6 +132,12 @@ Total liabilities and stockholders' equity | 120 | 118
         # TXRH reports equity-method restaurant holdings in other assets.
         ("short_term_investments", "Our investments in unconsolidated affiliates are included in other assets.", True),
         ("short_term_investments", "Short-term investments are included in other current assets.", False),
+        # CAT 10-K for 2025: the caption comes after the claim.
+        (
+            "short_term_investments",
+            "We include restricted cash and short-term investments in Prepaid expenses and other current assets in the statement.",
+            False,
+        ),
         # LLY 0000059478-26-000013 L385: only the note still shows them, under a line with the date.
         ("short_term_investments", "[table]\nDecember 31, 2022\nShort-term investments | $ 105\n[/table]", False),
         (

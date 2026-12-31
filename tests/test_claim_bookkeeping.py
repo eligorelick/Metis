@@ -268,6 +268,29 @@ def test_a_refused_label_goes_back_once_and_the_true_statement_is_never_lost(
     assert LABEL in prompt and "It never names the insider." in prompt
 
 
+def test_the_repaired_finding_goes_before_its_first_statement(tmp_path):
+    """An accepted grade finding of the Eli Lilly run lost its words to the statement that it had replaced."""
+    run = make_run(tmp_path)
+    source = page(run, "abc", f"{PUFF}. {FACT}.", published="2026-01-05")
+    finding = dict(id="s1", question=LABEL, text=FACT, source=source, passage=FACT, score_event="x")
+    (run / "agents/business.json").write_text(json.dumps(dict(claims=[], scorecard_findings=[finding])))
+    fix = finding | dict(text=PUFF, passage=PUFF)
+    (run / "agents/repairs").mkdir()
+    saved = dict(asked=["s1"], true_statements=["s1"], claims=[fix], withdrawn=[])
+    (run / "agents/repairs/business.json").write_text(json.dumps(saved))
+    items, sources = verify.collect(run), verify.load_sources(run)
+    verify.code_check(items, sources, run)
+    states = {item["id"]: (item["status"], item["question"], item.get("label_refused", "")) for item in items}
+    assert states == {"business.s1": ("passage ok", LABEL, ""), "business.s1~first": ("dropped", "", LABEL)}
+
+
+def test_the_words_left_on_a_page_do_not_reopen_a_verdict(tmp_path):
+    run = make_run(tmp_path)
+    source = page(run, "abc", f"{PUFF}. {FACT}.")
+    claim, sources = dict(id="c", text=FACT, source=source, passage=FACT), verify.load_sources(run)
+    assert verify._key(claim, sources, "X") == verify._key(claim | {"words_left": 12}, sources, "X")
+
+
 def test_a_filing_of_another_company_never_becomes_research_on_this_one(tmp_path):
     claim = dict(id="s", question=LABEL, source="rival", status="passage ok")
     sources = {"rival": dict(id="rival", kind="sec", form="10-K", rival="RIV", content="x")}
@@ -293,8 +316,13 @@ def test_an_opened_filing_of_the_company_counts_by_its_filing_date(tmp_path, fil
         (run / "sources/sec_dates.json").write_text(json.dumps({"000000000126000009": filed}))
     claim = dict(id="s", question=LABEL, source=source, status="passage ok", passage=FACT, text=FACT)
     company = COMPANY | {"excluded_accessions": excluded}
-    scorecard_evidence.bind_claims([claim], company, verify.load_sources(run), {})
+    sources = verify.load_sources(run)
+    scorecard_evidence.bind_claims([claim], company, sources, {})
     assert (claim["status"], claim["question"]) == (status, label)
+    # Such a filing can end a matter, and what it reports is carried into later reports like any other filing's.
+    if filed:
+        finding = scorecard_evidence._open_finding(claim, sources[source], "delivery", [])
+        assert scorecard_evidence.eligible_filing(finding, company) == (status == "passage ok")
 
 
 def test_the_claim_that_names_a_rival_has_the_first_call_on_a_pages_words(tmp_path, monkeypatch):

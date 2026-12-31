@@ -239,6 +239,8 @@ def test_a_refused_row_label_is_repaired_and_its_supported_cells_are_left_alone(
         (("$14.781 billion", "$6.175 million"), "Revenue by region", "2025"),
         (("$14,781", "$6,175"), "Revenue by region (US dollars in millions)", "2025 (in millions)"),
         (("$14.781 billion", "$6,175"), "Revenue by region (US dollars in millions)", "2025 (in millions)"),
+        (("$14,781", "not disclosed"), "Revenue by region (US dollars in millions)", "2025 (in millions)"),
+        (("$14,781 to $15,000", "$6,175"), "Revenue by region (US dollars in millions)", "2025 (in millions)"),
     ],
 )
 def test_a_heading_in_millions_goes_when_the_amounts_name_their_own_scale(amounts, title, column) -> None:
@@ -253,3 +255,14 @@ def test_a_heading_in_millions_goes_when_the_amounts_name_their_own_scale(amount
     }
     page = report._narrative_table(table)
     assert f"<h3>{title}</h3>" in page and f">{column}</th>" in page
+    # A share beside the amounts names its own unit, but not theirs.
+    shares = {**table, "columns": [*table["columns"], "Share"]}
+    shares["rows"] = [{"cells": [*row["cells"], cell("12%", "w")]} for row in rows]
+    assert f"<h3>{title}</h3>" in report._narrative_table(shares)
+
+
+@pytest.mark.parametrize("note", ["(in millions of US dollars)", "(dollars in millions, except per share)"])
+def test_a_longer_note_on_the_scale_goes_too(note) -> None:
+    rows = [{"cells": [cell("U.S."), cell("$14.781 billion", "w")]}]
+    page = report._narrative_table({"title": f"Revenue {note}", "columns": ["Region", "2025"], "rows": rows})
+    assert "<h3>Revenue</h3>" in page

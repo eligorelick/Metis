@@ -519,17 +519,21 @@ def test_foreign_annual_and_subsequent_current_filings() -> None:
     assert select_filings(filings) == filings[:2]
 
 
-def test_the_dates_of_all_listed_filings_are_saved_with_the_run(tmp_path, monkeypatch) -> None:
-    rows = [("10-K", "0000000001-26-000001", "2026-02-01"), ("8-K", "0000000001-25-000005", "2025-01-14")]
+def test_the_dates_of_the_companys_own_filings_of_three_years_are_saved(tmp_path, monkeypatch) -> None:
+    """The SEC also lists holders' reports and activists' letters there, and some lists reach back ten years."""
+    rows = [("PX14A6G", "0000000009-26-000002", "2026-02-20"), ("10-K", "0000000001-26-000001", "2026-02-01"),
+            ("8-K/A", "0000000001-25-000005", "2025-01-14"), ("SC 13G", "0000000009-25-000001", "2025-01-10"),
+            ("10-K", "0000000001-25-000001", "2025-01-05"), ("10-K", "0000000001-24-000001", "2024-02-01"),
+            ("8-K", "0000000001-23-000009", "2023-12-01")]  # fmt: skip
     columns = dict(zip(("form", "accessionNumber", "filingDate"), map(list, zip(*rows, strict=True)), strict=True))
-    recent = columns | {"reportDate": ["2025-12-31", "2025-01-14"], "primaryDocument": ["a.htm", "b.htm"]}
+    recent = columns | {"reportDate": [""] * len(rows), "primaryDocument": ["a.htm"] * len(rows)}
     monkeypatch.setattr(sec, "edgar_contact", lambda: "test@example.com")
     monkeypatch.setattr(sec, "lookup_cik", lambda *_: 1)
     monkeypatch.setattr(sec.SecClient, "get_json", lambda *_: {"filings": {"recent": recent}})
     monkeypatch.setattr(sec, "_save_filing", lambda *_, **__: None)
     sec.current_filings("EXM", tmp_path, tmp_path, lambda _: None, as_of="2026-03-01")
     saved = json.loads((tmp_path / "sources/sec_dates.json").read_bytes())
-    assert saved == {"000000000126000001": "2026-02-01", "000000000125000005": "2025-01-14"}
+    assert sorted(saved.values()) == ["2024-02-01", "2025-01-05", "2025-01-14", "2026-02-01"]
 
 
 def test_tsm_style_foreign_annual_is_required_and_selects_only_its_filing_family() -> None:

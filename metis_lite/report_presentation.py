@@ -237,18 +237,16 @@ def filing(record: Mapping[str, Any], sources: dict[str, Row]) -> str:
 
 def finding(record: Row, sources: dict[str, Row], ev: dict[str, Row]) -> str:
     """Render a qualitative finding with its filing reference and excerpt."""
-    inputs = record.get("inputs", [])
     key = record.get("fingerprint") or f"{record['id']}:{record['source']}"
-    excerpt = detail(ev, "report:finding:" + key, "Quoted passage", record["passage"], inputs)
+    excerpt = detail(ev, "report:finding:" + key, "Quoted passage", record["passage"], [])
     # The stance label already precedes the finding, so a leading "Adverse:" in its text is dropped.
     reason = re.sub(r"^(?:Adverse|Favorable|Mixed|Strength|Weakness)\s*:\s*", "", record["reason"])
     reason = esc(readable_text(reason[:1].upper() + reason[1:]))
-    kind = "Calculated" if inputs else "AI judgment"
     page = sources.get(record.get("source", ""), {})
     where = link(record["url"], f"{page['host']}, published {record['filed']}") if page.get("kind") == "web" else ""
     also = "".join(finding({**f, "stance": "also reported"}, sources, ev) for f in record.get("developments", []))
     also = f"<ul>{also}</ul>" if also else ""
-    return f"<li>{label(kind)}{esc(record.get('stance', 'context').capitalize())} · {reason} ({where or filing(record, sources)} · {excerpt}){also}</li>"
+    return f"<li>{label('AI judgment')}{esc(record.get('stance', 'context').capitalize())} · {reason} ({where or filing(record, sources)} · {excerpt}){also}</li>"
 
 
 def items(values: list[str], heading: str = "") -> str:

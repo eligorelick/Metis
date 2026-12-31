@@ -20,6 +20,7 @@ SCALE = {"units": 0, "thousands": 3, "millions": 6, "billions": 9}
 NO_VOTES = "Fewer than two votes were available for this amount."
 UNAVAILABLE = "Two independent filing answers were unavailable."
 UNRESOLVED_CAPTION = "The filing includes this claim in another line, so its balance cannot be inferred as zero."
+NOTED_ONLY = "A table in the notes shows an amount under this name, so its balance cannot be inferred as zero."
 NO_QUOTED_ROW = "The amount does not appear on the quoted filing row at the reported scale."
 _INCLUDES = r"(?:included (?:in|within)|within|(?<=financing arrangement )in) (?:the |our )?"
 _ACCRUED = r"(?:accrued (?:expenses|liabilities)|other current liabilities|accounts payable)"
@@ -154,14 +155,17 @@ def balance_zero(request: Row, sections: list[str], tags: Sequence[Amount]) -> R
         caption = _ACCRUED
     elif metric == "long_term_debt":
         caption = r"other (?:non.current|long.term) liabilities"
-    embedded = rf"(?:{term})[^.\n]{{0,100}}? {_INCLUDES}(?:{caption})\b"
+    embedded = (
+        rf"(?:(?:{term})[^.\n]{{0,100}}? {_INCLUDES}|\binclude [^.\n]{{0,60}}?(?:{term}) in (?:the |our )?)"
+        rf"(?:prepaid expenses and )?(?:{caption})\b"
+    )
     gloss = r"debt (?:discounts|issuance costs)\b|no (?:outstanding )?(?:borrowings|debt)\b[^.\n]*"
     disclosure = re.sub(rf"\b(?:{gloss})", "", "\n".join(sections), flags=re.I)
     if not tags and re.search(embedded, disclosure, re.I):
         return Reading(reason=UNRESOLVED_CAPTION)
     noted = {line for text in sections for line in text.splitlines() if _NOTED.match(line)}
     if metric == "short_term_investments" and noted - _zero_rows(request["end"], sections):
-        return Reading(reason=UNRESOLVED_CAPTION)  # only a note still shows them
+        return Reading(reason=NOTED_ONLY)
     results = (_balance_column(metric, table) for table in _columns(request["end"], tuple(sections)))
     return next(filter(None, results), Reading(reason=NO_VOTES))
 
