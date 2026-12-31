@@ -161,7 +161,7 @@
       "formula": "100 x the ${total:g} a share with ex-dates from {first} to {last} / latest close"
     },
     "market_value": {
-      "label": "{label} at the {date} close",
+      "label": "Market value at the {date} close",
       "unit": "usd",
       "formula": "close x {shares}"
     },
@@ -253,7 +253,6 @@
     "unaligned": "Aligned operating profit and sales are unavailable for the fiscal year ended {end}.",
     "finance_arm": "The company has a large finance arm at {end}. This model cannot value its lending and debt apart from the rest.",
     "restricted_shares": "{restriction}. No filed economic common share count for the valuation was established at {anchor}.",
-    "diluted_shares": "Value per share uses filed diluted weighted-average common shares for the period ended {day}.",
     "unchecked_shares": "Shares issued after {opened} could not be fully checked: the filings have no two comparable share counts that cover all the time since then.",
     "omitted_investments": "These values leave out filed long-term investments of at least {held} at {day}{less}, carried at {each} a share before tax. With them the bear, base and bull values would be {cases}. Other holdings, such as convertible notes or warrants, can come on top.",
     "counted_securities": ", after {0} of securities counted with cash",
@@ -400,7 +399,15 @@
       "G04.05": "events since the annual report that no filing reflects",
       "G06.04": "changes of senior executives",
       "G06.09": "who owns the shares, and short interest",
-      "G08.08": "the company's and its rivals' market shares"
+      "G08.08": "the company's and its rivals' market shares",
+      "G07.02": "the size of the company's markets",
+      "G01.drugs.5": "the medicines in development and their next steps",
+      "G02.software.2": "how many customers renew or leave",
+      "G02.consumer.1": "comparable sales",
+      "G03.banks.1": "overdue loans and loan losses",
+      "G03.insurers.1": "the reserves for insurance losses",
+      "G01.reits.2": "the largest tenants and when their leases end",
+      "G07.semis.2": "export controls and trade rules"
     }
   },
   "report_limits": [
@@ -436,6 +443,8 @@
     "other_dollar": "\\b(?:aud?|cad?|hkd?|nzd?|sgd?|twd|ntd?|mxn|clp|cop|ars|brl|c|(?:australi|canadi|mexic)an|hong kong|new zealand|singapore|taiwan)(?: dollars?)? ?\\0|\\0 ?\\(?(?:(?:(?:australi|canadi|mexic)an|hong kong|new zealand|singapore|taiwan) (?:dollar|peso)s?|aud|cad|hkd|nzd|sgd|twd|mxn)\\b",
     "amount": "((?:\\b[A-Z]{1,3}(?=\\$))?[$\\u20ac\\u00a3]\\s?|\\b(?:USD|EUR|GBP|CHF|CNY|RMB|JPY|INR|KRW|DKK|SEK|NOK|CAD|AUD|HKD|TWD|SGD|BRL|MXN|ILS)\\s?(?=\\d))(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?:\\s*(thousand|million|billion|trillion)s?)?\\b|(?<![\\w.$,])(?P<count>\\d{1,3}(?:,\\d{3})+)\\s*thousand\\b",
     "body_number": "(?<![\\w.+-])(?P<dollar>-?\\$)?(?P<number>-?\\d(?:[\\d,]*\\d)?(?:\\.\\d+)?(?:e[+-]?\\d+)?)(?P<unit>%| (?:USD(?:/shares?)?|shares)(?![\\w/])|(?(dollar)(?![.,]?\\d)|(?!)))",
+    "units_note": "(?i)\\s*\\((?:(?:(?:U\\.?S\\.? )?dollars|amounts) )?in (?:thousands|millions|billions)(?: of (?:U\\.?S\\.? )?dollars)?(?:,? except[^()]*)?\\)",
+    "scaled": "illion|thousand|%",
     "quantity": "\\(?[+−-]?(?:[A-Z]{3} )?[$€£¥]?\\d[\\d,.]*(?: ?[%x×kKmMbBtT]| (?:thousand|million|billion|trillion|bps|percentage points|shares))?\\)?"
   },
   "tag_legend": "Tags: Verified, the same amount in a second filing, in a second independent reading or in a matching statement total; Calculated, a total of several filed lines; Estimated, rests on an approximation; Located by AI, found in the filing by an AI reader and checked; AI judgment, an assessment by the AI model that no filing states. Untagged figures are as filed or worked out from filed figures.",
@@ -450,6 +459,7 @@
   },
   "rival_left_out": {
     "claim": "the claim naming this rival did not pass the checks",
+    "words": "Métis quotes at most 40 words from one web page, and the page naming this rival had too few left",
     "limit": "over the limit of eight companies",
     "ticker": "the ticker given belongs to the company in brackets, which may be the rival's owner, so that company's figures are not shown as the rival's own",
     "filing": "no annual report from the last fifteen months was found at the SEC",

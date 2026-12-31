@@ -506,12 +506,24 @@ def test_row_labels_and_empty_cells() -> None:
     assert writer.style_amounts("exposure of \u20ac3,430 million") == "exposure of \u20ac3.43 billion"
 
 
-def test_units_stated_once_above_the_notes_reach_a_table_far_below() -> None:
-    head = ["Notes to the financial statements", "(amounts in millions, except share and per share data)"]
+@pytest.mark.parametrize(
+    "units",
+    [
+        "(amounts in millions, except share and per share data)",
+        "(Tables present dollars in millions, except per-share data, and numbers may not add due to rounding)",
+        "(Dollars in millions, except per share data; numbers may not add due to rounding)",
+        "(Dollars and shares in millions)",
+        "($ in millions)",
+        "$ in millions",
+    ],
+)
+def test_units_stated_once_above_the_notes_reach_a_table_far_below(units: str) -> None:
+    """Eli Lilly's 62,135 of rebates was refused because the second of these wordings was not known."""
+    head = ["Notes to the financial statements", units]
     table = ["Revenue by segment", "Segment | 2026 | 2025", "Widgets | 410 | 380"]
     text = chr(10).join([*head, *["A sentence of the notes."] * 300, *table])
     near = verify.context_for("Widgets | 410 | 380", text)
-    assert "(amounts in millions, except share and per share data)" in near
+    assert units in near
     mixed = chr(10).join(["(in thousands)", *head, *["A sentence of the notes."] * 300, *table])
     assert "units line" not in verify.context_for("Widgets | 410 | 380", mixed)  # two scales above: not guessed
     assert not verify.UNITS["alone"].fullmatch("Revenue in millions rose because of higher volume in the year.")

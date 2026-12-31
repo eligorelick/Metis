@@ -233,13 +233,17 @@ LABEL = "scorecard.delivery.adverse"
 def test_a_refused_label_goes_back_once_and_the_true_statement_is_never_lost(
     tmp_path, monkeypatch, answer, verdict, text, label
 ):
-    """A payment to an insider left the grades because one refused label had no second try."""
+    """A payment to an insider left the grades because one refused label had no second try.
+
+    An answer from another passage once replaced the news that CVS would cover Eli Lilly's drug again.
+    """
     run, asked = make_run(tmp_path), []
     source = page(run, "abc", f"{PUFF}. {FACT}.", published="2026-01-05")
     finding = dict(id="s1", question=LABEL, text=FACT, source=source, passage=FACT, score_event="x")
     path = run / "agents/business.json"
     path.write_text(json.dumps(dict(claims=[], scorecard_findings=[finding])))
-    fix = dict(id="s1", question=LABEL, text=PUFF, source=source, passage=PUFF, context="")
+    part = " ".join(PUFF.split()[:9])  # both passages fit the page's allowance
+    fix = dict(id="s1", question=LABEL, text=PUFF, source=source, passage=part, context="")
     fix |= dict(passage="Words that the page does not have") if answer == "lost" else {}
     output = dict(claims=[], withdrawn=["s1"]) if answer == "withdrawn" else dict(claims=[fix], withdrawn=[])
 
@@ -249,15 +253,44 @@ def test_a_refused_label_goes_back_once_and_the_true_statement_is_never_lost(
             asked.append(k["prompt"])
             return agents.RunResult(name, "m", True, 1.0, 0.1, output=output, tokens={"output_tokens": 5})
         said = verdict if f"Statement: {PUFF}" in k["prompt"] else "statement only"
-        rows = dict(verdicts=[dict(id="business.s1", verdict=said, reason="It never names the insider.")])
+        ids = [line[1:-1] for line in k["prompt"].splitlines() if line.startswith("[") and line.endswith("]")]
+        rows = dict(verdicts=[dict(id=name, verdict="supported" if name.endswith("~first") else said,
+                                   reason="It never names the insider.") for name in ids])  # fmt: skip
         return agents.RunResult(name, "m", True, 1.0, 0.1, output=rows, tokens={"output_tokens": 5})
 
     monkeypatch.setattr(agents, "run_stage", stage)
     for _ in range(2):  # a second pass over the saved answers changes nothing and asks nothing
-        (item,) = pipeline._check_research(run, COMPANY, {}, lambda _: None, None)
-        assert (item["status"], item["text"], item["question"]) == ("kept", text, label)
+        items = pipeline._check_research(run, COMPANY, {}, lambda _: None, None)
+        assert {item["status"] for item in items} == {"kept"}
+        assert {item["text"]: item["question"] for item in items} == {FACT: "", text: label}
+        assert len({item["id"] for item in items}) == len(items) == (2 if text == PUFF else 1)
     (prompt,) = asked
     assert LABEL in prompt and "It never names the insider." in prompt
+
+
+def test_the_repaired_finding_goes_before_its_first_statement(tmp_path):
+    """An accepted grade finding of the Eli Lilly run lost its words to the statement that it had replaced."""
+    run = make_run(tmp_path)
+    source = page(run, "abc", f"{PUFF}. {FACT}.", published="2026-01-05")
+    finding = dict(id="s1", question=LABEL, text=FACT, source=source, passage=FACT, score_event="x")
+    (run / "agents/business.json").write_text(json.dumps(dict(claims=[], scorecard_findings=[finding])))
+    fix = finding | dict(text=PUFF, passage=PUFF)
+    (run / "agents/repairs").mkdir()
+    saved = dict(asked=["s1"], true_statements=["s1"], claims=[fix], withdrawn=[])
+    (run / "agents/repairs/business.json").write_text(json.dumps(saved))
+    research(run, "leadership", ("c1", FACT, source, FACT))
+    items, sources = verify.collect(run), verify.load_sources(run)
+    assert [item["id"] for item in items] == ["business.s1", "business.s1~first", "leadership.c1"]
+    verify.code_check(items[:2], sources, run)
+    states = {item["id"]: (item["status"], item["question"], item.get("label_refused", "")) for item in items[:2]}
+    assert states == {"business.s1": ("passage ok", LABEL, ""), "business.s1~first": ("dropped", "", LABEL)}
+
+
+def test_the_words_left_on_a_page_do_not_reopen_a_verdict(tmp_path):
+    run = make_run(tmp_path)
+    source = page(run, "abc", f"{PUFF}. {FACT}.")
+    claim, sources = dict(id="c", text=FACT, source=source, passage=FACT), verify.load_sources(run)
+    assert verify._key(claim, sources, "X") == verify._key(claim | {"words_left": 12}, sources, "X")
 
 
 def test_a_filing_of_another_company_never_becomes_research_on_this_one(tmp_path):
@@ -265,6 +298,45 @@ def test_a_filing_of_another_company_never_becomes_research_on_this_one(tmp_path
     sources = {"rival": dict(id="rival", kind="sec", form="10-K", rival="RIV", content="x")}
     scorecard_evidence.bind_claims([claim], COMPANY, sources, {})
     assert claim["status"] == "dropped" and claim["reason"] == scorecard_evidence.INELIGIBLE
+
+
+@pytest.mark.parametrize(
+    ("filed", "excluded", "status", "label"),
+    [
+        ("2026-01-05", (), "passage ok", LABEL),
+        ("", (), "passage ok", ""),
+        ("2999-01-05", (), "dropped", LABEL),
+        ("2026-01-05", ("0000000001-26-000009",), "dropped", LABEL),
+    ],
+)
+def test_an_opened_filing_of_the_company_counts_by_its_filing_date(tmp_path, filed, excluded, status, label):
+    """The 8-K in which Eli Lilly said that it missed its own forecast had no date, so the finding was dropped."""
+    run = make_run(tmp_path)
+    folder = f"https://www.sec.gov/Archives/edgar/data/{COMPANY['cik']}/000000000126000009"
+    source = page(run, "abc", FACT, kind="sec", url=f"{folder}/ex99.htm")
+    if filed:
+        (run / "sources/sec_dates.json").write_text(json.dumps({"000000000126000009": filed}))
+    claim = dict(id="s", question=LABEL, source=source, status="passage ok", passage=FACT, text=FACT)
+    company = COMPANY | {"excluded_accessions": excluded}
+    sources = verify.load_sources(run)
+    scorecard_evidence.bind_claims([claim], company, sources, {})
+    assert (claim["status"], claim["question"]) == (status, label)
+    # Such a filing can end a matter, and what it reports is carried into later reports like any other filing's.
+    if filed:
+        finding = scorecard_evidence._open_finding(claim, sources[source], "delivery", [])
+        assert scorecard_evidence.eligible_filing(finding, company) == (status == "passage ok")
+
+
+def test_the_claim_that_names_a_rival_has_the_first_call_on_a_pages_words(tmp_path, monkeypatch):
+    """Novo Nordisk left the table of Eli Lilly's rivals because a remark about forecasts came first."""
+    run = make_run(tmp_path)
+    source = page(run, "abc", f"{PUFF}. {FACT}.")
+    research(run, "business", ("c1", PUFF, source, PUFF))
+    research(run, "peers", ("R1", FACT, source, FACT))
+    (run / "rivals.json").write_text(json.dumps([{"name": "Rival", "named": [{"claim": "peers.R1"}]}]))
+    items, _ = check_research(run, monkeypatch)
+    assert items["peers.R1"]["status"] == "kept"
+    assert items["business.c1"]["reason"] == verify.OVER_LIMIT
 
 
 def test_a_verdict_that_came_in_the_second_pass_is_final(tmp_path, monkeypatch):

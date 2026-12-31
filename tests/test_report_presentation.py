@@ -446,10 +446,11 @@ def test_scenarios_point_to_valuation_card_when_reasons_match() -> None:
 
 
 def test_a_finding_carried_from_an_earlier_report_is_listed_once():
+    """The first one counts: Eli Lilly's 2025 earnings, quoted from the same line, stood beside its plan for sales."""
     current = {"fingerprint": "a", "passage": "The Commission fined the Company 500 million and issued\nan order."}
     carried = {"fingerprint": "b", "passage": "The Commission fined the Company 500 million and issued an order."}
     other = {"fingerprint": "c", "passage": "The District Court found the Company in violation of the injunction."}
-    assert report_presentation._distinct([current, carried, other]) == [carried, other]
+    assert report_presentation._distinct([current, carried, other]) == [current, other]
     opposite = {**carried, "stance": "adverse"}  # the same words read the other way are a second reading, so both show
     assert report_presentation._distinct([current, opposite]) == [current, opposite]
 

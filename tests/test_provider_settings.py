@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from metis_lite import agents, provider_auth, run_settings
+from metis_lite import agents, claude_transport, provider_auth, run_settings, verify
 from metis_lite.claude_transport import models as claude_models
 
 
@@ -106,7 +106,7 @@ def stage(run, stage="writing"):
 
 
 def test_claude_only_actual_research_writer_and_checker(fake_clis, tmp_path, monkeypatch):
-    from metis_lite import research, verify, writer
+    from metis_lite import research, writer
 
     monkeypatch.setenv(provider_auth.OAUTH_TOKEN, "synthetic-only-oauth-token")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic-anthropic")
@@ -149,9 +149,24 @@ def test_claude_only_actual_research_writer_and_checker(fake_clis, tmp_path, mon
         assert "synthetic-only-oauth-token" not in log.read_text(encoding="utf-8")
 
 
-def test_unknown_tokens_observed_cost_and_supported_verdict(fake_clis, tmp_path, monkeypatch):
-    from metis_lite import verify
+def test_a_long_check_is_not_cut_off_after_its_answer(fake_clis, tmp_path):
+    """Eight checks in seven live reports passed a $0.50 stop, and their finished answers were thrown away."""
+    snapshot(tmp_path, run_settings.defaults(), {"claude": "claude-subscription"})
+    verify.judge(tmp_path / "check", [{"key": "k", "id": "c1", "block": "fixture"}], "rules", "header", {}, None)
+    [launch] = [row["args"] for row in trace_rows(fake_clis) if "--print" in row["args"]]
+    assert float(launch[launch.index("--max-budget-usd") + 1]) >= 2 * 0.96  # the largest of them cost $0.96
+    ended = {
+        "type": "result",
+        "subtype": "error_max_budget_usd",
+        "is_error": True,
+        "errors": ["Reached maximum budget"],
+    }
+    stream = claude_transport.Stream(events=[ended], code=1)
+    result = agents._report_result(agents.RunResult("sentences", "m", False, 1.0, None), stream)
+    assert not result.ok and result.error == "Reached maximum budget"
 
+
+def test_unknown_tokens_observed_cost_and_supported_verdict(fake_clis, tmp_path, monkeypatch):
     snapshot(tmp_path, run_settings.defaults(), {"claude": "claude-subscription"})
     monkeypatch.setenv("METIS_FAKE_NO_METER", "claude")
     usage, cache = [], {}

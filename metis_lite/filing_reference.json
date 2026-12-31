@@ -150,6 +150,7 @@
     "20-F depositary": "depositary|\\bADSs?\\b",
     "registered": "(?s)pursuant to Section\\s*12\\(b\\)(.*?Section\\s*12\\(g\\)(?:.{0,9000}?not for trading.{0,300})?)"
   },
+  "own_forms": ["10-K", "10-K405", "10-KT", "10-Q", "10-QT", "8-K", "20-F", "40-F", "6-K", "DEF 14A", "DEFA14A", "DEFM14A", "DEFR14A", "ARS", "NT 10-K", "NT 10-Q", "S-1"],
   "form_titles": {
     "10-K": "Annual report (10-K)",
     "10-Q": "Quarterly report (10-Q)",
@@ -330,8 +331,8 @@
   "units_wording": {
     "any": "in (millions|thousands|billions)",
     "section": "[^.;:]{0,80}\\b(all|unless otherwise)\\b[^.;:]{0,60}\\b(are|expressed|presented|stated|shown|reported)\\b[^.;]{0,40}\\bin (thousands|millions|billions)[^.;]{0,40}",
-    "alone": "\\(?\\s*(?:(?:all\\s+)?(?:dollar\\s+)?amounts?|dollars|tabular amounts|u\\.s\\. dollars)?\\s*(?:are\\s+)?in\\s+(thousands|millions|billions)\\b[^.;:|]{0,120}\\)?\\.?",
-    "heading": "\\(\\s*(?:(?:all\\s+)?(?:dollar\\s+)?amounts?|dollars|tabular amounts)\\s+(?:are\\s+)?in\\s+(thousands|millions|billions)\\b[^.;:|()]{0,120}\\)$",
+    "alone": "\\(?\\s*(?:(?:all\\s+)?(?:dollar\\s+)?amounts?|(?:tables present )?dollars(?: and shares)?|tabular amounts|\\$|u\\.s\\. dollars)?\\s*(?:are\\s+)?in\\s+(thousands|millions|billions)\\b[^.:|]{0,120}\\)?\\.?",
+    "heading": "\\(\\s*(?:(?:all\\s+)?(?:dollar\\s+)?amounts?|(?:tables present )?dollars(?: and shares)?|tabular amounts|\\$)\\s+(?:are\\s+)?in\\s+(thousands|millions|billions)\\b[^.:|()]{0,120}\\)$",
     "bare_dollars": "\\$\\s?\\d[\\d,]*(?:\\.\\d+)?(?![\\d,.]*\\d)(?!\\s*(?:thousand|million|billion|trillion|per\\b|a share|each))"
   },
   "form_facts": {

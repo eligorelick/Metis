@@ -150,6 +150,25 @@ def test_the_repair_request_gives_the_true_reason(tmp_path, monkeypatch, line, t
     assert told in asked[0]
 
 
+def test_the_repair_request_says_how_many_words_the_page_has_left(tmp_path, monkeypatch):
+    """Eli Lilly's market size was one word too long for its page, and the agent was not told so."""
+    run = make_run(tmp_path)
+    items = verify.collect(run)
+    verify.code_check(items, verify.load_sources(run), run)
+    [long] = [it for it in items if it.get("reason") == verify.OVER_LIMIT]
+    asked = []
+
+    def stage(run_dir, stage_, name, **k):
+        """Record the repair request."""
+        asked.append(k["prompt"])
+        return agents.RunResult(name, "m", True, 1.0, 0.1, output=dict(claims=[], withdrawn=[]))
+
+    monkeypatch.setattr(agents, "run_stage", stage)
+    monkeypatch.setattr(agents, "require_meter", lambda *_: None)
+    assert research.repair(run, COMPANY, "business", [long])
+    assert "words this page has left: 25\n" in asked[0]  # the first quotation used 15 of 40
+
+
 def test_the_log_counts_the_refused_lines(tmp_path, monkeypatch):
     _, _, run = checked(tmp_path, FAR)
     log = []

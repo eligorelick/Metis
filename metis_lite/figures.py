@@ -367,24 +367,11 @@ def debt_total(figs: list[Row]) -> BridgeTotal | None:
         return _result([statement], end)
     if not (rows := reconciled_groups(at)):
         return None
-    total, current, short = (rows.get(k) for k in ("long_term_debt_total", "current_borrowings", "short_borrowings"))
-    short = short or rows.get("line_of_credit")
-    noncurrent, maturity = (rows.get(k) for k in ("long_term_debt", "current_debt"))
+    short = rows.get("short_borrowings") or rows.get("line_of_credit")
     parts = _reconcile(rows, "long_term_debt_total", "long_term_debt", "current_debt")
-    if total and not parts:
+    if not parts or "current_borrowings" in rows:  # that tag can overlap the current maturities and the short-term debt
         return None
-    if not current:
-        return _result([*parts, *([short] if short else [])], end) if parts else None
-    if any(r and r["value"] > current["value"] and not _agrees([r], [current]) for r in (maturity, short)):
-        return None
-    if maturity and short and not _agrees([current], [maturity, short]):
-        return None
-    if noncurrent:
-        combined = [noncurrent, current]
-        if total and (short or not maturity) and not _agrees(combined, [total, *([short] if short else [])]):
-            return None
-        return _result(combined, end)
-    return None  # the current and noncurrent parts do not meet in one total
+    return _result([*parts, *([short] if short else [])], end)
 
 
 def with_treasury_treatment(rows: list[Row], sources: Row, company: Row) -> list[Row]:

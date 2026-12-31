@@ -10,12 +10,12 @@ from datetime import date
 from pathlib import Path
 from typing import Any, cast
 
-from .figures import METRICS, Row, excluded_accessions
+from .figures import Row, excluded_accessions
 from .figures import cik as normalize_cik
-from .filing_types import archive_cik
+from .filing_types import archive_accession, archive_cik
 from .reference_data import REPORT_LABELS, SCORECARD_RUBRIC
 from .scorecard_types import QualitativeSlot
-from .text import WRAP, normalize, normalized_source, parse_number, passage_found
+from .text import WRAP, normalize, parse_number, passage_found
 
 _FACTORS = json.loads(Path(__file__).with_name("qualitative_factors.json").read_bytes())
 SLOTS = {key: row["family"] for key, row in _FACTORS.items()}
@@ -100,8 +100,8 @@ def _cutoff(company: Row) -> str:
     return min(company["as_of"], company.get("cutoff") or company["as_of"])[:10]
 
 
-def own_sources(company: Row, sources: Row, *, annual: bool = False) -> Row:
-    """Select company filings dated within the scorecard cutoff."""
+def own_sources(company: Row, sources: Row, *, annual: bool = False, opened: bool = False) -> Row:
+    """Select company filings dated within the scorecard cutoff, with those that an agent opened if asked."""
     cik = normalize_cik(company.get("cik"))
     return {
         sid: s
@@ -112,8 +112,8 @@ def own_sources(company: Row, sources: Row, *, annual: bool = False) -> Row:
         and cik
         and archive_cik(s.get("url", "")) == cik
         and (not annual or (s.get("period") and s.get("form") == company.get("annual_form", "10-K")))
-        and s.get("accession")
-        and s["accession"].replace("-", "") not in excluded_accessions(company)
+        and (accession := s.get("accession") or opened and archive_accession(s["url"]))
+        and accession.replace("-", "") not in excluded_accessions(company)
         and "" < s.get("filed", "") <= _cutoff(company)
     }
 
@@ -148,7 +148,7 @@ def statement_sections(text: str, heading: str, total: str) -> Iterator[tuple[Li
 
 
 def evidence_sources(company: Row, sources: Row) -> Row:
-    """Add web pages that name their publisher and carry a publication date within the cutoff to own filings."""
+    """Add filings that an agent opened, and web pages with a publisher and a date within the cutoff, to own filings."""
     web = {}
     for sid, s in sources.items():
         try:
@@ -157,7 +157,7 @@ def evidence_sources(company: Row, sources: Row) -> Row:
             continue
         if s.get("kind") == "web" and s.get("host") and day == s["published"] <= _cutoff(company):
             web[sid] = s
-    return own_sources(company, sources) | web
+    return own_sources(company, sources, opened=True) | web
 
 
 def latest_fiscal_year(company: Row, sources: Row, figures: list[Row]) -> str:
@@ -315,7 +315,9 @@ def bind_claims(items: list[Row], company: Row, sources: Row, history: Row) -> N
         sid = claim.get("source")
         waiting = "quotation limit" in claim.get("reason", "")  # the checker can still free words for it
         if sid not in eligible and (waiting or claim.get("status") == "passage ok"):
-            if (page := sources.get(sid or "", {})).get("kind") == "web" and not page.get("published"):
+            page = sources.get(sid or "", {})
+            own = archive_cik(page.get("url", "")) == normalize_cik(company.get("cik"))
+            if (own or page.get("kind") == "web") and not (page.get("published") or page.get("filed")):
                 refuse_label(claim, INELIGIBLE)  # an undated page can hold a true statement, but supports no grade
             else:
                 claim.update(status="dropped", reason=INELIGIBLE)
@@ -380,8 +382,9 @@ def _checked_source(claim: Row, filed: Row) -> Row | None:
 
 def _filed_finding(claim: Row, source: Row) -> Row:
     record = {key: claim[key] for key in ("id", "source", "passage")}
+    accession = source.get("accession") or (archive_accession(source["url"]) if source.get("filed") else "")
     filed = source.get("filed") or source["published"]
-    return dict(record, accession=source.get("accession", ""), filed=filed, reason=claim["text"])
+    return dict(record, accession=accession, filed=filed, reason=claim["text"])
 
 
 def _open_finding(claim: Row, source: Row, slot: str, sightings: list[Any]) -> Row:
@@ -390,59 +393,6 @@ def _open_finding(claim: Row, source: Row, slot: str, sightings: list[Any]) -> R
     passage, reason = finding["passage"].strip(), finding["reason"].strip()
     identity = claim["score_candidate"] if sightings else _hash(slot, normalize(passage))
     return {**finding, "passage": passage, "reason": reason, "url": source["url"], "resolution_id": identity}
-
-
-DELIVERY_MEASURES = {label: key for key, title in METRICS.items() for label in (title.lower(), key.replace("_", " "))}
-DELIVERY_MEASURES["capex"] = "capital_expenditures"
-MEASURE = "(?P<metric>" + "|".join(map(re.escape, sorted(DELIVERY_MEASURES, key=len, reverse=True))) + ")"
-PLAN, OUTCOME, ANNUAL_AMOUNT = (
-    re.compile(SCORECARD_RUBRIC["delivery_patterns"][name].replace("{measure}", MEASURE), re.I)
-    for name in ("plan", "outcome", "annual_amount")
-)
-FILED_SCALE = re.compile(r"\(amounts in (thousands|millions|billions)\b", re.I)
-
-
-def _paired_delivery(reviewed: list[Row], filed: Row) -> Iterator[Row]:
-    """Compare a checked annual target and actual independently of claim tags."""
-    plans: dict[tuple[str, str, str], dict[Any, Any]] = {}
-    outcomes: dict[tuple[str, str, str], dict[Any, Any]] = {}
-    for claim in sorted(reviewed, key=lambda row: row["id"]):
-        source = filed[claim["source"]]
-        if source.get("form") != "10-K" or claim.get("label_refused"):  # the checker saw it and refused it as a result
-            continue
-        passage = " ".join(claim["passage"].split())
-        above = normalized_source(source["content"]).partition(normalize(passage))[0]
-        scales = set(FILED_SCALE.findall(above))
-        if len(scales) != 1:
-            continue
-        statement = claim.get("text", "").lower()
-        amounts = {parse_number(n) for n in re.findall(r"(?:\$|[–—-]\s*\$?)\s*([\d,.]+)", statement)}
-        named = {DELIVERY_MEASURES[m["metric"]] for m in re.finditer(rf"\b{MEASURE}\b", statement)}
-        for pattern, records in ((PLAN, plans), (OUTCOME, outcomes), (ANNUAL_AMOUNT, outcomes)):
-            for match in pattern.finditer(passage):
-                year, metric = match["year"], DELIVERY_MEASURES[match["metric"].lower()]
-                bounds = (match["low"], match["high"] or match["low"]) if pattern is PLAN else (match["low"],)
-                values = tuple(map(parse_number, bounds))
-                if metric in named and re.search(rf"\b(?:fy\s*)?{year}\b", statement) and set(values) <= amounts:
-                    receipts = records.setdefault((year, next(iter(scales)), metric), {})
-                    prior = receipts.setdefault(values, (claim, source))
-                    pick = min if pattern is PLAN else max
-                    receipts[values] = pick(prior, (claim, source), key=lambda pair: pair[1]["filed"])
-    for (year, scale, metric), targets in plans.items():
-        results = outcomes.get((year, scale, metric), {})
-        if len(targets) != 1 or len(results) != 1:
-            continue
-        (((low, high), (plan_claim, plan_filing)),) = targets.items()
-        (((value,), (outcome, outcome_filing)),) = results.items()
-        if None in (low, high, value) or not low <= value <= high or plan_filing["filed"] >= outcome_filing["filed"]:
-            continue
-        yield {
-            **outcome,
-            "question": "scorecard.delivery.favorable",
-            "score_event": plan_claim.get("score_event") or _hash(" ".join(plan_claim["passage"].lower().split())),
-            "text": f"FY{year} {METRICS[metric].lower()} of ${value:,.15g} {scale[:-1]} was within the filed ${low:,.15g}–${high:,.15g} {scale[:-1]} plan.",
-            "scorecard_binding": {"pair": [plan_claim["id"], outcome["id"]]},
-        }
 
 
 def _classify_claims(
@@ -463,8 +413,7 @@ def _classify_claims(
                 assigned.setdefault(event, slot)
     candidates: dict[str, list[Row]] = {slot: [] for slot in SLOTS}
     passages: dict[str, str] = {}
-    reviewed = [c for c in claims if _checked_source(c, filed)]
-    found = [*reviewed, *_paired_delivery(reviewed, filed)]
+    found = [c for c in claims if _checked_source(c, filed)]
     for claim in sorted(found, key=lambda c: (not c.get("question", "").endswith("adverse"), c["id"])):  # adverse first
         match = QUESTION.fullmatch(claim.get("question", ""))
         if not match or match[1] not in SLOTS:
@@ -492,18 +441,17 @@ def _classify_claims(
             event = passages.setdefault(passage_id, event)
             if SLOTS[slot] == "moat" and source["kind"] == "web":  # one page is one finding per area and direction
                 event = passages.setdefault(_hash(slot, stance, source["url"]), event)
-        verified, target = eligible_filing(source, company), binding.get("target")
+        finding = _open_finding(claim, source, slot, sightings)
+        verified, target = eligible_filing(finding, company), binding.get("target")
         official = source.get("host", "").endswith(".gov") and not archive_cik(source["url"])
         ended = target if verified or official else None
         candidates[slot].append(
             {
-                **_open_finding(claim, source, slot, sightings),
+                **finding,
                 "stance": stance,
                 "event": event,
                 "candidate": target["resolution_id"] if target else candidate_id,
-                "fingerprint": _hash(
-                    source.get("accession") or source["url"], passage, reason, stance, event, *binding.get("pair", [])
-                ),
+                "fingerprint": _hash(source.get("accession") or source["url"], passage, reason, stance, event),
                 "source_sha256": _hash(source["content"]),
                 "checker": claim.get("checker"),
                 "check_reason": claim.get("check_reason"),
@@ -513,7 +461,6 @@ def _classify_claims(
                 **({"official": True} if official and target else {}),
                 **{key: binding[key] for key in ("also", "through") if binding.get(key)},
                 **({"reported_end": target} if target and not ended else {}),
-                **({"inputs": binding["pair"]} if binding.get("pair") else {}),
             }
         )
     return candidates
@@ -560,9 +507,7 @@ def _assess_slot(
         findings = {
             k: f
             for k, f in findings.items()
-            if f["stance"] == "adverse"
-            or f.get("inputs")
-            or any(p["event"] == f["event"] and p["filed"] < f["filed"] for p in candidates)
+            if f["stance"] == "adverse" or any(p["event"] == f["event"] and p["filed"] < f["filed"] for p in candidates)
         }
     current = [f for k, f in findings.items() if k not in resolved]
     incomplete = ""

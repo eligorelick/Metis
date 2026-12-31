@@ -604,6 +604,11 @@ def current_filings(
     window = filing_window(client, subs, as_of, 3)
     filings = select_filings(window, as_of or dt.date.today().isoformat())
     (run_dir / "sources" / "sec").mkdir(parents=True, exist_ok=True)
+    history = history_filings(window)
+    annuals = [f.filed for f in (*filings, *history) if f.form in (*FORM_10K, "20-F", "40-F")]
+    since = min(annuals) if len(annuals) > 2 else ""  # a newly listed company has filed for less time
+    own = (f for f in window if f.filed >= since and f.form.removesuffix("/A") in FILING_REFERENCE["own_forms"])
+    write(run_dir / "sources" / "sec_dates.json", {f.accession.replace("-", ""): f.filed for f in own})
     index: list[FilingSource] = []
     for f in filings:
         _save_filing(client, f, cik, run_dir, index)
@@ -618,4 +623,4 @@ def current_filings(
     }  # fmt: skip
     _write_index(run_dir, index)
     log(f"Saved {len(index)} filing texts ({client.requests} SEC requests).")
-    return company, history_filings(window)
+    return company, history

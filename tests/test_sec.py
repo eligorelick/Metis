@@ -519,6 +519,26 @@ def test_foreign_annual_and_subsequent_current_filings() -> None:
     assert select_filings(filings) == filings[:2]
 
 
+@pytest.mark.parametrize("newly_listed", [False, True])
+def test_the_dates_of_the_companys_own_filings_of_three_years_are_saved(tmp_path, monkeypatch, newly_listed) -> None:
+    """The SEC also lists holders' reports and activists' letters there, and some lists reach back ten years."""
+    rows = [("PX14A6G", "0000000009-26-000002", "2026-02-20"), ("10-K", "0000000001-26-000001", "2026-02-01"),
+            ("8-K/A", "0000000001-25-000005", "2025-01-14"), ("SC 13G", "0000000009-25-000001", "2025-01-10"),
+            ("10-K", "0000000001-25-000001", "2025-01-05"), ("10-K", "0000000001-24-000001", "2024-02-01"),
+            ("NT 10-Q", "0000000001-23-000009", "2023-12-01")]  # fmt: skip
+    rows = [row for row in rows if not newly_listed or row[2] != "2024-02-01"]
+    columns = dict(zip(("form", "accessionNumber", "filingDate"), map(list, zip(*rows, strict=True)), strict=True))
+    recent = columns | {"reportDate": [""] * len(rows), "primaryDocument": ["a.htm"] * len(rows)}
+    monkeypatch.setattr(sec, "edgar_contact", lambda: "test@example.com")
+    monkeypatch.setattr(sec, "lookup_cik", lambda *_: 1)
+    monkeypatch.setattr(sec.SecClient, "get_json", lambda *_: {"filings": {"recent": recent}})
+    monkeypatch.setattr(sec, "_save_filing", lambda *_, **__: None)
+    sec.current_filings("EXM", tmp_path, tmp_path, lambda _: None, as_of="2026-03-01")
+    saved = json.loads((tmp_path / "sources/sec_dates.json").read_bytes())
+    first = "2023-12-01" if newly_listed else "2024-02-01"  # with two annual reports, nothing is too old
+    assert sorted(saved.values()) == [first, "2025-01-05", "2025-01-14", "2026-02-01"]
+
+
 def test_tsm_style_foreign_annual_is_required_and_selects_only_its_filing_family() -> None:
     annual, release, missing = (
         Filing(form, f"0001046179-26-00000{i}", filed, filed, f"tsm-{form.lower()}.htm", "")

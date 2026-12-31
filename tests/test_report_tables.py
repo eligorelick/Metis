@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from metis_lite import narrative_checks, verify, writer, writer_review
+from metis_lite import narrative_checks, report, verify, writer, writer_review
 
 SUPPORTED = {"verdict": "supported"}
 
@@ -231,3 +231,55 @@ def test_a_refused_row_label_is_repaired_and_its_supported_cells_are_left_alone(
     clean, _ = writer.check_report(review["repaired_draft"], writer.evidence([claim], [], source), review=review)
     (row,) = tables(clean)[0]["rows"]
     assert [c["text"] for c in row["cells"]] == ["Notes maturity", "May 20, 2027", "$812 million"]
+
+
+@pytest.mark.parametrize(
+    ("amounts", "title", "column"),
+    [
+        (("$14.781 billion", "$6.175 million"), "Revenue by region", "2025"),
+        (("$14,781", "$6,175"), "Revenue by region (US dollars in millions)", "2025 (in millions)"),
+        (("$14.781 billion", "$6,175"), "Revenue by region (US dollars in millions)", "2025 (in millions)"),
+        (("$14,781", "not disclosed"), "Revenue by region (US dollars in millions)", "2025 (in millions)"),
+        (("$14,781 to $15,000", "$6,175"), "Revenue by region (US dollars in millions)", "2025 (in millions)"),
+    ],
+)
+def test_a_heading_in_millions_goes_when_the_amounts_name_their_own_scale(amounts, title, column) -> None:
+    """Eli Lilly's sales by region stood under "in millions" as $14.781 billion."""
+    rows = [
+        {"cells": [cell(region), cell(amount, "w")]} for region, amount in zip(("U.S.", "Europe"), amounts, strict=True)
+    ]
+    table = {
+        "title": "Revenue by region (US dollars in millions)",
+        "columns": ["Region", "2025 (in millions)"],
+        "rows": rows,
+    }
+    page = report._narrative_table(table)
+    assert f"<h3>{title}</h3>" in page and f">{column}</th>" in page
+    # A share beside the amounts names its own unit, but not theirs.
+    shares = {**table, "columns": [*table["columns"], "Share"]}
+    shares["rows"] = [{"cells": [*row["cells"], cell("12%", "w")]} for row in rows]
+    assert f"<h3>{title}</h3>" in report._narrative_table(shares)
+
+
+@pytest.mark.parametrize("note", ["(in millions, as of June 30, 2026)", "(in millions, constant currency)"])
+def test_a_note_that_says_more_than_the_scale_stays(note) -> None:
+    rows = [{"cells": [cell("Debt"), cell("$14.781 billion", "w")]}]
+    page = report._narrative_table({"title": f"Debt {note}", "columns": ["Line", f"Amount {note}"], "rows": rows})
+    assert page.count(note) == 2
+
+
+def test_the_first_column_follows_the_amounts_beside_it() -> None:
+    def table(name: str, amount: str) -> str:
+        rows = [{"cells": [cell(name), cell(amount, "w")]}]
+        return report._narrative_table({"title": "Sales (in millions)", "columns": ["(in millions)", "2025"], "rows": rows})  # fmt: skip
+
+    assert "in millions" not in table("U.S.", "$14.781 billion")
+    assert table("U.S.", "$14,781").count("(in millions)") == 2
+    assert table("$14,781", "12%").count("(in millions)") == 2  # the only sign of what the first amount means
+
+
+@pytest.mark.parametrize("note", ["(in millions of US dollars)", "(dollars in millions, except per share)"])
+def test_a_longer_note_on_the_scale_goes_too(note) -> None:
+    rows = [{"cells": [cell("U.S."), cell("$14.781 billion", "w")]}]
+    page = report._narrative_table({"title": f"Revenue {note}", "columns": ["Region", "2025"], "rows": rows})
+    assert "<h3>Revenue</h3>" in page

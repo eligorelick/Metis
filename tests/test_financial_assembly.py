@@ -192,7 +192,7 @@ def test_a_complete_multiclass_count_requires_filed_eps(ticker):
     assert shares is None
 
 
-def test_valuation_prefers_filed_cover_classes_and_falls_back_to_diluted_shares():
+def test_valuation_counts_filed_cover_classes_and_never_an_average_of_diluted_shares():
     day = "2026-10-03"
     a, b = _class_row("A", 98), _class_row("B", 2)
     for row in (a, b):
@@ -222,8 +222,7 @@ def test_valuation_prefers_filed_cover_classes_and_falls_back_to_diluted_shares(
     ]
     assert input_confidence.valuation_share_counts([a, b, diluted, *_filed_eps(a, b)], day)["value"] == 100
     assert input_confidence.valuation_share_counts([a, diluted], day) is None
-    fallback = input_confidence.valuation_share_counts([diluted], day)
-    assert fallback["value"] == 111 and fallback["confidence"] == "Estimated"
+    assert input_confidence.valuation_share_counts([diluted], day) is None
 
 
 def test_a_share_class_that_ended_years_ago_does_not_block_the_count():

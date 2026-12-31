@@ -312,6 +312,8 @@ def repair(run_dir: Path, company: dict[str, Any], agent: str, failed: list[dict
         if it.get("label_refused"):
             lines.append("The statement passed. Only its classification was refused.")
         lines.append(f"checker's reason: {it.get('label_reason') or it.get('reason', '')}")
+        if it.get("reason") == verify.OVER_LIMIT:
+            lines.append(f"words this page has left: {it['words_left']}")
         if guide := scorecard_evidence.GUIDES.get(question.removeprefix("scorecard.").partition(".")[0]):
             lines.append(f"what this scorecard area accepts: {guide}")
     schema = object_schema(claims=array(_claim_schema()), withdrawn=array(STRING))

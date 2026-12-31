@@ -20,6 +20,7 @@ SCALE = {"units": 0, "thousands": 3, "millions": 6, "billions": 9}
 NO_VOTES = "Fewer than two votes were available for this amount."
 UNAVAILABLE = "Two independent filing answers were unavailable."
 UNRESOLVED_CAPTION = "The filing includes this claim in another line, so its balance cannot be inferred as zero."
+NOTED_ONLY = "A table in the notes shows an amount under this name, so its balance cannot be inferred as zero."
 NO_QUOTED_ROW = "The amount does not appear on the quoted filing row at the reported scale."
 _INCLUDES = r"(?:included (?:in|within)|within|(?<=financing arrangement )in) (?:the |our )?"
 _ACCRUED = r"(?:accrued (?:expenses|liabilities)|other current liabilities|accounts payable)"
@@ -112,7 +113,7 @@ def _columns(end: str, sections: tuple[str, ...]) -> list[Column]:
         for passage in table.partition("[/table]")[0].splitlines():
             label, _, cells = passage.partition("|")
             label = normalize(label)
-            cells = re.sub(r"\|\s*\)", ")", cells)
+            cells = re.sub(r"\|\s*\)", ")", cells).replace("$", "")
             numbers = [n for cell in cells.split("|") if (n := normalize(cell)) == "-" or _NUMERAL.fullmatch(n)]
             if label and numbers and not _DECLARATION.search(label):
                 dated.append((label, _column(day, header, numbers), passage))
@@ -132,6 +133,16 @@ _MISSING_CLAIMS = {
 }
 
 
+_NOTED = re.compile(r"(?:total )?(?:short.term|current) (?:investments|marketable securities)\b[^|]*\|.*[1-9]", re.I)
+
+
+def _zero_rows(end: str, sections: list[str]) -> set[str]:
+    """Return the printed rows whose amount for this date is a zero or a dash."""
+    return {
+        p for column in _columns(end, tuple(sections)) for _, token, p in column if token and not _precision(token)[0]
+    }
+
+
 def balance_zero(request: Row, sections: list[str], tags: Sequence[Amount]) -> Reading:
     """Establish a zero only from a dated balance sheet that reconciles its printed lines."""
     metric = request["metric"]
@@ -144,11 +155,16 @@ def balance_zero(request: Row, sections: list[str], tags: Sequence[Amount]) -> R
         caption = _ACCRUED
     elif metric == "long_term_debt":
         caption = r"other (?:non.current|long.term) liabilities"
-    embedded = rf"(?:{term})[^.\n]{{0,100}}? {_INCLUDES}(?:{caption})\b"
+    embedded = rf"(?:{term})[^.\n]{{0,100}}? {_INCLUDES}(?:prepaid expenses and )?(?:{caption})\b"
+    if metric == "short_term_investments":
+        embedded += rf"|(?<!not )\binclude [^.\n]{{0,60}}?(?:{term}) in (?:prepaid expenses and )?(?:{caption})\b"
     gloss = r"debt (?:discounts|issuance costs)\b|no (?:outstanding )?(?:borrowings|debt)\b[^.\n]*"
     disclosure = re.sub(rf"\b(?:{gloss})", "", "\n".join(sections), flags=re.I)
     if not tags and re.search(embedded, disclosure, re.I):
         return Reading(reason=UNRESOLVED_CAPTION)
+    noted = {line for text in sections for line in text.splitlines() if _NOTED.match(line)}
+    if metric == "short_term_investments" and noted - _zero_rows(request["end"], sections):
+        return Reading(reason=NOTED_ONLY)
     results = (_balance_column(metric, table) for table in _columns(request["end"], tuple(sections)))
     return next(filter(None, results), Reading(reason=NO_VOTES))
 
@@ -210,10 +226,7 @@ def _match_text(request: Row, row: Row, amount: Decimal, sections: list[str]) ->
     scale, unit = row["scale"], request["unit"]
     magnitudes = request["metric"] in _OUTFLOWS
     numeral = (abs(amount) if magnitudes else amount).scaleb(-SCALE[scale])
-    zeros: set[str] = set()
-    if not amount:
-        for column in _columns(request["end"], tuple(sections)):
-            zeros.update(p for _, token, p in column if token and not _precision(token)[0])
+    zeros = set() if amount else _zero_rows(request["end"], sections)
     for passage, label, values, heading, shares in _filing_rows(tuple(sections)):
         if not quote or quote not in label:
             continue
