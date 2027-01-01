@@ -346,7 +346,7 @@ def _equity_column(
     at: dict[str, DatedFact] = {}
     liabilities: list[DatedFact] = []
     components: list[DatedFact] = []
-    in_equity = segmented = False
+    in_equity = segmented = no_par = False
     own = 0  # how many equity lines come before the parent's total
     for tr in table:
         cells = list(tr)[1:]
@@ -354,6 +354,12 @@ def _equity_column(
         dated = [f for found in read for f in found if f.date == end]
         facts = [f for f in dated if not f.dimensions]
         facts = facts or [f for f in dated if f.dimensions == _RELATED or f.tag.startswith("CommonStockValue") and at]
+        if "Liabilities" in at and len(tr) and _PREFERRED_LINE.match(label := _text(tr[0])):
+            no_par = bool(re.search(r"\b(?:no|without) par value\b", label, re.I))
+        if not facts and no_par:
+            facts = [f for f in dated if f.tag in _PREFERRED_TAGS and f.us_gaap and len(f.dimensions) == 1
+                     and f.dimensions[0][0] == "us-gaap:StatementClassOfStockAxis"
+                     and re.fullmatch(r"[\w-]+:Series\w+PreferredStockMember", f.dimensions[0][1])]  # fmt: skip
         if not facts:
             detail = "Assets" in at and "Liabilities" not in at and not in_equity
             if dated and detail and all(f.us_gaap for f in dated):
@@ -516,6 +522,13 @@ def _filing_groups(
                 table, rows = prior + table, prior_rows + rows
             labelled = [(tr, [replace(f, row=_row_text(tr)) for f in row]) for tr, row in zip(table, rows, strict=True)]
             groups = _groups(labelled)
+            for day, at in groups.items():
+                if not at.get("preferred") and any(f.date == day and f.tag in _PREFERRED_TAGS for f in facts.values()):
+                    operands = _equity_column(table, facts, day)[0]
+                    series = [f for f in operands if f.tag in _PREFERRED_TAGS]
+                    classes = {f.dimensions for f in series if f.dimensions}
+                    if classes and len(classes) == len(series):
+                        at["preferred"] = series
             asset_row = next(tr for tr, row in labelled if any(f.tag == "Assets" for f in row))
             for tr in table:
                 if not len(tr) or not _PREFERRED_LINE.match(_text(tr[0])):

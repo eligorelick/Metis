@@ -36,12 +36,6 @@ def _annual_series(figs: list[Row]) -> AnnualSeries:
     return series
 
 
-def _own_income(fy: AnnualSeries) -> dict[str, Row]:
-    """Net income by year: the common shareholders' part where the filed line includes the profit of other owners."""
-    whole = [end for end, r in fy["net_income"].items() if (r.get("definition") or "").endswith("ProfitLoss")]
-    return fy["net_income"] | {end: r for end, r in fy["common_income"].items() if end in whole}
-
-
 def _trailing_calcs(figs: list[Row], bank: bool) -> list[Calc]:
     """The latest twelve months, where the quarterly report gives a period after the latest fiscal year."""
     out: list[Calc] = []
@@ -387,15 +381,17 @@ def _equity_history(figs: list[Row], fy: AnnualSeries, rev: dict[str, Row], bank
     dates = {r["period_end"] for r in figs if r["metric"] == "total_equity"}
     equity = {d: book for d in sorted(dates) if (book := figures.book_equity(figs, d, common=bank, series=True))}
     preferred = {r["period_end"] for r in figs if r["metric"] in ("preferred_equity", "statement_preferred")}
-    for end, ni in sorted(_own_income(fy).items()):
+    for end, ni in sorted(fy["net_income"].items()):
         eq, common = equity.get(end), fy["common_income"].get(end)
+        if common and (ni.get("definition") or "").endswith("ProfitLoss"):
+            ni = common
         if not bank and common and common["value"] == ni["value"] and end in preferred:  # after preferred dividends
             eq = figures.book_equity(figs, end, common=True, series=True)
-        if bank and eq and (income := fy["common_income"].get(end)):
+        if bank and eq and common:
             prior = next((book for d, book in equity.items() if d < end and one_year_apart(d, end)), None)
             if prior:
                 average, refs = (eq["value"] + prior["value"]) / 2, [*eq["inputs"], *prior["inputs"]]
-                out.append(_annual("bank_roe", end, 100 * income["value"] / average, income["id"], *refs))
+                out.append(_annual("bank_roe", end, 100 * common["value"] / average, common["id"], *refs))
         elif not bank and eq and eq["value"] > 0:
             out.append(_annual("return_on_equity", end, ni["value"] / eq["value"] * 100, ni["id"], *eq["inputs"]))
     year_ends = [d for d in equity if d in fy["net_income"] or d in rev]

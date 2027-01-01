@@ -24,7 +24,7 @@ BALANCE = sorted(
        "finance_lease_total", "operating_lease_total"}
 )  # fmt: skip
 BANK_FLOW = [metric for metric in xbrl_facts.FLOWS_BANK if metric not in FLOW and metric != "common_stock_issuance"]
-BANK_FLOW += ["net_chargeoffs", "common_cash_dividends_declared"]
+BANK_FLOW.append("net_chargeoffs")
 BANK_BALANCE = ("total_deposits", "cet1_ratio", "cet1_minimum")  # loans: the filed tag, a narrower total than the line
 DISPOSALS = "asset_disposal_proceeds"
 CASH_FLOW = {

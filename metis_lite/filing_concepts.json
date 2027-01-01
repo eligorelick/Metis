@@ -36,12 +36,6 @@
       "Loan allowance excluding accrued interest"
     ]
   },
-  "declared_dividend_tags": {
-    "DividendsCommonStockCash": [
-      "common_cash_dividends_declared",
-      "Common cash dividends declared"
-    ]
-  },
   "capex_totals": [
     "PaymentsToAcquireProductiveAssets",
     "PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets"
@@ -236,7 +230,6 @@
     "current_borrowings": "All current carrying borrowings including current maturities",
     "long_term_debt": "Noncurrent carrying borrowings excluding current maturities",
     "net_chargeoffs": "Net loan charge-offs",
-    "common_cash_dividends_declared": "Common cash dividends declared",
     "gross_loans": "Total loans before allowance for credit losses",
     "cet1_ratio": "Binding CET1 capital ratio",
     "cet1_minimum": "Binding minimum CET1 ratio, including all buffers",

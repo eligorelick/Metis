@@ -40,6 +40,7 @@
     "interest_expense": "Interest expense",
     "stock_based_compensation": "Stock-based compensation",
     "dividends_paid": "Dividends paid",
+    "common_cash_dividends_declared": "Common cash dividends declared",
     "share_repurchases": "Share repurchases",
     "common_stock_issuance": "Proceeds from issuing common shares"
   },

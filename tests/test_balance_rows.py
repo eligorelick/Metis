@@ -35,11 +35,15 @@ def read(rows, saved=None, pro_forma=None):
     """Read the claims of a filing with these face rows: caption, tag, millions and an optional axis and member."""
     contexts, cells = {"c": ""}, []
     for label, tag, value, *dimension in rows:
+        if value is None:
+            cells.append(f"<tr><td>{label}</td></tr>")
+            continue
         ref = "c"
         if dimension:
             ref = f"d{len(contexts)}"
             axis, member = dimension
-            contexts[ref] = f'<segment><explicitMember dimension="{axis}">abc:{member}</explicitMember></segment>'
+            member = member if ":" in member else f"abc:{member}"
+            contexts[ref] = f'<segment><explicitMember dimension="{axis}">{member}</explicitMember></segment>'
         name = tag if ":" in tag else "us-gaap:" + tag
         sign = ' sign="-"' if value < 0 else ""
         cell = f'<nonFraction name="{name}" contextRef="{ref}" unitRef="u" scale="6"{sign}>{abs(value)}</nonFraction>'
@@ -562,3 +566,41 @@ def test_nested_note_on_cash_caption_preserves_restriction_check():
     assert claims(face([(label, tag, 2820)], [], [], []))["statement_cash"] == 710 + 114 + 1996
     held = label.replace("amount related to", "restricted by")
     assert "statement_cash" not in claims(face([(held, tag, 2820)], [], [], []))
+
+
+def test_class_tagged_preferred_series_must_reconcile_to_parent_equity():
+    # Northern Trust September 2026 balance sheet, dollars in millions.
+    axis = "us-gaap:StatementClassOfStockAxis"
+    rows = [
+        ("Total assets", "Assets", 167270.3),
+        ("Total liabilities", "Liabilities", 153907.4),
+        ("Preferred Stock, No Par Value", "", None),
+        (
+            "Series D, authorized and outstanding shares of 5,000",
+            "PreferredStockValue",
+            493.5,
+            axis,
+            "us-gaap:SeriesDPreferredStockMember",
+        ),
+        (
+            "Series E, authorized and outstanding shares of 16,000",
+            "PreferredStockValue",
+            391.4,
+            axis,
+            "SeriesEPreferredStockMember",
+        ),
+        ("Common stock", "CommonStockValue", 408.6),
+        ("Additional paid-in capital", "AdditionalPaidInCapital", 1055.5),
+        ("Retained earnings", "RetainedEarningsAccumulatedDeficit", 18171.3),
+        ("Accumulated other comprehensive loss", "AccumulatedOtherComprehensiveIncomeLossNetOfTax", -718.7),
+        ("Treasury stock", "TreasuryStockValue", 6438.7),
+        ("Total equity", "StockholdersEquity", 13362.9),
+        ("Total liabilities and equity", "LiabilitiesAndStockholdersEquity", 167270.3),
+    ]
+    header = rows.pop(2)
+    assert "statement_preferred" not in claims(rows, saved="")
+    rows.insert(2, header)
+    assert claims(rows, saved="")["statement_preferred"] == 884.9
+    assert "statement_preferred" not in claims(rows[:3] + rows[4:], saved="")
+    rows[3] = (*rows[3][:3], SEGMENT, "SeriesDPreferredStockMember")
+    assert "statement_preferred" not in claims(rows, saved="")
