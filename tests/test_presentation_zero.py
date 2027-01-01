@@ -333,3 +333,11 @@ def test_temporary_equity_already_in_preferred_is_deducted_once(tmp_path, same_l
     rows, _, _ = report(tmp_path, temporary=5, equity=595, extra_figures=[temporary])
     bridge = scenario_model._bridge([r for r in rows if r["metric"] != "preferred_equity"], END)
     assert bridge["value"] == (15 if same_line else 10)
+
+
+def test_a_lease_only_in_notes_cannot_establish_placement_on_the_balance_sheet(tmp_path):
+    # Xerox 2025 finance leases total 8, with 5 current and 3 long term. Location requires separate evidence.
+    rows, _, _ = report(tmp_path, hidden=fact("FinanceLeaseLiability", 8))
+    lease = next(r for r in rows if r["metric"] == "finance_lease_total")
+    assert lease["value"] == 8
+    assert not lease.get("lease_placement")

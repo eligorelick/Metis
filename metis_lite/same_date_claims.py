@@ -244,6 +244,7 @@ def _groups(statement: Statement) -> dict[str, Components]:
         _place_split(by_date[day], role, parts)
     for at in by_date.values():
         _drop_printed_totals(at)
+        at["lease_lines"] = [f for role, parts in at.items() if role.startswith("lease_") for f in parts]
     return by_date
 
 
@@ -621,7 +622,7 @@ def _statement_claims(
                 proposed["finance_lease_" + lease] = leases[lease]
         for metric, parts in proposed.items():
             if parts and (claim := _claim(parts, metric, src, cik, unit)):
-                if metric.startswith("finance_lease_"):
+                if metric.startswith("finance_lease_") and at.get("lease_lines"):
                     claim["lease_placement"] = [("outside debt", "Separate balance-sheet lines")]
                 if metric == _DEBT and not lease and _includes_leases(parts):
                     claim["lease_placement"] = [("within debt", f"DebtCurrent and {_COMBINED}")]
