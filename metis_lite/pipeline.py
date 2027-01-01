@@ -140,11 +140,10 @@ def run(ticker: str, run_dir: Path | None = None, log: Any = print) -> Path:
                 os.environ["EDGAR_CONTACT"] = original_contact
 
 
-def _check_ticker(run_dir: Path, ticker: str) -> Row:
-    company: Row = _read(run_dir / "company.json", {})
-    if company and company.get("ticker") != ticker.upper():
+def _check_ticker(run_dir: Path, ticker: str) -> None:
+    company = _read(run_dir / "company.json")
+    if company is not None and company.get("ticker") != ticker.upper():
         raise RuntimeError(f"The run folder {run_dir} is for {company.get('ticker')}, not {ticker.upper()}.")
-    return company
 
 
 def _prepare_filings(ticker: str, run_dir: Path, cache: Path, today: str, log: Any) -> Row:
@@ -239,8 +238,10 @@ def run_held(ticker: str, run_dir: Path, log: Any = print) -> Path:
     regrade = _uses_earlier_method(run_dir, resume=True)
     start = time.monotonic()
     run_dir.mkdir(parents=True, exist_ok=True)
-    read_now = _check_ticker(run_dir, ticker).get("statement_method") == structured.METHOD
+    read_now = _read(run_dir / "company.json", {}).get("statement_method") == structured.METHOD
     reader.check_stop(run_dir, verify_existing=read_now)
+    agents.require_history(run_dir, resume=True)
+    _check_ticker(run_dir, ticker)
     cache = ROOT / "cache"
     usage: list[Row] = _read(run_dir / "usage.json", [])
     state: Row = _read(run_dir / "state.json", {"wall_seconds": 0.0, "failures": {}})
@@ -280,7 +281,6 @@ def run_held(ticker: str, run_dir: Path, log: Any = print) -> Path:
         return not failed
 
     try:
-        agents.require_history(run_dir, resume=True)
         log(f"Run folder: {run_dir}")
         researched = all((run_dir / "agents" / f"{spec.name}.json").exists() for spec in research.SPECS)
         researched = researched and not any(map(try_again, (*research.SPECS, research.RIVALS)))

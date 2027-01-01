@@ -7,7 +7,6 @@ import sys
 import threading
 import time
 import traceback
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -52,28 +51,25 @@ def main(argv: list[str]) -> int:
 
         heartbeat = threading.Thread(target=beat, daemon=True)
         ending, error = "stopped", ""
-        last_stop = ""
         with (run_dir / "app.log").open("a", encoding="utf-8") as stream:
-            write_line = partial(print, file=stream, flush=True)
 
             def log(*args: Any, **kwargs: Any) -> None:
                 """Keep only the latest stop reason as the log grows."""
-                nonlocal last_stop
+                nonlocal error
                 text = " ".join(map(str, args)).strip()
                 if text.startswith(STOP_PREFIXES):
-                    last_stop = text.removesuffix(" Run the same command again to resume.")
-                write_line(*args, **kwargs)
+                    error = text.removesuffix(" Run the same command again to resume.")
+                print(*args, **kwargs, file=stream, flush=True)
 
             log(f"--- started {time.strftime('%Y-%m-%d %H:%M:%S')} ---")
             heartbeat.start()
             try:
                 pipeline.run_held(ticker, run_dir, log)
-                ending = "finished" if pipeline.publication(run_dir)[0] in ("verified", "partial") else "stopped"
-                if ending == "stopped":
-                    error = last_stop
+                if pipeline.publication(run_dir)[0] in ("verified", "partial"):
+                    ending, error = "finished", ""
             except Exception as exc:
-                ending, error = "stopped", f"{type(exc).__name__}: {exc}"
                 log(traceback.format_exc())
+                error = f"{type(exc).__name__}: {exc}"
             finally:
                 done.set()
                 heartbeat.join()
