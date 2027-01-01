@@ -546,13 +546,7 @@ def finish(
     kept = [it for it in items if it["status"] == "kept" and not it.get("incompatible")]
     for it in kept:
         if it["type"] == "figure":
-            unit = "shares" if it["unit"] == "shares" else it["currency"] or "percent"
-            if it["metric"] == "diluted_eps" and unit != "shares":
-                unit = "usd_per_share" if unit == "USD" else unit + "/shares"
-            amount = it["number"]
-            if unit != "shares" and it["metric"] in filing_figures.MAGNITUDES:
-                amount = abs(amount)
-            it["display"] = filing_figures.fmt(amount, "usd" if unit == "USD" else unit)
+            it["display"] = filing_figures.fmt(it["number"], it["unit"])
     _write(run_dir / "data_checks.json", checks)
     val = estimate(run_dir, company, figs, hist, calcs, sources)
     figs = _assess_figures(run_dir, company, items, sources)

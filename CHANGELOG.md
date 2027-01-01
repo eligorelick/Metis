@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep the filed sign while using the same payment amount for capital spending, buybacks and dividends in the first calculation and on replay. Withhold conflicting payment rows that identify a receipt.
 - Exclude separately identified intangible purchases from the filing readers’ equipment total. Recognize cash labels with nested notes, combined preferred series and reconciled no-par preferred balances.
 - Count separately filed financing obligations in the debt minimum. Distinguish redeemable and permanent minority interests and keep each deduction tied to its filing line.
 - Read common dividend declarations from annual equity changes and recognize the binding bank capital cushion when both approaches have the same buffered minimum.

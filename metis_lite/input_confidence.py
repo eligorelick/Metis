@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import date
@@ -12,12 +13,13 @@ from typing import Any
 from . import figures as financial
 from .reference_data import FILING_REFERENCE
 from .same_date_claims import presentation_evidence
-from .scorecard_inputs import perimeter
+from .scorecard_inputs import finite_number, perimeter
 from .share_reconciliation import class_name, listed_classes
 from .text import parse_number
 from .xbrl_facts import FOREIGN_ANNUALS, SOURCE_ID, filed_statement
 
 Row = dict[str, Any]
+_RECEIPT = re.compile(r"Filing row: .*\b(?:refund|proceeds|reimburse|sales? of|disposal|receipt|received|sold)", re.I)
 SCALE_CONFLICT = (
     "The filings give this figure at different scales, such as units in one place and thousands in another."
 )
@@ -90,14 +92,13 @@ def authority_error(row: Row, company: Row) -> str:
     excluded = financial.excluded_accessions(company)
     leaves = _leaves(row)
     amount: Any = row.get("number", row.get("value"))
-    valid_amount = type(amount) in (int, float) and math.isfinite(amount)
-    if row.get("incompatible") or row.get("company") or not leaves or not valid_amount:
+    if row.get("incompatible") or row.get("company") or not leaves or not finite_number(amount):
         return row.get("incompatible") or "Missing a finite issuer amount with filing authority."
-    if (
-        not day
-        or not cik
-        or any(
-            not leaf
+    for leaf in leaves:
+        if (
+            not day
+            or not cik
+            or not leaf
             or financial.cik(leaf.get("cik")) != cik
             or not (filed := _date(leaf.get("filed")))
             or filed > day
@@ -108,17 +109,14 @@ def authority_error(row: Row, company: Row) -> str:
             or not leaf.get("accession")
             or leaf.get("end") != row.get("period_end")
             or leaf.get("start", "") != row.get("period_start", "")
-            for leaf in leaves
-        )
-    ):
-        return "Filing issuer, fiscal period or knowledge cutoff differs."
+        ):
+            return "Filing issuer, fiscal period or knowledge cutoff differs."
+    signed = row.get("metric") not in financial.MAGNITUDES | {"noninterest_expense"}
+    allowed = (amount,) if signed else (amount, -amount)
     if a and (
         any(a.get(key) != row.get(key) for key in ("metric", "unit"))
         or a.get("currency", "") != row.get("currency", "")
-        or (
-            a.get("value") != amount
-            and not (row.get("metric") in financial.MAGNITUDES | {"noninterest_expense"} and a.get("value") == -amount)
-        )
+        or a.get("value") not in allowed
     ):
         return "Filing metric, amount, unit or currency differs from the observation."
     if row.get("currency") and company.get("reporting_currency") and row["currency"] != company["reporting_currency"]:
@@ -186,8 +184,9 @@ def reader_agreement(row: Row) -> str:
     return "Reader and checker agreed on the cited filing cells."
 
 
-def _reconcile_sources(rows: list[Row]) -> None:
+def _reconcile_sources(rows: list[Row], sources: Row | None = None) -> None:
     groups: dict[tuple[Any, ...], list[Row]] = defaultdict(list)
+    receipts = set()
     printed: dict[tuple[Any, ...], list[Row]] = defaultdict(list)
     scopes = {(*_scope(r), _authority(r).get("accession"), r["metric"], r["value"]): r["scope"]
               for r in rows if r.get("scope") and r["id"].startswith("sec_data.primary_")}  # fmt: skip
@@ -196,16 +195,23 @@ def _reconcile_sources(rows: list[Row]) -> None:
             continue
         key = (*_scope(row), _authority(row).get("accession"), row["metric"], row["value"])
         printed[key].append(row)
-        if row["metric"] == "operating_income" and row.get(
-            "derivation"
-        ):  # worked out from the statement of these sales
+        if row["metric"] == "operating_income" and row.get("derivation"):
             key = next((k for k in scopes if k[:-2] == key[:-2] and k[-2] == "revenue"), key)
         if key in scopes:
             row.setdefault("scope", scopes[key])
         groups[comparison_key(row)].append(row)
+        if row["metric"] in financial.MAGNITUDES and row["id"].startswith("sec_data.primary_"):
+            text = (sources or {}).get(row.get("source", ""), {}).get("content", "")
+            label = text.partition(row.get("passage", "") + "\n")[2].partition("\n")[0]
+            if _RECEIPT.search(label or row.get("context", "")):
+                receipts.add(comparison_key(row))
         if row.get("reader_verification") and row.get("reader_evidence"):
             _note([row], "independent filing readers", "passed", reader_agreement(row), [row["id"]])
-    for peers in groups.values():
+    for key, peers in groups.items():
+        if key in receipts:
+            for r in peers:
+                r["confidence_blocker"] = r["confidence_reason"] = "The filed payment row also names a receipt."
+            continue
         if len(peers) < 2:
             continue
         peers.sort(key=lambda r: (_authority(r)["filed"], _authority(r)["accession"], r["id"]))
@@ -242,11 +248,10 @@ def _reconcile_sources(rows: list[Row]) -> None:
         reason = f"Restated history for {financial.METRICS.get(metric, metric.replace('_', ' '))} ending {end}. Using the latest eligible filing. "
         reason += "; ".join(f"{day} ({acc}): {value} {unit}" for day, acc, value, unit in observations)
         _note(peers, RESTATED, "selected", reason, refs)
-        superseded = [
-            {"filed": _authority(r)["filed"], "value": r["value"]} for r in peers if _authority(r)["filed"] < latest
-        ]
+        superseded = []
         for r in peers:
-            if _authority(r)["filed"] < latest:
+            if (filed := _authority(r)["filed"]) < latest:
+                superseded.append({"filed": filed, "value": r["value"]})
                 r["confidence_blocker"] = SUPERSEDED
             else:
                 r["superseded_values"] = superseded
@@ -355,7 +360,7 @@ def assess(
             row["confidence_blocker"] = CONFLICT
     _exclude_gross_sales(rows)
     _refuse_share_scale(rows)
-    _reconcile_sources(rows)
+    _reconcile_sources(rows, sources)
     _period_checks(rows, structured)
     _scale_checks(rows, structured, splits, company.get("reporting_currency", ""))
     for row, original in zip(rows, figures, strict=True):

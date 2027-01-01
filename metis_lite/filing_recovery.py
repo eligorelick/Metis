@@ -380,7 +380,7 @@ def save_report_rows(
     excerpt: FilingSource = {**source, "id": prefix + source["accession"] + ".txt", "filing_table": True,
                             "structured": True, "title": f"Form {source['form']} filed {source['filed']}, financial statement and reconciliation rows"}  # fmt: skip
     years = sorted({f["period_end"] for f in annual})[-3:]
-    recovered = []
+    recovered: dict[str, Row] = {}
     lines: list[str] = []
     for f in annual:
         if not primary and f["period_end"] not in years:
@@ -405,7 +405,7 @@ def save_report_rows(
             continue
         context = "Filing row: " + f.get("excise_reconciliation", leaf["row"])
         lines.extend((passage, context))
-        claim = dict(filed_figure(a, ("sec_data.primary_" if primary else "sec_data.table_") + f["id"].split(":")[1], f["period_type"], printed,
+        claim: Row = dict(filed_figure(a, ("sec_data.primary_" if primary else "sec_data.table_") + f["id"].split(":")[1], f["period_type"], printed,
                      f"Column {column}. {context}", "code, from the filed table",
                      "Matched the filing row to its dated column and reporting unit",
                      f"{label} at {row['end']} was {printed} {scale} {f['currency']}."))  # fmt: skip
@@ -413,11 +413,10 @@ def save_report_rows(
             claim.update({k: f[k] for k in PRIMARY_FIELDS if k in f})
             if f["metric"] == "diluted_eps":
                 claim["filing_period"] = source["period"]
-        recovered.append(claim)
+        recovered[claim["id"]] = claim
     if recovered:
         filing_inputs.save_excerpt(run, excerpt, "\n".join(lines) + "\n")
-        by_id = {r["id"]: r for r in recovered}
-        items[:] = [*by_id.values(), *(r for r in items if r["id"] not in by_id)]
+        items[:] = [*recovered.values(), *(r for r in items if r["id"] not in recovered)]
 
 
 _GROSS_INTEREST = {"us-gaap:InterestExpense", "us-gaap:InterestExpenseNonoperating"}

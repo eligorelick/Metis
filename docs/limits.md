@@ -6,7 +6,9 @@ The report list and sidebar summarize the missing check. **Limits of this report
 
 Métis checks the contents of newly published HTML against a SHA-256 digest when you reopen the report. Older files retain their original checks. A finished report whose filed figures were read by earlier rules still opens. Métis compares its amounts with the decisions saved with it, not with what today's rules would decide. The optional `layout` command uses the current code to rebuild a report from saved evidence. If the report uses an earlier publication format and Métis cannot reproduce the valuation or grades, it leaves the published report in place. When the current format is rebuilt with changed inputs, it withholds unverifiable results. A filing reader, valuation method or grading rules from an earlier version can also prevent a rebuild. The published report then stays as it is, and Métis says so.
 
-A sign difference can also prevent a report from reproducing its own results. In the January 1 check, one filing showed an equipment purchase in parentheses. The first calculation found a conflict between the signed outflow and the positive spending amount and left that year out. When the report was rebuilt, only the positive amount passed the source check. That added a year and changed the reinvestment assumption. The report was marked Partial. Treat the saved grades and model in such a run as unverified.
+Earlier reports could drop a year because the statement showed a payment in parentheses and the structured calculation used its positive amount. The [Medinotec follow-up](results.md#medinotec-follow-up-january-1-2027) verified the correction on copies. A new calculation can change the evidence behind a sentence. The old sentence review applies only to its original inputs. Rebuilding the figures alone cannot certify the prose or supply a missing discount rate.
+
+A filing can use a payment tag on a line describing a refund or sale. Métis withholds matching observations when it recognizes receipt wording on the primary row. Unusual captions or a missing primary statement can still prevent a reliable distinction.
 
 ### When comparisons are unavailable
 

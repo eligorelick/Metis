@@ -83,6 +83,82 @@ def amounts(items, sources, metric, period="fiscal_year"):
     return [round(a["value"] / 1e6) for a in bound.values()]
 
 
+def _payment_rows(folder, label, tag, amount):
+    from metis_lite import pipeline, same_date_claims
+
+    cell = cash_cell(label, tag, amount).replace("<nonFraction ", '<nonFraction sign="-" ')
+    operating = cash_cell("Operating cash flow", "NetCashProvidedByUsedInOperatingActivities", 14_242)
+    receipt = cash_cell("Cash received from note receivable", "ProceedsFromNotesReceivable", 12_380)
+    investing = cash_cell("Investing cash flow", "NetCashProvidedByUsedInInvestingActivities", 10_125)
+    purchase = tag == "PaymentsToAcquirePropertyPlantAndEquipment"
+    lines = operating + (cell if purchase else "") + receipt + investing + ("" if purchase else cell)
+    body = "<table>" + lines.replace('scale="6" decimals="-6"', 'scale="0" decimals="0"') + "</table>"
+    items, _ = filed(folder, body)
+    company = dict(COMPANY, reporting_currency="USD")
+    same_date_claims.apply_report(folder, folder, company, items)
+    sources = verify.load_sources(folder)
+    bound = binding.authorities(items, sources, company)
+    rows = pipeline._assess_figures(folder, company, items, sources)
+    return rows, bound, sources
+
+
+@pytest.mark.parametrize(
+    "label,tag,metric",
+    [
+        (
+            "Payments to acquire property, plant, and equipment",
+            "PaymentsToAcquirePropertyPlantAndEquipment",
+            "capital_expenditures",
+        ),
+        ("Dividends paid", "PaymentsOfDividendsCommonStock", "dividends_paid"),
+        ("Repurchases of common stock", "PaymentsForRepurchaseOfCommonStock", "share_repurchases"),
+    ],
+)
+def test_filed_payment_keeps_signed_source_and_one_amount_on_replay(tmp_path, label, tag, metric):
+    from metis_lite import financial_history, input_confidence, scenario_drivers, scorecard_inputs
+
+    # FY24 cash flows, 10-K 0001663577-25-000171 p. F-6. Receipt 12,380 less purchase 2,255 = 10,125.
+    rows, bound, sources = _payment_rows(tmp_path, label, tag, -(12_380 - 10_125))
+    payments = [r for r in rows if r["metric"] == metric]
+    assert len(payments) == 2
+    assert not any(r.get("confidence_blocker") for r in payments)
+    assert all(bound[r["id"]]["value"] == -2255 and r["value"] == 2255 for r in payments)
+    assert all(r["sign_convention"] == "magnitude" for r in payments)
+    assert scenario_drivers._same_period(payments)["value"] == 2255
+    if metric == "capital_expenditures":
+        assert [r["value"] for r in scorecard_inputs.with_spending_totals(payments)] == [2255]
+        replay = input_confidence.assess([r for r in rows if r["id"] in bound], COMPANY, sources=sources)
+        for observations in (rows, replay):
+            history = financial_history.history(observations, bank=False)
+            assert [c.value for c in history if c.id.startswith("free_cash_flow_")] == [14_242 - 2255]
+
+
+@pytest.mark.parametrize(
+    "label,tag,metric",
+    [
+        ("Refund of equipment purchases", "PaymentsToAcquirePropertyPlantAndEquipment", "capital_expenditures"),
+        ("Proceeds from sale of equipment", "PaymentsToAcquirePropertyPlantAndEquipment", "capital_expenditures"),
+        (
+            "Cash received from disposal of equipment",
+            "PaymentsToAcquirePropertyPlantAndEquipment",
+            "capital_expenditures",
+        ),
+        ("Dividends received", "PaymentsOfDividendsCommonStock", "dividends_paid"),
+        ("Receipts from issuing shares", "PaymentsForRepurchaseOfCommonStock", "share_repurchases"),
+    ],
+)
+def test_receipt_under_a_payment_tag_is_not_spending(tmp_path, label, tag, metric):
+    from metis_lite import input_confidence
+
+    rows, _, sources = _payment_rows(tmp_path, label, tag, 2255)
+    payments = [r for r in rows if r["metric"] == metric]
+    assert len(payments) == 2
+    assert all("receipt" in r.get("confidence_blocker", "") for r in payments)
+    altered = [dict(r, context="Filing row: Payments") for r in payments]
+    replay = input_confidence.assess(altered, COMPANY, sources=sources)
+    assert all("receipt" in r.get("confidence_blocker", "") for r in replay)
+
+
 CHANGES = [("Receivables", RECEIVABLES, 20), ("Inventories", INVENTORIES, -30), ("Accounts payable", PAYABLES, -15)]
 PLAIN = [("Depreciation and amortization", "DepreciationAndAmortization", 50)]
 

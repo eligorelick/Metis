@@ -1,5 +1,22 @@
 # Blind test results
 
+## Medinotec follow-up (January 1, 2027)
+
+**30.42% was the reproducible estimate.** The earlier 47.96% used 2025 alone. The primary statement reader kept a negative amount for an equipment payment while the structured reader used the positive amount spent. Comparing those amounts rejected 2024 before the spending total was calculated. During layout, only the positive amount passed the evidence check, so 2024 came back. Both readers now preserve the original sign in the citation and use the same payment amount in calculations.
+
+The [2025 Form 10-K](https://www.sec.gov/Archives/edgar/data/1931055/000166357725000171/mdnc10k_022825.htm) shows the 2024 payment on page F-6. A $12,380 receipt less $2,255 of equipment purchases equals the $10,125 investing inflow. Operating cash of $14,242 less the purchase leaves $11,987 of free cash flow, previously blank.
+
+| Fiscal year | Purchases | Lease additions included | Depreciation | Increase in working capital | New capital | Sales added |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2024 | $2,255 | $76,940 | $88,225 | $514,211 | $505,181 | $4,020,812 |
+| 2025 | $89,013 | — | $73,846 | $1,948,004 | $1,963,171 | $4,093,216 |
+
+The calculation follows the filing’s finance lease tag for the 2024 addition. Purchases plus eligible lease additions less depreciation plus the increase in working capital gave $2,468,352. Sales grew by $8,114,028, from $999,579 in the [2024 comparative](https://www.sec.gov/Archives/edgar/data/1931055/000166357724000168/mdnc10k_022924.htm) to $9,113,607. Dividing the totals gives 30.420797%. These were the two years with all the required inputs in the saved evidence. The reader could not reconcile the 2026 tagged operating cash flow lines to their subtotal.
+
+Two independent copies of the original evidence produced byte-identical calculations, grades, model and HTML. Each passed the saved model and scorecard checks on repeated layout. Both remain Partial. The listing could not be matched to a supported market for the discount rate, so no valuation was shown. The rebuilds contained financial tables only. No new prose was generated or certified, and the original report was left intact.
+
+At the original cutoff, all 36 working companies had identical validation summaries before and after this follow-up. Eighteen had all five financial grades and ten had valuation letters. No letter or value changed or got worse. The method and unseen groups were left untouched.
+
 ## Accuracy check (January 1, 2027)
 
 The starting revision was `57cf603`. The information cutoff was December 31, 2026 at 22:15:30 Pacific time (UTC−08:00). The groups were fixed before editing the code. Each filing check ran separately with market data and without a model. Repeats of Lilly, U.S. Bancorp and Taiwan Semiconductor gave identical validation summaries. Some later market requests failed temporarily. Fresh controls using the starting code helped separate those losses from the filing changes.
