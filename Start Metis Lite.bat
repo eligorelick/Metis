@@ -1,6 +1,7 @@
 @echo off
-rem Starts Metis Lite and opens it in the browser. Double-click this file, or the "Metis Lite" shortcut on the Desktop.
-title Metis Lite
+chcp 65001 >nul
+rem Starts Métis and opens it in the browser. Double-click this file, or the "Métis" shortcut on the Desktop.
+title Métis
 cd /d "%~dp0"
 where pythonw >nul 2>nul
 if errorlevel 1 goto nopython
@@ -11,17 +12,17 @@ exit /b 0
 
 :nopython
 echo.
-echo   Metis Lite needs Python, and Python was not found on this PC.
+echo   Métis needs Python, and Python was not found on this PC.
 echo   Install Python 3.11 or newer from python.org. During setup, tick
-echo   "Add python.exe to PATH". Then double-click Metis Lite again.
+echo   "Add python.exe to PATH". Then double-click Métis again.
 echo.
 pause
 exit /b 1
 
 :broken
 echo.
-echo   Metis Lite could not start: its files in this folder are incomplete.
-echo   Download the program again, then double-click Metis Lite.
+echo   Métis could not start: its files in this folder are incomplete.
+echo   Download the program again, then double-click Métis.
 echo.
 pause
 exit /b 1

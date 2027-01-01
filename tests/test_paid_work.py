@@ -476,3 +476,24 @@ def test_a_model_is_not_switched_while_the_report_is_running(full, capsys):
         lock.release()
     assert "running" in capsys.readouterr().out and {p.name: p.read_bytes() for p in full.glob("*.json")} == before
     assert cli.main(["switch-model", str(full), "research", other]) == 0
+
+
+def test_wrong_ticker_cannot_change_a_saved_report(full):
+    report_file = full / "EXM-report.html"
+    report_file.write_bytes(b"existing")
+    run_settings.write(full / pipeline.PUBLICATION, {"state": "verified"})
+    before = {p.name: p.read_bytes() for p in full.iterdir() if p.is_file() and p.name != "run.lock"}
+    with pytest.raises(RuntimeError, match="is for EXM"):
+        pipeline.run("OTHER", full, lambda _: None)
+    assert report_file.read_bytes() == b"existing"
+    assert before == {p.name: p.read_bytes() for p in full.iterdir() if p.is_file() and p.name != "run.lock"}
+
+
+def test_exclusive_lock_during_the_switch_itself(full, monkeypatch):
+    def switch(directory, *_):
+        assert runlock.held(directory)
+        raise ValueError("Rejected")
+
+    monkeypatch.setattr(run_settings, "switch_model", switch)
+    assert cli.main(["switch-model", str(full), "research", "other"]) == 2
+    assert not runlock.held(full)

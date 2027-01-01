@@ -124,20 +124,27 @@ def run(ticker: str, run_dir: Path | None = None, log: Any = print) -> Path:
     """Make the report, holding the run folder's lock so no second process works in it at the same time."""
     today = dt.date.today().isoformat()
     run_dir = (run_dir or ROOT / "runs" / f"{ticker.upper()}-{today}").resolve()  # agents start inside it
-    lock = runlock.RunLock(run_dir)
-    if not lock.acquire(wait=2):
-        raise RuntimeError(f"This report is already being made by another window or program: {run_dir}")
-    original_contact = os.environ.get("EDGAR_CONTACT")
-    try:
-        initial = run_settings.pin(run_dir, ROOT / "settings.json", ROOT)
-        os.environ["EDGAR_CONTACT"] = initial["edgar_contact"]
-        return run_held(ticker, run_dir, log)
-    finally:
-        if original_contact is None:
-            os.environ.pop("EDGAR_CONTACT", None)
-        else:
-            os.environ["EDGAR_CONTACT"] = original_contact
-        lock.release()
+    with runlock.writing(run_dir, wait=2) as acquired:
+        if not acquired:
+            raise RuntimeError(f"This report is already being made by another window or program: {run_dir}")
+        _check_ticker(run_dir, ticker)
+        original_contact = os.environ.get("EDGAR_CONTACT")
+        try:
+            initial = run_settings.pin(run_dir, ROOT / "settings.json", ROOT)
+            os.environ["EDGAR_CONTACT"] = initial["edgar_contact"]
+            return run_held(ticker, run_dir, log)
+        finally:
+            if original_contact is None:
+                os.environ.pop("EDGAR_CONTACT", None)
+            else:
+                os.environ["EDGAR_CONTACT"] = original_contact
+
+
+def _check_ticker(run_dir: Path, ticker: str) -> Row:
+    company: Row = _read(run_dir / "company.json", {})
+    if company and company.get("ticker") != ticker.upper():
+        raise RuntimeError(f"The run folder {run_dir} is for {company.get('ticker')}, not {ticker.upper()}.")
+    return company
 
 
 def _prepare_filings(ticker: str, run_dir: Path, cache: Path, today: str, log: Any) -> Row:
@@ -232,7 +239,7 @@ def run_held(ticker: str, run_dir: Path, log: Any = print) -> Path:
     regrade = _uses_earlier_method(run_dir, resume=True)
     start = time.monotonic()
     run_dir.mkdir(parents=True, exist_ok=True)
-    read_now = _read(run_dir / "company.json", {}).get("statement_method") == structured.METHOD  # else step 1 repeats
+    read_now = _check_ticker(run_dir, ticker).get("statement_method") == structured.METHOD
     reader.check_stop(run_dir, verify_existing=read_now)
     cache = ROOT / "cache"
     usage: list[Row] = _read(run_dir / "usage.json", [])
@@ -582,13 +589,10 @@ def layout(run_dir: Path) -> Path:
     """Lay out saved inputs under the same lock as a normal run. No AI call."""
     if not (run_dir / "company.json").is_file():
         raise ValueError("Choose a saved report folder containing company.json.")
-    lock = runlock.RunLock(run_dir)
-    if not lock.acquire(wait=2):
-        raise RuntimeError("Report is already in use")
-    try:
+    with runlock.writing(run_dir, wait=2) as acquired:
+        if not acquired:
+            raise RuntimeError("Report is already in use")
         return _layout_held(run_dir)
-    finally:
-        lock.release()
 
 
 def _layout_held(run_dir: Path) -> Path:

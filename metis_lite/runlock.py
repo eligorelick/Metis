@@ -7,12 +7,14 @@ from __future__ import annotations
 import sys
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import IO
 
 # A probe briefly takes the real lock, so probes and acquires in this process take turns: two browser tabs
 # polling one folder must never see each other's probe as a live run, or make a start fail.
-_PROBES = threading.Lock()
+_PROBES = threading.RLock()
 
 
 class RunLock:
@@ -21,10 +23,6 @@ class RunLock:
     def __init__(self, run_dir: Path) -> None:
         self.path = run_dir / "run.lock"
         self._file: IO[bytes] | None = None
-
-    def _try(self) -> bool:
-        with _PROBES:
-            return self._try_locked()
 
     def _try_locked(self) -> bool:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -48,11 +46,13 @@ class RunLock:
     def acquire(self, wait: float = 0.0) -> bool:
         """Try to acquire this run's lock for up to wait seconds and return whether it was acquired."""
         deadline = time.monotonic() + wait
-        while not self._try():
+        while True:
+            with _PROBES:
+                if self._try_locked():
+                    return True
             if time.monotonic() >= deadline:
                 return False
             time.sleep(0.1)
-        return True
 
     def release(self) -> None:
         """Release this run's lock if this instance owns it."""
@@ -68,11 +68,17 @@ class RunLock:
 
 def held(run_dir: Path) -> bool:
     """Return whether another process holds the lock for run_dir."""
-    lock = RunLock(run_dir)
-    if not lock.path.exists():
+    if not (run_dir / "run.lock").exists():
         return False
-    with _PROBES:
-        if lock._try_locked():
-            lock.release()
-            return False
-    return True
+    with _PROBES, writing(run_dir) as acquired:
+        return not acquired
+
+
+@contextmanager
+def writing(run_dir: Path, wait: float = 0) -> Iterator[bool]:
+    """Hold the folder until the caller finishes its update, even on failure."""
+    lock = RunLock(run_dir)
+    try:
+        yield lock.acquire(wait)
+    finally:
+        lock.release()

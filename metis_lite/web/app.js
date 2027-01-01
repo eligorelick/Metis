@@ -1,4 +1,4 @@
-// Metis Lite interface: three screens (home, progress, report) on one page. It only reads what each run saves
+// Métis interface: three screens (home, progress, report) on one page. It only reads what each run saves
 // and asks the local server to start, resume or cancel a run.
 "use strict";
 
@@ -57,7 +57,7 @@ const dates = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", 
 const niceDate = (d) => dates.format(new Date(d + "T00:00:00Z"));
 const allReports = `<a class="back" href="#/">${icon.back}All reports</a>`;
 const runLink = (r) => `#/${r.report ? "report" : "run"}/${encodeURIComponent(r.id)}`;
-const disconnected = "Disconnected from Metis Lite. Reconnecting…";
+const disconnected = "Disconnected from Métis. Reconnecting…";
 
 // ---------------------------------------------------------------------------------------------------- theme
 const theme = document.getElementById("theme");
@@ -84,7 +84,7 @@ const titleCase = (value) => value[0].toUpperCase() + value.slice(1);
 
 // ---------------------------------------------------------------------------------------------------- home
 async function home() {
-  document.title = "Metis Lite";
+  document.title = "Métis";
   main.innerHTML = `<div class="page"><div class="home-head">
     <div><h1>All reports</h1><p class="lede">Research US-listed companies using SEC filings, business scorecards, and valuation scenarios.</p></div>
     <form id="ask" autocomplete="off" novalidate>
@@ -155,11 +155,11 @@ async function loadView(path, error) {
 }
 
 async function settings() {
-  document.title = "Settings | Metis Lite";
+  document.title = "Settings | Métis";
   main.innerHTML = '<div class="page"><h1>Settings</h1><p role="status">Loading settings…</p></div>';
   const config = await loadView("/api/settings", "Settings are unavailable. Check your connection and try again.");
   if (!config) return;
-  if (!build) config.error = "An older version of Metis Lite is still running at this address. Open Metis Lite again to use the new one. Restarting the PC closes the old one.";
+  if (!build) config.error = "An older version of Métis is still running at this address. Open Métis again to use the new one. Restarting the PC closes the old one.";
   if (config.error) { showRetry(config.error); return; }
   const stages = Object.keys(config.report), roles = ["reader", "checker"];
   const options = (values, selected, label = (v) => v) => values.map((value) =>
@@ -204,7 +204,7 @@ async function settings() {
       </div>
       <h2>Data access</h2>
       <p>Market data source for new reports: ${esc(({yahoo: "Yahoo Finance", "filing-only": "Filing only"})[config.market_source] || "Yahoo Finance")}.</p>
-      <p>To change sources, set <code>METIS_MARKET_SOURCE</code> before starting Metis Lite.</p>
+      <p>To change sources, set <code>METIS_MARKET_SOURCE</code> before starting Métis.</p>
       <div class="settings-actions">
         <button class="btn primary" type="submit">Save settings</button>
         <button class="btn quiet" id="restore-defaults" type="button">Restore report defaults</button>
@@ -490,7 +490,7 @@ function progress(id) {
       }
       current = r;
       enable(true);
-      document.title = `${r.ticker} · ${r.label} | Metis Lite`;
+      document.title = `${r.ticker} · ${r.label} | Métis`;
       say(heading, r.name);
       say(subtitle, `${r.ticker} · Started ${niceDate(r.date)}`);
       redraw(box, renderRun(r));
@@ -563,7 +563,7 @@ async function report(id) {
   const r = await loadView(`/api/runs/${encodeURIComponent(id)}/viewer`, "Report unavailable. Check your connection and try again.");
   if (!r) return;
   if (!r.report) { location.replace(`#/run/${encodeURIComponent(id)}`); return; }
-  document.title = `${r.name} | Metis Lite`;
+  document.title = `${r.name} | Métis`;
   main.innerHTML = `<div class="reader">
     <aside class="rail" aria-label="Report sections">
       ${allReports}

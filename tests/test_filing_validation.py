@@ -81,3 +81,26 @@ def test_summary_checks_visible_cases_and_excludes_rejected_sales(tmp_path, monk
     html.write_text('<span data-c="calc:value_per_share_base">1</span>')
     with pytest.raises(RuntimeError, match="Layout scenario evidence"):
         result()
+
+
+@pytest.mark.parametrize("freeze", [False, True])
+def test_validator_uses_the_report_industry_and_the_current_frozen_plan(tmp_path, monkeypatch, freeze):
+    from metis_lite import reader, run_settings
+    from tools import validate_filing as v
+
+    issuer = {"name": "Lender", "sic": "6021", "as_of": "2026-09-30", "excluded_accessions": []}
+    captured = {}
+    monkeypatch.setattr(v.sec, "SecClient", lambda *_: None)
+    monkeypatch.setattr(v.sec, "lookup_cik", lambda *_: 1)
+    monkeypatch.setattr(v.figures_run, "sources_at", lambda *_: issuer)
+    monkeypatch.setattr(v.structured, "download", lambda *a, **kw: captured.update(kw))
+    monkeypatch.setattr(v.pipeline, "financial_figures", lambda *a, **kw: ([], [], []))
+    monkeypatch.setattr(v, "publish", lambda *a, **kw: {})
+    (tmp_path / v.reader_inventory.DIRECTORY).mkdir()
+    monkeypatch.setattr(reader, "_inputs", lambda *_: ({}, {}, []))
+    v.validate("EXM", dt.datetime(2026, 10, 1, tzinfo=dt.UTC), tmp_path, tmp_path, freeze_inventory=freeze)
+    assert captured["sic"] == "6021"
+    assert (tmp_path / reader.QUESTIONS).exists() is freeze
+    if freeze:
+        assert run_settings.read(tmp_path / reader.POLICY) == run_settings.reader_default()
+        assert {reader.POLICY, reader.QUESTIONS} <= {p.name for p in v.evidence_files(tmp_path)}

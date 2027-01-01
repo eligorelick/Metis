@@ -16,6 +16,7 @@ from typing import Any
 
 from . import agents, claude_transport, codex_transport, output_schema, provider_auth, run_settings
 from .claude_transport import unique_json as _read_json
+from .codex_auth import REQUIRED as CODEX_SIGN_IN
 from .reader_inventory import canonical as _json
 from .reader_inventory import json_digest as _digest
 from .run_settings import ROLES, role_provider
@@ -316,6 +317,10 @@ def responses(run: Path, batches: Sequence[_Batch], *, generate: bool) -> tuple[
                     state.mkdir(parents=True, exist_ok=True)
                     try:
                         record = _generate(run, state, batch, role)
+                    except provider_auth.IncludedUsageError as error:
+                        if provider == "codex" and str(error) == CODEX_SIGN_IN:
+                            raise ResumableReaderError(str(error)) from error
+                        raise
                     except ReaderResponseError as error:
                         run_settings.write(stop, str(error), immutable=True)
                 if stop.is_file():

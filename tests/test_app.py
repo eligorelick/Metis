@@ -443,6 +443,9 @@ def test_only_this_pc_and_this_page_can_drive_it(app: app_mod.App) -> None:
                 return int(e.code)
 
         assert status("/api/runs") == 200
+        for path in ("/", "/runs/EXM-2026-11-17/EXM-report.html"):
+            with urllib.request.urlopen(base + path, timeout=5) as page:
+                assert page.headers.get("Content-Security-Policy") == "frame-ancestors 'self'"
         assert status("/api/runs", headers={"Host": "evil.example"}) == 403  # another site pointing at this port
         assert (
             status("/api/start", b'{"ticker": "EXM"}', {"Content-Type": "application/json"}) == 403

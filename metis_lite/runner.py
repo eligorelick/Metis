@@ -31,66 +31,55 @@ def write_status(run_dir: Path, data: dict[str, Any]) -> None:
 STOP_PREFIXES = tuple(REPORT_LABELS["stop_messages"])
 
 
-def _stop_reason(lines: list[str]) -> str:
-    for line in reversed(lines):
-        text = line.strip()
-        if text.startswith(STOP_PREFIXES):
-            return text.removesuffix(" Run the same command again to resume.")
-    return ""
-
-
 def main(argv: list[str]) -> int:
     """Run the ticker and directory supplied in argv and return the runner exit status."""
     from . import pipeline  # imported here so the interface can read statuses without loading the pipeline
 
     ticker, run_dir = argv[0], Path(argv[1]).resolve()
-    run_dir.mkdir(parents=True, exist_ok=True)
-    lock = runlock.RunLock(run_dir)
-    if not lock.acquire(wait=5):
-        print("Another process is already making this report.", file=sys.stderr)
-        return 3  # the status file belongs to that process: leave it alone
-    status = {"pid": os.getpid(), "ticker": ticker.upper(), "started": time.time(), "beat": time.time(),
-              "state": "running"}  # fmt: skip
-    write_status(run_dir, status)
-    done = threading.Event()
+    with runlock.writing(run_dir, wait=5) as acquired:
+        if not acquired:
+            print("Another process is already making this report.", file=sys.stderr)
+            return 3  # the status file belongs to that process: leave it alone
+        status = {"pid": os.getpid(), "ticker": ticker.upper(), "started": time.time(), "beat": time.time(),
+                  "state": "running"}  # fmt: skip
+        write_status(run_dir, status)
+        done = threading.Event()
 
-    def beat() -> None:
-        """Refresh liveness until the report ends."""
-        while not done.wait(BEAT_SECONDS):
-            write_status(run_dir, {**status, "beat": time.time()})
+        def beat() -> None:
+            """Refresh liveness until the report ends."""
+            while not done.wait(BEAT_SECONDS):
+                write_status(run_dir, {**status, "beat": time.time()})
 
-    heartbeat = threading.Thread(target=beat, daemon=True)
-    heartbeat.start()
-    ending, error = "stopped", ""
-    logged: list[str] = []
-    try:
+        heartbeat = threading.Thread(target=beat, daemon=True)
+        ending, error = "stopped", ""
+        last_stop = ""
         with (run_dir / "app.log").open("a", encoding="utf-8") as stream:
             write_line = partial(print, file=stream, flush=True)
 
             def log(*args: Any, **kwargs: Any) -> None:
-                """Write a progress line to app.log and remember it for stop-reason reporting."""
-                logged.append(" ".join(str(a) for a in args))
+                """Keep only the latest stop reason as the log grows."""
+                nonlocal last_stop
+                text = " ".join(map(str, args)).strip()
+                if text.startswith(STOP_PREFIXES):
+                    last_stop = text.removesuffix(" Run the same command again to resume.")
                 write_line(*args, **kwargs)
 
             log(f"--- started {time.strftime('%Y-%m-%d %H:%M:%S')} ---")
+            heartbeat.start()
             try:
                 pipeline.run_held(ticker, run_dir, log)
                 ending = "finished" if pipeline.publication(run_dir)[0] in ("verified", "partial") else "stopped"
                 if ending == "stopped":
-                    error = _stop_reason(logged)
+                    error = last_stop
             except Exception as exc:
                 ending, error = "stopped", f"{type(exc).__name__}: {exc}"
                 log(traceback.format_exc())
-            done.set()
-            heartbeat.join()
-            write_status(
-                run_dir, {**status, "state": ending, "ended": time.time(), "beat": time.time(), "error": error}
-            )
-            return 0 if ending == "finished" else 1
-    finally:
-        done.set()
-        heartbeat.join()
-        lock.release()
+            finally:
+                done.set()
+                heartbeat.join()
+        now = time.time()
+        write_status(run_dir, dict(status, state=ending, ended=now, beat=now, error=error))
+        return 0 if ending == "finished" else 1
 
 
 if __name__ == "__main__":

@@ -23,8 +23,10 @@ from metis_lite import (  # noqa: E402
     financial_history,
     market,
     pipeline,
+    reader,
     reader_inventory,
     report_inputs,
+    run_settings,
     scorecard,
     sec,
     structured,
@@ -170,7 +172,13 @@ def validate(
             raise RuntimeError(company["refusal"])
         company["market_source"] = "yahoo" if market_data else "filing-only"
         structured.download(
-            cik, company["name"], company["as_of"], run, cache, exclude=set(company["excluded_accessions"])
+            cik,
+            company["name"],
+            company["as_of"],
+            run,
+            cache,
+            exclude=set(company["excluded_accessions"]),
+            sic=str(company.get("sic", "")),
         )
         items: list[dict[str, Any]] = []
         # Empty input admits only the structured filing claims produced by shared code.
@@ -178,12 +186,8 @@ def validate(
     with frozen_treasury() if freeze_inventory else nullcontext():
         result = publish(run, company, items, figs, history, checks, capture_rates=freeze_inventory and market_data)
     if freeze_inventory:
-        from importlib import import_module
-
         with patch.object(sec, "ENV_FILE", shared_root / ".env"):
-            reader_inventory.freeze(run, company, cache)
-        questions = import_module("metis_lite.reader").catalog(run, company, figs)
-        verify.write_json(run / "reader-questions.json", questions)
+            reader.prepare(run, company, figs, cache, run_settings.reader_default())
     return result
 
 
@@ -263,7 +267,8 @@ def evidence_files(run: Path) -> list[Path]:
         "market_snapshot.json",
         "market_history.json",
         "yahoo-beta.json",
-        "reader-questions.json",
+        reader.QUESTIONS,
+        reader.POLICY,
     ]
     paths = [run / name for name in filenames if (run / name).is_file()]
     return sorted(
