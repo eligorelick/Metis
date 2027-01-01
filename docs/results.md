@@ -1,5 +1,41 @@
 # Blind test results
 
+## Accuracy check (January 1, 2027)
+
+The starting revision was `57cf603`. The information cutoff was December 31, 2026 at 22:15:30 Pacific time (UTC−08:00). The groups were fixed before editing the code. Each filing check ran separately with market data and without a model. Repeats of Lilly, U.S. Bancorp and Taiwan Semiconductor gave identical validation summaries. Some later market requests failed temporarily. Fresh controls using the starting code helped separate those losses from the filing changes.
+
+| Group | All five financial grades, before → after | Valuation letters, before → after | Companies with a confirmed output fault, before → after | New letters checked against filings and correct |
+| --- | ---: | ---: | ---: | ---: |
+| Working, 36 | 15 → 18 | 7 → 10 | 12 → 0 | 6 of 6 |
+| Method, 15 | 5 → 5 | 5 → 5 | 3 → 0 | None added |
+| Unseen, 10 | 2 → 2 | 0 → 0 | 2 → 0 | None added |
+
+The fault column counts companies where a specific figure, omission or validation failure was reproduced and then retested. It includes rejected rows in validation files, even when the page had already hidden them. It does not measure the accuracy of every figure. The archived reader replay and the two new written reports are separate checks. The six new letters are three factor grades and three valuation letters, at five companies.
+
+- **Working.** LLY, USB, TSM, M, BA, BAC, BIIB, BYND, CF, CHDN, CZR, GE, JNJ, JPM, PFE, XRX, V, ACN, BRC, TAP, STZ, SNAP, AAPL, MSFT, GOOGL, AMZN, COST, WMT, DE, GERN, SAP, KR, GM, GDDY, NTRS and F. This group included 25 of the 71 companies previously missing an input. Their first obstacles were grouped across all 71. Equity or other owners’ claims accounted for 10, discount or reinvestment for nine, share classes and acquisitions for seven each, tax for six, other operating items, borrowing costs and debt or leases for five each, profit and sales and dilution or investments for four each, returns on new capital for three, bank distributions and nonpositive margins for two each, and opening period and cash for one each. A first obstacle need not be an error.
+- **Method.** ADBE, TGT, CSCO, IBM, NFLX, QCOM, ORCL, AMD, SBUX, HD, LOW, PEP, WFC, UNH and AMAT. No scoring or valuation rule was changed. The group was used only for a final comparison. Qualcomm, Home Depot and PepsiCo had saved scorecards but no completed validation summary on the first pass. Their acquisition checks correctly withheld the modeled values. Validation had required those values to appear on the page. All 15 checks now finish. The saved grades and underlying case values match.
+- **Unseen.** INBT, EVOH, MALG, WEWA, SCTH, MTTN, BSAI, NOBH, RVRC and BCRD. Starting at offset 400 in the SEC ticker list, take the first ten four-letter tickers outside the prior panel and other groups, excluding endings F, Y, W or Q. Require a first company-name word at least six characters long and no word match for that name or ticker in the repository or saved report text. This rule favored small, thinly traded companies. INBT lacked a supported annual filing in both runs. The other nine had identical figures, grades and values. The final summaries omitted 16 superseded entries for SCTH and six for RVRC. This group showed no gain in coverage.
+
+### What changed and what got worse
+
+- Alphabet’s September 30 balance sheet showed $18.023 billion of preferred shares. Counting them lowered its base case from $188.81 to $187.35 across 12.294 billion common shares. The valuation stayed D. Xerox’s minority claims rose from $6 million to $16 million. The $3.808 billion net debt figure and 18.76× ratio disappeared because the latest finance leases could not be established. Churchill Downs’ $24 million redeemable claim no longer blocked a separate zero for permanent minority equity. The valuation remained withheld because excluded investments could change the letter.
+- CF Industries’ $2.820 billion cash balance put net debt at 2.47% of assets, a B. Caesars’ separately reported financing obligations raised its debt minimum from 34.1% to 76.1% of assets. The factor went from blank to F. The financial and business letters both fell from C to D.
+- Bank of America’s capital cushion was 0.9 percentage points, a D. Common dividend declarations for Bank of America and JPMorgan and preferred stock of $884.9 million at Northern Trust restored three D valuations. Separately recalculating the cases gave base values of $39.63, $186.92 and $80.31 respectively. The first and last have only one usable year of opening-book returns. All three cases coincide at each of those two banks.
+- Replaying the two original Taiwan Semiconductor reader answers on the 2022 column of the 2023 Form 20-F removed NT$6,954.3 million of intangible purchases. Capital spending fell from NT$1,089,626.4 million to NT$1,082,672.1 million. Free cash flow rose from NT$520,972.8 million to NT$527,927.1 million. The filing-only check already had the property amount.
+- The working summaries stopped exposing 24 rejected figures at five companies. A trial edit incorrectly treated lease amounts in notes as separate balance-sheet lines at ten companies. The working comparison caught it. Restoring the location check removed the ten differences before the unseen run.
+
+### How much the letters say
+
+The working group produced 30 business letters without model research. Scoring every omitted point at its minimum would lower 28 letters. Giving every omitted point full credit would raise 21. The two extremes differed at 29 companies. These are bounds, with no assumption about what missing evidence would show. Retailers Costco, Walmart and Kroger earned D for both profitability and cash generation, while Microsoft earned A for both. Margins alone cannot establish relative standing within an industry.
+
+The 187-company archive had five A, eleven B, six C, thirteen D and three F valuation letters. One F had a zero base value. Two had positive base values. In this working group, Walmart’s $123.21 close exceeded twice the $50.09 high case. Different company pools, prices and case estimates prevent attributing the earlier frequency of F to any single cause. The warning now states that operating profit missed the scenario range more often than it landed inside it at every tested horizon. No future share returns were tested.
+
+### Two new written reports
+
+Lilly passed the app’s checks. Medinotec (MDNC), a separate previously unused issuer, was Partial. Reviewing the prose against saved evidence raised six concerns in 313 Lilly sentences and section conclusions and three in 271 at Medinotec. Tables, headings and rejected drafts were outside those counts. Lilly named the three products making up 66% of revenue, but again missed a later CVS formulary announcement. Its $199 competitor price omitted the two-month and dose limits. Medinotec mixed continuing operations with a net loss including discontinued businesses in its Teleflex comparison. These checks do not establish a change in the writing error rate.
+
+Medinotec also failed the saved scorecard and model checks. The 2024 property purchase of $2,255 appeared with opposite signs in two sources derived from the same cash-flow statement. The first calculation rejected that year. Rebuilding on a copy discarded the negative entries before testing agreement, included the year and changed reinvestment per dollar of added sales from 47.96% to 30.42%. Neither run gave a valuation. This failure remains unresolved.
+
 ## Test targets
 
 Each blind test ran Métis once on ten companies it had never run before, registered before the test.

@@ -6,6 +6,8 @@ The report list and sidebar summarize the missing check. **Limits of this report
 
 Métis checks the contents of newly published HTML against a SHA-256 digest when you reopen the report. Older files retain their original checks. A finished report whose filed figures were read by earlier rules still opens. Métis compares its amounts with the decisions saved with it, not with what today's rules would decide. The optional `layout` command uses the current code to rebuild a report from saved evidence. If the report uses an earlier publication format and Métis cannot reproduce the valuation or grades, it leaves the published report in place. When the current format is rebuilt with changed inputs, it withholds unverifiable results. A filing reader, valuation method or grading rules from an earlier version can also prevent a rebuild. The published report then stays as it is, and Métis says so.
 
+A sign difference can also prevent a report from reproducing its own results. In the January 1 check, one filing showed an equipment purchase in parentheses. The first calculation found a conflict between the signed outflow and the positive spending amount and left that year out. When the report was rebuilt, only the positive amount passed the source check. That added a year and changed the reinvestment assumption. The report was marked Partial. Treat the saved grades and model in such a run as unverified.
+
 ### When comparisons are unavailable
 
 The comparison has at most eight rivals. A rival stays out of the table, and is named below it, when its ticker and name do not lead to one SEC filer, when it files no annual report with the SEC, or when it is a business inside a larger filer. A name that is part of the filer's registered name counts as the filer, so Chase would stand beside the figures of JPMorgan Chase. A second share class can leave the report with fewer distinct competitors. A peer may still appear without a multiple if its quote is stale or the share class, earnings or split history cannot be verified. A change of reporting currency prevents a direct growth comparison. Conflicting equity balances can leave a bank without calculated common equity growth or a valuation.
@@ -13,6 +15,10 @@ The comparison has at most eight rivals. A rival stays out of the table, and is 
 The latest saved close can be shown with its date even when the history is too short or too stale for a trend grade. A missing benchmark or dividend series can leave an individual measure blank. About one large company in twenty, such as Visa or Procter & Gamble, gives a data tag only to equity that includes outside owners of subsidiaries. Its shareholders' equity and return on equity stay blank. The market value counts common shares only. It leaves out pre-funded warrants, which are nearly the same as shares and can be numerous at small drug makers. An incomplete dividend record does not establish that the company paid no dividends. When only diluted weighted-average shares support the calculation, market equity is an estimate because that share count covers a period.
 
 ## Why a grade can be blank
+
+A complete set of five financial grades does not guarantee a valuation. For instance, a firm’s balance sheet can establish enough debt to earn the lowest grade even if some lease amounts are unavailable. A per-share valuation still needs a defensible amount or a supported range. A preferred share caption by itself cannot establish the total when components or the parent subtotal disagree.
+
+The profitability and cash-generation letters measure margins. They do not rank companies within each industry or measure how efficiently a company uses its capital. Missing factors can raise or lower the business letter. Read the coverage and the range of possible letters with it.
 
 The report names the missing or uncertain input and explains why it could not use it. These problems left grades blank in the blind test.
 
@@ -106,6 +112,8 @@ Outside general merchandise and food stores, profitability is graded on one scal
 - Peer P/E ratios divide each company's latest close by its last fiscal year's diluted earnings per share. Fiscal years end on different dates, and one-off gains or losses are not removed. A company whose quoted share is a depositary share shows no P/E, even when one depositary share equals one ordinary share.
 
 ## AI research and writing
+
+A real quotation may leave out a nearby condition, such as the end date of an introductory price, or miss a later company announcement. Research looks for updates and the writer is asked to identify the market, period, units and comparison basis. The January 1 check still found omissions in a report that passed its automated checks. Follow the source links before relying on a claim.
 
 Research, writing, and checking can each use Claude Code Max or an included ChatGPT model available to the signed-in account. Codex research uses saved filing excerpts, web search, and the source archiver. Automatic filing checks on an all-Codex report require two distinct models that support low effort. Each proposed figure still needs independent agreement and source verification. The published blind-test results describe the model configuration used for that test.
 

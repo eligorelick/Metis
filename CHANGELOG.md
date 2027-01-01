@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Exclude separately identified intangible purchases from the filing readers’ equipment total. Recognize cash labels with nested notes, combined preferred series and reconciled no-par preferred balances.
+- Count separately filed financing obligations in the debt minimum. Distinguish redeemable and permanent minority interests and keep each deduction tied to its filing line.
+- Read common dividend declarations from annual equity changes and recognize the binding bank capital cushion when both approaches have the same buffered minimum.
+- Ask for later developments, dates, markets and units in reports. State how often historical operating profit missed the forecast range.
+- Protect existing reports on resume, allow a new sign-in after a filing reader session expires, and use Métis in the app and launcher.
+- Keep rejected figures and unpublished scenarios out of filing validation. Restore the frozen inventory check and use the issuer’s industry in validation.
+
 ## 0.4.0 (December 31, 2026)
 
 ### Changes
