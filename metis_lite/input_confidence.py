@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import re
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import date
@@ -19,7 +18,6 @@ from .text import parse_number
 from .xbrl_facts import FOREIGN_ANNUALS, SOURCE_ID, filed_statement
 
 Row = dict[str, Any]
-_RECEIPT = re.compile(r"Filing row: .*\b(?:refund|proceeds|reimburse|sales? of|disposal|receipt|received|sold)", re.I)
 SCALE_CONFLICT = (
     "The filings give this figure at different scales, such as units in one place and thousands in another."
 )
@@ -184,9 +182,8 @@ def reader_agreement(row: Row) -> str:
     return "Reader and checker agreed on the cited filing cells."
 
 
-def _reconcile_sources(rows: list[Row], sources: Row | None = None) -> None:
+def _reconcile_sources(rows: list[Row]) -> None:
     groups: dict[tuple[Any, ...], list[Row]] = defaultdict(list)
-    receipts = set()
     printed: dict[tuple[Any, ...], list[Row]] = defaultdict(list)
     scopes = {(*_scope(r), _authority(r).get("accession"), r["metric"], r["value"]): r["scope"]
               for r in rows if r.get("scope") and r["id"].startswith("sec_data.primary_")}  # fmt: skip
@@ -200,18 +197,9 @@ def _reconcile_sources(rows: list[Row], sources: Row | None = None) -> None:
         if key in scopes:
             row.setdefault("scope", scopes[key])
         groups[comparison_key(row)].append(row)
-        if row["metric"] in financial.MAGNITUDES and row["id"].startswith("sec_data.primary_"):
-            text = (sources or {}).get(row.get("source", ""), {}).get("content", "")
-            label = text.partition(row.get("passage", "") + "\n")[2].partition("\n")[0]
-            if _RECEIPT.search(label or row.get("context", "")):
-                receipts.add(comparison_key(row))
         if row.get("reader_verification") and row.get("reader_evidence"):
             _note([row], "independent filing readers", "passed", reader_agreement(row), [row["id"]])
-    for key, peers in groups.items():
-        if key in receipts:
-            for r in peers:
-                r["confidence_blocker"] = r["confidence_reason"] = "The filed payment row also names a receipt."
-            continue
+    for peers in groups.values():
         if len(peers) < 2:
             continue
         peers.sort(key=lambda r: (_authority(r)["filed"], _authority(r)["accession"], r["id"]))
@@ -255,8 +243,13 @@ def _reconcile_sources(rows: list[Row], sources: Row | None = None) -> None:
                 r["confidence_blocker"] = SUPERSEDED
             else:
                 r["superseded_values"] = superseded
+    inflows = {(comparison_key(r), r["value"]) for r in rows if r.get("is_inflow") and not r.get("confidence_blocker")}
     for copies in printed.values():  # the readers name no tag, so a revised amount is found by filing and value
         read = [r for r in copies if r.get("reader_verification")]
+        for row in copies:
+            if (comparison_key(row), row["value"]) in inflows:
+                for r in [row, *read]:
+                    r["confidence_blocker"] = r["confidence_reason"] = "The investing subtotal shows an inflow."
         if {r.get("confidence_blocker") for r in copies if r not in read} == {SUPERSEDED}:
             _note(read, RESTATED, "selected", SUPERSEDED, [r["id"] for r in copies])
             for r in read:
@@ -360,7 +353,7 @@ def assess(
             row["confidence_blocker"] = CONFLICT
     _exclude_gross_sales(rows)
     _refuse_share_scale(rows)
-    _reconcile_sources(rows, sources)
+    _reconcile_sources(rows)
     _period_checks(rows, structured)
     _scale_checks(rows, structured, splits, company.get("reporting_currency", ""))
     for row, original in zip(rows, figures, strict=True):

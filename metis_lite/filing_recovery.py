@@ -13,7 +13,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Any
 
-from . import filing_inputs, meaning, scorecard_inputs, sec, share_reconciliation, xbrl_facts
+from . import cash_flow, filing_inputs, meaning, scorecard_inputs, sec, share_reconciliation, xbrl_facts
 from .figures import METRICS, SCALES, Row
 from .filing_types import FILING_CONCEPTS, DatedFact, FilingSource, filed_figure, row_authority
 from .meaning import InlineFiling
@@ -28,7 +28,7 @@ REPORT_BASES: dict[str, str] = FILING_REFERENCE["report_bases"]
 SOURCE_FIELDS = ("url", "accession", "filed")
 LINEAGE_FIELDS = ("definition", "column", "signed", *SOURCE_FIELDS, "period_start", "period_end", "issuer", "unit", "row", "exponent")  # fmt: skip
 # Qualifiers carried from a primary statement cell onto its published figure.
-PRIMARY_FIELDS: list[str] = FILING_CONCEPTS["primary_fields"]
+PRIMARY_FIELDS = [*FILING_CONCEPTS["primary_fields"], "is_inflow"]
 COMMON_INCOME = "us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic"
 COMMON_INCOME_LABEL = "net income available to common stockholders"
 TAGGED_INCOME = {
@@ -368,6 +368,8 @@ def primary_observations(
                 if metric and wanted and (period := _period(r, fiscal_ends)):
                     scope = "continuing operations" if recast and (income or excise) else "consolidated"
                     observation = _measure([{**r, **provenance, "row": _text(tr)}], metric, basis, period_type=period)
+                    if metric == "capital_expenditures" and cash_flow.is_inflow(table, facts, (start, i, stop), r):
+                        observation["is_inflow"] = True
                     out.append(dict(observation, scope=scope, decimals=r["decimals"], **excise))
     return out
 

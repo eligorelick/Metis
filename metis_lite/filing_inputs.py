@@ -315,29 +315,14 @@ def split_disclosure(text: str) -> tuple[str, int, str] | None:
 
 
 def binding_cet1(text: str, end: str, *, quarterly: bool = False) -> tuple[str, float, float, str] | None:
-    """Match a stated binding approach or compare both ratios against an identical buffered requirement."""
+    """Match the stated binding approach to the same period’s ratio and buffered requirement."""
     current = date.fromisoformat(end)
     day = re.escape(f"{current:%B} {current.day}, {current.year}")
     wording = FILING_CONCEPTS["cet1_disclosure"]["quarterly" if quarterly else "annual"]
     patterns = {key: row.replace("{day}", day).replace("{date}", FILED_DATE) for key, row in wording.items()}
-    words = " ".join(text.split())
-    bindings = list(re.finditer(patterns["binding"], words, re.I))
+    bindings = list(re.finditer(patterns["binding"], " ".join(text.split()), re.I))
     if not bindings:
-        equal = (
-            r"\bbuffers? (?:and surcharge )?are components of CET1 capital requirements\. "
-            rf"At {day}(?: and {FILED_DATE})?, the (Corporation|Company|Firm)['’]s minimum CET1 requirement was "
-            rf"(\d+(?:\.\d+)?) percent under both the Standardized approach and the Advanced approaches?\. "
-            rf"At {day}, the \1['’]s CET1 capital ratio was (\d+(?:\.\d+)?) percent under the Standardized "
-            r"approach and (\d+(?:\.\d+)?) percent under the Advanced approaches?\."
-        )
-        matches = list(re.finditer(equal, words, re.I))
-        if len(matches) != 1:
-            return None
-        minimum, standard, advanced = map(float, matches[0].groups()[1:])
-        if standard == advanced or not all(0 < r <= 100 for r in (minimum, standard, advanced)):
-            return None
-        approach = "standardized" if standard < advanced else "advanced"
-        return approach, min(standard, advanced), minimum, matches[0][0]
+        return None
     binding = bindings[0]
     approach = binding[1].lower()
     if approach == binding[2].lower() or len({(m[1].lower(), m[2].lower()) for m in bindings}) != 1:

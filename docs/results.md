@@ -1,5 +1,48 @@
 # Blind test results
 
+## Independent review follow-up (January 1, 2027)
+
+**Two companies changed grades. No share value or valuation letter changed.** We ran the filing validator separately with market data for 245 companies, using the original cutoff of December 31, 2026 at 22:15:30 Pacific time. We compared the final results with the saved working, method and unseen runs and the independent review’s 184 additional companies. Eleven overlapping review companies were counted once. INBT still had no supported annual filing by the cutoff. Its missing result is included in the group size.
+
+| Group | All five financial grades, before → after | Valuation letters, before → after | Changed grades |
+| --- | ---: | ---: | --- |
+| Working (36) | 18 → 17 | 10 → 10 | Bank of America lost its balance sheet grade |
+| Method (15) | 5 → 5 | 5 → 5 | None |
+| Unseen (10) | 2 → 2 | 0 → 0 | None |
+| Additional review (184) | 50 → 51 | 32 → 32 | Cheniere gained a cash grade and three letters improved |
+
+Of 244 comparable validation summaries, 242 were unchanged. We also compared the underlying figures, calculations, scorecards and valuations. Other differences were retrieval times, market source links and payment sign labels in older runs. None changed a financial amount. No grading weight, cutoff or valuation formula changed.
+
+### Cheniere Energy
+
+Only Cheniere triggered the receipt wording check in 755 saved filing runs. Its [2025 cash flow statement](https://www.sec.gov/Archives/edgar/data/3570/000000357026000005/lng-20251231.htm) reports equipment purchases net of commissioning sales. In 2025 the $3,078 million payment, $2 million of equity investments and $68 million of other receipts give the filed $3,012 million investing outflow. The $174 million of commissioning proceeds is already included. Counting it again would overstate spending.
+
+The following measures were blank. Amounts are millions of dollars. Cash flow to all investors adds back after-tax interest. Cash conversion divides that result by after-tax operating profit. Historical reinvestment is the remaining percentage.
+
+| Year | Operating cash less equipment payments | Free cash flow margin | After stock compensation | Cash flow to all investors | Cash conversion | Historical reinvestment |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2023 | 8,418 − 2,121 = 6,297 | 30.88% | 6,047 | 7,240.84 | 56.51% | 43.49% |
+| 2024 | 5,394 − 2,238 = 3,156 | 20.10% | 2,941 | 4,011.54 | 77.28% | 22.72% |
+| 2025 | 5,539 − 3,078 = 2,461 | 12.32% | 2,300 | 3,238.68 | 43.33% | 56.67% |
+
+The [September 2026 quarterly statement](https://www.sec.gov/Archives/edgar/data/3570/000000357026000038/lng-20260930.htm) restores two more payments. Trailing free cash flow is $2,461m + ($5,124m − $2,648m) − ($3,484m − $2,334m) = $3,787m.
+
+Three years of free cash flow totaled $11,914 million on sales of $56,073 million. The resulting 21.25% margin earns an A for cash generation (93.75 points). Diluted shares still fell 4.71% a year. Free cash flow covered $5,617 million of $5,849 million returned in 2024 and 2025, or 96.03%. That moves the share-count grade from the missing-evidence cap of C (50 points) to B (68.10). Business coverage rose from 55% to 70%. The business and financial grades both rose from D to C (42.94 to 56.41). The valuation stayed blank.
+
+### Bank capital and payouts
+
+Of 440 distinct annual and quarterly filings checked, 33 from 20 issuers mentioned CET1. Only [Bank of America’s September 2026 filing](https://www.sec.gov/Archives/edgar/data/70858/000007085826000548/bac-20260930.htm) matched the removed wording. It gives a 10.0% requirement for both approaches, with ratios of 10.9% and 12.0%. The inferred 0.9 percentage point cushion and D grade are now blank. Dropping the 47.5-point factor cut business coverage from 70% to 55%. It raised the average from 59.88 to 63.26 without changing either C letter. All three $39.63 estimates and the D valuation remain. JPMorgan still identifies the binding approach and supplies the matching table.
+
+[KeyCorp’s 2025 consolidated cash flows](https://www.sec.gov/Archives/edgar/data/91576/000162828026010546/key-20251231.htm) and its statement of equity both show $200 million of open-market purchases and $35 million of employee-plan purchases. Neither enters the 2025 payout. Only the first cash flow line uses a company-specific tag. This gap remains.
+
+### Medinotec
+
+The [2024 Form 10-K](https://www.sec.gov/Archives/edgar/data/1931055/000166357724000168/mdnc10k_022924.htm), page F-6, calls the comparative equipment line a payment. In 2023 the printed $55,277 **added** to cash. It offsets a $585,000 note advance to give the $529,723 investing outflow. Opening cash of $131,577 less $490,549 from operations and $529,723 from investing, plus $3,577,194 from financing and $138,958 from currency movements, gives the filed $2,827,457 closing balance. Reversing the sign misses by $110,554. The filing does not establish gross purchases or identify the inflow as a sale. The former −$545,826 of free cash flow and −54.61% margin are now blank. The 2024 purchase of $2,255 and free cash flow of $11,987 remain.
+
+**29.47% is the better-supported reinvestment estimate.** The $76,940 noncash addition has a finance lease tag on a generic right-of-use line. The same filing reports an operating asset of $61,979, denies equipment acquired under capital leases and describes the operating lease in note 11. Its $24,316 current and $39,698 long-term liabilities equal the note’s $64,014. Excluding the addition gives $428,241 of new capital for 2024. Adding $1,963,171 for 2025 and dividing by $8,114,028 of added sales gives 29.47%.
+
+The app still uses the tag and returns 30.42%. The note does not explicitly allocate the addition. An operating balance does not rule out a separate finance lease, and the addition less the $13,299 liability change differs from the ending liability by $373. There is no reliable general reclassification from those balances. Two independent financial rebuilds from the same saved evidence produced identical calculations, grades, models and HTML. Both passed the saved checks and left the valuation blank. No new prose was generated.
+
 ## Medinotec follow-up (January 1, 2027)
 
 **30.42% was the reproducible estimate.** The earlier 47.96% used 2025 alone. The primary statement reader kept a negative amount for an equipment payment while the structured reader used the positive amount spent. Comparing those amounts rejected 2024 before the spending total was calculated. During layout, only the positive amount passed the evidence check, so 2024 came back. Both readers now preserve the original sign in the citation and use the same payment amount in calculations.
@@ -51,7 +94,7 @@ The 187-company archive had five A, eleven B, six C, thirteen D and three F valu
 
 Lilly passed the app’s checks. Medinotec (MDNC), a separate previously unused issuer, was Partial. Reviewing the prose against saved evidence raised six concerns in 313 Lilly sentences and section conclusions and three in 271 at Medinotec. Tables, headings and rejected drafts were outside those counts. Lilly named the three products making up 66% of revenue, but again missed a later CVS formulary announcement. Its $199 competitor price omitted the two-month and dose limits. Medinotec mixed continuing operations with a net loss including discontinued businesses in its Teleflex comparison. These checks do not establish a change in the writing error rate.
 
-Medinotec also failed the saved scorecard and model checks. The 2024 property purchase of $2,255 appeared with opposite signs in two sources derived from the same cash-flow statement. The first calculation rejected that year. Rebuilding on a copy discarded the negative entries before testing agreement, included the year and changed reinvestment per dollar of added sales from 47.96% to 30.42%. Neither run gave a valuation. This failure remains unresolved.
+Medinotec also failed the saved scorecard and model checks. The 2024 property purchase of $2,255 appeared with opposite signs in two sources derived from the same cash-flow statement. The first calculation rejected that year. Rebuilding on a copy discarded the negative entries before testing agreement, included the year and changed reinvestment per dollar of added sales from 47.96% to 30.42%. Neither run gave a valuation. The [payment fix](#medinotec-follow-up-january-1-2027) resolved the difference between runs. The [later review](#independent-review-follow-up-january-1-2027) identified a separate lease classification issue.
 
 ## Test targets
 

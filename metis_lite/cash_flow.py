@@ -53,6 +53,26 @@ def _row(row: ET.Element, facts: Mapping[meaning.FactKey, Fact]) -> tuple[str, d
     return "" if dashed and not amounts else label, amounts
 
 
+def is_inflow(
+    table: list[ET.Element], facts: dict[meaning.FactKey, Fact], bounds: tuple[int | None, int, int | None], item: Fact
+) -> bool:
+    """Require a sign reversal on the same line and an exact tie to the investing subtotal."""
+    start, index, stop = bounds
+    if start is None or stop is None or not start < index < stop:
+        return False
+    period = item["period_start"], item["period_end"]
+    amounts = _row(table[index], facts)[1]
+    cell = amounts.get(period)
+    if not cell or cell["column"] != item["column"] or cell["definition"] != item["definition"] or cell["signed"] <= 0:
+        return False
+    if not any(r["definition"] == item["definition"] and r["signed"] < 0 for r in amounts.values()):
+        return False
+    rows = [_row(tr, facts)[1].get(period) for tr in table[start + 1 : stop + 1]]
+    total = rows.pop()
+    parts = [r["signed"] for r in rows if r]
+    return bool(total and total["column"] == item["column"] and total["signed"] == sum(parts) and min(parts) < 0)
+
+
 def _adds_up(lines: list[Line], total: float) -> list[Line] | None:
     """Return the lines from the opening profit down that add up to the total. The profit is among the first five."""
     unit = max((meaning.last_digit(f) for *_, f in lines), default=1.0)

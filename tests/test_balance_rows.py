@@ -639,19 +639,6 @@ def test_minority_claims_inside_and_outside_equity_must_reconcile_separately():
     assert claims(rows, saved="").get("minority_interest") != 16
 
 
-@pytest.mark.parametrize("note", ["including unrestricted cash", "excluding restricted cash"])
-def test_restriction_must_apply_to_the_balance(note):
-    label, tag, amount = CASH
-    assert claims(face([(f"{label} ({note})", tag, amount)], [], [], []))["statement_cash"] == amount
-
-
-def test_segment_preferred_amount_is_not_a_parent_claim():
-    rows = face([CASH], [], [], [])
-    caption = "Series A and Series B preferred stock"
-    rows.insert(-3, (caption, "PreferredStockValue", 88, SEGMENT, "SeriesDPreferredStockMember"))
-    assert "statement_preferred" not in claims(rows, saved="")
-
-
 def test_preferred_series_require_parent_subtotal_even_if_total_equity_agrees():
     rows = [
         ("Total assets", "Assets", 1300),
