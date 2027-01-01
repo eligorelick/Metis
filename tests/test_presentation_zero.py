@@ -316,3 +316,20 @@ def test_separately_filed_carrying_observation_blocks_presentation_zero(tmp_path
     assert next(r for r in reviewed if r["metric"] == "statement_debt")["confidence_blocker"] == CONFLICT
     claim = scenario_model._bridge(reviewed, END)["claims"]["carrying borrowings"]
     assert claim["state"] == "bounded" and claim["upper"] >= later["value"]
+
+
+@pytest.mark.parametrize("same_line", [True, False])
+def test_temporary_equity_already_in_preferred_is_deducted_once(tmp_path, same_line):
+    tag = "TemporaryEquityCarryingAmount" if same_line else "RedeemableNoncontrollingInterestEquityCarryingAmount"
+    temporary = fig(
+        "redeemable_minority",
+        END,
+        5,
+        stock=True,
+        basis="us-gaap:" + tag,
+        filed=SOURCE["filed"],
+        accession=SOURCE["accession"],
+    )
+    rows, _, _ = report(tmp_path, temporary=5, equity=595, extra_figures=[temporary])
+    bridge = scenario_model._bridge([r for r in rows if r["metric"] != "preferred_equity"], END)
+    assert bridge["value"] == (15 if same_line else 10)

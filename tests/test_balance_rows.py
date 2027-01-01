@@ -624,9 +624,46 @@ def test_minority_claims_inside_and_outside_equity_must_reconcile_separately():
     ]
     claims_by_name = claims(rows, saved="")
     assert claims_by_name["minority_interest"] == 16
+    claim = next(c for c in read(rows, saved="") if c["metric"] == "minority_interest")
+    table = {**SOURCE, "bridge_table": True, "content": claim["passage"] + "\n" + claim["context"]}
+    assert _bridge_amount(claim, claim["authority"], table) == 16_000_000
+    assert "| MinorityInterest | 6000000." in claim["context"]
+    assert "| NonredeemableNoncontrollingInterestEquityCarryingAmount | 10000000." in claim["context"]
+    claim["context"] = claim["context"].splitlines()[0]
+    assert _bridge_amount(claim, claim["authority"], table) is None
     assert "redeemable_minority" not in claims_by_name
     rows[2] = (*rows[2][:2], 20)
     assert "minority_interest" not in claims(rows, saved="")
     rows[2] = ("Redeemable noncontrolling interests", "RedeemableNoncontrollingInterestEquityCarryingAmount", 10)
     assert claims(rows, saved="")["redeemable_minority"] == 10
     assert claims(rows, saved="").get("minority_interest") != 16
+
+
+@pytest.mark.parametrize("note", ["including unrestricted cash", "excluding restricted cash"])
+def test_restriction_must_apply_to_the_balance(note):
+    label, tag, amount = CASH
+    assert claims(face([(f"{label} ({note})", tag, amount)], [], [], []))["statement_cash"] == amount
+
+
+def test_segment_preferred_amount_is_not_a_parent_claim():
+    rows = face([CASH], [], [], [])
+    caption = "Series A and Series B preferred stock"
+    rows.insert(-3, (caption, "PreferredStockValue", 88, SEGMENT, "SeriesDPreferredStockMember"))
+    assert "statement_preferred" not in claims(rows, saved="")
+
+
+def test_preferred_series_require_parent_subtotal_even_if_total_equity_agrees():
+    rows = [
+        ("Total assets", "Assets", 1300),
+        ("Liabilities", "Liabilities", 1000),
+        ("Preferred Stock, No Par Value", "", None),
+        ("Series A", "PreferredStockValue", 70, "us-gaap:StatementClassOfStockAxis", "SeriesAPreferredStockMember"),
+        ("Common stock", "CommonStockValue", 160),
+        ("Parent equity", "StockholdersEquity", 180),
+        ("Minority interest", "MinorityInterest", 70),
+        ("Total equity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", 300),
+        ("Total liabilities and equity", "LiabilitiesAndStockholdersEquity", 1300),
+    ]
+    assert "statement_preferred" not in claims(rows, saved="")
+    rows[5] = (*rows[5][:2], 230)
+    assert claims(rows, saved="")["statement_preferred"] == 70

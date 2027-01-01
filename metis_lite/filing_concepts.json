@@ -165,6 +165,7 @@
     "finance_lease_current": "separately carried finance leases (current)",
     "finance_lease_noncurrent": "separately carried finance leases (noncurrent)",
     "statement_preferred": "primary balance sheet parent preferred carrying equity",
+    "minority_interest": "primary balance sheet nonredeemable minority interests",
     "statement_interest": "primary income statement interest expense",
     "statement_consolidated_pretax": "consolidated net income plus consolidated income tax expense",
     "redeemable_minority": "balance-sheet carrying amount of redeemable noncontrolling interests",
