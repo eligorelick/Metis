@@ -604,3 +604,29 @@ def test_class_tagged_preferred_series_must_reconcile_to_parent_equity():
     assert "statement_preferred" not in claims(rows[:3] + rows[4:], saved="")
     rows[3] = (*rows[3][:3], SEGMENT, "SeriesDPreferredStockMember")
     assert "statement_preferred" not in claims(rows, saved="")
+
+
+def test_minority_claims_inside_and_outside_equity_must_reconcile_separately():
+    # Xerox Holdings September 2026. A separate claim sits above convertible preferred.
+    rows = [
+        ("Total Assets", "Assets", 8642),
+        ("Total Liabilities", "Liabilities", 9095),
+        ("Noncontrolling Interests", "abc:NonredeemableNoncontrollingInterestEquityCarryingAmount", 10),
+        ("Convertible Preferred Stock", "TemporaryEquityCarryingAmountAttributableToParent", 214),
+        ("Common stock", "CommonStockValue", 133),
+        ("Additional paid-in capital", "AdditionalPaidInCapitalCommonStock", 1212),
+        ("Retained earnings", "RetainedEarningsAccumulatedDeficit", 1303),
+        ("Accumulated other comprehensive loss", "AccumulatedOtherComprehensiveIncomeLossNetOfTax", -3331),
+        ("Parent shareholders’ deficit", "StockholdersEquity", -683),
+        ("Noncontrolling interests", "MinorityInterest", 6),
+        ("Total deficit", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", -677),
+        ("Total Liabilities and Deficit", "LiabilitiesAndStockholdersEquity", 8642),
+    ]
+    claims_by_name = claims(rows, saved="")
+    assert claims_by_name["minority_interest"] == 16
+    assert "redeemable_minority" not in claims_by_name
+    rows[2] = (*rows[2][:2], 20)
+    assert "minority_interest" not in claims(rows, saved="")
+    rows[2] = ("Redeemable noncontrolling interests", "RedeemableNoncontrollingInterestEquityCarryingAmount", 10)
+    assert claims(rows, saved="")["redeemable_minority"] == 10
+    assert claims(rows, saved="").get("minority_interest") != 16

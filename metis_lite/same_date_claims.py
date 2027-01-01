@@ -28,6 +28,7 @@ NONCURRENT_MARKETABLE_TAGS = set(FILING_CONCEPTS["noncurrent_marketable_tags"])
 _INVESTMENT_TAGS = set(FILING_CONCEPTS["investment_tags"])
 _PREFERRED_TAGS = set(FILING_CONCEPTS["preferred_tags"])
 _PREFERRED_LINE = re.compile(FILING_CONCEPTS["patterns"]["preferred_line"], re.I)
+_OUTSIDE = re.compile(r"Nonredeemable(?:Minority|Noncontrolling)Interest(?:Equity)?CarryingAmount")
 
 
 FilingInput = bytes | InlineFiling
@@ -346,6 +347,7 @@ def _equity_column(
     at: dict[str, DatedFact] = {}
     liabilities: list[DatedFact] = []
     components: list[DatedFact] = []
+    outside: list[DatedFact] = []
     in_equity = segmented = no_par = False
     own = 0  # how many equity lines come before the parent's total
     for tr in table:
@@ -382,6 +384,8 @@ def _equity_column(
         if f.tag in totals:
             at[f.tag] = f
             own = len(components) if f.tag in _PARENT else own
+        elif not in_equity and "Liabilities" in at and f.value > 0 and _OUTSIDE.fullmatch(f.tag):
+            outside.append(f)
         elif in_equity or "Liabilities" in at:
             if not f.value and f.us_gaap and f.tag == "CommitmentsAndContingencies":
                 continue
@@ -407,10 +411,10 @@ def _equity_column(
     if assets and equity and "Liabilities" not in at:
         liabilities = _without_subtotals(liabilities, [assets], equity + temporary)
     leaves, components = _without_subtotals(leaves, liabilities), _without_subtotals(components, equity)
-    parts = liabilities + equity + temporary
+    parts = liabilities + equity + temporary + outside
     if (
         not (assets and total and liabilities and equity and components)
-        or max(map(len, (parent, equity, temporary))) > 1
+        or max(map(len, (parent, equity, temporary, outside))) > 1
         or assets.value <= 0
         or (segmented and "Liabilities" not in at)
         or not (_agrees([assets], [total]) and _agrees([assets], parts) and _agrees(equity, components))
@@ -420,7 +424,9 @@ def _equity_column(
         leaves = liabilities
     others = [] if parent_matches else [f for f in components[own:] if not _PARENT_COMPONENT.match(f.tag)]
     gap = bool(others and parent and equity != parent and _agrees(parent + others, equity))
-    return [assets, total, *parts, *components], others, gap, [] if segmented else leaves
+    if outside and (not gap or any(f.tag != "MinorityInterest" for f in others)):
+        return [], [], False, []
+    return [assets, total, *parts, *components], others + outside, gap, [] if segmented else leaves
 
 
 def _without_subtotals(
