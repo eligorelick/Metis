@@ -483,7 +483,7 @@ def _presentation_claims(
     possible = [(f, role) for f, role in roles if f.tag not in _SEPARATE and role != "redeemable_minority"]
     leases = [f for f, role in possible if not role]
     borrowings = [f for f, _ in possible if not f.tag.startswith("FinanceAndOperatingLeaseLiability")]
-    preferred = [f for f in operands[2:] if _PREFERRED_LINE.match(f.row) or f.tag in _TEMPORARY]
+    preferred = [f for f in operands[2:] if _PREFERRED_LINE.match(f.row) or f.tag in _TEMPORARY | _PREFERRED_TAGS]
     if not preferred:
         preferred = [f for f in operands[2:] if f.tag.startswith("AdditionalPaidInCapital")]
     for name, lines in zip(_BOUNDS, [leases, borrowings, preferred] + [others] * bool(others), strict=False):

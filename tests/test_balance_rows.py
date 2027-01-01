@@ -526,3 +526,30 @@ def test_a_column_for_another_scenario_does_not_hide_the_share_line():
     total = ("Total equity", "StockholdersEquity", 800)
     rows = equity_face([("Total liabilities", "Liabilities", 1200)], [*equity, total], 2000)
     assert claims(rows, saved="", pro_forma=130)["statement_preferred"] == 0
+
+
+def test_combined_preferred_series_use_present_carrying_amount():
+    # September 2026 10-Q, 0001652044-26-000084 consolidated balance sheet, USD millions.
+    rows = face([CASH], [], [], [])
+    rows.insert(
+        -3,
+        (
+            "Series A and Series B preferred stock and additional paid-in capital",
+            "ConvertiblePreferredStockNonredeemableOrRedeemableIssuerOptionValue",
+            18_023,
+        ),
+    )
+    assert claims(rows)["statement_preferred"] == 18_023
+
+
+def test_unrecognized_preferred_caption_cannot_bound_preferred_stock_at_zero():
+    rows = face([CASH], [], [], [])
+    rows[-3:] = [
+        ("Preferred capital", "ConvertiblePreferredStockNonredeemableOrRedeemableIssuerOptionValue", 18023),
+        ("Common stock", "CommonStockValue", 1000),
+        ("Total equity", "StockholdersEquity", 19023),
+        ("Total liabilities and equity", "LiabilitiesAndStockholdersEquity", 27023),
+    ]
+    rows[2] = ("Total assets", "Assets", 27023)
+    claims_read = read(rows, saved="")
+    assert claim_bound(claims_read, "Preferred equity") >= 18_023_000_000

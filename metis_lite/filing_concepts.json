@@ -12,7 +12,7 @@
     "note_heading": "^(?:notes to .*financial statements|note\\s+\\d{1,2}[a-z]?\\b|\\(?\\d{1,2}[a-z]?\\)?[.:-]?\\s*[A-Z])",
     "debt_note": "\\b(?:debt|borrowings|financing arrangements|credit facilit(?:y|ies)|leases?|interest expense|segment information)\\b",
     "bank_note": "\\b(?:regulatory capital|capital adequacy|capital ratios?|credit quality|loans?|charge.offs)\\b",
-    "preferred_line": "^(?:(?:non)?redeemable )?(?:series \\w+ )?(?:convertible )?(?:preferred|preference) (?:stock|shares|equity)\\b",
+    "preferred_line": "^(?:(?:non)?redeemable )?(?:series \\w+ (?:and series \\w+ )?)?(?:convertible )?(?:preferred|preference) (?:stock|shares|equity)\\b",
     "parent_component": "CommonStock|(?:Convertible)?PreferredStock|AdditionalPaidInCapital|RetainedEarnings|AccumulatedOtherComprehensive|TreasuryStock",
     "undrawn": "\\bno (?:amounts outstanding|outstanding (?:debt|borrowings)|borrowings)\\b|\\bamounts outstanding under .{0,250}\\bwere zero\\b",
     "excise_tag": "^(?!.*(?:exclud|except|otherthan).*excise).*(?:excise.*(?:tax|dut)|(?:tax|dut).*excise)",

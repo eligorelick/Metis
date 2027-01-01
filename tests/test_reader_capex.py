@@ -204,3 +204,23 @@ def test_marten_withholds_total_if_a_nonzero_component_is_unconfirmed(other_vote
     sources = reader.ReaderSources({}, [], list(decisions.values()))
     baseline = dict(metric=CAPEX, period_type="year_to_date", period_end="2026-09-30")
     assert reader.primary_rows([baseline], sources) == []
+
+
+def test_separate_intangibles_do_not_inflate_productive_asset_purchases():
+    # 0001193125-24-099840, 2022 investing cash flows, NT$ millions.
+    rows = [("Property, plant and equipment", "-1082672.1"), ("Intangible assets", "-6954.3")]
+    q = reader_statements._request({"cik": 1046179}, CAPEX, "TWD", "fiscal_year", "2022-01-01", "2022-12-31")
+    content = "In millions\nProperty, plant and equipment | (1,082,672.1)\nIntangible assets | (6,954.3)"
+    src = dict(accession="0001193125-24-099840", filed="2024-04-18", cik=1046179, content=content)
+    packet = dict(source_id="filing", requests=[q], sections=[content])
+    batch = reader_provider._Batch(packet, run_settings.reader_default())
+    votes = [
+        dict(
+            request_id=q["id"], status="located", start=q["start"], end=q["end"], quote=label, value=v, scale="millions"
+        )
+        for label, v in rows
+    ]
+    answers = [answer for role in reader_provider.ROLES for answer in batch.answers(role, {"answers": votes}, None)]
+    _, claims = reader._review(packet, src, {q["id"]: answers}, {})
+    assert claims[q["id"]]["number"] == 1_082_672_100_000
+    assert len(claims[q["id"]]["reader_evidence"]["reader"]["locators"]) == 1
