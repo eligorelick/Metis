@@ -206,7 +206,7 @@ def dated_balance(rows: list[Row], metric: str, name: str, end: str, sources: Ro
         most = 2 * latest["value"] + (assets["value"] if assets else 0) * LEASE_GROWTH
         own = max((r["value"] for r in current if r["metric"].startswith("finance_lease")), default=0)
         if assets and age.days < LEASE_RECORD_DAYS and own <= most:  # own: this report's leases, in part or in doubt
-            face = min(most, most if face is None else face)
+            face = most if face is None else min(most, face)
     if face is None:
         return dict(state="unresolved", value=None, inputs=[])
     if not latest or latest.get("state") in ("bounded", "included", "unresolved") or latest["value"] > face:
@@ -232,6 +232,9 @@ def _balance_at(rows: list[Row], metric: str, end: str, sources: Row) -> Row | N
         face = claim_bound(rows, "Finance leases")
         receipt = dict(period_end=end, inputs=[partial[0]["id"]], evidence=f"Separately filed finance leases are at least {figures.fmt(floor, 'usd')} at {end}.")  # fmt: skip
         if face is None or face < floor:
+            places = {place for place, _ in partial[0].get("lease_placement", [])}
+            if places == {"outside debt"} and face is None:
+                receipt["minimum"] = floor
             return dict(receipt, state="unresolved", value=None)
         return dict(receipt, state="estimated", value=floor, upper=face-floor, low=0, high=face-floor,
                     confidence="Estimated", basis="filed finance lease component")  # fmt: skip

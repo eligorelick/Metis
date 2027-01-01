@@ -283,13 +283,11 @@ def _review(
         answers = by_request.get(q["id"], [])
         rows = [row for row, _ in answers]
         component_read = q.get("components") and any(row["status"] == "located" for row in rows)
-        tags = []
+        tags = [] if q.get("components") else xbrl_facts.paired_votes(q, inline) or xbrl_facts.paired_votes(q, fallback)
         operands: tuple[Row, ...] = ()
         if component_read:
             result, operands = _components(q, sid, src, sections, answers)
         else:
-            if not q.get("components"):
-                tags = xbrl_facts.paired_votes(q, inline) or xbrl_facts.paired_votes(q, fallback)
             result = reader_acceptance.evaluate(q, rows, sections, tags=tags)
             result = _precise(q, lines, inline, tags, result)
         if result.value is not None:

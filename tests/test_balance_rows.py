@@ -553,3 +553,12 @@ def test_unrecognized_preferred_caption_cannot_bound_preferred_stock_at_zero():
     rows[2] = ("Total assets", "Assets", 27023)
     claims_read = read(rows, saved="")
     assert claim_bound(claims_read, "Preferred equity") >= 18_023_000_000
+
+
+def test_nested_note_on_cash_caption_preserves_restriction_check():
+    # CF Industries, September 2026 cash note, 710 + 114 + 1,996.
+    tag = "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"
+    label = "Cash and cash equivalents (amount related to variable interest entity (VIE)— 2026: $496, 2025: $130)"
+    assert claims(face([(label, tag, 2820)], [], [], []))["statement_cash"] == 710 + 114 + 1996
+    held = label.replace("amount related to", "restricted by")
+    assert "statement_cash" not in claims(face([(held, tag, 2820)], [], [], []))

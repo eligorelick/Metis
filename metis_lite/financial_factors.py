@@ -345,7 +345,6 @@ class Facts:
         balances = [(name, sign, claims.get(name) or dated_balance(self.rows, metric, name, end, self.sources))
                     for metric, name, sign in (*BRIDGE_BALANCES[:6], liquid)]  # fmt: skip
         if missing := [name for name, _, claim in balances if name in required and claim["value"] is None]:
-            # Name every missing balance, so one fix doesn't uncover the next.
             raise Unavailable(f"Filed {' and '.join(missing)} could not be established at {end}.")
         net, low, high = 0.0, 0.0, 0.0
         for name, sign, claim in balances:
@@ -355,7 +354,7 @@ class Facts:
             if note := claim.get("evidence"):
                 self.notes.append(note)
             if name == "finance leases" and claim["value"] is None:
-                claim = dict(value=0, low=0, high=float("inf"), state="bounded")
+                claim = dict(value=claim.get("minimum", 0), low=0, high=float("inf"), state="bounded")
                 self.notes.append(NOTES["lease_floor"])
             if name in required | if_filed | {"finance leases"}:
                 net -= sign * claim["value"]

@@ -377,7 +377,7 @@ def apply(run_dir: Path, items: list[Row], bank: bool, *, historical_balances: b
     selected = _select_rows(rows, wanted, data["fiscal_years"], interim, prior)
     revenue_comparatives = [] if bank else _revenue_comparatives(rows, years)
     ids = {it["id"] for it in items}
-    filled = 0
+    before = len(items)
     comparatives = [
         (metric, kind, prior)
         for metric, kind, row in selected
@@ -391,7 +391,6 @@ def apply(run_dir: Path, items: list[Row], bank: bool, *, historical_balances: b
         if it["id"] not in ids:
             items.append(dict(it))
             ids.add(it["id"])
-            filled += 1
     derived = sorted(it["period_end"] for it in items if it.get("agent") == xbrl.AGENT
                      and it.get("structured", {}).get("tag") == xbrl.DERIVED and it["period_type"] == "fiscal_year")  # fmt: skip
-    return {"filled": filled, "derived_operating_income": derived}
+    return {"filled": len(items) - before, "derived_operating_income": derived}

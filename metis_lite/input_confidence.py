@@ -345,7 +345,7 @@ def assess(
             if isinstance(d, dict) and (day := d.get("effective_at") or d.get("date"))
         }
     )
-    competing = {"statement_debt": GROUPS["debt"], "statement_preferred": GROUPS["preferred"], "minority_interest": {"minority_interest", "redeemable_minority"},
+    competing = {"statement_debt": GROUPS["debt"], "statement_preferred": GROUPS["preferred"], "minority_interest": {"minority_interest"},
                  "finance_lease_total": {"finance_lease_total", "finance_lease_current", "finance_lease_noncurrent"}}  # fmt: skip
     for row in rows:
         if row["metric"] == "common_shares_outstanding":

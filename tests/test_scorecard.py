@@ -3279,3 +3279,33 @@ def test_the_filing_search_finds_orders_votes_and_weak_controls_in_the_words_fil
 def test_the_wider_filing_search_leaves_risks_settlements_and_equal_votes_alone(section, slot, passage):
     sid = f"_item-{section}.txt"
     assert not scorecard_evidence.checklist(COMPANY, {sid: source(sid, passage)})[slot]["candidates"]
+
+
+def test_separately_carried_lease_sets_a_floor_not_a_total():
+    # 0001590895-26-000033. September balance sheet in USD millions.
+    day = YEARS[-1]
+    part = fig("finance_lease_noncurrent", day, 13188, stock=True)
+    rows = [
+        fig("total_assets", day, 31371, stock=True),
+        fig("statement_cash", day, 864, stock=True),
+        fig("statement_debt", day, 11558, stock=True),
+        dict(part, id="sec_data.bridge_noncurrent", lease_placement=[("outside debt", "Separate balance-sheet lines")]),
+    ]
+    grade = factors(build(COMPANY, rows, []))["balance_sheet"]
+    assert grade["value"] == pytest.approx(100 * (11558 + 13188 - 864) / 31371)
+    assert grade["score"] == 0
+    assert "lower bound" in str(grade)
+    assert factors(build(COMPANY, rows[:-1] + [part], []))["balance_sheet"]["score"] is None
+
+
+def test_redeemable_equity_is_outside_the_reconciled_shareholders_total():
+    from metis_lite import input_confidence
+
+    # Churchill Downs, third quarter 2026. Assets = liabilities + temporary + parent equity.
+    day = YEARS[-1]
+    proof = "c-22 | BalanceSheetPresentationZero | 0 USD | Reconciled face rows: "
+    minority = dict(fig("minority_interest", day, 7467 - 6064 - 24 - 1379, stock=True), context=proof)
+    temporary = fig("redeemable_minority", day, 24, stock=True)
+    assert not input_confidence.assess([minority, temporary], COMPANY)[0].get("confidence_blocker")
+    ordinary = fig("minority_interest", day, 24, stock=True)
+    assert input_confidence.assess([minority, ordinary], COMPANY)[0].get("confidence_blocker")

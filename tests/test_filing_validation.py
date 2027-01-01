@@ -45,3 +45,39 @@ def test_rate_capture_values_again_from_the_recorded_rates(tmp_path, monkeypatch
     monkeypatch.setattr(v, "summarize", lambda *a: {})
     v.publish(tmp_path, {}, [{"id": "f"}], [{"id": "f"}], [], {}, capture_rates=True, sources={})
     assert written["valuation.json"]["beta"] == {"raw": 1.1}
+
+
+def test_summary_checks_visible_cases_and_excludes_rejected_sales(tmp_path, monkeypatch):
+    from tools import validate_filing as v
+
+    html = tmp_path / "example.html"
+    html.write_text("Valuation withheld")
+    monkeypatch.setattr(v.pipeline, "publication", lambda run: ("partial", html))
+    monkeypatch.setattr(v.pipeline, "_read", lambda _: {})
+    monkeypatch.setattr(v.binding, "authorities", lambda *args: {})
+    monkeypatch.setattr(v.pipeline.market_metrics, "market_authorities", lambda *args: {})
+    monkeypatch.setattr(v.binding, "calc_authorities", lambda *args: {})
+    day = "2026-01-31"
+    # Macy's income statement reports $21,764m of net sales and $22,621m of total revenue.
+    total = dict(id="all", metric="revenue", year=day, period_end=day, period_type="fiscal_year", value=22621)
+    figures = [total, dict(total, id="part", value=21764, confidence_blocker="Excluded component")]
+    grade = dict(status="unavailable", letter=None, score=None, reason="Withheld", price_date=None)
+    score = dict(
+        fiscal_year_end=day, route="ordinary", business={}, fundamentals={}, factors=[], market={"valuation": grade}
+    )
+    val = dict(scenarios={"base": {}}, calcs=[])
+    company = dict(ticker="EXM", cik=1, cutoff=day, market_source="yahoo")
+
+    def result():
+        return v.summarize(tmp_path, company, figures, [], val, score, {})
+
+    summary = result()
+    assert summary["valuation"]["cases"] == {}
+    assert [r["value"] for r in summary["financial"]] == [22621]
+    grade["status"] = "graded"
+    with pytest.raises(RuntimeError, match="Layout scenario evidence"):
+        result()
+    grade["status"] = "unavailable"
+    html.write_text('<span data-c="calc:value_per_share_base">1</span>')
+    with pytest.raises(RuntimeError, match="Layout scenario evidence"):
+        result()

@@ -45,8 +45,8 @@ _CAPTIONS = {name: re.compile(pattern) for name, pattern in FILING_CONCEPTS["fac
 
 def classify(label: str, tag: str, side: str = "") -> str | None:
     """Map a visible row label and local XBRL tag to a carrying component. The side of the sheet places other rows."""
-    label = re.sub(r"\s*\([^)]*\)|\*", "", label.casefold()).strip()
-    held_for_others = _CAPTIONS["held_for_others"].search(label)
+    held_for_others = _CAPTIONS["held_for_others"].search(label.casefold())
+    label = re.sub(r"\s*\((?:[^()]|\([^()]*\))*\)|\*", "", label.casefold()).strip()
     if role := _CARRYING_COMPONENTS.get(tag):
         operating = "lease liability" in label and not re.search(r"debt|finance|borrow", label)
         return None if operating or role == "cash" and held_for_others else role
@@ -324,7 +324,7 @@ def presentation_evidence(row: Row) -> str:
     if tag == [_LEASE_ZERO]:
         return f"The saved filings tag operating lease liabilities and give no finance lease amounts, so none is added to the reported debt for {row['period_end']}."
     if tag == [_PRESENTATION]:
-        names = {_DEBT: "borrowings", _PREFERRED: "preferred equity", _MINORITY: "noncontrolling interest"}
+        names = {_DEBT: "borrowings", _PREFERRED: "preferred equity", _MINORITY: "nonredeemable minority equity"}
         return f"The reconciled balance sheet for {row['period_end']} and its disclosures establish zero {names[row['metric']]}."
     return ""
 

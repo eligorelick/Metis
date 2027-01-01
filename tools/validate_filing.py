@@ -68,7 +68,7 @@ def summarize(
     if state != "partial" or html is None:
         raise RuntimeError(f"Expected a Partial report, got {state}.")
     rendered = html.read_text(encoding="utf-8")
-    cases = valuation["scenarios"]
+    cases = valuation["scenarios"] if score["market"]["valuation"]["status"] == "graded" else {}
     expected = {f"calc:value_per_share_{case}" for case in cases}
     shown = set(re.findall(r'data-c="(calc:value_per_share_[^"]+)"', rendered))
     if shown != expected:
@@ -77,13 +77,14 @@ def summarize(
     market_facts = pipeline.market_metrics.market_authorities(valuation, company)
     bound = binding.calc_authorities(history + valuation["calcs"], {**facts, **market_facts})
     fiscal = score["fiscal_year_end"]
-    balance = max((f["period_end"] for f in figures if f["period_type"] == "balance_sheet_date"), default="")
+    eligible = [f for f in figures if not f.get("confidence_blocker") and not f.get("incompatible")]
+    balance = max((f["period_end"] for f in eligible if f["period_type"] == "balance_sheet_date"), default="")
     financial = [
         {key: f[key] for key in ("id", "metric", "value", "unit", "period_start", "period_end") if key in f}
-        for f in figures
+        for f in eligible
         if f["period_end"] == fiscal and f["period_type"] in ("fiscal_year", "balance_sheet_date")
     ]
-    shares = common_shares(figures, balance) if balance else None
+    shares = common_shares(eligible, balance) if balance else None
     net_debt = next((row for row in history if row["id"] == "net_debt"), None)
     return {
         "schema_version": 1,
