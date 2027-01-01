@@ -218,8 +218,6 @@ def regulatory_inputs(company: Row, sources: Row, claims: list[Row]) -> list[Row
             value=value, source=claim["source"], passage=claim["passage"],
         )  # fmt: skip
         if authority and 0 <= value <= 100:
-            immutable = hashlib.sha256(repr(authority).encode()).hexdigest()[:20]
-            out.append(
-                _filed_measure("scorecard.cet1_" + immutable, authority, "balance_sheet_date", approach[0].lower())
-            )
+            key = "scorecard.cet1_" + hashlib.sha256(repr(authority).encode()).hexdigest()[:20]
+            out.append(_filed_measure(key, authority, "balance_sheet_date", approach[0].lower()))
     return out

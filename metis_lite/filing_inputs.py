@@ -300,41 +300,51 @@ def _recheck_vintages(raw: dict[str, Any], cache: Path, cik: int, as_of: str, so
 FILED_DATE = r"(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}"
 
 
-def _day(printed: str) -> str:
-    return datetime.strptime(printed, "%B %d, %Y").date().isoformat()
-
-
 def split_disclosure(text: str) -> tuple[str, int, str] | None:
     """Return the split date, ratio and passage from the filing text when disclosed."""
     words = " ".join(text.split())
     matches = list(re.finditer(_PATTERNS["stock_split"].replace("{date}", FILED_DATE), words, re.I))
     if len(matches) != 1:
         return None
-    match = matches[0]
+    match = matches.pop()
     amounts = {word: n for n, word in enumerate(FILING_REFERENCE["split_number_words"])}
     ratio, extra = (int(v) if v.isdecimal() else amounts.get(v.lower(), -1) for v in match.group(1, 2))
     if ratio < 2 or extra != ratio - 1:
         return None
-    return _day(match[3]), ratio, match[0]
+    return datetime.strptime(match[3], "%B %d, %Y").date().isoformat(), ratio, match[0]
 
 
 def binding_cet1(text: str, end: str, *, quarterly: bool = False) -> tuple[str, float, float, str] | None:
-    """Read the binding approach, actual ratio and buffered minimum from its two dated columns."""
+    """Match a stated binding approach or compare both ratios against an identical buffered requirement."""
     current = date.fromisoformat(end)
     day = re.escape(f"{current:%B} {current.day}, {current.year}")
     wording = FILING_CONCEPTS["cet1_disclosure"]["quarterly" if quarterly else "annual"]
     patterns = {key: row.replace("{day}", day).replace("{date}", FILED_DATE) for key, row in wording.items()}
-    bindings = list(re.finditer(patterns["binding"], " ".join(text.split()), re.I))
-    if not bindings or len({(m[1].lower(), m[2].lower()) for m in bindings}) != 1:
-        return None
-    binding = bindings[0]
-    if binding[1].lower() == binding[2].lower():
-        return None
-    buffer = ""
-    if not quarterly:
-        if not (note := re.search(patterns["buffer"], text)):
+    words = " ".join(text.split())
+    bindings = list(re.finditer(patterns["binding"], words, re.I))
+    if not bindings:
+        equal = (
+            r"\bbuffers? (?:and surcharge )?are components of CET1 capital requirements\. "
+            rf"At {day}(?: and {FILED_DATE})?, the (Corporation|Company|Firm)['’]s minimum CET1 requirement was "
+            rf"(\d+(?:\.\d+)?) percent under both the Standardized approach and the Advanced approaches?\. "
+            rf"At {day}, the \1['’]s CET1 capital ratio was (\d+(?:\.\d+)?) percent under the Standardized "
+            r"approach and (\d+(?:\.\d+)?) percent under the Advanced approaches?\."
+        )
+        matches = list(re.finditer(equal, words, re.I))
+        if len(matches) != 1:
             return None
-        buffer = " " + note[0]
+        minimum, standard, advanced = map(float, matches[0].groups()[1:])
+        if standard == advanced or not all(0 < r <= 100 for r in (minimum, standard, advanced)):
+            return None
+        approach = "standardized" if standard < advanced else "advanced"
+        return approach, min(standard, advanced), minimum, matches[0][0]
+    binding = bindings[0]
+    approach = binding[1].lower()
+    if approach == binding[2].lower() or len({(m[1].lower(), m[2].lower()) for m in bindings}) != 1:
+        return None
+    note = None if quarterly else re.search(patterns["buffer"], text)
+    if not quarterly and not note:
+        return None
     observations = {}
     for table in re.finditer(patterns["table"], text, re.M | re.S):
         cells = [cell.strip() for cell in table["ratios"].split("|")]
@@ -345,11 +355,10 @@ def binding_cet1(text: str, end: str, *, quarterly: bool = False) -> tuple[str, 
         ratios = tuple(float(cell[:-1]) for cell in cells)
         if not all(0 < ratio <= 100 for ratio in ratios):
             return None
-        observations[ratios] = table[0] + buffer
+        observations[ratios] = table[0] + (" " + note[0] if note else "")
     if len(observations) != 1:
         return None
-    ratios, passage = next(iter(observations.items()))
-    approach = binding[1].lower()
+    ratios, passage = observations.popitem()
     i = 0 if approach == "standardized" else 3
     return approach, ratios[i], ratios[i + 2], f"{binding[0]} {passage}"
 

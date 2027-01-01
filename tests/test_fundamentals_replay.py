@@ -328,3 +328,26 @@ def test_material_captive_finance_uses_a_single_reconciled_industrial_scope(chan
         assert values["industrial_external_debt"] == 10650e6
         assert values["industrial_available_liquidity"] == 8674e6
         assert values["industrial_assets_after_eliminations"] == 61814e6
+
+
+def test_equal_buffered_requirements_make_the_lower_parent_cet1_ratio_binding():
+    # Bank of America 2026 Q3, Regulatory Capital and Minimum Capital Requirements.
+    text = (
+        "The buffers and surcharge are components of CET1 capital requirements. "
+        "At September 30, 2026 and December 31, 2025, the Corporation’s minimum CET1 requirement was "
+        "10.0 percent under both the Standardized approach and the Advanced approaches. "
+        "At September 30, 2026, the Corporation’s CET1 capital ratio was 10.9 percent under the "
+        "Standardized approach and 12.0 percent under the Advanced approaches."
+    )
+
+    def read(passage):
+        return filing_inputs.binding_cet1(passage, "2026-09-30", quarterly=True)
+
+    assert read(text)[:3] == ("standardized", 10.9, 10)
+    assert read(text.replace("12.0", "10.3").replace("Corporation", "Company"))[:3] == ("advanced", 10.3, 10)
+    assert not read(text.replace("12.0", "10.9"))
+    assert not read(text.replace("Corporation", "Bank", 1))
+    assert not read(text.replace("2026", "2025", 1))
+    assert not read(text.replace("both the", "only the"))
+    assert not read(text.partition(". ")[2])
+    assert not read(text + " " + text.replace("10.9", "11.0"))
