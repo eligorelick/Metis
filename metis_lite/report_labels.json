@@ -427,7 +427,7 @@
   },
   "short_price_history": "Less than a year of comparable closes, stale prices or a trading gap prevents a full-year return.",
   "valuation_limit": "Scenario values use dated common shares and assumptions measured from the company's filings and dated market data. The equity risk premium is a fixed convention.",
-  "range_record": "The cases use three years of history. In a test on past filings of 162 companies, operating profit ended inside the range of three such years 44%, 40% and 37% of the time after one, three and five years, and sales 34%, 38% and 38%. Failed companies are under-represented, so their real record is worse. This tests the growth and margin cases, not the value per share.",
+  "range_record": "Actual operating profit fell outside the bear-to-bull range more than half the time at every horizon tested. In a test on past filings of 162 companies, three years of history put operating profit inside the range 44%, 40% and 37% of the time after one, three and five years. Sales fell inside 34%, 38% and 38% of the time. Failed companies are under-represented. These are scenarios, with no assigned probabilities. The test covers growth and margins, not the value per share.",
   "filing_limits": {
     "derived_operating_income": "The income statement prints no operating income line. The report works it out from income before income taxes by leaving out interest and the other lines that are not operating. The evidence names each line.",
     "tax_signs_fixed": "Income tax shown in brackets was treated as an expense where it reconciles to filed net income."

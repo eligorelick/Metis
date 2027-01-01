@@ -97,6 +97,7 @@ def test_the_limits_give_the_measured_record_of_the_cases_beside_visible_values(
                scorecard=dict(status="calculated", factors=[], market=dict(valuation=dict(status=letter))))  # fmt: skip
     record = [line for line in report._report_limits(run) if "44%, 40% and 37%" in line]
     assert bool(record) == shown and all("not the value per share" in line for line in record)
+    assert all("outside" in line and "more than half" in line for line in record)
 
 
 @pytest.mark.parametrize("valuation", [{}, dict(schema_version="m4", scenarios={}, research_only="A utility.")])

@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from metis_lite import agents, report, run_settings, scorecard, writer
+from metis_lite import agents, output_schema, report, run_settings, scorecard, writer
 from metis_lite.assumptions import parameter
 
 ISSUERS = [
@@ -261,3 +261,12 @@ def test_identical_date_cell_repair_gets_an_independent_verdict_after_resume(tmp
     review = json.loads((tmp_path / "writer_review.json").read_bytes())
     clean, _ = writer.check_report(review["repaired_draft"], writer.evidence([claim], [], source), review=review)
     assert clean["sections"][0]["tables"][0]["rows"][0]["cells"] == [name, date]
+
+
+def test_report_instructions_keep_measure_scope_and_status_with_the_claim():
+    research = output_schema.stage_instructions("research")
+    writing = output_schema.stage_instructions("write-report")
+    assert "project milestones" in research and "reversals" in research
+    assert "named products" in writing and "whole category" in writing
+    assert "taxable-equivalent" in writing and "base year" in writing
+    assert "latest dated status" in writing and "once across sections" in writing

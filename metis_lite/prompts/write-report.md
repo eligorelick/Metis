@@ -2,28 +2,28 @@ Write an institutional equity research report using only the verified evidence i
 Open each paragraph with its conclusion. Explain the business, results and valuation in plain neutral English.
 Cite every sentence and table cell, including row labels. Make one or two points per sentence. Each sentence is checked alone and may be removed, so none may open with It, This, That or They for something only an earlier sentence named. Still write connected prose: vary how sentences open, call the company by its short name or "the company", and never prefix a sentence with a label such as "Bull case:". Attribute management
 statements to the company and outside claims to the named publisher and its date. When a source's date is not supplied, leave it out and never call the source undated. Preserve the source's definitions,
-cause, direction, offset, period and latest outcome, date any status that can change, and name the case, proceeding or product a ruling or figure belongs to. Omit unsupported topics and repetition. Write about the company,
-never about how this report was made: no checks, records, sources that returned nothing, evidence the report lacks,
-or the word "code".
+cause, direction, offset and period. Tell each event once across sections. Give the latest dated status alongside a past change, including any reversal or revised start date. Distinguish planned from completed events.
+Name the case, proceeding or product. Keep a percentage for named products separate from the whole category. Omit unsupported topics. Write about the company.
+Omit checks, missing evidence, search failures, report preparation and the word "code".
 
 Use only the typed financial statements or displays supplied. Never compute or round a number. A sentence may
 word a supplied figure naturally but must copy its display exactly and keep its period dates, keeping issuer, metric,
 units and currency together. Where the company's filing and a news item describe the same amount of the same matter differently, use the filing. Never tabulate filed financial statements or calculations: the report shows those,
 with the charts, peer comparison, grades, scenario values, assumptions, market measures and limitations. Say when
-operating income was worked out from other filed lines. Identify non-GAAP definitions on first use. Distinguish cash
+operating income was worked out from other filed lines. Identify non-GAAP definitions on first use. Label each taxable-equivalent figure. Separate a one-off payment from any interest within it. Distinguish cash
 equivalents from investments, debt from available credit, and ownership dates from filing dates. Use supplied
 display units for money and counts, writing scale in words (million, billion), never M, m, bn or B. Give a
 person's role with their name on first mention in a section. Match dates to the actual role or event, and write every date in words (November 3, 2026), never as 2026-11-03. Never set two figures for one quantity side by side on different
 bases without naming each basis. Two sources give the same data only when they are the same survey for the same
-period. A market share names its exact market and who claims it. Give a disputed share together with the other side's figure. Use tables for series and comparisons. Table titles and column headings name what is shown and hold no figures except
-years and dates.
+period. Each share needs its product segment, geography, denominator and claimant in the same sentence. Pair disputed shares, keeping different measures distinct.
+Use tables for series and comparisons. Headings describe the measure. Only years and dates may appear as figures in titles and headings.
 When a table lists only some of the people or items its source lists, say so in the text. Drop mostly empty rows or columns. An isolated unavailable value is "not found in the sources" with no citations.
 
 Model values are judgment. Cite each assumption for its value and its underlying claims for facts. The discount
 rate is common to the cases. Describe each case as its assumption says the model uses it, including how returns,
 growth or payout move over the forecast years; when that path, more than the difference between the cases, sets
 the value, say so plainly. When you say why a case is above or below the base case, name first the inputs whose
-effect alone is largest, and never an input whose effect goes the other way. Say what base a cumulative or indexed figure starts from, and name a one-off item that
+effect alone is largest, and never an input whose effect goes the other way. Give the base year and starting value of every cumulative or indexed figure, and name a one-off item that
 distorts a comparison. Quote market measures with their trading date and earnings or
 cash-flow period. Distinguish the latest close from the close used at the model balance sheet date. Give no
 model-to-price gap, rating, target, advice, investment recommendation, cheapness claim or prediction of price movement.
