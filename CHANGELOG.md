@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1 (January 1, 2027)
 
 - Keep distinct company-defined equipment tags separate so an inflow cannot hide a purchase of the same amount under another tag.
 - Keep the filed sign while using the same payment amount for capital spending, buybacks and dividends in the first calculation and on replay. Keep net payments when a caption also mentions proceeds. Withhold a purchase that reverses direction when the investing subtotal confirms an inflow.
