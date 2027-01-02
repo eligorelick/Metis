@@ -103,6 +103,9 @@ for line in sys.stdin:
             if behavior.endswith("changed"):
                 item["tool"] = "unknown_tool"
             event("item/completed", item=item)
+            if behavior.endswith("compaction"):
+                event("item/started", item={"type": "contextCompaction", "id": "compact_1"})
+                event("item/completed", item={"type": "contextCompaction", "id": "compact_1"})
             if behavior.endswith("retry") and not attempts:
                 item.update(id="item_1", server="other", status="inProgress")
                 event("item/started", item=item)
@@ -383,7 +386,15 @@ def test_tool_event_fails_closed(tmp_path, fake_codex):
     assert "tool" in result.policy_violation and not result.ok and result.output is None
 
 
-@pytest.mark.parametrize("behavior", ["research-filing-mcp", "research-filing-mcp-retry", "research-filing-mcp-failed"])
+@pytest.mark.parametrize(
+    "behavior",
+    [
+        "research-filing-mcp",
+        "research-filing-mcp-retry",
+        "research-filing-mcp-failed",
+        "research-filing-mcp-compaction",
+    ],
+)
 def test_research_accepts_and_meters_published_filing_tool(codex_report, monkeypatch, behavior):
     route, trace, run, _, _ = codex_report
     route(behavior)
@@ -400,6 +411,9 @@ def test_research_accepts_and_meters_published_filing_tool(codex_report, monkeyp
     usage = run / "usage.json"
     run_settings.write(usage, [result.to_json()])
     (row,) = json.loads(usage.read_bytes())
+    if behavior.endswith("compaction"):
+        assert sum(json.loads(line)["args"] == ["turn/start"] for line in trace.read_text().splitlines()) == 1
+        assert row["included_usage"] and row["tokens"]["output_tokens"] == 6
     assert row["tool_calls"] == {"mcp__metis__fetch_page": 2 if behavior.endswith("retry") else 1}
     assert row["blocked_items"] == (["mcpToolCall"] if behavior.endswith("retry") else [])
     assert row["blocked_item_details"] == (
