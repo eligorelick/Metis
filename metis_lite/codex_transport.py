@@ -141,7 +141,7 @@ def _item(result: Result, event: str, item: dict[str, Any], search: bool, fetch:
         if event == "item/completed" and item.get("phase") in (None, "final_answer"):
             return item["text"] if isinstance(item.get("text"), str) else ""
         return None
-    if kind in ("userMessage", "reasoning"):
+    if kind in ("userMessage", "reasoning", "contextCompaction"):
         return None
     if kind == "webSearch" and search:
         if event == "item/completed":

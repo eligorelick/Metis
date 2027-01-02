@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Keep a report running when Codex shortens its conversation history. Métis used to mistake that notification for a forbidden tool call.
+
 ## 0.4.1 (January 1, 2027)
 
 - Keep distinct company-defined equipment tags separate so an inflow cannot hide a purchase of the same amount under another tag.
