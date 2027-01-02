@@ -609,6 +609,29 @@ def test_saved_research_tool_stop_uses_only_its_remaining_attempt(codex_report):
     assert commands.count("turn/start") == 1
 
 
+def test_resume_after_compaction_was_mistaken_for_a_tool(codex_report):
+    route, trace, run, _, _ = codex_report
+    route("research-filing-mcp-compaction")
+    stopped = {
+        "name": "sector",
+        "validation_stage": "research",
+        "billing_mode": "chatgpt",
+        "ok": False,
+        "turns": 0,
+        "error": codex_transport.TOOL_STOP,
+        "policy_violation": codex_transport.TOOL_STOP,
+        "blocked_items": ["contextCompaction", "contextCompaction"],
+    }
+    usage = run / "usage.json"
+    run_settings.write(usage, [stopped])
+    result = research_run(codex_report)
+    assert result.ok and result.included_usage and not result.blocked_items
+    assert json.loads((run / "agents/sector.json").read_bytes()) == result.output
+    assert sum(json.loads(line)["args"] == ["turn/start"] for line in trace.read_text().splitlines()) == 1
+    run_settings.write(usage, [stopped, result.to_json()])
+    assert agents.require_history(run, resume=True) == [stopped, result.to_json()]
+
+
 @pytest.mark.parametrize(
     ("ticker", "error", "policy", "turns", "included", "identity", "allowed"),
     [
