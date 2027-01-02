@@ -757,3 +757,17 @@ def test_every_year_shown_has_its_balance_sheet_amounts(tmp_path):
     structured.apply(tmp_path, items, bank=False)
     for metric, shown in (("total_assets", ends), ("cash_and_equivalents", ends), ("long_term_debt", ends[1:])):
         assert sorted(i["period_end"] for i in items if i["metric"] == metric) == shown
+
+
+def test_bank_valuation_can_use_declared_common_dividends_without_mixing_preferred(tmp_path):
+    # BAC 2025 statement of changes in equity, 0000070858-26-000157.
+    filed = {
+        "NetIncomeLoss": 30_509 * M,
+        "PaymentsOfOrdinaryDividends": 9_563 * M,
+        "DividendsCommonStockCash": 8_083 * M,
+        "DividendsPreferredStockCash": 1_445 * M,
+    }
+    claims = apply_facts(tmp_path, filed, bank=True)
+    declared = [r for r in claims if r["metric"] == "common_cash_dividends_declared"]
+    assert [r["number"] for r in declared] == [8083 * M]
+    assert declared[0]["authority"]["basis"] == "us-gaap:DividendsCommonStockCash"

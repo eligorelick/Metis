@@ -6,7 +6,7 @@ import datetime as dt
 import json
 import re
 import shutil
-from collections import Counter, defaultdict
+from collections import defaultdict
 from copy import deepcopy
 from decimal import Decimal
 from pathlib import Path
@@ -126,8 +126,7 @@ def prepare(run: Path, company: Row, _first: list[Row], cache: Path, policy: Row
     for path in (run / ".paired-reader").glob("*/"):
         if path.name not in asked:  # it answers questions from before the filings were read again
             shutil.rmtree(path)
-    plan = _plan(company, policy, inventory, snapshot, packets)
-    run_settings.write(run / QUESTIONS, plan, immutable=True)
+    run_settings.write(run / QUESTIONS, _plan(company, policy, inventory, snapshot, packets), immutable=True)
 
 
 def _record(
@@ -211,6 +210,11 @@ def _components(
         part = reader_acceptance._match_text(q, row, vote[0], sections)
         if not part.passage:
             return part, ()
+        label = part.passage.partition("|")[0].strip()
+        if q["metric"] == "capital_expenditures" and re.fullmatch(
+            r"(?:(?:purchases?|acquisitions?|additions) (?:of|to) )?(?:other )?intangible assets?", label, re.I
+        ):
+            continue
         passage = next(iter(groups), part.passage) if len(answers) == 2 else part.passage
         groups[passage][proof["role"]] = row, proof
     lines = src["content"].splitlines()
@@ -261,9 +265,9 @@ def _precise(q: Row, lines: list[str], facts: list[Row], tags: list[Amount], rea
                     continue
                 scale = next((s for s, exp in reader_acceptance.SCALE.items() if exp == fact["scale"]), "units")
                 return Reading(tag_value, scale=scale, passage=passage, line=fact["line"], step=precision)
-    if q["metric"] == "interest_expense":
+    if read.value == tag_value or q["metric"] == "interest_expense":
         return read
-    return read if read.value == tag_value else Reading(reason="The precise tag has no saved filing citation.")
+    return Reading(reason="The precise tag has no saved filing citation.")
 
 
 def _review(
@@ -279,13 +283,11 @@ def _review(
         answers = by_request.get(q["id"], [])
         rows = [row for row, _ in answers]
         component_read = q.get("components") and any(row["status"] == "located" for row in rows)
-        tags = []
+        tags = [] if q.get("components") else xbrl_facts.paired_votes(q, inline) or xbrl_facts.paired_votes(q, fallback)
         operands: tuple[Row, ...] = ()
         if component_read:
             result, operands = _components(q, sid, src, sections, answers)
         else:
-            if not q.get("components"):
-                tags = xbrl_facts.paired_votes(q, inline) or xbrl_facts.paired_votes(q, fallback)
             result = reader_acceptance.evaluate(q, rows, sections, tags=tags)
             result = _precise(q, lines, inline, tags, result)
         if result.value is not None:
@@ -308,14 +310,12 @@ def _review(
 
 
 def _resolve_period_names(decisions: list[Row], claims: dict[str, Row]) -> None:
-    periods = {
-        (row["metric"], Decimal(row["amount"]), row["period_start"], row["period_end"])
-        for row in decisions
-        if row["status"] == "accepted"
-    }
-    counts = Counter((metric, amount) for metric, amount, _, _ in periods)
+    periods: dict[tuple[str, Decimal], set[tuple[str, str]]] = defaultdict(set)
     for row in decisions:
-        if row.get("rule") != "B period-name" or counts[row["metric"], Decimal(row["amount"])] < 2:
+        if row["status"] == "accepted":
+            periods[row["metric"], Decimal(row["amount"])].add((row["period_start"], row["period_end"]))
+    for row in decisions:
+        if row.get("rule") != "B period-name" or len(periods[row["metric"], Decimal(row["amount"])]) < 2:
             continue
         del row["rule"]
         claims.pop(row["request_id"])
@@ -399,9 +399,7 @@ def _core(row: Row) -> Row:
 def replay_authority(claim: Row, sources: SourceIndex) -> Row | None:
     """Bind only observations replayed from the issuer's sealed paired read."""
     original = getattr(sources, "reader_claims", {}).get(claim["id"])
-    if original is None or claim.get("source") not in sources:
-        return None
-    if _core(claim) != original:
+    if claim.get("source") not in sources or _core(claim) != original:
         return None
     return {**original["authority"], "period_type": original["period_type"]}
 

@@ -29,14 +29,18 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     if a.command == "switch-model":
         run = Path(a.run_dir)
-        if runlock.held(run):
-            print("This report is running. Stop it before switching a model.")
+        if not run.is_dir():
+            print("Choose an existing report folder.")
             return 2
-        try:
-            run_settings.switch_model(run, a.role, a.model, "usage limit")
-        except ValueError as error:
-            print(error)
-            return 2
+        with runlock.writing(run) as acquired:
+            if not acquired:
+                print("This report is running. Stop it before switching a model.")
+                return 2
+            try:
+                run_settings.switch_model(run, a.role, a.model, "usage limit")
+            except ValueError as error:
+                print(error)
+                return 2
         print(f"The {a.role} role now uses {a.model}. Run the report command again to resume.")
         return 0
     if a.command == "layout":

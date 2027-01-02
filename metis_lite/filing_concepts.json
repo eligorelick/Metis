@@ -12,7 +12,7 @@
     "note_heading": "^(?:notes to .*financial statements|note\\s+\\d{1,2}[a-z]?\\b|\\(?\\d{1,2}[a-z]?\\)?[.:-]?\\s*[A-Z])",
     "debt_note": "\\b(?:debt|borrowings|financing arrangements|credit facilit(?:y|ies)|leases?|interest expense|segment information)\\b",
     "bank_note": "\\b(?:regulatory capital|capital adequacy|capital ratios?|credit quality|loans?|charge.offs)\\b",
-    "preferred_line": "^(?:(?:non)?redeemable )?(?:series \\w+ )?(?:convertible )?(?:preferred|preference) (?:stock|shares|equity)\\b",
+    "preferred_line": "^(?:(?:non)?redeemable )?(?:series \\w+ (?:and series \\w+ )?)?(?:convertible )?(?:preferred|preference) (?:stock|shares|equity)\\b",
     "parent_component": "CommonStock|(?:Convertible)?PreferredStock|AdditionalPaidInCapital|RetainedEarnings|AccumulatedOtherComprehensive|TreasuryStock",
     "undrawn": "\\bno (?:amounts outstanding|outstanding (?:debt|borrowings)|borrowings)\\b|\\bamounts outstanding under .{0,250}\\bwere zero\\b",
     "excise_tag": "^(?!.*(?:exclud|except|otherthan).*excise).*(?:excise.*(?:tax|dut)|(?:tax|dut).*excise)",
@@ -34,12 +34,6 @@
     "FinancingReceivableAllowanceForCreditLossExcludingAccruedInterest": [
       "loan_allowance",
       "Loan allowance excluding accrued interest"
-    ]
-  },
-  "declared_dividend_tags": {
-    "DividendsCommonStockCash": [
-      "common_cash_dividends_declared",
-      "Common cash dividends declared"
     ]
   },
   "capex_totals": [
@@ -171,6 +165,7 @@
     "finance_lease_current": "separately carried finance leases (current)",
     "finance_lease_noncurrent": "separately carried finance leases (noncurrent)",
     "statement_preferred": "primary balance sheet parent preferred carrying equity",
+    "minority_interest": "primary balance sheet nonredeemable minority interests",
     "statement_interest": "primary income statement interest expense",
     "statement_consolidated_pretax": "consolidated net income plus consolidated income tax expense",
     "redeemable_minority": "balance-sheet carrying amount of redeemable noncontrolling interests",
@@ -236,7 +231,6 @@
     "current_borrowings": "All current carrying borrowings including current maturities",
     "long_term_debt": "Noncurrent carrying borrowings excluding current maturities",
     "net_chargeoffs": "Net loan charge-offs",
-    "common_cash_dividends_declared": "Common cash dividends declared",
     "gross_loans": "Total loans before allowance for credit losses",
     "cet1_ratio": "Binding CET1 capital ratio",
     "cet1_minimum": "Binding minimum CET1 ratio, including all buffers",

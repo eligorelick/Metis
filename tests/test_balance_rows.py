@@ -35,11 +35,15 @@ def read(rows, saved=None, pro_forma=None):
     """Read the claims of a filing with these face rows: caption, tag, millions and an optional axis and member."""
     contexts, cells = {"c": ""}, []
     for label, tag, value, *dimension in rows:
+        if value is None:
+            cells.append(f"<tr><td>{label}</td></tr>")
+            continue
         ref = "c"
         if dimension:
             ref = f"d{len(contexts)}"
             axis, member = dimension
-            contexts[ref] = f'<segment><explicitMember dimension="{axis}">abc:{member}</explicitMember></segment>'
+            member = member if ":" in member else f"abc:{member}"
+            contexts[ref] = f'<segment><explicitMember dimension="{axis}">{member}</explicitMember></segment>'
         name = tag if ":" in tag else "us-gaap:" + tag
         sign = ' sign="-"' if value < 0 else ""
         cell = f'<nonFraction name="{name}" contextRef="{ref}" unitRef="u" scale="6"{sign}>{abs(value)}</nonFraction>'
@@ -526,3 +530,127 @@ def test_a_column_for_another_scenario_does_not_hide_the_share_line():
     total = ("Total equity", "StockholdersEquity", 800)
     rows = equity_face([("Total liabilities", "Liabilities", 1200)], [*equity, total], 2000)
     assert claims(rows, saved="", pro_forma=130)["statement_preferred"] == 0
+
+
+def test_combined_preferred_series_use_present_carrying_amount():
+    # September 2026 10-Q, 0001652044-26-000084 consolidated balance sheet, USD millions.
+    rows = face([CASH], [], [], [])
+    rows.insert(
+        -3,
+        (
+            "Series A and Series B preferred stock and additional paid-in capital",
+            "ConvertiblePreferredStockNonredeemableOrRedeemableIssuerOptionValue",
+            18_023,
+        ),
+    )
+    assert claims(rows)["statement_preferred"] == 18_023
+
+
+def test_unrecognized_preferred_caption_cannot_bound_preferred_stock_at_zero():
+    rows = face([CASH], [], [], [])
+    rows[-3:] = [
+        ("Preferred capital", "ConvertiblePreferredStockNonredeemableOrRedeemableIssuerOptionValue", 18023),
+        ("Common stock", "CommonStockValue", 1000),
+        ("Total equity", "StockholdersEquity", 19023),
+        ("Total liabilities and equity", "LiabilitiesAndStockholdersEquity", 27023),
+    ]
+    rows[2] = ("Total assets", "Assets", 27023)
+    claims_read = read(rows, saved="")
+    assert claim_bound(claims_read, "Preferred equity") >= 18_023_000_000
+
+
+def test_nested_note_on_cash_caption_preserves_restriction_check():
+    # CF Industries, September 2026 cash note, 710 + 114 + 1,996.
+    tag = "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"
+    label = "Cash and cash equivalents (amount related to variable interest entity (VIE)— 2026: $496, 2025: $130)"
+    assert claims(face([(label, tag, 2820)], [], [], []))["statement_cash"] == 710 + 114 + 1996
+    held = label.replace("amount related to", "restricted by")
+    assert "statement_cash" not in claims(face([(held, tag, 2820)], [], [], []))
+
+
+def test_class_tagged_preferred_series_must_reconcile_to_parent_equity():
+    # Northern Trust September 2026 balance sheet, dollars in millions.
+    axis = "us-gaap:StatementClassOfStockAxis"
+    rows = [
+        ("Total assets", "Assets", 167270.3),
+        ("Total liabilities", "Liabilities", 153907.4),
+        ("Preferred Stock, No Par Value", "", None),
+        (
+            "Series D, authorized and outstanding shares of 5,000",
+            "PreferredStockValue",
+            493.5,
+            axis,
+            "us-gaap:SeriesDPreferredStockMember",
+        ),
+        (
+            "Series E, authorized and outstanding shares of 16,000",
+            "PreferredStockValue",
+            391.4,
+            axis,
+            "SeriesEPreferredStockMember",
+        ),
+        ("Common stock", "CommonStockValue", 408.6),
+        ("Additional paid-in capital", "AdditionalPaidInCapital", 1055.5),
+        ("Retained earnings", "RetainedEarningsAccumulatedDeficit", 18171.3),
+        ("Accumulated other comprehensive loss", "AccumulatedOtherComprehensiveIncomeLossNetOfTax", -718.7),
+        ("Treasury stock", "TreasuryStockValue", 6438.7),
+        ("Total equity", "StockholdersEquity", 13362.9),
+        ("Total liabilities and equity", "LiabilitiesAndStockholdersEquity", 167270.3),
+    ]
+    header = rows.pop(2)
+    assert "statement_preferred" not in claims(rows, saved="")
+    rows.insert(2, header)
+    assert claims(rows, saved="")["statement_preferred"] == 884.9
+    assert "statement_preferred" not in claims(rows[:3] + rows[4:], saved="")
+    rows[3] = (*rows[3][:3], SEGMENT, "SeriesDPreferredStockMember")
+    assert "statement_preferred" not in claims(rows, saved="")
+
+
+def test_minority_claims_inside_and_outside_equity_must_reconcile_separately():
+    # Xerox Holdings September 2026. A separate claim sits above convertible preferred.
+    rows = [
+        ("Total Assets", "Assets", 8642),
+        ("Total Liabilities", "Liabilities", 9095),
+        ("Noncontrolling Interests", "abc:NonredeemableNoncontrollingInterestEquityCarryingAmount", 10),
+        ("Convertible Preferred Stock", "TemporaryEquityCarryingAmountAttributableToParent", 214),
+        ("Common stock", "CommonStockValue", 133),
+        ("Additional paid-in capital", "AdditionalPaidInCapitalCommonStock", 1212),
+        ("Retained earnings", "RetainedEarningsAccumulatedDeficit", 1303),
+        ("Accumulated other comprehensive loss", "AccumulatedOtherComprehensiveIncomeLossNetOfTax", -3331),
+        ("Parent shareholders’ deficit", "StockholdersEquity", -683),
+        ("Noncontrolling interests", "MinorityInterest", 6),
+        ("Total deficit", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", -677),
+        ("Total Liabilities and Deficit", "LiabilitiesAndStockholdersEquity", 8642),
+    ]
+    claims_by_name = claims(rows, saved="")
+    assert claims_by_name["minority_interest"] == 16
+    claim = next(c for c in read(rows, saved="") if c["metric"] == "minority_interest")
+    table = {**SOURCE, "bridge_table": True, "content": claim["passage"] + "\n" + claim["context"]}
+    assert _bridge_amount(claim, claim["authority"], table) == 16_000_000
+    assert "| MinorityInterest | 6000000." in claim["context"]
+    assert "| NonredeemableNoncontrollingInterestEquityCarryingAmount | 10000000." in claim["context"]
+    claim["context"] = claim["context"].splitlines()[0]
+    assert _bridge_amount(claim, claim["authority"], table) is None
+    assert "redeemable_minority" not in claims_by_name
+    rows[2] = (*rows[2][:2], 20)
+    assert "minority_interest" not in claims(rows, saved="")
+    rows[2] = ("Redeemable noncontrolling interests", "RedeemableNoncontrollingInterestEquityCarryingAmount", 10)
+    assert claims(rows, saved="")["redeemable_minority"] == 10
+    assert claims(rows, saved="").get("minority_interest") != 16
+
+
+def test_preferred_series_require_parent_subtotal_even_if_total_equity_agrees():
+    rows = [
+        ("Total assets", "Assets", 1300),
+        ("Liabilities", "Liabilities", 1000),
+        ("Preferred Stock, No Par Value", "", None),
+        ("Series A", "PreferredStockValue", 70, "us-gaap:StatementClassOfStockAxis", "SeriesAPreferredStockMember"),
+        ("Common stock", "CommonStockValue", 160),
+        ("Parent equity", "StockholdersEquity", 180),
+        ("Minority interest", "MinorityInterest", 70),
+        ("Total equity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", 300),
+        ("Total liabilities and equity", "LiabilitiesAndStockholdersEquity", 1300),
+    ]
+    assert "statement_preferred" not in claims(rows, saved="")
+    rows[5] = (*rows[5][:2], 230)
+    assert claims(rows, saved="")["statement_preferred"] == 70

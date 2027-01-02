@@ -16,16 +16,17 @@ from .scorecard_evidence import _checked_source, own_sources
 from .xbrl_facts import TAGS, fact_scope
 
 # Scope-specific concepts. Generic provisions and gross charge-offs are different measures.
-CREDIT_TAGS, DECLARED_DIVIDEND_TAGS, BORROWING_TAGS, CAPITAL_TAGS, ADDITIONAL_TAGS, ACQUISITION_TAGS = (
+CREDIT_TAGS, BORROWING_TAGS, CAPITAL_TAGS, ADDITIONAL_TAGS, ACQUISITION_TAGS = (
     {key: (metric, label) for key, (metric, label) in FILING_CONCEPTS[group + "_tags"].items()}
-    for group in ("credit", "declared_dividend", "borrowing", "capital", "additional", "acquisition")
+    for group in ("credit", "borrowing", "capital", "additional", "acquisition")
 )
 CAPEX_COMPONENTS, CAPEX_TOTALS = FILING_CONCEPTS["capex_components"], FILING_CONCEPTS["capex_totals"]
 CAPEX_TAGS = {
     tag: ("capital_expenditures", "Capital spending") for group in (CAPEX_TOTALS, *CAPEX_COMPONENTS) for tag in group
 }
-SCORECARD_TAGS = CREDIT_TAGS | DECLARED_DIVIDEND_TAGS | CAPITAL_TAGS | ADDITIONAL_TAGS | BORROWING_TAGS | CAPEX_TAGS
+SCORECARD_TAGS = CREDIT_TAGS | CAPITAL_TAGS | ADDITIONAL_TAGS | BORROWING_TAGS | CAPEX_TAGS
 SCORECARD_TAGS |= ACQUISITION_TAGS | dict.fromkeys(TAGS["revenue"], ("revenue", "Reported revenue"))
+SCORECARD_TAGS["DividendsCommonStockCash"] = ("common_cash_dividends_declared", "Common cash dividends declared")
 SCORECARD_TAGS["WeightedAverageNumberOfDilutedSharesOutstanding"] = ("diluted_shares", "Diluted shares")
 
 
@@ -72,7 +73,7 @@ def spending_groups(rows: list[Row]) -> list[list[Row]]:
             return []
     tags: dict[str, list[Row]] = {}
     for row in rows:
-        tag = row["authority"]["basis"].split(":")[-1]
+        tag = row.get("spending_tag") or row["authority"]["basis"].split(":")[-1]
         if tag == "PaymentsToAcquirePropertyAndEquipment":
             tag = "PaymentsToAcquirePropertyPlantAndEquipment"
         if primary and tag not in CAPEX_TOTALS:
@@ -217,8 +218,6 @@ def regulatory_inputs(company: Row, sources: Row, claims: list[Row]) -> list[Row
             value=value, source=claim["source"], passage=claim["passage"],
         )  # fmt: skip
         if authority and 0 <= value <= 100:
-            immutable = hashlib.sha256(repr(authority).encode()).hexdigest()[:20]
-            out.append(
-                _filed_measure("scorecard.cet1_" + immutable, authority, "balance_sheet_date", approach[0].lower())
-            )
+            key = "scorecard.cet1_" + hashlib.sha256(repr(authority).encode()).hexdigest()[:20]
+            out.append(_filed_measure(key, authority, "balance_sheet_date", approach[0].lower()))
     return out

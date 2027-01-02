@@ -26,8 +26,10 @@ BASES = FILING_CONCEPTS["bases"]
 _T = TypeVar("_T")
 NONCURRENT_MARKETABLE_TAGS = set(FILING_CONCEPTS["noncurrent_marketable_tags"])
 _INVESTMENT_TAGS = set(FILING_CONCEPTS["investment_tags"])
+_CLASS = "us-gaap:StatementClassOfStockAxis"
 _PREFERRED_TAGS = set(FILING_CONCEPTS["preferred_tags"])
 _PREFERRED_LINE = re.compile(FILING_CONCEPTS["patterns"]["preferred_line"], re.I)
+_OUTSIDE = re.compile(r"Nonredeemable(?:Minority|Noncontrolling)Interest(?:Equity)?CarryingAmount")
 
 
 FilingInput = bytes | InlineFiling
@@ -45,8 +47,9 @@ _CAPTIONS = {name: re.compile(pattern) for name, pattern in FILING_CONCEPTS["fac
 
 def classify(label: str, tag: str, side: str = "") -> str | None:
     """Map a visible row label and local XBRL tag to a carrying component. The side of the sheet places other rows."""
-    label = re.sub(r"\s*\([^)]*\)|\*", "", label.casefold()).strip()
-    held_for_others = _CAPTIONS["held_for_others"].search(label)
+    label = label.casefold()
+    held_for_others = _CAPTIONS["held_for_others"].search(re.sub(r"\b(?:un|excluding )restricted\b", "", label))
+    label = re.sub(r"\s*\((?:[^()]|\([^()]*\))*\)|\*", "", label).strip()
     if role := _CARRYING_COMPONENTS.get(tag):
         operating = "lease liability" in label and not re.search(r"debt|finance|borrow", label)
         return None if operating or role == "cash" and held_for_others else role
@@ -63,13 +66,11 @@ def classify(label: str, tag: str, side: str = "") -> str | None:
         return "short" if side == "current" else "noncurrent"
     if side in _OWED and _CAPTIONS["owed_to_others"].search(label):
         return "owed_to_others"
-    mandatory = tag.startswith(
-        ("SharesSubjectToMandatoryRedemptionSettlementTermsAmount", "TemporaryEquityCarryingAmountIncl")
-    )
-    redeemable = mandatory and re.search(r"\bredeemable non[ -]?controlling interests?\b", label)
-    return (
-        "redeemable_minority" if redeemable or tag == "RedeemableNoncontrollingInterestEquityCarryingAmount" else None
-    )
+    if tag == "RedeemableNoncontrollingInterestEquityCarryingAmount":
+        return "redeemable_minority"
+    if tag.startswith(("SharesSubjectToMandatoryRedemptionSettlementTermsAmount", "TemporaryEquityCarryingAmountIncl")):
+        return "redeemable_minority" if re.search(r"\bredeemable non[ -]?controlling interests?\b", label) else None
+    return None
 
 
 def debt_parts(groups: dict[str, list[_T]]) -> list[_T]:
@@ -193,10 +194,9 @@ def _groups(statement: Statement) -> dict[str, Components]:
     section = ""
     printed = {f.tag for _, row in statement for f in row if not f.dimensions}
     side = "current assets" if "AssetsCurrent" in printed else "assets"
-    after = {"AssetsCurrent": "noncurrent assets", "Assets": "noncurrent", "LiabilitiesCurrent": "noncurrent",
+    after = {"AssetsCurrent": "noncurrent assets", "Assets": "current" if "LiabilitiesCurrent" in printed else "noncurrent",
+             "LiabilitiesCurrent": "noncurrent",
              "Liabilities": "equity", "CommonStockValue": "equity", "StockholdersEquity": "equity"}  # fmt: skip
-    if "LiabilitiesCurrent" in printed:
-        after["Assets"] = "current"
     owed: Components = defaultdict(list)
     untagged = False
     for tr, group in statement:
@@ -220,8 +220,8 @@ def _groups(statement: Statement) -> dict[str, Components]:
                 continue
             if not role and f.value and side in _OWED and _borrowing_tag(f.tag) and not label.startswith("total"):
                 role = "unresolved_debt"
-            member = f.dimensions[0][1] if len(f.dimensions) == 1 else ""
-            preferred = role == "preferred" and member.endswith("PreferredStockMember")
+            axis, member = f.dimensions[0] if len(f.dimensions) == 1 else ("", "")
+            preferred = role == "preferred" and axis == _CLASS and member.endswith("PreferredStockMember")
             if f.dimensions and not (member and section == role or preferred or role == "owed_to_others"):
                 if role in _DEBT_ROLES and not tags:
                     splits[f.date, role].append(f)
@@ -244,7 +244,7 @@ def _groups(statement: Statement) -> dict[str, Components]:
         _place_split(by_date[day], role, parts)
     for at in by_date.values():
         _drop_printed_totals(at)
-        at["lease_lines"] = at.get("lease_total", []) + at.get("lease_current", []) + at.get("lease_noncurrent", [])
+        at["lease_lines"] = [f for role, parts in at.items() if role.startswith("lease_") for f in parts]
     return by_date
 
 
@@ -324,7 +324,7 @@ def presentation_evidence(row: Row) -> str:
     if tag == [_LEASE_ZERO]:
         return f"The saved filings tag operating lease liabilities and give no finance lease amounts, so none is added to the reported debt for {row['period_end']}."
     if tag == [_PRESENTATION]:
-        names = {_DEBT: "borrowings", _PREFERRED: "preferred equity", _MINORITY: "noncontrolling interest"}
+        names = {_DEBT: "borrowings", _PREFERRED: "preferred equity", _MINORITY: "nonredeemable minority equity"}
         return f"The reconciled balance sheet for {row['period_end']} and its disclosures establish zero {names[row['metric']]}."
     return ""
 
@@ -346,7 +346,8 @@ def _equity_column(
     at: dict[str, DatedFact] = {}
     liabilities: list[DatedFact] = []
     components: list[DatedFact] = []
-    in_equity = segmented = False
+    outside: list[DatedFact] = []
+    in_equity = segmented = no_par = False
     own = 0  # how many equity lines come before the parent's total
     for tr in table:
         cells = list(tr)[1:]
@@ -354,6 +355,12 @@ def _equity_column(
         dated = [f for found in read for f in found if f.date == end]
         facts = [f for f in dated if not f.dimensions]
         facts = facts or [f for f in dated if f.dimensions == _RELATED or f.tag.startswith("CommonStockValue") and at]
+        if "Liabilities" in at and len(tr) and _PREFERRED_LINE.match(label := _text(tr[0])):
+            no_par = bool(re.search(r"\b(?:no|without) par value\b", label, re.I))
+        if not facts and no_par:
+            facts = [f for f in dated if f.tag in _PREFERRED_TAGS and f.us_gaap and len(f.dimensions) == 1
+                     and f.dimensions[0][0] == _CLASS
+                     and re.fullmatch(r"[\w-]+:Series\w+PreferredStockMember", f.dimensions[0][1])]  # fmt: skip
         if not facts:
             detail = "Assets" in at and "Liabilities" not in at and not in_equity
             if dated and detail and all(f.us_gaap for f in dated):
@@ -376,6 +383,8 @@ def _equity_column(
         if f.tag in totals:
             at[f.tag] = f
             own = len(components) if f.tag in _PARENT else own
+        elif not in_equity and "Liabilities" in at and f.value > 0 and _OUTSIDE.fullmatch(f.tag):
+            outside.append(f)
         elif in_equity or "Liabilities" in at:
             if not f.value and f.us_gaap and f.tag == "CommitmentsAndContingencies":
                 continue
@@ -401,11 +410,12 @@ def _equity_column(
     if assets and equity and "Liabilities" not in at:
         liabilities = _without_subtotals(liabilities, [assets], equity + temporary)
     leaves, components = _without_subtotals(leaves, liabilities), _without_subtotals(components, equity)
-    parts = liabilities + equity + temporary
+    parts = liabilities + equity + temporary + outside
     if (
         not (assets and total and liabilities and equity and components)
-        or max(map(len, (parent, equity, temporary))) > 1
+        or max(map(len, (parent, equity, temporary, outside))) > 1
         or assets.value <= 0
+        or (parent and equity != parent and not _agrees(parent, components[:own]))
         or (segmented and "Liabilities" not in at)
         or not (_agrees([assets], [total]) and _agrees([assets], parts) and _agrees(equity, components))
     ):
@@ -414,7 +424,9 @@ def _equity_column(
         leaves = liabilities
     others = [] if parent_matches else [f for f in components[own:] if not _PARENT_COMPONENT.match(f.tag)]
     gap = bool(others and parent and equity != parent and _agrees(parent + others, equity))
-    return [assets, total, *parts, *components], others, gap, [] if segmented else leaves
+    if outside and (not gap or any(f.tag != "MinorityInterest" for f in others)):
+        return [], [], False, []
+    return [assets, total, *parts, *components], others + outside, gap, [] if segmented else leaves
 
 
 def _without_subtotals(
@@ -437,7 +449,7 @@ _UNDRAWN = re.compile(FILING_CONCEPTS["patterns"]["undrawn"], re.I)
 
 def _presentation_claims(
     table: list[ET.Element], index: FactIndex, end: str, preferred_tags: set[str], saved: str, last_funding: str
-) -> dict[str, DatedFact]:
+) -> Components:
     operands, others, gap, liabilities = _equity_column(table, index, end)
     if not operands:
         return {}
@@ -447,17 +459,15 @@ def _presentation_claims(
     presentation_zero = DatedFact(0, _PRESENTATION, end, operands[0].column, proof)
     claims = {}
     if not others and not any(_ZERO_TAGS[_MINORITY].search(tag) for tag in tags):
-        claims[_MINORITY] = presentation_zero
+        claims[_MINORITY] = [presentation_zero]
     elif gap:
-        claims[_MINORITY] = replace(
-            others[0], value=sum(f.value for f in others), row=" / ".join(f.row for f in others)
-        )
+        claims[_MINORITY] = others
         others = []
     preferred_disclosed = any(_ZERO_TAGS["preferred"].search(tag) for tag in preferred_tags) or any(
         f.tag in _TEMPORARY - _DEDUCTED and f.value and not classify(f.row.partition(" | ")[0], f.tag) for f in operands
     )
     if not preferred_disclosed and not _ZERO_LINES["preferred"].search(labels):
-        claims["preferred"] = presentation_zero
+        claims["preferred"] = [presentation_zero]
     if not liabilities:
         return claims
     roles = [(f, classify(f.row.partition(" | ")[0], f.tag, "noncurrent")) for f in liabilities]
@@ -465,7 +475,7 @@ def _presentation_claims(
         role or f.us_gaap and "Compromise" not in f.tag or re.search(r"(?<!on)Current$", f.tag) for f, role in roles
     )
     if known and "noncurrent" not in {role for _, role in roles} and any(_EMPTY_LONG_TERM_DEBT.match(_row_text(tr)) for tr in table):  # fmt: skip
-        claims["noncurrent"] = presentation_zero  # the line for long-term debt prints a dash
+        claims["noncurrent"] = [presentation_zero]  # the line for long-term debt prints a dash
     lease_tags = {f.tag for f, role in roles if "lease liability" in f.row.lower() and not role}
     tagged = [f for f in index.values() if f.date == end and _borrowing_tag(f.tag) and f.tag not in lease_tags
               and not any("LettersOfCredit" in member for _, member in f.dimensions)]  # fmt: skip
@@ -479,16 +489,16 @@ def _presentation_claims(
     absent = not _ZERO_LINES[_DEBT].search(labels) and not any(_FUNDED.search(note) for note in notes)
     if (last_funding != end or lease_tags) and not any(f.value for f in tagged) and (repaid or absent and (undrawn_history or lease_tags)):  # fmt: skip
         borrowing_proof = " / ".join(filter(None, (proof, undrawn, *(f.row for f in tagged))))
-        claims[_DEBT] = replace(presentation_zero, row=borrowing_proof)
+        claims[_DEBT] = [replace(presentation_zero, row=borrowing_proof)]
     possible = [(f, role) for f, role in roles if f.tag not in _SEPARATE and role != "redeemable_minority"]
     leases = [f for f, role in possible if not role]
     borrowings = [f for f, _ in possible if not f.tag.startswith("FinanceAndOperatingLeaseLiability")]
-    preferred = [f for f in operands[2:] if _PREFERRED_LINE.match(f.row) or f.tag in _TEMPORARY]
+    preferred = [f for f in operands[2:] if _PREFERRED_LINE.match(f.row) or f.tag in _TEMPORARY | _PREFERRED_TAGS]
     if not preferred:
         preferred = [f for f in operands[2:] if f.tag.startswith("AdditionalPaidInCapital")]
     for name, lines in zip(_BOUNDS, [leases, borrowings, preferred] + [others] * bool(others), strict=False):
-        claims[name] = replace(operands[0], tag=name, value=sum(max(0, f.value) + f.rounding for f in lines),
-                               row="Possible carrying rows: " + " / ".join(f.row for f in lines))  # fmt: skip
+        claims[name] = [replace(operands[0], tag=name, value=sum(max(0, f.value) + f.rounding for f in lines),
+                               row="Possible carrying rows: " + " / ".join(f.row for f in lines))]  # fmt: skip
     return claims
 
 
@@ -516,6 +526,13 @@ def _filing_groups(
                 table, rows = prior + table, prior_rows + rows
             labelled = [(tr, [replace(f, row=_row_text(tr)) for f in row]) for tr, row in zip(table, rows, strict=True)]
             groups = _groups(labelled)
+            for day, at in groups.items():
+                if not at.get("preferred") and any(f.date == day and f.tag in _PREFERRED_TAGS for f in facts.values()):
+                    operands = _equity_column(table, facts, day)[0]
+                    series = [f for f in operands if f.tag in _PREFERRED_TAGS]
+                    classes = {f.dimensions for f in series if f.dimensions}
+                    if classes and len(classes) == len(series):
+                        at["preferred"] = series
             asset_row = next(tr for tr, row in labelled if any(f.tag == "Assets" for f in row))
             for tr in table:
                 if not len(tr) or not _PREFERRED_LINE.match(_text(tr[0])):
@@ -533,7 +550,7 @@ def _filing_groups(
                     f["definition"].split(":")[-1] for f in filing.facts if f["period_end"] == end and f["signed"]
                 }
                 presentation = _presentation_claims(table, facts, end, preferred_tags, saved, last_funding)
-                groups[end].update({role: [fact] for role, fact in presentation.items() if role not in groups[end]})
+                groups[end].update({role: parts for role, parts in presentation.items() if role not in groups[end]})
             _supplement_debt(facts, groups)
             _noted_stakes(facts, groups[end], end)
             return groups
@@ -542,9 +559,7 @@ def _filing_groups(
 
 def _claim(parts: list[DatedFact], metric: str, source: FilingSource, cik: int, unit: str) -> Row | None:
     end, start = parts[0].date, parts[0].start
-    basis = BASES.get(metric, f"reconciled balance sheet presentation of {metric}")
-    if parts[0].tag == _LEASE_ZERO:
-        basis = parts[0].row
+    basis = parts[0].row if parts[0].tag == _LEASE_ZERO else BASES[metric]
     days = xbrl_facts.period_days(start, end) + 1 if start else 0
     value = sum(f.value for f in parts)
     if value < 0 or start and not 65 <= days <= 380:
@@ -653,6 +668,11 @@ def _saved_statements(
 def _replaced(row: Row, claims: dict[tuple[str, str, str], Row]) -> bool:
     """Whether a balance-sheet line takes the place of this row: stakes and leases that have lines win over notes."""
     metric, period = row.get("metric", ""), (row.get("period_start", ""), row.get("period_end", ""))
+    if metric == "redeemable_minority" and (preferred := claims.get((_PREFERRED, *period))):
+        authority = row.get("authority", {})
+        tag = authority.get("basis", "").removeprefix("us-gaap:")
+        if tag in _DEDUCTED and authority.get("accession") == preferred["authority"]["accession"]:
+            return f" | {tag} | " in preferred["context"]
     if metric.startswith("finance_lease_") and claims.get(("finance_lease_total", *period), {}).get("lease_placement"):
         return True
     return (metric, *period) in claims and (metric == _STAKES or row["id"].startswith("sec_data.bridge_"))

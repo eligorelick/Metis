@@ -12,8 +12,8 @@ its year, add the year that the page's publication date makes certain. When a so
 rank, also say who is ahead. Preserve issuer, reporting currency, fiscal
 period, share class, and the distinction between reported results, guidance and subsequent events. No future evidence. When filings of different dates give the same
 measure or the status of the same matter, report the latest one with its date.
-For each lawsuit, order, deal, approval, target and guidance item, look for a later status up to today, first from
-the court, regulator or company itself. Report the latest status with its own date. When a value changed, give the
+Check for revisions and reversals through the cutoff, including project milestones, access decisions, lawsuits,
+orders, deals, approvals, targets and guidance. Seek the latest dated update from the court, regulator or company. When a value changed, give the
 old and the new value, each with its date and on one definition, as one claim only if one passage states both. Repeating a target is not raising it. Call something
 scheduled, estimated, reported or confirmed as its source does, and say when a planned date has passed.
 Identify commissioned market research and name the sponsor when disclosed. Attribute a statement to its original

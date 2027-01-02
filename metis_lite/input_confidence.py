@@ -12,7 +12,7 @@ from typing import Any
 from . import figures as financial
 from .reference_data import FILING_REFERENCE
 from .same_date_claims import presentation_evidence
-from .scorecard_inputs import perimeter
+from .scorecard_inputs import finite_number, perimeter
 from .share_reconciliation import class_name, listed_classes
 from .text import parse_number
 from .xbrl_facts import FOREIGN_ANNUALS, SOURCE_ID, filed_statement
@@ -90,14 +90,13 @@ def authority_error(row: Row, company: Row) -> str:
     excluded = financial.excluded_accessions(company)
     leaves = _leaves(row)
     amount: Any = row.get("number", row.get("value"))
-    valid_amount = type(amount) in (int, float) and math.isfinite(amount)
-    if row.get("incompatible") or row.get("company") or not leaves or not valid_amount:
+    if row.get("incompatible") or row.get("company") or not leaves or not finite_number(amount):
         return row.get("incompatible") or "Missing a finite issuer amount with filing authority."
-    if (
-        not day
-        or not cik
-        or any(
-            not leaf
+    for leaf in leaves:
+        if (
+            not day
+            or not cik
+            or not leaf
             or financial.cik(leaf.get("cik")) != cik
             or not (filed := _date(leaf.get("filed")))
             or filed > day
@@ -108,17 +107,14 @@ def authority_error(row: Row, company: Row) -> str:
             or not leaf.get("accession")
             or leaf.get("end") != row.get("period_end")
             or leaf.get("start", "") != row.get("period_start", "")
-            for leaf in leaves
-        )
-    ):
-        return "Filing issuer, fiscal period or knowledge cutoff differs."
+        ):
+            return "Filing issuer, fiscal period or knowledge cutoff differs."
+    signed = row.get("metric") not in financial.MAGNITUDES | {"noninterest_expense"}
+    allowed = (amount,) if signed else (amount, -amount)
     if a and (
         any(a.get(key) != row.get(key) for key in ("metric", "unit"))
         or a.get("currency", "") != row.get("currency", "")
-        or (
-            a.get("value") != amount
-            and not (row.get("metric") in financial.MAGNITUDES | {"noninterest_expense"} and a.get("value") == -amount)
-        )
+        or a.get("value") not in allowed
     ):
         return "Filing metric, amount, unit or currency differs from the observation."
     if row.get("currency") and company.get("reporting_currency") and row["currency"] != company["reporting_currency"]:
@@ -152,11 +148,10 @@ def _initial(row: Row, company: Row, earnings_index: list[Row]) -> Row:
 
 def comparison_key(row: Row) -> tuple[Any, ...]:
     """Group only like issuer, fiscal period, accounting basis, unit and economic scope."""
-    a = _authority(row)
-    basis = row.get("derivation", {}).get("formula") or a.get("basis", "")
+    basis = row.get("derivation", {}).get("formula") or _authority(row).get("basis", "")
     return (
         row["metric"],
-        basis.removeprefix("us-gaap:"),
+        row.get("spending_tag") or basis.removeprefix("us-gaap:"),
         row.get("period_type"),
         row.get("currency"),
         perimeter(row),
@@ -196,9 +191,7 @@ def _reconcile_sources(rows: list[Row]) -> None:
             continue
         key = (*_scope(row), _authority(row).get("accession"), row["metric"], row["value"])
         printed[key].append(row)
-        if row["metric"] == "operating_income" and row.get(
-            "derivation"
-        ):  # worked out from the statement of these sales
+        if row["metric"] == "operating_income" and row.get("derivation"):
             key = next((k for k in scopes if k[:-2] == key[:-2] and k[-2] == "revenue"), key)
         if key in scopes:
             row.setdefault("scope", scopes[key])
@@ -242,16 +235,20 @@ def _reconcile_sources(rows: list[Row]) -> None:
         reason = f"Restated history for {financial.METRICS.get(metric, metric.replace('_', ' '))} ending {end}. Using the latest eligible filing. "
         reason += "; ".join(f"{day} ({acc}): {value} {unit}" for day, acc, value, unit in observations)
         _note(peers, RESTATED, "selected", reason, refs)
-        superseded = [
-            {"filed": _authority(r)["filed"], "value": r["value"]} for r in peers if _authority(r)["filed"] < latest
-        ]
+        superseded = []
         for r in peers:
-            if _authority(r)["filed"] < latest:
+            if (filed := _authority(r)["filed"]) < latest:
+                superseded.append({"filed": filed, "value": r["value"]})
                 r["confidence_blocker"] = SUPERSEDED
             else:
                 r["superseded_values"] = superseded
+    inflows = {(comparison_key(r), r["value"]) for r in rows if r.get("is_inflow") and not r.get("confidence_blocker")}
     for copies in printed.values():  # the readers name no tag, so a revised amount is found by filing and value
         read = [r for r in copies if r.get("reader_verification")]
+        for row in copies:
+            if (comparison_key(row), row["value"]) in inflows:
+                for r in [row, *read]:
+                    r["confidence_blocker"] = r["confidence_reason"] = "The investing subtotal shows an inflow."
         if {r.get("confidence_blocker") for r in copies if r not in read} == {SUPERSEDED}:
             _note(read, RESTATED, "selected", SUPERSEDED, [r["id"] for r in copies])
             for r in read:
@@ -345,7 +342,7 @@ def assess(
             if isinstance(d, dict) and (day := d.get("effective_at") or d.get("date"))
         }
     )
-    competing = {"statement_debt": GROUPS["debt"], "statement_preferred": GROUPS["preferred"], "minority_interest": {"minority_interest", "redeemable_minority"},
+    competing = {"statement_debt": GROUPS["debt"], "statement_preferred": GROUPS["preferred"], "minority_interest": {"minority_interest"},
                  "finance_lease_total": {"finance_lease_total", "finance_lease_current", "finance_lease_noncurrent"}}  # fmt: skip
     for row in rows:
         if row["metric"] == "common_shares_outstanding":

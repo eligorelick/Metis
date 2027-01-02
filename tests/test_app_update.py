@@ -271,7 +271,7 @@ def test_settings_on_an_app_too_old_for_its_page_says_what_to_do(app, page, monk
             old.setattr(app_mod.Handler, "send_header", lambda h, k, v: k == "X-Metis-Build" or send(h, k, v))
             old.setattr(app, "settings_view", lambda: view)
             page.goto(f"http://127.0.0.1:{port}/#/settings")
-            sync_api.expect(page.get_by_text("An older version of Metis Lite is still running")).to_be_visible()
+            sync_api.expect(page.get_by_text("An older version of Métis is still running")).to_be_visible()
         page.get_by_role("button", name="Try again").click()  # by now the new app has taken the address
         page.wait_for_function("document.querySelector('[name=writing-model] option[value=claude-opus-9-1]')")
     assert page.errors == []
@@ -350,3 +350,10 @@ def test_a_failed_connection_check_does_not_stay_at_checking(app, page, monkeypa
         sync_api.expect(page.get_by_text("Checking connected Codex models")).to_have_count(0)
         assert page.input_value("[name=research-model]") == "gpt-6.3-astra"
         sync_api.expect(page.get_by_role("button", name="Continue with ChatGPT")).to_be_enabled()
+
+
+def test_public_name_is_consistent_in_the_local_interface():
+    for file in ("index.html", "app.js", "icon.svg"):
+        page = app_mod.PAGES[file].decode()
+        assert "Métis" in page and "Metis Lite" not in page
+    assert b'class="lite"' not in app_mod.PAGES["index.html"]

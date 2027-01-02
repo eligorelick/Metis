@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Keep distinct company-defined equipment tags separate so an inflow cannot hide a purchase of the same amount under another tag.
+- Keep the filed sign while using the same payment amount for capital spending, buybacks and dividends in the first calculation and on replay. Keep net payments when a caption also mentions proceeds. Withhold a purchase that reverses direction when the investing subtotal confirms an inflow.
+- Exclude separately identified intangible purchases from the filing readers’ equipment total. Recognize cash labels with nested notes, combined preferred series and reconciled no-par preferred balances.
+- Count separately filed financing obligations in the debt minimum. Distinguish redeemable and permanent minority interests and keep each deduction tied to its filing line.
+- Read common dividend declarations from annual equity changes. Require a stated binding approach for the bank capital grade. Remove the inference from matching minimums.
+- Document the conflicting Medinotec lease disclosures and the buybacks missing from KeyCorp’s payout.
+- Ask for later developments, dates, markets and units in reports. State how often historical operating profit missed the forecast range.
+- Protect existing reports on resume, allow a new sign-in after a filing reader session expires, and use Métis in the app and launcher.
+- Keep rejected figures and unpublished scenarios out of filing validation. Restore the frozen inventory check and use the issuer’s industry in validation.
+
 ## 0.4.0 (December 31, 2026)
 
 ### Changes

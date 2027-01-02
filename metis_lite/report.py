@@ -685,7 +685,7 @@ def build(run: Row) -> str:
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,wght@0,400;0,600;1,400&amp;family=Schibsted+Grotesk:wght@400;600;700&amp;display=swap"><title>{esc(name)} ({esc(c["ticker"])}) research report</title>
 <style>{CSS}</style><style id="metis-palette">{brand.PALETTE}</style>{_print_header(name, c["ticker"], c["as_of"])}</head><body><main>
-<header class="cover"><div class="brandline">{brand.lockup_svg("lockup", "Metis")}
+<header class="cover"><div class="brandline">{brand.lockup_svg()}
 <span class="meta">Research report, {esc(c["as_of"])}</span></div><h1>{esc(name)}</h1>
 <p class="meta">{esc(c["ticker"])}{"&nbsp;· " + esc(exch) if exch else ""}&nbsp;· {esc(fiscal_year_label(c, sources, run["figures"]))}</p>
 <p class="meta"><b>For information only. Not investment advice.</b></p>

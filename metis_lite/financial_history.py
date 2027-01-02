@@ -36,12 +36,6 @@ def _annual_series(figs: list[Row]) -> AnnualSeries:
     return series
 
 
-def _own_income(fy: AnnualSeries) -> dict[str, Row]:
-    """Net income by year: the common shareholders' part where the filed line includes the profit of other owners."""
-    whole = [end for end, r in fy["net_income"].items() if (r.get("definition") or "").endswith("ProfitLoss")]
-    return fy["net_income"] | {end: r for end, r in fy["common_income"].items() if end in whole}
-
-
 def _trailing_calcs(figs: list[Row], bank: bool) -> list[Calc]:
     """The latest twelve months, where the quarterly report gives a period after the latest fiscal year."""
     out: list[Calc] = []
@@ -206,7 +200,7 @@ def dated_balance(rows: list[Row], metric: str, name: str, end: str, sources: Ro
         most = 2 * latest["value"] + (assets["value"] if assets else 0) * LEASE_GROWTH
         own = max((r["value"] for r in current if r["metric"].startswith("finance_lease")), default=0)
         if assets and age.days < LEASE_RECORD_DAYS and own <= most:  # own: this report's leases, in part or in doubt
-            face = min(most, most if face is None else face)
+            face = most if face is None else min(most, face)
     if face is None:
         return dict(state="unresolved", value=None, inputs=[])
     if not latest or latest.get("state") in ("bounded", "included", "unresolved") or latest["value"] > face:
@@ -232,6 +226,9 @@ def _balance_at(rows: list[Row], metric: str, end: str, sources: Row) -> Row | N
         face = claim_bound(rows, "Finance leases")
         receipt = dict(period_end=end, inputs=[partial[0]["id"]], evidence=f"Separately filed finance leases are at least {figures.fmt(floor, 'usd')} at {end}.")  # fmt: skip
         if face is None or face < floor:
+            places = {place for place, _ in partial[0].get("lease_placement", [])}
+            if places == {"outside debt"} and face is None:
+                receipt["minimum"] = floor
             return dict(receipt, state="unresolved", value=None)
         return dict(receipt, state="estimated", value=floor, upper=face-floor, low=0, high=face-floor,
                     confidence="Estimated", basis="filed finance lease component")  # fmt: skip
@@ -384,15 +381,17 @@ def _equity_history(figs: list[Row], fy: AnnualSeries, rev: dict[str, Row], bank
     dates = {r["period_end"] for r in figs if r["metric"] == "total_equity"}
     equity = {d: book for d in sorted(dates) if (book := figures.book_equity(figs, d, common=bank, series=True))}
     preferred = {r["period_end"] for r in figs if r["metric"] in ("preferred_equity", "statement_preferred")}
-    for end, ni in sorted(_own_income(fy).items()):
+    for end, ni in sorted(fy["net_income"].items()):
         eq, common = equity.get(end), fy["common_income"].get(end)
+        if common and (ni.get("definition") or "").endswith("ProfitLoss"):
+            ni = common
         if not bank and common and common["value"] == ni["value"] and end in preferred:  # after preferred dividends
             eq = figures.book_equity(figs, end, common=True, series=True)
-        if bank and eq and (income := fy["common_income"].get(end)):
+        if bank and eq and common:
             prior = next((book for d, book in equity.items() if d < end and one_year_apart(d, end)), None)
             if prior:
                 average, refs = (eq["value"] + prior["value"]) / 2, [*eq["inputs"], *prior["inputs"]]
-                out.append(_annual("bank_roe", end, 100 * income["value"] / average, income["id"], *refs))
+                out.append(_annual("bank_roe", end, 100 * common["value"] / average, common["id"], *refs))
         elif not bank and eq and eq["value"] > 0:
             out.append(_annual("return_on_equity", end, ni["value"] / eq["value"] * 100, ni["id"], *eq["inputs"]))
     year_ends = [d for d in equity if d in fy["net_income"] or d in rev]

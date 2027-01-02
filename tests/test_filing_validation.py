@@ -45,3 +45,62 @@ def test_rate_capture_values_again_from_the_recorded_rates(tmp_path, monkeypatch
     monkeypatch.setattr(v, "summarize", lambda *a: {})
     v.publish(tmp_path, {}, [{"id": "f"}], [{"id": "f"}], [], {}, capture_rates=True, sources={})
     assert written["valuation.json"]["beta"] == {"raw": 1.1}
+
+
+def test_summary_checks_visible_cases_and_excludes_rejected_sales(tmp_path, monkeypatch):
+    from tools import validate_filing as v
+
+    html = tmp_path / "example.html"
+    html.write_text("Valuation withheld")
+    monkeypatch.setattr(v.pipeline, "publication", lambda run: ("partial", html))
+    monkeypatch.setattr(v.pipeline, "_read", lambda _: {})
+    monkeypatch.setattr(v.binding, "authorities", lambda *args: {})
+    monkeypatch.setattr(v.pipeline.market_metrics, "market_authorities", lambda *args: {})
+    monkeypatch.setattr(v.binding, "calc_authorities", lambda *args: {})
+    day = "2026-01-31"
+    # Macy's income statement reports $21,764m of net sales and $22,621m of total revenue.
+    total = dict(id="all", metric="revenue", year=day, period_end=day, period_type="fiscal_year", value=22621)
+    figures = [total, dict(total, id="part", value=21764, confidence_blocker="Excluded component")]
+    grade = dict(status="unavailable", letter=None, score=None, reason="Withheld", price_date=None)
+    score = dict(
+        fiscal_year_end=day, route="ordinary", business={}, fundamentals={}, factors=[], market={"valuation": grade}
+    )
+    val = dict(scenarios={"base": {}}, calcs=[])
+    company = dict(ticker="EXM", cik=1, cutoff=day, market_source="yahoo")
+
+    def result():
+        return v.summarize(tmp_path, company, figures, [], val, score, {})
+
+    summary = result()
+    assert summary["valuation"]["cases"] == {}
+    assert [r["value"] for r in summary["financial"]] == [22621]
+    grade["status"] = "graded"
+    with pytest.raises(RuntimeError, match="Layout scenario evidence"):
+        result()
+    grade["status"] = "unavailable"
+    html.write_text('<span data-c="calc:value_per_share_base">1</span>')
+    with pytest.raises(RuntimeError, match="Layout scenario evidence"):
+        result()
+
+
+@pytest.mark.parametrize("freeze", [False, True])
+def test_validator_uses_the_report_industry_and_the_current_frozen_plan(tmp_path, monkeypatch, freeze):
+    from metis_lite import reader, run_settings
+    from tools import validate_filing as v
+
+    issuer = {"name": "Lender", "sic": "6021", "as_of": "2026-09-30", "excluded_accessions": []}
+    captured = {}
+    monkeypatch.setattr(v.sec, "SecClient", lambda *_: None)
+    monkeypatch.setattr(v.sec, "lookup_cik", lambda *_: 1)
+    monkeypatch.setattr(v.figures_run, "sources_at", lambda *_: issuer)
+    monkeypatch.setattr(v.structured, "download", lambda *a, **kw: captured.update(kw))
+    monkeypatch.setattr(v.pipeline, "financial_figures", lambda *a, **kw: ([], [], []))
+    monkeypatch.setattr(v, "publish", lambda *a, **kw: {})
+    (tmp_path / v.reader_inventory.DIRECTORY).mkdir()
+    monkeypatch.setattr(reader, "_inputs", lambda *_: ({}, {}, []))
+    v.validate("EXM", dt.datetime(2026, 10, 1, tzinfo=dt.UTC), tmp_path, tmp_path, freeze_inventory=freeze)
+    assert captured["sic"] == "6021"
+    assert (tmp_path / reader.QUESTIONS).exists() is freeze
+    if freeze:
+        assert run_settings.read(tmp_path / reader.POLICY) == run_settings.reader_default()
+        assert {reader.POLICY, reader.QUESTIONS} <= {p.name for p in v.evidence_files(tmp_path)}

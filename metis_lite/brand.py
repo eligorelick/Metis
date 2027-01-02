@@ -10,7 +10,7 @@ WORDMARK_PATH = "M85.889,91.699 L62.451,91.699 L62.451,88.477 C63.2,88.411 63.95
 WORDMARK_TRANSFORM = "translate(113 0.5292964000000016) scale(.76)"
 
 
-def lockup_svg(css_class: str = "lockup", label: str = "Metis") -> str:
+def lockup_svg(css_class: str = "lockup", label: str = "Métis") -> str:
     """Emblem and wordmark in the current text colour, so it follows light and dark themes."""
     return (
         f'<svg class="{css_class}" viewBox="0 0 300 76" role="img" aria-label="{label}" fill="currentColor">'

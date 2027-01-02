@@ -13,7 +13,7 @@ from itertools import chain
 from pathlib import Path
 from typing import Any
 
-from . import filing_inputs, meaning, scorecard_inputs, sec, share_reconciliation, xbrl_facts
+from . import cash_flow, filing_inputs, meaning, scorecard_inputs, sec, share_reconciliation, xbrl_facts
 from .figures import METRICS, SCALES, Row
 from .filing_types import FILING_CONCEPTS, DatedFact, FilingSource, filed_figure, row_authority
 from .meaning import InlineFiling
@@ -28,7 +28,7 @@ REPORT_BASES: dict[str, str] = FILING_REFERENCE["report_bases"]
 SOURCE_FIELDS = ("url", "accession", "filed")
 LINEAGE_FIELDS = ("definition", "column", "signed", *SOURCE_FIELDS, "period_start", "period_end", "issuer", "unit", "row", "exponent")  # fmt: skip
 # Qualifiers carried from a primary statement cell onto its published figure.
-PRIMARY_FIELDS: list[str] = FILING_CONCEPTS["primary_fields"]
+PRIMARY_FIELDS = [*FILING_CONCEPTS["primary_fields"], "is_inflow"]
 COMMON_INCOME = "us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic"
 COMMON_INCOME_LABEL = "net income available to common stockholders"
 TAGGED_INCOME = {
@@ -368,6 +368,8 @@ def primary_observations(
                 if metric and wanted and (period := _period(r, fiscal_ends)):
                     scope = "continuing operations" if recast and (income or excise) else "consolidated"
                     observation = _measure([{**r, **provenance, "row": _text(tr)}], metric, basis, period_type=period)
+                    if metric == "capital_expenditures" and cash_flow.is_inflow(table, facts, (start, i, stop), r):
+                        observation["is_inflow"] = True
                     out.append(dict(observation, scope=scope, decimals=r["decimals"], **excise))
     return out
 
@@ -380,7 +382,7 @@ def save_report_rows(
     excerpt: FilingSource = {**source, "id": prefix + source["accession"] + ".txt", "filing_table": True,
                             "structured": True, "title": f"Form {source['form']} filed {source['filed']}, financial statement and reconciliation rows"}  # fmt: skip
     years = sorted({f["period_end"] for f in annual})[-3:]
-    recovered = []
+    recovered: dict[str, Row] = {}
     lines: list[str] = []
     for f in annual:
         if not primary and f["period_end"] not in years:
@@ -405,19 +407,20 @@ def save_report_rows(
             continue
         context = "Filing row: " + f.get("excise_reconciliation", leaf["row"])
         lines.extend((passage, context))
-        claim = dict(filed_figure(a, ("sec_data.primary_" if primary else "sec_data.table_") + f["id"].split(":")[1], f["period_type"], printed,
+        claim: Row = dict(filed_figure(a, ("sec_data.primary_" if primary else "sec_data.table_") + f["id"].split(":")[1], f["period_type"], printed,
                      f"Column {column}. {context}", "code, from the filed table",
                      "Matched the filing row to its dated column and reporting unit",
                      f"{label} at {row['end']} was {printed} {scale} {f['currency']}."))  # fmt: skip
         if primary:
             claim.update({k: f[k] for k in PRIMARY_FIELDS if k in f})
+            if basis == INVESTING_SPEND:
+                claim["spending_tag"] = leaf["definition"]
             if f["metric"] == "diluted_eps":
                 claim["filing_period"] = source["period"]
-        recovered.append(claim)
+        recovered[claim["id"]] = claim
     if recovered:
         filing_inputs.save_excerpt(run, excerpt, "\n".join(lines) + "\n")
-        by_id = {r["id"]: r for r in recovered}
-        items[:] = [*by_id.values(), *(r for r in items if r["id"] not in by_id)]
+        items[:] = [*recovered.values(), *(r for r in items if r["id"] not in recovered)]
 
 
 _GROSS_INTEREST = {"us-gaap:InterestExpense", "us-gaap:InterestExpenseNonoperating"}

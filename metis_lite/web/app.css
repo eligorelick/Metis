@@ -24,7 +24,6 @@ h2 { font-size: 21px; line-height: 1.25; letter-spacing: -.025em; }
 .brand, .primary-nav, .back, .btn, .state, .row-action { display: inline-flex; align-items: center; }
 .brand { gap: 9px; margin-right: auto; text-decoration: none; color: var(--ink); }
 .brand .lockup { display: block; width: auto; height: 24px; }
-.lite { border-left: 1px solid var(--border); padding-left: 9px; color: var(--muted); font-size: 13px; }
 .primary-nav { height: 100%; gap: 25px; }
 .primary-nav a { display: grid; align-items: center; height: 100%; padding: 2px 1px 0; border-bottom: 2px solid transparent; color: var(--muted); font-size: 14px; font-weight: 550; text-decoration: none; }
 .primary-nav a[aria-current]:not([aria-current="false"]) { color: var(--ink); border-color: var(--ink); }
@@ -146,7 +145,6 @@ summary::-webkit-details-marker { display: none; }
   .primary-nav { gap: 10px; align-self: stretch; height: auto; }
   .brand { gap: 6px; }
   .brand .lockup { height: 20px; }
-  .lite { padding-left: 6px; }
   .theme { min-height: 32px; padding: 6px; }
   .list-head { display: none; }
   .columns { grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 8px; padding: 12px 1px 12px 34px; }

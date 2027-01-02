@@ -7,7 +7,7 @@ import json
 import re
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from datetime import date, datetime, timedelta
 from itertools import chain
 from pathlib import Path
@@ -203,7 +203,8 @@ def include_filed_statements(
         listings = share_reconciliation.common_listings(filing.root)
         shares = _share_contexts(rows, text, src.get("period", ""), listings)
         consolidated = (r for r in rows if not r["dimensions"] and r["definition"] not in SHARE_COUNTS)
-        for r in chain(consolidated, shares):
+        declared = (dict(r, dimensions={}) for r in rows if r["dimensions"] and _common_dividend(r, src))
+        for r in chain(consolidated, declared, shares):
             if r["definition"] not in concepts or (r["definition"] == COVER_SHARES and r["period_end"] > src["filed"]):
                 continue
             ns, _, tag = r["definition"].partition(":")
@@ -299,41 +300,36 @@ def _recheck_vintages(raw: dict[str, Any], cache: Path, cik: int, as_of: str, so
 FILED_DATE = r"(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}"
 
 
-def _day(printed: str) -> str:
-    return datetime.strptime(printed, "%B %d, %Y").date().isoformat()
-
-
 def split_disclosure(text: str) -> tuple[str, int, str] | None:
     """Return the split date, ratio and passage from the filing text when disclosed."""
     words = " ".join(text.split())
     matches = list(re.finditer(_PATTERNS["stock_split"].replace("{date}", FILED_DATE), words, re.I))
     if len(matches) != 1:
         return None
-    match = matches[0]
+    match = matches.pop()
     amounts = {word: n for n, word in enumerate(FILING_REFERENCE["split_number_words"])}
     ratio, extra = (int(v) if v.isdecimal() else amounts.get(v.lower(), -1) for v in match.group(1, 2))
     if ratio < 2 or extra != ratio - 1:
         return None
-    return _day(match[3]), ratio, match[0]
+    return datetime.strptime(match[3], "%B %d, %Y").date().isoformat(), ratio, match[0]
 
 
 def binding_cet1(text: str, end: str, *, quarterly: bool = False) -> tuple[str, float, float, str] | None:
-    """Read the binding approach, actual ratio and buffered minimum from its two dated columns."""
+    """Match the stated binding approach to the same period’s ratio and buffered requirement."""
     current = date.fromisoformat(end)
     day = re.escape(f"{current:%B} {current.day}, {current.year}")
     wording = FILING_CONCEPTS["cet1_disclosure"]["quarterly" if quarterly else "annual"]
     patterns = {key: row.replace("{day}", day).replace("{date}", FILED_DATE) for key, row in wording.items()}
     bindings = list(re.finditer(patterns["binding"], " ".join(text.split()), re.I))
-    if not bindings or len({(m[1].lower(), m[2].lower()) for m in bindings}) != 1:
+    if not bindings:
         return None
     binding = bindings[0]
-    if binding[1].lower() == binding[2].lower():
+    approach = binding[1].lower()
+    if approach == binding[2].lower() or len({(m[1].lower(), m[2].lower()) for m in bindings}) != 1:
         return None
-    buffer = ""
-    if not quarterly:
-        if not (note := re.search(patterns["buffer"], text)):
-            return None
-        buffer = " " + note[0]
+    note = None if quarterly else re.search(patterns["buffer"], text)
+    if not quarterly and not note:
+        return None
     observations = {}
     for table in re.finditer(patterns["table"], text, re.M | re.S):
         cells = [cell.strip() for cell in table["ratios"].split("|")]
@@ -344,96 +340,75 @@ def binding_cet1(text: str, end: str, *, quarterly: bool = False) -> tuple[str, 
         ratios = tuple(float(cell[:-1]) for cell in cells)
         if not all(0 < ratio <= 100 for ratio in ratios):
             return None
-        observations[ratios] = table[0] + buffer
+        observations[ratios] = table[0] + (" " + note[0] if note else "")
     if len(observations) != 1:
         return None
-    ratios, passage = next(iter(observations.items()))
-    approach = binding[1].lower()
+    ratios, passage = observations.popitem()
     i = 0 if approach == "standardized" else 3
     return approach, ratios[i], ratios[i + 2], f"{binding[0]} {passage}"
 
 
-def _annual_fact(fact: dict[str, Any], cutoff: str) -> bool:
+def _common_dividend(fact: Row, src: FilingSource) -> bool:
+    """The retained earnings column repeats the whole declaration, not one subsidiary's share."""
     start, end = fact["period_start"], fact["period_end"]
-    return bool(start and end <= cutoff and 350 <= xbrl_facts.period_days(start, end) + 1 <= 378)
-
-
-def _annual_scorecard_disclosures(text: str, end: str, facts: list[dict[str, Any]], add: Callable[..., None]) -> None:
-    retained_earnings = {"us-gaap:StatementEquityComponentsAxis": "us-gaap:RetainedEarningsMember"}
-    for fact in facts:
-        if (
-            fact["definition"] == "us-gaap:DividendsCommonStockCash"
-            and fact["unit"] == "USD"
-            and fact["dimensions"] in ({}, retained_earnings)
-            and _annual_fact(fact, end)
-        ):
-            scope = ", ".join(f"{axis}={member}" for axis, member in fact["dimensions"].items()) or "consolidated"
-            passage = (
-                f"Common cash dividends declared | {fact['printed']} × 10^{fact['exponent']} USD"
-                f" | context {fact['column']} | {scope}"
-            )
-            add("common_cash_dividends_declared", fact["definition"], passage, fact)
-    if split := split_disclosure(text):
-        day, ratio, passage = split
-        add("share_split", "filing:issued common stock split", passage, (day, ratio, "ratio"))
-
-
-def _capital_and_industrial_disclosures(
-    text: str, end: str, facts: list[dict[str, Any]], add: Callable[..., None], *, quarterly: bool
-) -> None:
-    captive = captive_finance.disclosures(text, end)
-    if not captive and (passage := captive_finance.segment_scope(facts, end)):
-        captive[captive_finance.SCOPE] = (1, passage)
-    for metric, (value, passage) in captive.items():
-        unit = "ratio" if metric == captive_finance.SCOPE else "USD"
-        add(metric, f"filing:{metric}", passage, (end, value, unit))
-    if regulatory := binding_cet1(text, end, quarterly=quarterly):
-        approach, actual, minimum, passage = regulatory
-        for metric, value in (("cet1_ratio", actual), ("cet1_minimum", minimum)):
-            add(
-                metric,
-                f"filing:reported {metric} under {approach} approach",
-                passage,
-                (end, value, "percent"),
-                approach=approach,
-            )
+    return bool(
+        fact["definition"] == "us-gaap:DividendsCommonStockCash"
+        and fact["unit"] == "USD"
+        and fact["dimensions"] in ({}, {"us-gaap:StatementEquityComponentsAxis": "us-gaap:RetainedEarningsMember"})
+        and src["form"] in sec.FORM_10K
+        and start
+        and end <= src["period"]
+        and 350 <= xbrl_facts.period_days(start, end) + 1 <= 378
+    )
 
 
 def scorecard_disclosures(
     src: FilingSource, text: str, cik: int, *, facts: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Exact filing-column evidence kept outside the financial figure and valuation catalog."""
+    """Keep exact filing-column evidence for the financial grades."""
     out: list[dict[str, Any]] = []
 
-    def add(
-        metric: str,
-        basis: str,
-        passage: str,
-        observation: dict[str, Any] | tuple[str, float, str],
-        *,
-        approach: str = "",
-    ) -> None:
-        """Append a scorecard evidence row for the supplied metric, value and filing passage."""
-        if isinstance(observation, tuple):
-            end, val, unit = observation
-            start = column = decimals = ""
-        else:
-            start, end, val, unit = (observation[k] for k in ("period_start", "period_end", "signed", "unit"))
-            column, decimals = observation["column"], observation["decimals"]
+    def add(metric: str, basis: str, passage: str, amount: tuple[str, float, str], **details: Any) -> None:
+        """Append an instant or a fiscal year and its exact statement column."""
+        end, val, unit = amount
+        start = details.get("period_start", "")
         line = f"{src['accession']} | {src['url']} | {basis} | {start} to {end} | {' '.join(passage.split())}"
         digest = hashlib.sha256(repr((cik, metric, unit, val, line)).encode()).hexdigest()[:20]
         out.append(dict(
             row_id="sec_data.disclosure_" + digest, issuer=str(cik), tag=basis, scorecard_revision_metric=metric,
             start=start, end=end, kind="fiscal_year" if start else "instant",
-            filed=src["filed"], accession=src["accession"], line=line, column=column,
-            unit=unit, scale="units", val=val, decimals=decimals, share_classes=(), regulatory_approach=approach,
+            filed=src["filed"], accession=src["accession"], line=line, column=details.get("column", ""),
+            unit=unit, scale="units", val=val, decimals=details.get("decimals", ""), share_classes=(),
+            regulatory_approach=details.get("approach", ""),
         ))  # fmt: skip
 
     end = src.get("period", "")
     if not end or end > src["filed"]:
         return out
     if src["form"] in sec.FORM_10K:
-        _annual_scorecard_disclosures(text, end, facts, add)
-    if src["form"] in (*sec.FORM_10K, *sec.FORM_10Q):
-        _capital_and_industrial_disclosures(text, end, facts, add, quarterly=src["form"] in sec.FORM_10Q)
+        for fact in facts:
+            if _common_dividend(fact, src):
+                scope = ", ".join(f"{axis}={member}" for axis, member in fact["dimensions"].items()) or "consolidated"
+                passage = (
+                    f"Common cash dividends declared | {fact['printed']} × 10^{fact['exponent']} USD"
+                    f" | context {fact['column']} | {scope}"
+                )
+                amount = (fact["period_end"], fact["signed"], fact["unit"])
+                add("common_cash_dividends_declared", fact["definition"], passage, amount, **fact)
+        if split := split_disclosure(text):
+            day, ratio, passage = split
+            add("share_split", "filing:issued common stock split", passage, (day, ratio, "ratio"))
+    elif src["form"] not in sec.FORM_10Q:
+        return out
+    captive = captive_finance.disclosures(text, end)
+    if not captive and (passage := captive_finance.segment_scope(facts, end)):
+        captive[captive_finance.SCOPE] = (1, passage)
+    for metric, (value, passage) in captive.items():
+        unit = "ratio" if metric == captive_finance.SCOPE else "USD"
+        add(metric, f"filing:{metric}", passage, (end, value, unit))
+    if regulatory := binding_cet1(text, end, quarterly=src["form"] in sec.FORM_10Q):
+        approach, actual, minimum, passage = regulatory
+        for metric, value in (("cet1_ratio", actual), ("cet1_minimum", minimum)):
+            basis = f"filing:reported {metric} under {approach} approach"
+            add(metric, basis, passage, (end, value, "percent"), approach=approach)
     return out

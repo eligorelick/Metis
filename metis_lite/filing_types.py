@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict, cast
 
-from .figures import FigureAuthority, FiledFigure, cik, filed_authority
+from .figures import MAGNITUDES, FigureAuthority, FiledFigure, cik, filed_authority
 
 FILING_CONCEPTS = json.loads(Path(__file__).with_name("filing_concepts.json").read_bytes())
 
@@ -100,12 +100,14 @@ def filed_figure(
     reason: str,
     text: str,
 ) -> FiledFigure:
-    """Build a report observation from the exact same fields the source validator will rebind."""
+    """Match the structured calculation basis while preserving the signed filing evidence."""
+    magnitude = authority["metric"] in MAGNITUDES
     return FiledFigure(
         id=figure_id, type="figure", agent="sec_data", question="figures", company="",
         metric=authority["metric"], definition=authority["basis"], issuer=authority["cik"],
         period_type=period_type, period_start=authority["start"], period_end=authority["end"],
-        value=printed, number=authority["value"], scale=authority["scale"], sign_convention="as filed",
+        value=printed, number=abs(authority["value"]) if magnitude else authority["value"],
+        scale=authority["scale"], sign_convention="magnitude" if magnitude else "as filed",
         currency=authority["currency"], unit=authority["unit"], filing=authority["accession"],
         source=authority["source"], source_kind="sec", passage=authority["passage"], context=context,
         status="kept", checker=checker, check_reason=reason, text=text, authority=authority,

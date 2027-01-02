@@ -38,7 +38,7 @@ def filed(folder, body, *, form="10-K", months=12):
         f'<context id="y{n}{f"m{m}" if m != 12 else ""}{member}"><entity><identifier>1</identifier>'
         + (f'<segment><explicitMember dimension="x:Axis">x:{member}</explicitMember></segment>' if member else "")
         + f"</entity><startDate>{n}-01-01</startDate><endDate>{n}-{'12-31' if m == 12 else '09-30'}</endDate></context>"
-        for n in (2025, 2024) for m in (12, 9) for member in ("", "Related")
+        for n in (2025, 2024, 2023) for m in (12, 9) for member in ("", "Related")
     )  # fmt: skip
     source = dict(id="sources/sec/annual.txt", kind="sec", form=form, accession=ACCESSION, period="2025-12-31",
                   url="https://www.sec.gov/Archives/edgar/data/1/000000000126000001/annual.htm", filed="2026-02-12")  # fmt: skip
@@ -81,6 +81,209 @@ def amounts(items, sources, metric, period="fiscal_year"):
     bound = binding.authorities(rows, sources, COMPANY)
     assert len(bound) == len(rows)
     return [round(a["value"] / 1e6) for a in bound.values()]
+
+
+def _investing_rows(folder, lines, *, dollars=False):
+    from metis_lite import pipeline, same_date_claims
+
+    body = ""
+    for label, tag, *values in lines:
+        cells = ""
+        for year, amount in zip((2025, 2024, 2023), values, strict=False):
+            cell = cash_cell(label, tag, amount, year)
+            if amount < 0 and tag.startswith("NetCash"):
+                cell = cell.replace("<nonFraction ", '<nonFraction sign="-" ')
+            cells += cell.partition("</td>")[2].removesuffix("</tr>")
+        body += f"<tr><td>{label}</td>{cells}</tr>"
+    if dollars:
+        body = body.replace('scale="6" decimals="-6"', 'scale="0" decimals="0"')
+    items, _ = filed(folder, f"<table>{body}</table>")
+    company = dict(COMPANY, reporting_currency="USD")
+    same_date_claims.apply_report(folder, folder, company, items)
+    sources = verify.load_sources(folder)
+    return pipeline._assess_figures(folder, company, items, sources), sources
+
+
+def test_equipment_payments_net_of_commissioning_sales(tmp_path):
+    from metis_lite import financial_history, input_confidence
+
+    # Cheniere FY25 10-K 0000003570-26-000005, consolidated cash flows, millions.
+    rows, sources = _investing_rows(
+        tmp_path,
+        [
+            ("Operating cash flow", "NetCashProvidedByUsedInOperatingActivities", 5539, 5394, 8418),
+            (
+                "Property, plant and equipment, net of proceeds from commissioning sales of LNG of $174 million, "
+                "zero and zero, respectively",
+                "PaymentsToAcquirePropertyPlantAndEquipment",
+                -3078,
+                -2238,
+                -2121,
+            ),
+            ("Investments in equity method investments", "PaymentsToAcquireEquityMethodInvestments", -2, -12, -61),
+            ("Other, net", "PaymentsForProceedsFromOtherInvestingActivities", 68, -29, -20),
+            (
+                "Net cash used in investing activities",
+                "NetCashProvidedByUsedInInvestingActivities",
+                -3012,
+                -2279,
+                -2202,
+            ),
+        ],
+    )
+    # Solve for equipment spending from the investing subtotal and the other two lines.
+    spending = {2025: 3012 - 2 + 68, 2024: 2279 - 12 - 29, 2023: 2202 - 61 - 20}
+    for figures in (rows, input_confidence.assess(rows, COMPANY, sources=sources)):
+        payments = [r for r in figures if r["metric"] == "capital_expenditures"]
+        assert not any(r.get("confidence_blocker") for r in payments)
+        assert {int(r["period_end"][:4]): r["value"] / 1e6 for r in payments} == spending
+        flows = {c.id: c.value for c in financial_history.history(figures, bank=False)}
+        assert flows["free_cash_flow_2025-12-31"] == (5539 - spending[2025]) * 1e6
+    # A second reading of the same column at gross cost would genuinely disagree.
+    current = [r for r in payments if r["period_end"] == "2025-12-31"]
+    assert len(current) == 2
+    gross = (spending[2025] + 174) * 1e6
+    other = next(r for r in current if not r["id"].startswith("sec_data.primary_"))
+    other.update(value=gross, number=gross, authority=dict(other["authority"], value=gross))
+    checked = input_confidence.assess(current, COMPANY, sources=sources)
+    assert all(r.get("confidence_blocker") == input_confidence.CONFLICT for r in checked)
+
+
+@pytest.mark.parametrize("subtotal, blocked", [(-529_723, True), (-640_277, False)])
+def test_equipment_direction_requires_a_reconciled_investing_section(tmp_path, subtotal, blocked):
+    from metis_lite import financial_history, input_confidence
+
+    # Medinotec FY24 10-K 0001663577-24-000168 F-6, comparative column. The second case prints
+    # the same amount without brackets but the subtotal subtracts it as spending.
+    rows, sources = _investing_rows(
+        tmp_path,
+        [
+            ("Operating cash flow", "NetCashProvidedByUsedInOperatingActivities", 14_242, -490_549),
+            (
+                "Payments to acquire property, plant, and equipment",
+                "PaymentsToAcquirePropertyPlantAndEquipment",
+                -2255,
+                55_277,
+            ),
+            ("Cash received from note receivable", "ProceedsOfOtherLoansAndLeasesHeldForInvestment", 12_380, -585_000),
+            ("Investing cash flow", "NetCashProvidedByUsedInInvestingActivities", 10_125, subtotal),
+        ],
+        dollars=True,
+    )
+    for figures in (rows, input_confidence.assess(rows, COMPANY, sources=sources)):
+        payments = [r for r in figures if r["metric"] == "capital_expenditures" and r["period_end"] == "2024-12-31"]
+        assert [r["value"] for r in payments] == [55_277]
+        assert all(bool(r.get("confidence_blocker")) == blocked for r in payments)
+        flows = {c.id: c.value for c in financial_history.history(figures, bank=False)}
+        assert flows["free_cash_flow_2025-12-31"] == 14_242 - 2255
+        assert flows.get("free_cash_flow_2024-12-31") == (None if blocked else -490_549 - 55_277)
+
+    # The same figure can also be read without a tag in two annual statements.
+    payment = payments[0]
+    copies = []
+    for accession, day in ((ACCESSION, "2026-02-12"), ("0000000001-25-000001", "2025-02-12")):
+        authority = dict(payment["authority"], accession=accession, filed=day)
+        primary = dict(payment, id="sec_data.primary_" + accession, authority=authority)
+        reader = dict(primary, id="reader:" + accession, reader_verification=True)
+        reader.pop("is_inflow", None)
+        reader["authority"] = dict(authority, basis="capital_expenditures")
+        copies.extend((primary, reader))
+    for order in (copies, copies[::-1]):
+        checked = input_confidence.assess(order, COMPANY)
+        assert all(bool(r.get("confidence_blocker")) == blocked for r in checked)
+
+
+def test_reconciled_inflow_preserves_an_equal_purchase_on_another_line(tmp_path):
+    from metis_lite import financial_history
+
+    rows, _ = _investing_rows(
+        tmp_path,
+        [
+            ("Operating cash flow", "NetCashProvidedByUsedInOperatingActivities", 100, 100),
+            ("Equipment", "PaymentsToAcquirePropertyPlantAndEquipment", -8, 10),
+            ("Software", "PaymentsToAcquireSoftware", -6, -10),
+            ("Other investments", "PaymentsToAcquireInvestments", -3, -3),
+            ("Investing cash flow", "NetCashProvidedByUsedInInvestingActivities", -17, -3),
+        ],
+    )
+    flows = {c.id: c.value for c in financial_history.history(rows, bank=False)}
+    assert flows["free_cash_flow_2024-12-31"] == (100 - 10) * 1e6
+    assert flows["free_cash_flow_2025-12-31"] == (100 - 8 - 6) * 1e6
+
+
+@pytest.mark.parametrize("property_cost", [6, 8])
+def test_issuer_equipment_tags_keep_equal_purchases_separate(tmp_path, property_cost):
+    from metis_lite import financial_history, input_confidence
+
+    prefix = "abc:PaymentsToAcquirePropertyPlantAndEquipmentFor"
+    rows, sources = _investing_rows(
+        tmp_path,
+        [
+            ("Operating cash flow", "NetCashProvidedByUsedInOperatingActivities", 100, 100),
+            ("Manufacturing equipment", prefix + "Manufacturing", -8, 10),
+            ("Real estate", prefix + "RealEstate", -property_cost, -10),
+            ("Software", "PaymentsToAcquireSoftware", -4, -4),
+            ("Other investments", "PaymentsToAcquireInvestments", -3, -3),
+            ("Investing cash flow", "NetCashProvidedByUsedInInvestingActivities", -15 - property_cost, -7),
+        ],
+    )
+    for figures in (rows, input_confidence.assess(rows, COMPANY, sources=sources)):
+        flows = {c.id: c.value for c in financial_history.history(figures, bank=False)}
+        # The 2024 inflow offsets the property purchase in investing cash, but only purchases reduce free cash flow.
+        assert flows["free_cash_flow_2024-12-31"] == (100 - 10 - 4) * 1e6
+        assert flows["free_cash_flow_2025-12-31"] == (100 - 8 - property_cost - 4) * 1e6
+        blocked = [r for r in figures if r.get("confidence_blocker") and r["metric"] == "capital_expenditures"]
+        assert len(blocked) == 1 and "Manufacturing equipment" in blocked[0]["context"]
+
+
+def _payment_rows(folder, label, tag, amount):
+    from metis_lite import pipeline, same_date_claims
+
+    cell = cash_cell(label, tag, amount).replace("<nonFraction ", '<nonFraction sign="-" ')
+    operating = cash_cell("Operating cash flow", "NetCashProvidedByUsedInOperatingActivities", 14_242)
+    receipt = cash_cell("Cash received from note receivable", "ProceedsFromNotesReceivable", 12_380)
+    investing = cash_cell("Investing cash flow", "NetCashProvidedByUsedInInvestingActivities", 10_125)
+    purchase = tag == "PaymentsToAcquirePropertyPlantAndEquipment"
+    lines = operating + (cell if purchase else "") + receipt + investing + ("" if purchase else cell)
+    body = "<table>" + lines.replace('scale="6" decimals="-6"', 'scale="0" decimals="0"') + "</table>"
+    items, _ = filed(folder, body)
+    company = dict(COMPANY, reporting_currency="USD")
+    same_date_claims.apply_report(folder, folder, company, items)
+    sources = verify.load_sources(folder)
+    bound = binding.authorities(items, sources, company)
+    rows = pipeline._assess_figures(folder, company, items, sources)
+    return rows, bound, sources
+
+
+@pytest.mark.parametrize(
+    "label,tag,metric",
+    [
+        (
+            "Payments to acquire property, plant, and equipment",
+            "PaymentsToAcquirePropertyPlantAndEquipment",
+            "capital_expenditures",
+        ),
+        ("Dividends paid", "PaymentsOfDividendsCommonStock", "dividends_paid"),
+        ("Repurchases of common stock", "PaymentsForRepurchaseOfCommonStock", "share_repurchases"),
+    ],
+)
+def test_filed_payment_keeps_signed_source_and_one_amount_on_replay(tmp_path, label, tag, metric):
+    from metis_lite import financial_history, input_confidence, scenario_drivers, scorecard_inputs
+
+    # FY24 cash flows, 10-K 0001663577-25-000171 p. F-6. Receipt 12,380 less purchase 2,255 = 10,125.
+    rows, bound, sources = _payment_rows(tmp_path, label, tag, -(12_380 - 10_125))
+    payments = [r for r in rows if r["metric"] == metric]
+    assert len(payments) == 2
+    assert not any(r.get("confidence_blocker") for r in payments)
+    assert all(bound[r["id"]]["value"] == -2255 and r["value"] == 2255 for r in payments)
+    assert all(r["sign_convention"] == "magnitude" for r in payments)
+    assert scenario_drivers._same_period(payments)["value"] == 2255
+    if metric == "capital_expenditures":
+        assert [r["value"] for r in scorecard_inputs.with_spending_totals(payments)] == [2255]
+        replay = input_confidence.assess([r for r in rows if r["id"] in bound], COMPANY, sources=sources)
+        for observations in (rows, replay):
+            history = financial_history.history(observations, bank=False)
+            assert [c.value for c in history if c.id.startswith("free_cash_flow_")] == [14_242 - 2255]
 
 
 CHANGES = [("Receivables", RECEIVABLES, 20), ("Inventories", INVENTORIES, -30), ("Accounts payable", PAYABLES, -15)]

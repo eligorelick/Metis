@@ -258,10 +258,9 @@ class App:
     def _settle(self, d: Path, error: str, expected: list[Any], wait: float = 0) -> bool:
         """A run that ended without saying so (cancelled, killed, the PC shut down): record that it stopped and
         keep the time it had spent. Done while holding the folder's lock, so no live run is ever touched."""
-        lock = runlock.RunLock(d)
-        if not lock.acquire(wait):
-            return False
-        try:
+        with runlock.writing(d, wait) as acquired:
+            if not acquired:
+                return False
             status = runner.read_status(d)
             if status.get("state") not in ("running", "starting"):
                 return True
@@ -278,8 +277,6 @@ class App:
             status.update(state="stopped", error=error, ended=time.time())
             runner.write_status(d, status)
             return True
-        finally:
-            lock.release()
 
     def summary(self, d: Path) -> dict[str, Any]:
         """Return the run's public library entry."""
@@ -412,7 +409,7 @@ class App:
             if running or d.exists() and (run_name is None or pipeline.publication(d)[1]):
                 return {"id": name}  # show a live run or existing work; only Resume starts a new attempt
             if _build() != BUILD:  # the report would run the new code under this old app
-                return {"error": "Metis Lite was updated. Open it again before starting a report."}
+                return {"error": "Métis was updated. Open it again before starting a report."}
             try:
                 agents.require_history(d, resume=True)
                 initial = run_settings.pin(d, self.settings_file, ROOT)
@@ -420,10 +417,9 @@ class App:
                 return {"error": str(error)}
             except OSError:
                 return {"error": "The report settings could not be loaded or saved."}
-            lock = runlock.RunLock(d)
-            if not lock.acquire():
-                return {"id": name}
-            try:
+            with runlock.writing(d) as acquired:
+                if not acquired:
+                    return {"id": name}
                 status = runner.read_status(d)
                 if self._running_pid(d, status, own_lock=True) is not None:
                     return {"id": name}
@@ -432,8 +428,6 @@ class App:
                 now = time.time()
                 reservation = {"ticker": ticker, "started": now, "beat": now, "state": "starting"}
                 runner.write_status(d, reservation)
-            finally:
-                lock.release()
             # Windows: no console window, and its own process group so Cancel can stop it and its agents
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
             try:
@@ -530,6 +524,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "private, max-age=86400" if ctype == "font/woff2" else "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
         self.send_header("X-Metis-Build", BUILD)
         self.end_headers()
         if self.command != "HEAD":

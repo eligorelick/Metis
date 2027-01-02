@@ -279,7 +279,7 @@ def statement_concepts() -> dict[str, tuple[str, str]]:
     for metric, tags in TAGS.items():
         for tag in tags:
             concepts.setdefault(tag, (metric, METRICS[metric]))
-    groups = (inputs.CAPITAL_TAGS, inputs.CREDIT_TAGS, inputs.DECLARED_DIVIDEND_TAGS, inputs.BORROWING_TAGS,
+    groups = (inputs.CAPITAL_TAGS, inputs.CREDIT_TAGS, inputs.BORROWING_TAGS,
               inputs.CAPEX_TAGS, inputs.ACQUISITION_TAGS)  # fmt: skip
     for tag, (metric, label) in itertools.chain.from_iterable(group.items() for group in groups):
         concepts[tag] = metric, concepts.get(tag, ("", label))[1]
