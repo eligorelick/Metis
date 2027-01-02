@@ -67,9 +67,8 @@ def is_inflow(
         return False
     if not any(r["definition"] == item["definition"] and r["signed"] < 0 for r in amounts.values()):
         return False
-    rows = [_row(tr, facts)[1].get(period) for tr in table[start + 1 : stop + 1]]
-    total = rows.pop()
-    parts = [r["signed"] for r in rows if r]
+    total = _row(table[stop], facts)[1].get(period)
+    parts = [r["signed"] for tr in table[start + 1 : stop] if (r := _row(tr, facts)[1].get(period))]
     return bool(total and total["column"] == item["column"] and total["signed"] == sum(parts) and min(parts) < 0)
 
 

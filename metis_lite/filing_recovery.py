@@ -413,6 +413,8 @@ def save_report_rows(
                      f"{label} at {row['end']} was {printed} {scale} {f['currency']}."))  # fmt: skip
         if primary:
             claim.update({k: f[k] for k in PRIMARY_FIELDS if k in f})
+            if basis == INVESTING_SPEND:
+                claim["spending_tag"] = leaf["definition"]
             if f["metric"] == "diluted_eps":
                 claim["filing_period"] = source["period"]
         recovered[claim["id"]] = claim

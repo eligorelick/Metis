@@ -211,6 +211,31 @@ def test_reconciled_inflow_preserves_an_equal_purchase_on_another_line(tmp_path)
     assert flows["free_cash_flow_2025-12-31"] == (100 - 8 - 6) * 1e6
 
 
+@pytest.mark.parametrize("property_cost", [6, 8])
+def test_issuer_equipment_tags_keep_equal_purchases_separate(tmp_path, property_cost):
+    from metis_lite import financial_history, input_confidence
+
+    prefix = "abc:PaymentsToAcquirePropertyPlantAndEquipmentFor"
+    rows, sources = _investing_rows(
+        tmp_path,
+        [
+            ("Operating cash flow", "NetCashProvidedByUsedInOperatingActivities", 100, 100),
+            ("Manufacturing equipment", prefix + "Manufacturing", -8, 10),
+            ("Real estate", prefix + "RealEstate", -property_cost, -10),
+            ("Software", "PaymentsToAcquireSoftware", -4, -4),
+            ("Other investments", "PaymentsToAcquireInvestments", -3, -3),
+            ("Investing cash flow", "NetCashProvidedByUsedInInvestingActivities", -15 - property_cost, -7),
+        ],
+    )
+    for figures in (rows, input_confidence.assess(rows, COMPANY, sources=sources)):
+        flows = {c.id: c.value for c in financial_history.history(figures, bank=False)}
+        # The 2024 inflow offsets the property purchase in investing cash, but only purchases reduce free cash flow.
+        assert flows["free_cash_flow_2024-12-31"] == (100 - 10 - 4) * 1e6
+        assert flows["free_cash_flow_2025-12-31"] == (100 - 8 - property_cost - 4) * 1e6
+        blocked = [r for r in figures if r.get("confidence_blocker") and r["metric"] == "capital_expenditures"]
+        assert len(blocked) == 1 and "Manufacturing equipment" in blocked[0]["context"]
+
+
 def _payment_rows(folder, label, tag, amount):
     from metis_lite import pipeline, same_date_claims
 

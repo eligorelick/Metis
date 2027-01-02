@@ -10,6 +10,8 @@ Earlier reports could drop a year because the statement showed a payment in pare
 
 A net payment can mention sales proceeds. Métis no longer rejects a payment because of those words or because the amount lacks parentheses. It can identify an investing inflow when the line reverses direction across periods and the signed entries reconcile exactly, including another negative amount. Refunds or sales under payment tags can still be mistaken for spending without that evidence. The check does not cover financing flows such as dividends or buybacks.
 
+The check needs the original statement for the period. Medinotec’s saved report includes the 2024 filing and withholds the $55,277 comparative inflow. The shorter filing validator reads the 2023 amount from structured data alone, still counts it as spending and incorrectly reports −$545,826 of free cash flow.
+
 A generic lease addition can have a misleading finance lease tag. At [Medinotec](results.md#independent-review-follow-up-january-1-2027), the $76,940 addition appears to be operating. Counting it raises the estimated reinvestment per dollar of added sales from 29.47% to 30.42%. An operating balance alone cannot rule out a separate finance lease.
 
 ### When comparisons are unavailable

@@ -148,11 +148,10 @@ def _initial(row: Row, company: Row, earnings_index: list[Row]) -> Row:
 
 def comparison_key(row: Row) -> tuple[Any, ...]:
     """Group only like issuer, fiscal period, accounting basis, unit and economic scope."""
-    a = _authority(row)
-    basis = row.get("derivation", {}).get("formula") or a.get("basis", "")
+    basis = row.get("derivation", {}).get("formula") or _authority(row).get("basis", "")
     return (
         row["metric"],
-        basis.removeprefix("us-gaap:"),
+        row.get("spending_tag") or basis.removeprefix("us-gaap:"),
         row.get("period_type"),
         row.get("currency"),
         perimeter(row),

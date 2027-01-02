@@ -1,5 +1,13 @@
 # Blind test results
 
+## Company-defined spending tags (January 1, 2027)
+
+A synthetic filing exposed a problem in the inflow check. Two different equipment tags shared a label, so a $10 million inflow hid a $10 million property purchase. Métis deducted only $4 million of software purchases from $100 million of operating cash. Keeping the original tags separate changed free cash flow from $96 million to the correct $86 million. The test also verifies that two equal purchases under separate tags both count.
+
+We compared the 36 working companies, Cheniere and Medinotec against `db9e559` at the original cutoff. No letter, calculation or share value changed. Five Xerox observations retained the company’s equipment and software tag. Their amounts stayed the same. Cheniere retained all three annual payments. No other company in the saved runs triggered the inflow check.
+
+Two checks of Medinotec used different evidence. Rebuilding the saved report with the 2024 cash flow statement withheld 2023 free cash flow and kept $11,987 for 2024. The filing validator had only the 2026 annual and quarterly statements. On both revisions it incorrectly deducted $55,277 from 2023 operating cash because it had only the structured amount for that year.
+
 ## Independent review follow-up (January 1, 2027)
 
 **Two companies changed grades. No share value or valuation letter changed.** We ran the filing validator separately with market data for 245 companies, using the original cutoff of December 31, 2026 at 22:15:30 Pacific time. We compared the final results with the saved working, method and unseen runs and the independent review’s 184 additional companies. Eleven overlapping review companies were counted once. INBT still had no supported annual filing by the cutoff. Its missing result is included in the group size.

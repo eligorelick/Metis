@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep distinct company-defined equipment tags separate so an inflow cannot hide a purchase of the same amount under another tag.
 - Keep the filed sign while using the same payment amount for capital spending, buybacks and dividends in the first calculation and on replay. Keep net payments when a caption also mentions proceeds. Withhold a purchase that reverses direction when the investing subtotal confirms an inflow.
 - Exclude separately identified intangible purchases from the filing readers’ equipment total. Recognize cash labels with nested notes, combined preferred series and reconciled no-par preferred balances.
 - Count separately filed financing obligations in the debt minimum. Distinguish redeemable and permanent minority interests and keep each deduction tied to its filing line.

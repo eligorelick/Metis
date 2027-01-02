@@ -73,7 +73,7 @@ def spending_groups(rows: list[Row]) -> list[list[Row]]:
             return []
     tags: dict[str, list[Row]] = {}
     for row in rows:
-        tag = row["authority"]["basis"].split(":")[-1]
+        tag = row.get("spending_tag") or row["authority"]["basis"].split(":")[-1]
         if tag == "PaymentsToAcquirePropertyAndEquipment":
             tag = "PaymentsToAcquirePropertyPlantAndEquipment"
         if primary and tag not in CAPEX_TOTALS:
